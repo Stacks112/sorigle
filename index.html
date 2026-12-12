@@ -1,0 +1,1011 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>소리글 웹 시험판</title>
+<script>
+  try { if (localStorage.getItem("sorigul.web.theme") === "light") document.documentElement.setAttribute("data-theme", "light"); } catch (e) {}
+</script>
+<style>
+  /* 색과 글꼴은 설치판 소리글(pkg/Sorigul/app/index.html)과 같습니다. */
+  :root, [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #121816; --rail: #0e1412; --surface: #19211e; --surface-2: #1f2925; --field: #141b18;
+    --btn: #222c28; --hover: #2a3631; --line: #2a3531; --line-strong: #3a4843;
+    --ink: #e7eeea; --soft: #b0bdb7; --muted: #97a6a0;
+    --leaf: #5cbf98; --leaf-strong: #82d4b3; --leaf-ink: #0b1913; --leaf-pale: rgba(92, 191, 152, .14); --leaf-line: rgba(92, 191, 152, .45);
+    --clay: #e3916b; --clay-pale: rgba(227, 145, 107, .14); --clay-ink: #f2b89c; --clay-line: rgba(227, 145, 107, .45);
+    --focus: #82d4b3; --mark: rgba(238, 196, 88, .32); --mark-cur: rgba(238, 196, 88, .75); --mark-cur-ink: #121816; --star: #e8b84a;
+    --shadow: 0 16px 48px rgba(0, 0, 0, .5); --scrim: rgba(4, 8, 7, .62);
+  }
+  [data-theme="light"] {
+    color-scheme: light;
+    --bg: #f5f2ea; --rail: #eeeadf; --surface: #fffdf8; --surface-2: #f8f5ed; --field: #ffffff;
+    --btn: #ffffff; --hover: #efebe0; --line: #e3dccd; --line-strong: #d2c9b5;
+    --ink: #22302b; --soft: #4f5e58; --muted: #5b6963;
+    --leaf: #2f6f5e; --leaf-strong: #245648; --leaf-ink: #ffffff; --leaf-pale: #e3efe9; --leaf-line: #a8cabc;
+    --clay: #b4532b; --clay-pale: #fbeee6; --clay-ink: #8a3d1c; --clay-line: #ecc9b6;
+    --focus: #2f6f5e; --mark: #f7e6a0; --mark-cur: #efc94c; --mark-cur-ink: #22302b; --star: #a8770a;
+    --shadow: 0 16px 48px rgba(40, 50, 45, .18); --scrim: rgba(34, 48, 43, .38);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg); color: var(--ink);
+    font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+    font-size: 15px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere;
+  }
+  .hidden, [hidden] { display: none !important; }
+  h1, h2, h3, p { margin: 0; }
+  .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  svg.ic { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---------- 단추와 입력 ---------- */
+  button {
+    font: inherit; font-weight: 600; font-size: 14.5px; color: var(--ink); background: var(--btn);
+    border: 1px solid var(--line-strong); border-radius: 10px; min-height: 36px; padding: 0 14px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
+    transition: background-color .15s, border-color .15s, color .15s, opacity .15s; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: var(--hover); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  button.primary { background: var(--leaf); border-color: var(--leaf); color: var(--leaf-ink); }
+  button.primary:hover:not(:disabled) { background: var(--leaf-strong); border-color: var(--leaf-strong); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--soft); }
+  button.ghost:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  button.danger { color: var(--clay-ink); }
+  input[type="text"], input[type="search"] {
+    font: inherit; font-size: 15px; color: var(--ink); background: var(--field);
+    border: 1px solid var(--line-strong); border-radius: 10px; min-height: 38px; padding: 7px 12px; width: 100%;
+    transition: border-color .15s;
+  }
+  input:hover { border-color: var(--muted); }
+  input:focus { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
+  .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14.5px; color: var(--soft); min-height: 36px; }
+  .check input { width: 17px; height: 17px; accent-color: var(--leaf); margin: 0; }
+  .spacer { flex: 1 1 auto; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .muted { color: var(--muted); }
+  .note { font-size: 13px; color: var(--muted); }
+  .notice { background: var(--clay-pale); border: 1px solid var(--clay-line); color: var(--clay-ink); border-radius: 12px; padding: 11px 14px; font-size: 14.5px; }
+  .notice details { margin-top: 8px; color: var(--soft); font-size: 13px; }
+  .notice pre, .diag pre { white-space: pre-wrap; word-break: break-all; font-size: 12.5px; margin: 6px 0 0; color: var(--soft); }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1; padding: 4px 8px; border-radius: 999px; background: var(--leaf-pale); color: var(--leaf-strong); }
+  .badge.clay { background: var(--clay-pale); color: var(--clay-ink); }
+
+  /* ---------- 틀 ---------- */
+  .top { display: flex; align-items: center; gap: 10px; max-width: 860px; margin: 0 auto; padding: 18px 16px 6px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -.3px; }
+  .brand svg { width: 34px; height: 34px; flex: none; }
+  .col { max-width: 860px; margin: 0 auto; padding: 12px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+  .card h1 { font-size: 22px; letter-spacing: -.4px; }
+  .card h2 { font-size: 17px; }
+  .lead { color: var(--soft); margin-top: 6px; }
+  .block { margin-top: 18px; }
+
+  /* ---------- 시작 ---------- */
+  .drop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px;
+    min-height: 180px; border: 2px dashed var(--line-strong); border-radius: 14px; padding: 24px;
+    background: var(--surface-2); transition: background-color .15s, border-color .15s; margin-top: 18px;
+  }
+  .drop.over { border-color: var(--leaf); background: var(--leaf-pale); }
+  .drop.has { border-style: solid; border-color: var(--leaf-line); background: var(--leaf-pale); }
+  .drop svg.ic { width: 40px; height: 40px; color: var(--leaf-strong); }
+  .drop .big { font-size: 17px; font-weight: 700; }
+  .fname { font-weight: 700; font-size: 16px; word-break: break-all; }
+  fieldset { border: 0; margin: 18px 0 0; padding: 0; min-width: 0; }
+  legend { font-weight: 700; font-size: 15px; margin-bottom: 8px; padding: 0; }
+  .opts { display: grid; gap: 8px; }
+  .opts.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px; background: var(--surface-2); cursor: pointer; }
+  .opt:has(input:checked) { border-color: var(--leaf); background: var(--leaf-pale); }
+  .opt:has(input:disabled) { opacity: .55; cursor: not-allowed; }
+  .opt input { margin: 4px 0 0; accent-color: var(--leaf); width: 17px; height: 17px; flex: none; }
+  .opt b { display: block; }
+  .opt .d { display: block; font-size: 13px; color: var(--soft); }
+  .opt .sz { display: block; font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .langs { display: flex; flex-wrap: wrap; gap: 8px; }
+  .langs .opt { padding: 8px 14px; align-items: center; }
+  .langs .opt input { margin: 0; }
+  .gpu { margin-top: 14px; display: flex; gap: 8px; align-items: flex-start; font-size: 14px; color: var(--soft); }
+  .gpu .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-top: 7px; flex: none; }
+  .gpu.ok .dot { background: var(--leaf); }
+  .gpu.no .dot { background: var(--clay); }
+  .privacy { margin-top: 14px; font-size: 13.5px; color: var(--soft); background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+  .start-row { margin-top: 18px; }
+  #start-error { margin-top: 16px; }
+  .rlist { list-style: none; margin: 12px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .rlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
+  .rlist li:first-child { border-top: 0; }
+  .rlist .open { flex: 1 1 240px; justify-content: flex-start; text-align: left; background: transparent; border-color: transparent; white-space: normal; min-width: 0; flex-direction: column; align-items: flex-start; gap: 0; padding: 6px 8px; }
+  .rlist .open:hover:not(:disabled) { background: var(--hover); }
+  .rlist .open .t { font-weight: 600; }
+  .rlist .open .m { font-weight: 400; font-size: 13px; color: var(--muted); }
+  .rlist .acts { display: flex; gap: 4px; }
+
+  /* ---------- 받아쓰는 중 ---------- */
+  .status { font-size: 19px; font-weight: 700; }
+  .sub { color: var(--soft); font-size: 14px; margin: 4px 0 14px; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+  .bar { height: 10px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0%; background: var(--leaf); border-radius: 99px; transition: width .4s; }
+  .bar.busy > div { width: 35% !important; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left: -35%; } 100% { margin-left: 100%; } }
+  .live { margin-top: 16px; height: 260px; overflow-y: auto; background: var(--field); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; white-space: pre-wrap; color: var(--soft); line-height: 1.7; }
+  .live:empty::before { content: "받아쓴 글이 여기에 차례로 나타나요."; color: var(--muted); }
+  .run-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
+  #run-notice { margin-top: 12px; }
+
+  /* ---------- 결과 ---------- */
+  .title-input { font-size: 20px !important; font-weight: 700; border-color: transparent !important; background: transparent !important; padding: 4px 8px !important; margin-left: -8px; }
+  .title-input:hover { border-color: var(--line-strong) !important; }
+  .title-input:focus { background: var(--field) !important; }
+  .meta { font-size: 13.5px; color: var(--muted); margin-top: 4px; }
+  .speed { font-size: 14.5px; color: var(--soft); margin-top: 4px; }
+  .player { margin-top: 14px; }
+  .player audio { width: 100%; height: 40px; }
+  .repick { margin-top: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; font-size: 14px; color: var(--soft); background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; }
+  .find { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+  .find .count { font-size: 12.5px; color: var(--muted); min-width: 52px; text-align: center; white-space: nowrap; }
+  .kw-row { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; }
+  .kw-label { flex: none; font-size: 12px; color: var(--muted); line-height: 26px; white-space: nowrap; }
+  .kw-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; }
+  button.kw {
+    min-height: 26px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--soft);
+  }
+  button.kw:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); color: var(--ink); }
+  button.kw[aria-pressed="true"] { background: var(--leaf-pale); border-color: var(--leaf-strong); color: var(--leaf-strong); }
+  .paras { margin-top: 14px; display: flex; flex-direction: column; gap: 2px; }
+  .prow { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 10px; padding: 8px 6px; border-radius: 10px; }
+  .prow .ptext { line-height: 1.7; font-size: 15.5px; white-space: pre-wrap; }
+  .stamp {
+    min-height: 26px; height: 26px; padding: 0 8px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    font-variant-numeric: tabular-nums; background: var(--surface-2); border: 1px solid var(--line); color: var(--leaf-strong);
+    justify-self: start; margin-top: 2px;
+  }
+  .stamp:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+  .rfoot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .empty { color: var(--muted); font-size: 14.5px; text-align: center; padding: 24px 12px; }
+
+  /* ---------- 진단 정보 ---------- */
+  .diag { font-size: 13px; color: var(--muted); }
+  .diag summary { cursor: pointer; padding: 4px 0; }
+  .diag .row { margin-top: 6px; }
+
+  @media (max-width: 600px) {
+    .card { padding: 18px 14px; }
+    .opts.three { grid-template-columns: 1fr; }
+    .prow { grid-template-columns: 1fr; gap: 4px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 48 48" aria-hidden="true">
+      <rect width="48" height="48" rx="12" fill="#2f6f5e"/>
+      <g stroke="#fff" stroke-width="3.4" stroke-linecap="round">
+        <line x1="10" y1="20" x2="10" y2="28"/><line x1="16" y1="14" x2="16" y2="34"/>
+        <line x1="22" y1="18" x2="22" y2="30"/><line x1="28" y1="22" x2="38" y2="22"/><line x1="28" y1="29" x2="35" y2="29"/>
+      </g>
+    </svg>
+    <span>소리글 웹 시험판</span>
+  </div>
+  <span class="spacer"></span>
+  <button type="button" class="ghost" id="btn-theme">밝은 화면</button>
+</header>
+
+<main class="col">
+  <!-- ===================== 시작 ===================== -->
+  <section id="view-start" aria-labelledby="start-title">
+    <div class="card">
+      <h1 id="start-title">녹음을 글로 받아써요</h1>
+      <p class="lead">설치하지 않고 이 브라우저 안에서 받아써요. 아직 시험판이라 속도와 정확도를 알아보는 중이에요.</p>
+
+      <div class="drop" id="drop">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
+        <p class="big" id="drop-big">녹음 파일을 여기에 끌어다 놓으세요</p>
+        <p class="note" id="drop-hint">m4a, mp3, wav, ogg, webm, mp4, aac, flac 파일을 열 수 있어요.</p>
+        <p class="fname" id="fname" hidden></p>
+        <button type="button" id="btn-pick">파일 고르기</button>
+        <input type="file" id="file" class="sr-only" tabindex="-1" aria-hidden="true"
+               accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.oga,.webm,.mp4,.aac,.flac">
+      </div>
+
+      <fieldset>
+        <legend>언어</legend>
+        <div class="langs">
+          <label class="opt"><input type="radio" name="lang" value="ko" checked><b>한국어</b></label>
+          <label class="opt"><input type="radio" name="lang" value="en"><b>영어</b></label>
+          <label class="opt"><input type="radio" name="lang" value="auto" disabled aria-describedby="lang-auto-note"><b>자동</b></label>
+        </div>
+        <p class="note" id="lang-auto-note" style="margin-top:6px">‘자동’은 아직 쓸 수 없어요. 지금 쓰는 받아쓰기 도구는 언어를 스스로 알아내지 못하고 영어로 정해 버려요. 녹음의 언어를 골라 주세요.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>정확도</legend>
+        <div class="opts three" id="levels">
+          <label class="opt"><input type="radio" name="level" value="fast"><span><b>빠르게</b><span class="d" id="lv-fast-d"></span><span class="sz" id="lv-fast-sz"></span></span></label>
+          <label class="opt"><input type="radio" name="level" value="normal" checked><span><b>보통</b><span class="d" id="lv-normal-d"></span><span class="sz" id="lv-normal-sz"></span></span></label>
+          <label class="opt"><input type="radio" name="level" value="accurate"><span><b>정확하게</b><span class="d" id="lv-accurate-d"></span><span class="sz" id="lv-accurate-sz"></span></span></label>
+        </div>
+      </fieldset>
+
+      <p class="gpu" id="gpu-status"><span class="dot" aria-hidden="true"></span><span id="gpu-text">이 PC에서 그래픽 가속을 쓸 수 있는지 알아보는 중이에요…</span></p>
+
+      <p class="privacy" id="privacy">녹음은 이 브라우저 안에서만 받아쓰고, 어디에도 올리지 않아요. 처음 한 번은 받아쓰기 모델을 Hugging Face 에서 내려받고, 브라우저가 다음을 위해 보관해 둬요.</p>
+
+      <div class="notice" id="start-error" hidden role="alert">
+        <p id="start-error-text"></p>
+        <details id="start-error-details"><summary>자세한 내용 (문의할 때 복사해 주세요)</summary><pre id="start-error-detail"></pre></details>
+        <div class="row" style="margin-top:8px"><button type="button" id="btn-partial" hidden>여기까지 받아쓴 글 보기</button></div>
+      </div>
+
+      <div class="row start-row">
+        <button type="button" class="primary" id="btn-start" disabled>받아쓰기 시작</button>
+        <span class="note" id="start-hint">먼저 녹음 파일을 골라 주세요.</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2 id="rec-title">내 기록</h2>
+      <p class="note" style="margin-top:4px">기록은 이 PC의 이 브라우저 안에만 남아요. 다른 PC나 다른 브라우저에서는 보이지 않고, 브라우저의 사이트 데이터를 지우면 함께 지워져요. 녹음 파일은 보관하지 않아요.</p>
+      <ul class="rlist" id="rec-list" aria-labelledby="rec-title" hidden></ul>
+      <p class="empty" id="rec-empty">아직 기록이 없어요.</p>
+    </div>
+  </section>
+
+  <!-- ===================== 받아쓰는 중 ===================== -->
+  <section id="view-run" hidden aria-labelledby="run-stage">
+    <div class="card">
+      <p class="status" id="run-stage" aria-live="polite">녹음 파일을 읽는 중</p>
+      <p class="sub" id="run-sub"></p>
+      <div class="bar busy" id="run-bar" role="progressbar" aria-label="진행" aria-valuemin="0" aria-valuemax="100"><div id="run-fill"></div></div>
+      <p class="note" id="run-device" style="margin-top:8px"></p>
+      <p class="notice" id="run-notice" hidden></p>
+      <div class="live" id="live" tabindex="0" aria-label="지금까지 받아쓴 글"></div>
+      <div class="run-foot">
+        <span class="note">받아쓰는 동안 이 탭을 닫지 말아 주세요. 다른 탭은 써도 돼요.</span>
+        <button type="button" class="danger" id="btn-stop">그만하기</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== 결과 ===================== -->
+  <section id="view-result" hidden aria-label="받아쓴 글">
+    <div class="card">
+      <div class="row">
+        <input type="text" class="title-input" id="r-title" aria-label="제목" maxlength="120">
+      </div>
+      <p class="meta" id="r-meta"></p>
+      <p class="speed" id="r-speed"></p>
+      <p style="margin-top:6px" id="r-stopped" hidden><span class="badge clay">중간에 멈춤</span> <span class="note">그만하기 전까지 받아쓴 글만 있어요.</span></p>
+      <p class="note" id="r-store-note" hidden></p>
+
+      <div class="player" id="r-player" hidden><audio id="r-audio" controls preload="metadata"></audio></div>
+      <div class="repick" id="r-repick" hidden>
+        <span id="r-repick-text">다시 들으려면 녹음 파일을 다시 골라 주세요</span>
+        <button type="button" id="r-repick-btn">녹음 파일 고르기</button>
+        <input type="file" id="r-repick-file" class="sr-only" tabindex="-1" aria-hidden="true"
+               accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.oga,.webm,.mp4,.aac,.flac">
+      </div>
+
+      <div class="find">
+        <label for="r-q" class="sr-only">글 안에서 찾기</label>
+        <input type="search" id="r-q" placeholder="글 안에서 찾기">
+        <span class="count" id="r-count" aria-live="polite"></span>
+      </div>
+      <div class="kw-row" id="r-kw" hidden>
+        <span class="kw-label" id="r-kw-label">자주 나온 낱말</span>
+        <div class="kw-chips" id="r-kw-chips" role="group" aria-labelledby="r-kw-label"></div>
+      </div>
+
+      <div class="paras" id="r-paras"></div>
+
+      <div class="row rfoot">
+        <label class="check"><input type="checkbox" id="r-ts" checked> 시각 표시 넣기</label>
+        <button type="button" id="r-copy">전체 복사</button>
+        <button type="button" id="r-save">글 파일로 저장</button>
+        <span class="spacer"></span>
+        <button type="button" class="primary" id="r-new">새 받아쓰기</button>
+      </div>
+      <p class="note" id="r-msg" role="status" aria-live="polite" style="margin-top:8px"></p>
+    </div>
+  </section>
+
+  <details class="diag" id="diag">
+    <summary>진단 정보</summary>
+    <pre id="diag-text"></pre>
+    <div class="row"><button type="button" id="diag-copy">복사</button><span class="note" id="diag-msg" aria-live="polite"></span></div>
+  </details>
+</main>
+
+<script src="lib.js"></script>
+<script>
+(function () {
+  "use strict";
+  var L = window.SorigulLib;
+  // 시험에서 가짜 일꾼·가짜 소리 장치·가짜 저장소를 넣을 수 있게 한 곳에 모았습니다.
+  var hooks = window.sorigulHooks || {};
+  var createWorker = hooks.createWorker || function () { return new Worker("worker.js", { type: "module" }); };
+  var createAudioContext = hooks.createAudioContext || function (opts) {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) throw new Error("AudioContext is not available");
+    return new AC(opts);
+  };
+  var idb = hooks.indexedDB !== undefined ? hooks.indexedDB : window.indexedDB;
+  var now = hooks.now || function () { return Date.now(); };
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function show(view) {
+    ["view-start", "view-run", "view-result"].forEach(function (v) { $(v).hidden = v !== view; });
+    if (window.scrollTo) try { window.scrollTo(0, 0); } catch (e) {}
+  }
+
+  // ------------------------------------------------------------------ 화면 색
+  function syncThemeBtn() {
+    $("btn-theme").textContent = document.documentElement.getAttribute("data-theme") === "light" ? "어두운 화면" : "밝은 화면";
+  }
+  $("btn-theme").addEventListener("click", function () {
+    var light = document.documentElement.getAttribute("data-theme") !== "light";
+    document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+    try { localStorage.setItem("sorigul.web.theme", light ? "light" : "dark"); } catch (e) {}
+    syncThemeBtn();
+  });
+  syncThemeBtn();
+
+  // ------------------------------------------------------------------ 진단 정보
+  var diag = { gpu: "알아보는 중", adapter: "", model: "", device: "", version: L.TJS_VERSION };
+  function renderDiag() {
+    var nav = window.navigator || {};
+    var lines = [
+      "소리글 웹 시험판",
+      "브라우저: " + (nav.userAgent || "?"),
+      "그래픽 가속(WebGPU): " + diag.gpu + (diag.adapter ? " — " + diag.adapter : ""),
+      "메모리(대략): " + (nav.deviceMemory ? nav.deviceMemory + "GB" : "알 수 없음"),
+      "CPU 코어: " + (nav.hardwareConcurrency || "알 수 없음"),
+      "교차 출처 격리(crossOriginIsolated): " + (window.crossOriginIsolated ? "예" : "아니오"),
+      "받아쓰기 도구: @huggingface/transformers " + diag.version,
+      "고른 모델: " + (diag.model || "아직 없음") + (diag.device ? " (" + diag.device + ")" : "")
+    ];
+    $("diag-text").textContent = lines.join("\n");
+  }
+  $("diag-copy").addEventListener("click", function () {
+    copyText($("diag-text").textContent).then(function (ok) { $("diag-msg").textContent = ok ? "복사했어요." : "복사하지 못했어요. 글을 직접 골라 복사해 주세요."; });
+  });
+
+  function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        return navigator.clipboard.writeText(text).then(function () { return true; }, function () { return fallbackCopy(text); });
+      }
+    } catch (e) {}
+    return Promise.resolve(fallbackCopy(text));
+  }
+  function fallbackCopy(text) {
+    var ta = el("textarea"); ta.value = text; ta.setAttribute("readonly", "");
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    var ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  // ------------------------------------------------------------------ 그래픽 가속 알아보기
+  var gpu = null;
+  function detectGpu() {
+    if (hooks.detectGpu) return Promise.resolve(hooks.detectGpu());
+    if (!navigator.gpu || !navigator.gpu.requestAdapter) return Promise.resolve({ ok: false, reason: "no-api" });
+    return navigator.gpu.requestAdapter().then(function (ad) {
+      if (!ad) return { ok: false, reason: "no-adapter" };
+      var info = ad.info || null;
+      var res = { ok: true, f16: !!(ad.features && ad.features.has && ad.features.has("shader-f16")), info: info };
+      if (!info && ad.requestAdapterInfo) {
+        return ad.requestAdapterInfo().then(function (i) { res.info = i; return res; }, function () { return res; });
+      }
+      return res;
+    }).catch(function (e) { return { ok: false, reason: "error", detail: String(e && e.message || e) }; });
+  }
+
+  function renderLevels() {
+    ["fast", "normal", "accurate"].forEach(function (k) {
+      var lv = L.LEVELS[k], plan = L.levelPlan(k, gpu);
+      $("lv-" + k + "-d").textContent = lv.desc;
+      $("lv-" + k + "-sz").textContent = plan ? "처음 한 번 내려받기 " + L.sizeText(plan.sizeMB) : "이 PC에서는 쓸 수 없어요";
+      var input = document.querySelector('input[name="level"][value="' + k + '"]');
+      input.disabled = !plan;
+      if (!plan && input.checked) document.querySelector('input[name="level"][value="normal"]').checked = true;
+    });
+  }
+
+  function applyGpu(g) {
+    gpu = g || { ok: false };
+    var box = $("gpu-status");
+    box.classList.toggle("ok", !!gpu.ok);
+    box.classList.toggle("no", !gpu.ok);
+    if (gpu.ok && gpu.f16) {
+      $("gpu-text").textContent = "이 PC의 브라우저는 그래픽 가속(WebGPU)을 쓸 수 있어요. 받아쓰기가 빨라요.";
+    } else if (gpu.ok) {
+      $("gpu-text").textContent = "이 PC의 브라우저는 그래픽 가속(WebGPU)을 쓸 수 있지만, ‘정확하게’에 필요한 기능은 없어요. 그래서 ‘정확하게’는 쓸 수 없고, ‘빠르게’와 ‘보통’은 그래픽 가속으로 돌아가요.";
+    } else {
+      $("gpu-text").textContent = "이 PC의 브라우저는 그래픽 가속(WebGPU)을 쓸 수 없어요. 그래서 ‘정확하게’는 쓸 수 없고, ‘빠르게’와 ‘보통’은 CPU로만 돌아가서 꽤 느려요. 녹음 길이만큼 또는 그보다 오래 걸릴 수 있어요.";
+    }
+    var info = gpu.info || {};
+    diag.gpu = gpu.ok ? "있음" + (gpu.f16 ? " (shader-f16 있음)" : " (shader-f16 없음)") : "없음" + (gpu.reason ? " (" + gpu.reason + ")" : "");
+    diag.adapter = [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(" / ");
+    renderLevels();
+    renderDiag();
+  }
+
+  // ------------------------------------------------------------------ 기록 저장소 (IndexedDB)
+  var dbPromise = null;
+  function openDb() {
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise(function (resolve, reject) {
+      if (!idb) { reject(new Error("IndexedDB is not available")); return; }
+      var req;
+      try { req = idb.open("sorigul-web", 1); } catch (e) { reject(e); return; }
+      req.onupgradeneeded = function () {
+        var db = req.result;
+        if (!db.objectStoreNames || !db.objectStoreNames.contains || !db.objectStoreNames.contains("records")) db.createObjectStore("records", { keyPath: "id" });
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error || new Error("IndexedDB open failed")); };
+    });
+    return dbPromise;
+  }
+  function dbTx(mode, fn) {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction("records", mode);
+        var store = tx.objectStore("records");
+        var out = fn(store);
+        tx.oncomplete = function () { resolve(out && "result" in out ? out.result : undefined); };
+        tx.onerror = function () { reject(tx.error || new Error("IndexedDB error")); };
+        tx.onabort = function () { reject(tx.error || new Error("IndexedDB aborted")); };
+      });
+    });
+  }
+  function dbAll() { return dbTx("readonly", function (s) { return s.getAll(); }); }
+  function dbPut(rec) { return dbTx("readwrite", function (s) { s.put(rec); }); }
+  function dbDel(id) { return dbTx("readwrite", function (s) { s.delete(id); }); }
+
+  var records = [];
+  var storeOk = true;
+  function loadRecords() {
+    return dbAll().then(function (list) {
+      records = (list || []).sort(function (a, b) { return b.createdAt - a.createdAt; });
+      storeOk = true; renderRecords();
+    }, function () {
+      storeOk = false; records = []; renderRecords();
+    });
+  }
+  function recordMeta(r) {
+    var parts = [L.fmtDate(r.createdAt), "길이 " + L.fmtDurationKo(r.duration), (L.LEVELS[r.level] || {}).label || ""];
+    return parts.filter(Boolean).join(" · ");
+  }
+  function renderRecords() {
+    var ul = $("rec-list"); clear(ul);
+    records.forEach(function (r) {
+      var li = el("li");
+      var open = el("button", "open"); open.type = "button";
+      open.setAttribute("data-id", r.id);
+      open.appendChild(el("span", "t", r.title || "제목 없음"));
+      var m = el("span", "m", recordMeta(r));
+      open.appendChild(m);
+      open.setAttribute("aria-label", (r.title || "제목 없음") + " 열기");
+      open.addEventListener("click", function () { openRecord(r.id); });
+      li.appendChild(open);
+      if (r.stopped) li.appendChild(el("span", "badge clay", "중간에 멈춤"));
+      var acts = el("span", "acts");
+      var ren = el("button", "ghost rename", "이름 바꾸기"); ren.type = "button";
+      ren.setAttribute("aria-label", (r.title || "제목 없음") + " 이름 바꾸기");
+      ren.addEventListener("click", function () { renameRecord(r.id); });
+      var del = el("button", "ghost danger delete", "지우기"); del.type = "button";
+      del.setAttribute("aria-label", (r.title || "제목 없음") + " 지우기");
+      del.addEventListener("click", function () { deleteRecord(r.id); });
+      acts.appendChild(ren); acts.appendChild(del);
+      li.appendChild(acts);
+      ul.appendChild(li);
+    });
+    ul.hidden = !records.length;
+    $("rec-empty").hidden = !!records.length;
+    $("rec-empty").textContent = storeOk ? "아직 기록이 없어요." : "이 브라우저에서는 기록을 남길 수 없어요. (사생활 보호 창이거나 저장이 막혀 있어요.)";
+  }
+  function findRecord(id) { for (var i = 0; i < records.length; i++) if (records[i].id === id) return records[i]; return null; }
+  function saveRecord(rec) {
+    var i = records.indexOf(rec);
+    if (i < 0) { records.unshift(rec); }
+    renderRecords();
+    return dbPut(rec).then(function () { return true; }, function () { storeOk = false; renderRecords(); return false; });
+  }
+  function renameRecord(id) {
+    var r = findRecord(id); if (!r) return;
+    var t = window.prompt("새 이름을 적어 주세요.", r.title || "");
+    if (t == null) return;
+    t = t.trim(); if (!t) return;
+    r.title = t.slice(0, 120);
+    saveRecord(r);
+    if (cur && cur.rec === r) $("r-title").value = r.title;
+  }
+  function deleteRecord(id) {
+    var r = findRecord(id); if (!r) return;
+    if (!window.confirm("‘" + (r.title || "제목 없음") + "’ 기록을 지울까요? 지우면 되돌릴 수 없어요.")) return;
+    records = records.filter(function (x) { return x !== r; });
+    renderRecords();
+    dbDel(id).catch(function () {});
+  }
+
+  // ------------------------------------------------------------------ 파일 고르기
+  var pickedFile = null;
+  function setFile(f) {
+    if (!f) return;
+    pickedFile = f;
+    $("fname").textContent = f.name;
+    $("fname").hidden = false;
+    $("drop-big").textContent = "이 파일을 받아써요";
+    $("drop").classList.add("has");
+    $("btn-pick").textContent = "다른 파일 고르기";
+    $("btn-start").disabled = false;
+    $("start-hint").textContent = "";
+    hideStartError();
+  }
+  $("btn-pick").addEventListener("click", function () { $("file").click(); });
+  $("file").addEventListener("change", function () { var f = $("file").files && $("file").files[0]; if (f) setFile(f); });
+  var drop = $("drop");
+  ["dragenter", "dragover"].forEach(function (ev) {
+    drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); });
+  });
+  ["dragleave", "drop"].forEach(function (ev) {
+    drop.addEventListener(ev, function () { drop.classList.remove("over"); });
+  });
+  drop.addEventListener("drop", function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) setFile(f);
+  });
+
+  function showStartError(text, detail, partialRec) {
+    $("start-error-text").textContent = text;
+    $("start-error-detail").textContent = detail || "(자세한 내용 없음)";
+    $("start-error-details").open = false;
+    $("btn-partial").hidden = !partialRec;
+    partialForError = partialRec || null;
+    $("start-error").hidden = false;
+  }
+  function hideStartError() { $("start-error").hidden = true; partialForError = null; }
+  var partialForError = null;
+  $("btn-partial").addEventListener("click", function () { if (partialForError) showResult(partialForError, partialFile); });
+  var partialFile = null;
+
+  // ------------------------------------------------------------------ 소리 풀기
+  function readBuffer(file) {
+    if (file.arrayBuffer) return file.arrayBuffer();
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(fr.result); };
+      fr.onerror = function () { reject(fr.error); };
+      fr.readAsArrayBuffer(file);
+    });
+  }
+  function decodeFile(file) {
+    var ctx = null;
+    return readBuffer(file).then(function (buf) {
+      ctx = createAudioContext({ sampleRate: L.SAMPLE_RATE });
+      return ctx.decodeAudioData(buf);
+    }).then(function (ab) {
+      if (ab.sampleRate && Math.abs(ab.sampleRate - L.SAMPLE_RATE) > 1) throw new Error("decoded sample rate " + ab.sampleRate + " (expected 16000)");
+      var chans = [];
+      for (var c = 0; c < ab.numberOfChannels; c++) chans.push(ab.getChannelData(c));
+      var mono = L.mixDown(chans);
+      chans = null; ab = null;
+      return mono;
+    }).then(function (mono) {
+      closeCtx(ctx); return mono;
+    }, function (e) {
+      closeCtx(ctx); throw e;
+    });
+  }
+  function closeCtx(ctx) { try { if (ctx && ctx.close) { var p = ctx.close(); if (p && p.catch) p.catch(function () {}); } } catch (e) {} }
+
+  // ------------------------------------------------------------------ 받아쓰기
+  var run = null;
+  var cur = null; // 결과 화면에 보이는 기록 { rec, audioUrl }
+
+  function selectedValue(name) { var i = document.querySelector('input[name="' + name + '"]:checked'); return i ? i.value : null; }
+
+  function setBar(fraction) {
+    var bar = $("run-bar");
+    if (fraction == null) {
+      bar.classList.add("busy"); bar.removeAttribute("aria-valuenow"); bar.removeAttribute("aria-valuetext");
+      $("run-fill").style.width = "0%";
+      return;
+    }
+    var pct = Math.max(0, Math.min(100, Math.round(fraction * 100)));
+    bar.classList.remove("busy");
+    bar.setAttribute("aria-valuenow", String(pct));
+    bar.setAttribute("aria-valuetext", pct + "%");
+    $("run-fill").style.width = pct + "%";
+  }
+  function setStage(text) { if ($("run-stage").textContent !== text) $("run-stage").textContent = text; }
+
+  function tick() {
+    if (!run) return;
+    var t = (now() - run.startedAt) / 1000;
+    var parts = ["흐른 시간 " + L.fmtClock(t)];
+    if (run.workStart != null && run.total) {
+      var f = run.doneSamples / run.total;
+      var rem = L.remainingText((now() - run.workStart) / 1000, f);
+      if (rem) parts.push(rem);
+    }
+    $("run-sub").textContent = parts.join(" · ");
+  }
+
+  function startRun() {
+    if (!pickedFile || run) return;
+    var level = selectedValue("level") || "normal";
+    var plan = L.levelPlan(level, gpu);
+    if (!plan) { showStartError("이 PC에서는 그 정확도를 쓸 수 없어요. 다른 정확도를 골라 주세요.", "no plan for level " + level); return; }
+    var lang = selectedValue("lang") || "ko";
+    hideStartError();
+    run = {
+      file: pickedFile, level: level, plan: plan, language: lang === "auto" ? null : lang,
+      startedAt: now(), workStart: null, segments: [], doneSamples: 0, total: 0, duration: 0,
+      worker: null, cancelled: false, device: plan.device, liveText: ""
+    };
+    diag.model = plan.model; diag.device = plan.device; renderDiag();
+    clear($("live"));
+    $("run-notice").hidden = true;
+    $("run-device").textContent = plan.device === "webgpu" ? "그래픽 가속으로 받아써요." : "그래픽 가속 없이 CPU로 받아써요. 시간이 꽤 걸려요.";
+    setStage("녹음 파일을 읽는 중");
+    setBar(null);
+    show("view-run");
+    run.timer = setInterval(tick, 1000);
+    tick();
+    var myRun = run;
+    decodeFile(myRun.file).then(function (audio) {
+      if (run !== myRun || myRun.cancelled) return;
+      if (!audio.length) throw Object.assign(new Error("decoded audio is empty"), { name: "EncodingError" });
+      beginTranscribe(myRun, audio);
+    }).catch(function (e) {
+      if (run !== myRun || myRun.cancelled) return;
+      var kind = L.classifyDecodeError(e);
+      failRun(kind === "memory"
+        ? "녹음이 너무 길어서 이 브라우저의 메모리로는 열 수 없어요. 더 짧은 파일로 해 보거나, 설치판 소리글을 써 주세요."
+        : "이 파일은 이 브라우저에서 열 수 없어요. 다른 형식(m4a, mp3, wav 등)으로 바꿔 보거나, 설치판 소리글을 써 주세요.",
+        "decode: " + (e && e.name ? e.name + ": " : "") + (e && e.message || String(e)));
+    });
+  }
+
+  function beginTranscribe(r, audio) {
+    r.total = audio.length;
+    r.duration = audio.length / L.SAMPLE_RATE;
+    var windows = L.planWindows(audio, { sampleRate: L.SAMPLE_RATE });
+    var todo = windows.filter(function (w) { return !w.silent; });
+    r.windowCount = todo.length;
+    if (!todo.length) {
+      endRun();
+      show("view-start");
+      showStartError("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.", "all " + windows.length + " windows below silence threshold");
+      return;
+    }
+    var w;
+    try { w = createWorker(); } catch (e) {
+      failRun("받아쓰기 일꾼을 시작하지 못했어요. 브라우저를 최신으로 바꾸고 다시 해 주세요.", "worker: " + (e && e.message || e));
+      return;
+    }
+    r.worker = w;
+    w.onmessage = function (ev) { if (run === r) onWorkerMessage(r, ev.data || {}); };
+    w.onerror = function (ev) {
+      if (run !== r) return;
+      if (ev && ev.preventDefault) ev.preventDefault();
+      failRun("받아쓰기 일꾼을 시작하지 못했어요. 인터넷 연결을 확인하고, 브라우저를 최신으로 바꾼 뒤 다시 해 주세요.",
+        "worker error: " + (ev && (ev.message || ev.filename) || "unknown"));
+    };
+    setStage("받아쓰기 도구를 불러오는 중");
+    w.postMessage({
+      type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
+      windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
+      model: r.plan.model, device: r.plan.device, dtype: r.plan.dtype, wasmDtype: r.plan.wasmDtype,
+      language: r.language
+    }, [audio.buffer]);
+  }
+
+  function onWorkerMessage(r, m) {
+    switch (m.type) {
+      case "stage":
+        if (m.stage === "library") { setStage("받아쓰기 도구를 불러오는 중"); setBar(null); }
+        else if (m.stage === "download") { setStage("받아쓰기 모델을 내려받는 중 (처음 한 번만)"); setBar(null); }
+        break;
+      case "download":
+        if (m.total > 0 && m.loaded < m.total) {
+          setStage("받아쓰기 모델을 내려받는 중 (처음 한 번만) — " + L.fmtMB(m.loaded) + " / " + L.fmtMB(m.total) + " MB");
+          setBar(m.loaded / m.total);
+        } else if (m.total > 0) {
+          setStage("받아쓰기를 준비하는 중");
+          setBar(null);
+        }
+        break;
+      case "fallback":
+        r.device = "wasm"; diag.device = "wasm (그래픽 가속 실패로 바꿈)"; renderDiag();
+        $("run-notice").textContent = "그래픽 가속을 쓰지 못해서 CPU로 바꿔 받아써요. 꽤 느려질 수 있어요.";
+        $("run-notice").hidden = false;
+        $("run-device").textContent = "그래픽 가속 없이 CPU로 받아써요.";
+        r.fallbackDetail = m.detail || "";
+        break;
+      case "ready":
+        r.device = m.device || r.device;
+        if (m.version) { diag.version = m.version; }
+        diag.device = r.device + (r.fallbackDetail ? " (그래픽 가속 실패로 바꿈)" : ""); renderDiag();
+        if (r.workStart == null) r.workStart = now();
+        setStage("받아쓰는 중 … " + Math.round(100 * r.doneSamples / r.total) + "%");
+        setBar(r.doneSamples / r.total);
+        break;
+      case "window":
+        var segs = L.offsetSegments(m.chunks, m.startSec, m.durSec);
+        var kept = L.guardSegments(r.segments, segs);
+        Array.prototype.push.apply(r.segments, kept);
+        r.doneSamples = Math.max(r.doneSamples, m.end || 0);
+        appendLive(kept);
+        var f = r.doneSamples / r.total;
+        setStage("받아쓰는 중 … " + Math.round(100 * f) + "%");
+        setBar(f);
+        tick();
+        break;
+      case "done":
+        r.doneSamples = r.total;
+        finishRun(false);
+        break;
+      case "error":
+        var msg = m.stage === "library"
+          ? "받아쓰기 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요."
+          : m.stage === "download"
+            ? "받아쓰기 모델을 내려받거나 준비하지 못했어요. 인터넷 연결과 남은 저장 공간을 확인하고 다시 해 주세요. 더 가벼운 정확도로 해 보셔도 돼요."
+            : "받아쓰는 중에 문제가 생겼어요. 더 가벼운 정확도로 다시 해 보거나, 설치판 소리글을 써 주세요.";
+        failRun(msg, (m.stage || "?") + ": " + (m.detail || ""));
+        break;
+    }
+  }
+
+  function appendLive(segs) {
+    if (!segs.length) return;
+    var live = $("live");
+    var text = segs.map(function (s) { return s.text; }).join(" ");
+    live.appendChild(document.createTextNode((live.textContent ? " " : "") + text));
+    live.scrollTop = live.scrollHeight;
+  }
+
+  function endRun() {
+    if (!run) return null;
+    var r = run;
+    if (r.timer) clearInterval(r.timer);
+    if (r.worker) { try { r.worker.terminate(); } catch (e) {} }
+    r.worker = null;
+    run = null;
+    return r;
+  }
+
+  function makeRecord(r, stopped) {
+    var workSec = r.workStart != null ? (now() - r.workStart) / 1000 : 0;
+    return {
+      id: "r" + now().toString(36) + Math.random().toString(36).slice(2, 8),
+      title: L.baseName(r.file.name), fileName: r.file.name,
+      createdAt: now(), duration: r.duration, doneSec: r.doneSamples / L.SAMPLE_RATE,
+      level: r.level, model: r.plan.model, device: r.device, language: r.language,
+      workSec: workSec, totalSec: (now() - r.startedAt) / 1000, stopped: !!stopped,
+      segments: r.segments.slice(), paragraphs: L.buildParagraphs(r.segments)
+    };
+  }
+
+  function finishRun(stopped) {
+    var r = endRun(); if (!r) return;
+    var rec = makeRecord(r, stopped);
+    saveRecord(rec).then(function (ok) { if (!ok && cur && cur.rec === rec) storeNote(); });
+    showResult(rec, r.file);
+  }
+
+  function failRun(text, detail) {
+    var r = endRun(); if (!r) return;
+    var rec = null;
+    if (r.segments.length) {
+      rec = makeRecord(r, true);
+      saveRecord(rec);
+    }
+    partialFile = r.file;
+    show("view-start");
+    showStartError(text + (rec ? " 그때까지 받아쓴 글은 ‘중간에 멈춤’으로 남겨 두었어요." : ""), detail, rec);
+  }
+
+  $("btn-start").addEventListener("click", startRun);
+  $("btn-stop").addEventListener("click", function () {
+    if (!run) return;
+    run.cancelled = true;
+    if (run.segments.length) { finishRun(true); return; }
+    endRun();
+    show("view-start");
+    showStartError("받아쓰기를 멈췄어요. 아직 받아쓴 글이 없어서 기록은 남기지 않았어요.", "stopped by user before any text");
+  });
+  window.addEventListener("beforeunload", function (e) {
+    if (!run) return;
+    e.preventDefault();
+    e.returnValue = "";
+    return "";
+  });
+
+  // ------------------------------------------------------------------ 결과 화면
+  var rows = [];
+  function storeNote() {
+    $("r-store-note").textContent = "이 브라우저에서는 기록을 남길 수 없어서, 이 글은 창을 닫으면 사라져요. 필요하면 ‘글 파일로 저장’을 눌러 주세요.";
+    $("r-store-note").hidden = false;
+  }
+  function setAudio(file) {
+    if (cur && cur.audioUrl) { try { URL.revokeObjectURL(cur.audioUrl); } catch (e) {} cur.audioUrl = null; }
+    var a = $("r-audio");
+    if (file) {
+      var url = URL.createObjectURL(file);
+      if (cur) cur.audioUrl = url;
+      a.src = url;
+      $("r-player").hidden = false;
+      $("r-repick").hidden = true;
+    } else {
+      a.removeAttribute("src");
+      $("r-player").hidden = true;
+      $("r-repick").hidden = false;
+    }
+  }
+  function showResult(rec, file) {
+    if (cur && cur.audioUrl) { try { URL.revokeObjectURL(cur.audioUrl); } catch (e) {} }
+    cur = { rec: rec, audioUrl: null };
+    $("r-title").value = rec.title || "";
+    $("r-meta").textContent = recordMeta(rec) + (rec.device ? " · " + (rec.device === "webgpu" ? "그래픽 가속" : "CPU") : "");
+    $("r-speed").textContent = rec.workSec > 0 ? L.speedSentence(rec.duration, rec.workSec, rec.stopped ? rec.doneSec : null) : "";
+    $("r-stopped").hidden = !rec.stopped;
+    $("r-store-note").hidden = true;
+    if (!storeOk) storeNote();
+    $("r-msg").textContent = "";
+    $("r-q").value = "";
+    setAudio(file || null);
+    renderParas();
+    renderKeywords();
+    applySearch();
+    show("view-result");
+  }
+  function openRecord(id) { var r = findRecord(id); if (r) showResult(r, null); }
+
+  function renderParas() {
+    var box = $("r-paras"); clear(box); rows = [];
+    var paras = cur.rec.paragraphs || [];
+    if (!paras.length) { box.appendChild(el("p", "empty", "받아쓴 글이 없어요.")); return; }
+    paras.forEach(function (p) {
+      var row = el("div", "prow");
+      var b = el("button", "stamp", "[" + L.fmtStamp(p.start) + "]"); b.type = "button";
+      b.setAttribute("aria-label", L.fmtStamp(p.start) + "부터 듣기");
+      b.addEventListener("click", function () { seekTo(p.start); });
+      var t = el("div", "ptext", p.text);
+      row.appendChild(b); row.appendChild(t); box.appendChild(row);
+      rows.push({ el: row, textEl: t, text: p.text });
+    });
+  }
+  function seekTo(sec) {
+    var a = $("r-audio");
+    if ($("r-player").hidden || !a.getAttribute("src")) {
+      $("r-msg").textContent = "다시 들으려면 먼저 녹음 파일을 다시 골라 주세요.";
+      $("r-repick-btn").focus();
+      return;
+    }
+    try { a.currentTime = sec; } catch (e) {}
+    var p = a.play && a.play();
+    if (p && p.catch) p.catch(function () {});
+  }
+  $("r-repick-btn").addEventListener("click", function () { $("r-repick-file").click(); });
+  $("r-repick-file").addEventListener("change", function () {
+    var f = $("r-repick-file").files && $("r-repick-file").files[0];
+    if (f && cur) { setAudio(f); $("r-msg").textContent = "‘" + f.name + "’ 파일로 다시 들을 수 있어요."; }
+  });
+
+  function applySearch() {
+    var q = $("r-q").value.trim();
+    var hits = 0;
+    rows.forEach(function (r) {
+      clear(r.textEl);
+      L.splitMatches(r.text, q).forEach(function (part) {
+        if (part.hit) { r.textEl.appendChild(el("mark", null, part.text)); hits++; }
+        else if (part.text) r.textEl.appendChild(document.createTextNode(part.text));
+      });
+    });
+    $("r-count").textContent = !q ? "" : hits ? hits + "곳" : "없어요";
+    var first = q && document.querySelector("#r-paras mark");
+    if (first && first.scrollIntoView) try { first.scrollIntoView({ block: "nearest" }); } catch (e) {}
+    syncKeywords();
+  }
+  function renderKeywords() {
+    var box = $("r-kw-chips"); clear(box);
+    var all = (cur.rec.paragraphs || []).map(function (p) { return p.text; }).join("\n");
+    var words = L.topWords(all, 10);
+    words.forEach(function (w) {
+      var b = el("button", "kw", w.word); b.type = "button";
+      b.setAttribute("data-word", w.word);
+      b.setAttribute("aria-pressed", "false");
+      b.title = w.count + "번 나왔어요";
+      b.addEventListener("click", function () {
+        var q = $("r-q");
+        q.value = q.value.trim().toLowerCase() === w.word.toLowerCase() ? "" : w.word;
+        applySearch();
+      });
+      box.appendChild(b);
+    });
+    $("r-kw").hidden = !words.length;
+  }
+  function syncKeywords() {
+    var q = $("r-q").value.trim().toLowerCase();
+    Array.prototype.forEach.call($("r-kw-chips").children, function (b) {
+      b.setAttribute("aria-pressed", q && b.getAttribute("data-word").toLowerCase() === q ? "true" : "false");
+    });
+  }
+  $("r-q").addEventListener("input", applySearch);
+  $("r-q").addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && $("r-q").value) { e.preventDefault(); $("r-q").value = ""; applySearch(); }
+  });
+
+  var titleTimer = null;
+  function commitTitle() {
+    if (!cur) return;
+    var t = $("r-title").value.trim();
+    if (!t || t === cur.rec.title) return;
+    cur.rec.title = t;
+    saveRecord(cur.rec);
+  }
+  $("r-title").addEventListener("input", function () { clearTimeout(titleTimer); titleTimer = setTimeout(commitTitle, 600); });
+  $("r-title").addEventListener("change", function () { clearTimeout(titleTimer); commitTitle(); });
+  $("r-title").addEventListener("blur", function () { clearTimeout(titleTimer); commitTitle(); });
+
+  function exportText() { return L.toTxt(cur.rec.paragraphs || [], $("r-ts").checked); }
+  $("r-copy").addEventListener("click", function () {
+    if (!cur) return;
+    var text = exportText().replace(/^﻿/, "");
+    copyText(text).then(function (ok) { $("r-msg").textContent = ok ? "글 전체를 복사했어요." : "복사하지 못했어요. 글을 직접 골라 복사해 주세요."; });
+  });
+  $("r-save").addEventListener("click", function () {
+    if (!cur) return;
+    var blob = new Blob([exportText()], { type: "text/plain;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = el("a"); a.href = url; a.download = L.safeFileName($("r-title").value.trim() || cur.rec.title) + ".txt";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { try { URL.revokeObjectURL(url); } catch (e) {} }, 4000);
+    $("r-msg").textContent = "글 파일을 내려받기 폴더에 저장했어요.";
+  });
+  $("r-new").addEventListener("click", function () {
+    commitTitle();
+    setAudio(null); $("r-repick").hidden = true;
+    cur = null;
+    show("view-start");
+  });
+
+  // ------------------------------------------------------------------ 시작
+  renderLevels();
+  renderDiag();
+  loadRecords();
+  detectGpu().then(applyGpu, function () { applyGpu({ ok: false, reason: "error" }); });
+
+  // 시험에서만 씁니다.
+  window.sorigulWeb = { state: function () { return { run: run, cur: cur, records: records, gpu: gpu }; } };
+})();
+</script>
+</body>
+</html>
