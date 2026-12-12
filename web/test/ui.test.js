@@ -20,7 +20,7 @@ const SR = 16000;
 const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
 const libSrc = fs.readFileSync(path.join(ROOT, "web", "lib.js"), "utf8");
 const L = require(path.join(ROOT, "web", "lib.js"));
-const page = html.replace('<script src="lib.js"></script>', () => "<script>" + libSrc + "</script>");
+const page = html.replace(/<script src="lib\.js\?v=[0-9a-z]+"><\/script>/, () => "<script>" + libSrc + "</script>");
 
 // ---------------------------------------------------------------- 가짜 IndexedDB (이 페이지가 쓰는 만큼만)
 function fakeIndexedDB(initial) {

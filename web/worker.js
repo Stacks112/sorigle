@@ -7,7 +7,8 @@
 // 무엇이든 잘못되면 그 뒤로는 말소리 찾기를 끄고 예전처럼(소리 세기만 보고) 받아씁니다. 받아쓰기는 멈추지 않습니다.
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
-import "./lib.js";
+// ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
+import "./lib.js?v=20261212d";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -131,7 +132,7 @@ async function loadVad() {
 async function detectSpeech(samples) {
   if (!vad) return null;
   try {
-    return L.speechSecFromProbs(await vadProbs(samples), L.VAD.threshold, L.VAD.frameSec);
+    return L.speechSpanFromProbs(await vadProbs(samples), L.VAD.threshold, L.VAD.frameSec);
   } catch (e) {
     vadOff(e);
     return null;

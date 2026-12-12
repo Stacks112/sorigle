@@ -508,14 +508,14 @@
   </div>
 </div>
 
-<script src="lib.js"></script>
+<script src="lib.js?v=20261212d"></script>
 <script>
 (function () {
   "use strict";
   var L = window.SorigulLib;
   // 시험에서 가짜 일꾼·가짜 소리 장치·가짜 저장소·가짜 마이크를 넣을 수 있게 한 곳에 모았습니다.
   var hooks = window.sorigulHooks || {};
-  var createWorker = hooks.createWorker || function () { return new Worker("worker.js", { type: "module" }); };
+  var createWorker = hooks.createWorker || function () { return new Worker("worker.js?v=20261212d", { type: "module" }); };
   var createAudioContext = hooks.createAudioContext || function (opts) {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error("AudioContext is not available");
