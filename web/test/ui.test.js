@@ -214,6 +214,13 @@ function finishJob(t, wk, stepMs) {
   const { $, d, w, env } = t;
   await flush();
   check("WebGPU: 정확하게 enabled", !d.querySelector('input[name="level"][value="accurate"]').disabled);
+  check("WebGPU with f16: 정확하게 chosen by default", d.querySelector('input[name="level"][value="accurate"]').checked);
+  {
+    const t2 = makeDom({ gpu: { ok: true, f16: false } });
+    await flush();
+    check("WebGPU without f16: 보통 stays the default", t2.d.querySelector('input[name="level"][value="normal"]').checked && t2.d.querySelector('input[name="level"][value="accurate"]').disabled);
+    t2.dom.window.close();
+  }
   check("WebGPU: status says acceleration available", /쓸 수 있어요/.test($("gpu-text").textContent));
   check("WebGPU: turbo size shown", /약 1\.6GB/.test($("lv-accurate-sz").textContent), $("lv-accurate-sz").textContent);
   check("diagnostics show adapter info", /fakevendor/.test($("diag-text").textContent));
@@ -236,9 +243,9 @@ function finishJob(t, wk, stepMs) {
   // 화면 색
   const themeBefore = $("btn-theme").textContent.trim();
   $("btn-theme").click();
-  check("theme toggle: label is the button's name and flips", themeBefore === "밝은 화면" && $("btn-theme").textContent.trim() === "어두운 화면" && d.documentElement.getAttribute("data-theme") === "light");
+  check("theme toggle: label is the button's name and flips", themeBefore === "어두운 화면" && $("btn-theme").textContent.trim() === "밝은 화면" && d.documentElement.getAttribute("data-theme") === "dark");
   $("btn-theme").click();
-  check("theme toggle back", $("btn-theme").textContent.trim() === "밝은 화면" && d.documentElement.getAttribute("data-theme") === "dark");
+  check("theme toggle back", $("btn-theme").textContent.trim() === "어두운 화면" && d.documentElement.getAttribute("data-theme") === "light");
 
   // ---------------------------------------------------------------- 메뉴로 옮겨 다니기
   $("nav-records").click();
@@ -305,9 +312,9 @@ function finishJob(t, wk, stepMs) {
   check("job: mono Float32Array of 70 s, buffer transferred", job.audio instanceof w.Float32Array || (job.audio && job.audio.constructor && job.audio.constructor.name === "Float32Array"));
   check("job: audio length 70 s and transfer list holds its buffer", job.audio.length === 70 * SR && wk.posted[0].t && wk.posted[0].t[0] === job.audio.buffer);
   check("job: mixed down (average of two channels)", Math.abs(job.audio[100] - 0.75 * makeChannels(1)[0][100]) < 1e-6);
-  check("job: model/device/dtype/language", job.model === "onnx-community/whisper-small" && job.device === "webgpu" && job.dtype.decoder_model_merged === "q4" && job.language === "ko" && job.wasmDtype === "q8", job && { m: job.model, d: job.device, l: job.language });
+  check("job: model/device/dtype/language", job.model === "onnx-community/whisper-large-v3-turbo" && job.device === "webgpu" && job.dtype.encoder_model === "fp16" && job.dtype.decoder_model_merged === "q4" && job.language === "ko" && job.wasmDtype === "q8", job && { m: job.model, d: job.device, l: job.language });
   check("job: windows <= 30 s, cut in quiet gaps", job.windows.length === 3 && job.windows.every(x => x.end - x.start <= 30 * SR) && job.windows[0].end / SR >= 24 && job.windows[0].end / SR <= 24.6, job.windows);
-  check("diagnostics show chosen model", /whisper-small/.test($("diag-text").textContent));
+  check("diagnostics show chosen model", /whisper-large-v3-turbo/.test($("diag-text").textContent));
 
   wk.emit({ type: "stage", stage: "library" });
   check("stage: loading library", /도구를 불러오는 중/.test($("run-stage").textContent));
@@ -341,7 +348,7 @@ function finishJob(t, wk, stepMs) {
   check("worker terminated after done", wk.terminated);
   check("title = file name without extension", $("r-title").value === "회의 녹음");
   check("speed sentence", $("r-speed").textContent === "녹음 1분 10초를 1분 만에 받아썼어요", $("r-speed").textContent);
-  check("meta line has kind, length and level", /파일/.test($("r-meta").textContent) && /길이 1분 10초/.test($("r-meta").textContent) && /보통/.test($("r-meta").textContent), $("r-meta").textContent);
+  check("meta line has kind, length and level", /파일/.test($("r-meta").textContent) && /길이 1분 10초/.test($("r-meta").textContent) && /정확하게/.test($("r-meta").textContent), $("r-meta").textContent);
   check("audio player uses object URL of the picked file", !$("r-player").hidden && $("r-audio").getAttribute("src").startsWith("blob:fake/") && $("r-repick").hidden);
   const stamps = Array.from(d.querySelectorAll("#r-paras .stamp"));
   const texts = Array.from(d.querySelectorAll("#r-paras .ptext")).map(x => x.textContent);
@@ -374,7 +381,7 @@ function finishJob(t, wk, stepMs) {
 
   await flush();
   const stored = Array.from(env.idb._stores.records.map.values());
-  check("record saved in IndexedDB with kind file", stored.length === 1 && stored[0].title === "회의 녹음" && !stored[0].stopped && stored[0].kind === "file" && stored[0].paragraphs.length === stamps.length && stored[0].level === "normal", stored.map(s => [s.title, s.kind]));
+  check("record saved in IndexedDB with kind file", stored.length === 1 && stored[0].title === "회의 녹음" && !stored[0].stopped && stored[0].kind === "file" && stored[0].paragraphs.length === stamps.length && stored[0].level === "accurate", stored.map(s => [s.title, s.kind]));
   check("record stores speed facts", stored[0] && Math.round(stored[0].workSec) === 60 && stored[0].duration === 70);
 
   $("r-title").value = "3월 예산 회의";

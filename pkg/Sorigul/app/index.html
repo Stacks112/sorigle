@@ -1692,6 +1692,8 @@
       if (!tok || /^\d+$/.test(tok)) return;
       var word = tok;
       if (/[가-힣]/.test(tok)) {
+        // "식으로", "쪽으로", "앞으로" 같은 말은 낱말이 아니라 이음말이라 뺍니다.
+        if (tok.length === 3 && tok.slice(-2) === "으로") return;
         for (var i = 0; i < KW_TAILS.length; i++) {
           var t = KW_TAILS[i];
           if (word.length - t.length >= 2 && word.slice(-t.length) === t) { word = word.slice(0, -t.length); break; }
