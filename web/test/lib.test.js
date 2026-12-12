@@ -207,5 +207,17 @@ function covers(ws, total) {
   check("topWords source identical to installed app", grab(app) !== null && grab(app) === grab(libSrc));
 }
 
+// ---------------------------------------------------------------- 날짜, 녹음 이름, 기록 종류
+{
+  const t1 = new Date(2026, 11, 12, 15, 46, 7).getTime();
+  check("fmtLongDate", L.fmtLongDate(t1) === "2026년 12월 12일 토요일", L.fmtLongDate(t1));
+  check("fmtWhen afternoon", L.fmtWhen(new Date(2026, 11, 2, 17, 32).getTime()) === "2026년 12월 2일 오후 5:32", L.fmtWhen(new Date(2026, 11, 2, 17, 32).getTime()));
+  check("fmtWhen midnight = 오전 12", L.fmtWhen(new Date(2026, 0, 5, 0, 5).getTime()) === "2026년 1월 5일 오전 12:05");
+  check("fmtWhen noon = 오후 12", L.fmtWhen(new Date(2026, 0, 5, 12, 0).getTime()) === "2026년 1월 5일 오후 12:00");
+  check("recordingName webm", L.recordingName(t1, "audio/webm;codecs=opus") === "녹음 2026-12-12 15-46.webm", L.recordingName(t1, "audio/webm;codecs=opus"));
+  check("recordingExt", L.recordingExt("audio/ogg") === ".ogg" && L.recordingExt("audio/mp4") === ".m4a" && L.recordingExt("") === ".webm");
+  check("recordKind: old record without kind is file", L.recordKind({}) === "file" && L.recordKind({ kind: "record" }) === "record" && L.kindLabel({}) === "파일" && L.kindLabel({ kind: "record" }) === "녹음");
+}
+
 console.log("RESULT: " + pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);
