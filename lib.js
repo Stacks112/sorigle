@@ -296,6 +296,40 @@
     return d.getFullYear() + "." + pad2(d.getMonth() + 1) + "." + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
   }
 
+  var WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  /** 홈 화면 날짜: "2026년 12월 12일 토요일" */
+  function fmtLongDate(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + WEEKDAYS[d.getDay()] + "요일";
+  }
+
+  /** 기록 목록의 때: "2026년 12월 2일 오후 5:32" */
+  function fmtWhen(ms) {
+    var d = new Date(ms), h = d.getHours();
+    return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 " +
+      (h < 12 ? "오전 " : "오후 ") + (h % 12 || 12) + ":" + pad2(d.getMinutes());
+  }
+
+  /** MediaRecorder 가 만든 소리의 형식에 맞는 확장자 */
+  function recordingExt(mime) {
+    var m = String(mime || "").toLowerCase();
+    if (m.indexOf("ogg") >= 0) return ".ogg";
+    if (m.indexOf("mp4") >= 0 || m.indexOf("aac") >= 0) return ".m4a";
+    return ".webm";
+  }
+
+  /** 녹음한 소리의 이름: "녹음 2026-12-12 15-46.webm" */
+  function recordingName(ms, mime) {
+    var d = new Date(ms);
+    return "녹음 " + d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+      pad2(d.getHours()) + "-" + pad2(d.getMinutes()) + recordingExt(mime);
+  }
+
+  /** 기록의 종류. 예전 기록(kind 없음)은 "file" */
+  function recordKind(rec) { return rec && rec.kind === "record" ? "record" : "file"; }
+  function kindLabel(rec) { return recordKind(rec) === "record" ? "녹음" : "파일"; }
+
   // ---------------------------------------------------------------------------
   // 파일 이름, 내보내기, 찾기
   // ---------------------------------------------------------------------------
@@ -388,6 +422,8 @@
     buildParagraphs: buildParagraphs,
     fmtStamp: fmtStamp, fmtClock: fmtClock, fmtDurationKo: fmtDurationKo, objParticle: objParticle,
     speedSentence: speedSentence, remainingText: remainingText, fmtMB: fmtMB, fmtDate: fmtDate,
+    fmtLongDate: fmtLongDate, fmtWhen: fmtWhen, recordingExt: recordingExt, recordingName: recordingName,
+    recordKind: recordKind, kindLabel: kindLabel,
     baseName: baseName, safeFileName: safeFileName, toTxt: toTxt, splitMatches: splitMatches,
     classifyDecodeError: classifyDecodeError, topWords: topWords
   };

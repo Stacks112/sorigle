@@ -1,5 +1,6 @@
 // 소리글 웹 시험판 — 화면 시험 (jsdom + 가짜 일꾼 + 가짜 AudioContext + 가짜 IndexedDB)
 // 쓰는 법: node web/test/ui.test.js
+// 화면 짜임: 왼쪽 메뉴(홈 / 새 받아쓰기 / 내 기록 / 화면 색) + 홈 · 내 기록 · 받아쓰는 중 · 결과, 그리고 새 받아쓰기 창(파일 / 녹음).
 // jsdom 은 uitest/node_modules 에 있는 것을 씁니다 (새로 설치하지 않음).
 "use strict";
 const fs = require("fs");
@@ -18,12 +19,14 @@ const SR = 16000;
 
 const html = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
 const libSrc = fs.readFileSync(path.join(ROOT, "web", "lib.js"), "utf8");
+const L = require(path.join(ROOT, "web", "lib.js"));
 const page = html.replace('<script src="lib.js"></script>', () => "<script>" + libSrc + "</script>");
 
 // ---------------------------------------------------------------- 가짜 IndexedDB (이 페이지가 쓰는 만큼만)
-function fakeIndexedDB() {
+function fakeIndexedDB(initial) {
   const stores = {};
   let created = false;
+  if (initial) { stores.records = { keyPath: "id", map: new Map(initial.map(r => [r.id, JSON.parse(JSON.stringify(r))])) }; created = true; }
   const clone = v => JSON.parse(JSON.stringify(v));
   const db = {
     objectStoreNames: { contains: n => Object.prototype.hasOwnProperty.call(stores, n) },
@@ -62,12 +65,16 @@ function makeChannels(sec) {
   return [a, b];
 }
 
+
+const T0 = new Date(2026, 11, 12, 15, 46, 0).getTime(); // 2026년 12월 12일 토요일 오후 3:46 (이 PC의 시간대)
+
 function makeDom(opts) {
+  opts = opts || {};
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(String(e && (e.stack || e.message) || e)));
   vc.on("error", e => errors.push(String(e)));
-  const env = { workers: [], ctxs: [], clock: 1_000_000_000, idb: fakeIndexedDB(), blobs: [], played: 0 };
+  const env = { workers: [], ctxs: [], clock: opts.clock || T0, idb: fakeIndexedDB(opts.records), blobs: [], played: 0, streams: [], recorders: [], micDeny: null, decoded: [] };
   const dom = new JSDOM(page, {
     url: "http://localhost/sorigle/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) {
@@ -77,13 +84,25 @@ function makeDom(opts) {
         terminate() { this.terminated = true; }
         emit(d) { if (this.onmessage) this.onmessage({ data: d }); }
       }
-      w.sorigulHooks = {
+      // 가짜 마이크: 트랙을 끄면 stopped 가 true
+      class FakeMediaRecorder {
+        constructor(stream) { this.stream = stream; this.state = "inactive"; this.mimeType = "audio/webm;codecs=opus"; this.ondataavailable = null; this.onstop = null; env.recorders.push(this); }
+        start(ts) { this.state = "recording"; this.timeslice = ts; }
+        push(bytes) { if (this.ondataavailable) this.ondataavailable({ data: new w.Blob([new Uint8Array(bytes)], { type: "audio/webm" }) }); }
+        stop() {
+          if (this.state === "inactive") return;
+          this.state = "inactive";
+          setTimeout(() => { if (!env.emptyRecording) this.push([7, 7, 7]); if (this.onstop) this.onstop(); }, 0);
+        }
+      }
+      const hooks = {
         createWorker: () => new FakeWorker(),
         createAudioContext: o => {
           const ctx = {
             opts: o, closed: false,
             close() { this.closed = true; return Promise.resolve(); },
             decodeAudioData(buf) {
+              env.decoded.push(buf);
               if (env.decodeFail) return Promise.reject(env.decodeFail);
               const ch = env.silentAudio ? [new Float32Array(40 * SR), new Float32Array(40 * SR)] : makeChannels(70);
               return Promise.resolve({ sampleRate: 16000, numberOfChannels: 2, length: ch[0].length, duration: ch[0].length / SR, getChannelData: i => ch[i] });
@@ -96,6 +115,18 @@ function makeDom(opts) {
         detectGpu: () => opts.gpu,
         now: () => env.clock,
       };
+      if (opts.noMic) { hooks.getUserMedia = null; hooks.MediaRecorder = null; }
+      else {
+        hooks.getUserMedia = c => {
+          env.lastConstraints = c;
+          if (env.micDeny) return Promise.reject(Object.assign(new Error("denied"), { name: env.micDeny }));
+          const stream = { tracks: [{ kind: "audio", stopped: false, stop() { this.stopped = true; } }], getTracks() { return this.tracks; } };
+          env.streams.push(stream);
+          return Promise.resolve(stream);
+        };
+        hooks.MediaRecorder = FakeMediaRecorder;
+      }
+      w.sorigulHooks = hooks;
       w.confirm = () => (env.confirmAnswer !== undefined ? env.confirmAnswer : true);
       w.prompt = () => env.promptAnswer;
       w.scrollTo = () => {};
@@ -116,17 +147,47 @@ function makeDom(opts) {
     return f;
   };
   const type = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event("input")); };
-  return { dom, w, d, $, env, errors, pick, type };
+  const key = (k, shift, target) => {
+    const e = new w.KeyboardEvent("keydown", { key: k, shiftKey: !!shift, bubbles: true, cancelable: true });
+    (target || d.activeElement || d.body).dispatchEvent(e);
+    return e;
+  };
+  const dlgShown = () => !$("dlg-new").hidden;
+  const view = () => ["view-home", "view-records", "view-run", "view-result"].filter(v => !$(v).hidden).join(",");
+  const st = () => w.sorigulWeb.state();
+  // 홈 카드로 창을 열고 파일을 골라 시작
+  const startFile = name => { $("card-file").click(); pick($("file"), name); $("btn-start").click(); };
+  return { dom, w, d, $, env, errors, pick, type, key, dlgShown, view, st, startFile };
 }
 
-// 모델이 내놓을 법한 조각 (각 조각 안의 시각, 일부는 끝 시각이 null)
+// 모델이 내놓을 법한 조각 (지어낸 보기 문장, 각 조각 안의 시각, 일부는 끝 시각이 null)
 const WIN = [
   [{ timestamp: [0, 4], text: " 오늘 회의는 예산 이야기부터 할게요." }, { timestamp: [4.2, 9], text: " 예산이 조금 모자라요." }, { timestamp: [12, null], text: " 일정은 다음 주로 미뤄요." }],
   [{ timestamp: [0, 3], text: " 예산을 다시 봐야 해요." }, { timestamp: [3, 6], text: " ..." }, { timestamp: [6, 9], text: " 일정이 빠듯해요." }],
   [{ timestamp: [1, 5], text: " 마지막으로 예산과 일정을 정리할게요." }, { timestamp: [5, 8], text: " 일정 확인 부탁드려요." }],
 ];
+// 받아쓰기를 끝까지 흉내냄 (일꾼에게 세 조각 + done)
+function finishJob(t, wk, stepMs) {
+  const W = wk.posted[0].m.windows;
+  wk.emit({ type: "ready", device: "webgpu", version: "4.3.2" });
+  W.forEach((x, i) => {
+    t.env.clock += stepMs || 20000;
+    wk.emit({ type: "window", index: i, start: x.start, end: x.end, startSec: x.start / SR, durSec: (x.end - x.start) / SR, chunks: WIN[i % WIN.length] });
+  });
+  wk.emit({ type: "done" });
+}
 
 (async () => {
+  // ================================================================ 소스 규칙 (HTML 문자열로 DOM 을 만들지 않음, 바깥 주소는 jsDelivr 하나)
+  {
+    const files = ["index.html", "lib.js", "worker.js"].map(f => fs.readFileSync(path.join(ROOT, "web", f), "utf8"));
+    // 금지된 이름은 이 시험 파일에도 그대로 적지 않으려고 조각을 이어 붙입니다.
+    const banned = ["inner" + "HTML", "outer" + "HTML", "insertAdjacent" + "HTML", "document" + ".write"];
+    check("no HTML-string DOM building in web/ (builds DOM with createElement/textContent)", files.every(s => banned.every(b => s.indexOf(b) < 0)));
+    const urls = [].concat(...files.map(s => s.match(/https?:\/\/[^\s"'`)<>]+/g) || []));
+    check("only external URL is jsDelivr", urls.length > 0 && urls.every(u => u.startsWith("https://cdn.jsdelivr.net/npm/@huggingface/transformers@")), urls);
+  }
+
   // ================================================================ 그래픽 가속이 없는 PC
   {
     const t = makeDom({ gpu: { ok: false, reason: "no-api" } });
@@ -138,11 +199,9 @@ const WIN = [
     check("no WebGPU: CPU sizes shown", /약 80MB/.test(t.$("lv-fast-sz").textContent) && /약 250MB/.test(t.$("lv-normal-sz").textContent), [t.$("lv-fast-sz").textContent, t.$("lv-normal-sz").textContent]);
     check("start disabled until file chosen", t.$("btn-start").disabled === true);
     check("자동 language disabled with explanation", t.d.querySelector('input[name="lang"][value="auto"]').disabled && /자동/.test(t.$("lang-auto-note").textContent));
-    check("privacy line present", /올리지 않아요/.test(t.$("privacy").textContent) && /Hugging Face/.test(t.$("privacy").textContent));
+    check("privacy line present on home", /올리지 않아요/.test(t.$("privacy").textContent) && /Hugging Face/.test(t.$("privacy").textContent) && !t.$("view-home").hidden && t.$("view-home").contains(t.$("privacy")));
     check("diagnostics show library version + no WebGPU", /4\.3\.2/.test(t.$("diag-text").textContent) && /WebGPU\): 없음/.test(t.$("diag-text").textContent), t.$("diag-text").textContent);
-    // CPU 로 돌릴 때 일꾼에게 wasm 을 넘기는지
-    t.pick(t.$("file"), "짧은녹음.mp3");
-    t.$("btn-start").click();
+    t.startFile("짧은녹음.mp3");
     await flush();
     const job = t.env.workers[0] && t.env.workers[0].posted[0] && t.env.workers[0].posted[0].m;
     check("no WebGPU: worker asked for wasm + q8", job && job.device === "wasm" && job.dtype === "q8" && job.model === "onnx-community/whisper-small", job && { device: job.device, dtype: job.dtype });
@@ -150,7 +209,7 @@ const WIN = [
     t.dom.window.close();
   }
 
-  // ================================================================ 그래픽 가속이 있는 PC: 처음부터 끝까지
+  // ================================================================ 그래픽 가속이 있는 PC
   const t = makeDom({ gpu: { ok: true, f16: true, info: { vendor: "fakevendor", architecture: "fakearch" } } });
   const { $, d, w, env } = t;
   await flush();
@@ -158,16 +217,83 @@ const WIN = [
   check("WebGPU: status says acceleration available", /쓸 수 있어요/.test($("gpu-text").textContent));
   check("WebGPU: turbo size shown", /약 1\.6GB/.test($("lv-accurate-sz").textContent), $("lv-accurate-sz").textContent);
   check("diagnostics show adapter info", /fakevendor/.test($("diag-text").textContent));
-  check("header text", /소리글 웹 시험판/.test(d.querySelector(".brand").textContent));
-  check("records empty note", !$("rec-empty").hidden && $("rec-list").hidden);
-  check("records-only-in-this-browser note", /이 브라우저 안에만/.test(d.getElementById("view-start").textContent));
 
+  // ---------------------------------------------------------------- 홈 화면
+  check("rail: brand says 소리글 웹 시험판", /소리글/.test(d.querySelector(".brand").textContent) && /웹 시험판/.test(d.querySelector(".brand").textContent));
+  const railBtns = Array.from(d.querySelectorAll("nav.rail button"));
+  check("rail order: 홈, 새 받아쓰기, 내 기록, then theme at bottom", railBtns.map(b => b.id).join(",") === "nav-home,nav-new,nav-records,btn-theme" && railBtns.slice(0, 3).map(b => b.textContent.trim()).join(",") === "홈,새 받아쓰기,내 기록", railBtns.map(b => b.id + ":" + b.textContent.trim()));
+  check("rail has accessible name and icons are inline svg", d.querySelector("nav.rail").getAttribute("aria-label") === "메뉴" && railBtns.every(b => b.querySelector("svg[aria-hidden='true']")));
+  check("home is the default view", t.view() === "view-home");
+  check("home: date line", $("today").textContent === "2026년 12월 12일 토요일", $("today").textContent);
+  check("home: headline", $("home-title").tagName === "H1" && $("home-title").textContent === "무엇을 받아쓸까요?");
+  check("home: section 받아쓰기 with two cards", $("sec-start-title").textContent === "받아쓰기" && d.querySelectorAll(".starts > button.start-card").length === 2);
+  check("home: 파일 card", $("card-file").querySelector("b").textContent === "파일" && $("card-file").querySelector(".desc").textContent === "녹음 파일을 골라 받아쓰기" && $("card-file").querySelector(".bubble svg"));
+  check("home: 녹음 card", $("card-rec").querySelector("b").textContent === "녹음" && $("card-rec").querySelector(".desc").textContent === "지금 말을 녹음해서 받아쓰기" && $("card-rec").querySelector(".bubble svg"));
+  check("home: 최근 기록 + 전체 보기", $("recent-title").textContent === "최근 기록" && $("btn-all").textContent === "전체 보기");
+  check("home: empty recent note", !$("recent-empty").hidden && $("recent-list").hidden && $("recent-empty").textContent === "아직 기록이 없어요. 위에서 받아쓰기를 시작해 보세요.");
+  check("aria-current on 홈", $("nav-home").getAttribute("aria-current") === "page" && !$("nav-records").hasAttribute("aria-current"));
+
+  // 화면 색
+  const themeBefore = $("btn-theme").textContent.trim();
+  $("btn-theme").click();
+  check("theme toggle: label is the button's name and flips", themeBefore === "밝은 화면" && $("btn-theme").textContent.trim() === "어두운 화면" && d.documentElement.getAttribute("data-theme") === "light");
+  $("btn-theme").click();
+  check("theme toggle back", $("btn-theme").textContent.trim() === "밝은 화면" && d.documentElement.getAttribute("data-theme") === "dark");
+
+  // ---------------------------------------------------------------- 메뉴로 옮겨 다니기
+  $("nav-records").click();
+  check("rail: 내 기록 view + aria-current", t.view() === "view-records" && $("nav-records").getAttribute("aria-current") === "page" && !$("nav-home").hasAttribute("aria-current"));
+  check("내 기록: records-only-in-this-browser note + empty", /이 브라우저 안에만/.test($("view-records").textContent) && /보관하지 않아요/.test($("view-records").textContent) && !$("rec-empty").hidden);
+  $("nav-home").click();
+  check("rail: back to 홈", t.view() === "view-home" && $("nav-home").getAttribute("aria-current") === "page" && d.activeElement === $("home-title"));
+  $("btn-all").click();
+  check("전체 보기 goes to 내 기록", t.view() === "view-records");
+  $("nav-home").click();
+
+  // ---------------------------------------------------------------- 새 받아쓰기 창
+  check("dialog hidden at start", !t.dlgShown());
+  $("card-file").focus(); $("card-file").click();
+  check("dialog opens from 파일 card", t.dlgShown() && $("tab-file").getAttribute("aria-selected") === "true" && !$("panel-file").hidden && $("panel-rec").hidden);
+  const dlg = d.querySelector("#dlg-new [role='dialog']");
+  check("dialog semantics", dlg.getAttribute("aria-modal") === "true" && d.getElementById(dlg.getAttribute("aria-labelledby")).textContent === "새 받아쓰기");
+  check("dialog: focus starts on 파일 고르기", d.activeElement === $("btn-pick"));
+  check("dialog: background marked inert", $("app").hasAttribute("inert") && $("app").getAttribute("aria-hidden") === "true");
+  check("dialog holds old start card's controls", ["drop", "btn-pick", "file", "levels", "gpu-status", "btn-start", "lang-auto-note"].every(id => $("dlg-new").contains($(id))));
+  // 포커스 가두기
+  $("dlg-cancel").focus();
+  check("start disabled so 취소 is last", $("btn-start").disabled);
+  let ke = t.key("Tab");
+  check("focus trap: Tab from last goes to first", ke.defaultPrevented && d.activeElement === $("dlg-close"), d.activeElement && d.activeElement.id);
+  ke = t.key("Tab", true);
+  check("focus trap: Shift+Tab from first goes to last", ke.defaultPrevented && d.activeElement === $("dlg-cancel"), d.activeElement && d.activeElement.id);
+  $("nav-records").focus();
+  check("focus trap: focus leaving the dialog is pulled back", $("dlg-new").contains(d.activeElement), d.activeElement && d.activeElement.id);
+  ke = t.key("Escape");
+  check("Esc closes dialog and returns focus to the card", !t.dlgShown() && d.activeElement === $("card-file") && !$("app").hasAttribute("inert"), d.activeElement && d.activeElement.id);
+  $("nav-new").focus(); $("nav-new").click();
+  check("dialog opens from rail 새 받아쓰기", t.dlgShown() && $("tab-file").getAttribute("aria-selected") === "true");
+  $("dlg-close").click();
+  check("닫기 button closes and returns focus to rail", !t.dlgShown() && d.activeElement === $("nav-new"));
+  $("card-rec").focus(); $("card-rec").click();
+  check("dialog opens from 녹음 card on the recording tab", t.dlgShown() && $("tab-rec").getAttribute("aria-selected") === "true" && !$("panel-rec").hidden && $("panel-file").hidden && d.activeElement === $("btn-rec-start"));
+  check("recording tab: hint asks to record first", $("start-hint").textContent === "먼저 녹음해 주세요." && $("btn-start").disabled);
+  // 탭은 화살표로 오감
+  $("tab-rec").focus();
+  t.key("ArrowLeft");
+  check("tabs: arrow key switches tab", $("tab-file").getAttribute("aria-selected") === "true" && d.activeElement === $("tab-file") && $("tab-file").tabIndex === 0 && $("tab-rec").tabIndex === -1);
+  $("dlg-cancel").click();
+  check("취소 closes, focus back to 녹음 card", !t.dlgShown() && d.activeElement === $("card-rec"));
+
+  // ---------------------------------------------------------------- 파일로 처음부터 끝까지 (창을 거쳐)
+  $("card-file").click();
   t.pick($("file"), "회의 녹음.m4a");
-  check("file name shown, start enabled", $("fname").textContent === "회의 녹음.m4a" && !$("btn-start").disabled);
+  check("file name shown, start enabled", $("fname").textContent === "회의 녹음.m4a" && !$("btn-start").disabled && /회의 녹음\.m4a/.test($("start-hint").textContent));
   $("btn-start").click();
-  check("running card shown with decode stage", !$("view-run").hidden && $("view-start").hidden && $("run-stage").textContent === "녹음 파일을 읽는 중");
+  check("start closes dialog, running view shown with decode stage", !t.dlgShown() && t.view() === "view-run" && $("run-stage").textContent === "녹음 파일을 읽는 중");
   check("status text is aria-live polite", $("run-stage").getAttribute("aria-live") === "polite");
   check("progressbar indeterminate while decoding", $("run-bar").getAttribute("role") === "progressbar" && !$("run-bar").hasAttribute("aria-valuenow"));
+  check("while working: rail 홈/새 받아쓰기/내 기록 disabled with reason", ["nav-home", "nav-new", "nav-records"].every(id => $(id).disabled && /받아쓰는 동안/.test($(id).title) && $(id).getAttribute("aria-describedby") === "nav-busy-note") && !$("btn-theme").disabled);
+  check("while working: no rail item marked current", !d.querySelector("nav.rail [aria-current]"));
   const ev = new w.Event("beforeunload", { cancelable: true });
   w.dispatchEvent(ev);
   check("beforeunload warns while running", ev.defaultPrevented === true);
@@ -210,18 +336,18 @@ const WIN = [
   wk.emit({ type: "done" });
   await flush();
 
-  check("result view shown", !$("view-result").hidden && $("view-run").hidden);
+  check("result view shown", t.view() === "view-result");
+  check("result: rail enabled again, 내 기록 current", ["nav-home", "nav-new", "nav-records"].every(id => !$(id).disabled && !$(id).title) && $("nav-records").getAttribute("aria-current") === "page");
   check("worker terminated after done", wk.terminated);
   check("title = file name without extension", $("r-title").value === "회의 녹음");
   check("speed sentence", $("r-speed").textContent === "녹음 1분 10초를 1분 만에 받아썼어요", $("r-speed").textContent);
-  check("meta line has length and level", /길이 1분 10초/.test($("r-meta").textContent) && /보통/.test($("r-meta").textContent), $("r-meta").textContent);
+  check("meta line has kind, length and level", /파일/.test($("r-meta").textContent) && /길이 1분 10초/.test($("r-meta").textContent) && /보통/.test($("r-meta").textContent), $("r-meta").textContent);
   check("audio player uses object URL of the picked file", !$("r-player").hidden && $("r-audio").getAttribute("src").startsWith("blob:fake/") && $("r-repick").hidden);
   const stamps = Array.from(d.querySelectorAll("#r-paras .stamp"));
   const texts = Array.from(d.querySelectorAll("#r-paras .ptext")).map(x => x.textContent);
   check("paragraphs built (pause >= 2 s splits)", stamps.length >= 3 && texts[0].startsWith("오늘 회의는 예산 이야기부터 할게요. 예산이 조금 모자라요."), texts);
   check("stamps formatted mm:ss", stamps[0].textContent === "[00:00]" && stamps.every(s => /^\[\d\d:\d\d\]$/.test(s.textContent)), stamps.map(s => s.textContent));
-  const secondStamp = stamps[1].textContent;
-  check("second paragraph starts at 12 s (pause rule)", secondStamp === "[00:12]", secondStamp);
+  check("second paragraph starts at 12 s (pause rule)", stamps[1].textContent === "[00:12]", stamps[1].textContent);
   stamps[1].click();
   check("stamp click seeks audio and plays", $("r-audio").currentTime === 12 && env.played === 1, [$("r-audio").currentTime, env.played]);
   const chips = Array.from(d.querySelectorAll("#r-kw-chips button.kw"));
@@ -248,27 +374,111 @@ const WIN = [
 
   await flush();
   const stored = Array.from(env.idb._stores.records.map.values());
-  check("record saved in IndexedDB", stored.length === 1 && stored[0].title === "회의 녹음" && !stored[0].stopped && stored[0].paragraphs.length === stamps.length && stored[0].level === "normal", stored.map(s => s.title));
+  check("record saved in IndexedDB with kind file", stored.length === 1 && stored[0].title === "회의 녹음" && !stored[0].stopped && stored[0].kind === "file" && stored[0].paragraphs.length === stamps.length && stored[0].level === "normal", stored.map(s => [s.title, s.kind]));
   check("record stores speed facts", stored[0] && Math.round(stored[0].workSec) === 60 && stored[0].duration === 70);
 
-  // 제목 고치기
   $("r-title").value = "3월 예산 회의";
   $("r-title").dispatchEvent(new w.Event("change"));
   await flush();
   check("title edit saved", env.idb._stores.records.map.get(stored[0].id).title === "3월 예산 회의");
 
   $("r-new").click();
-  check("new transcription returns to start", !$("view-start").hidden && $("view-result").hidden);
-  check("record list shows the record", d.querySelectorAll("#rec-list li").length === 1 && /3월 예산 회의/.test($("rec-list").textContent));
+  check("result 새 받아쓰기: home + dialog, fresh pick", t.view() === "view-home" && t.dlgShown() && $("btn-start").disabled && $("fname").hidden);
+  t.key("Escape");
+  check("Esc after result: focus lands on home heading", !t.dlgShown() && d.activeElement === $("home-title"));
+  const recentRows = d.querySelectorAll("#recent-list li");
+  check("recent list shows the record (파일, title, date-time)", recentRows.length === 1 && recentRows[0].querySelector(".k").textContent === "파일" && recentRows[0].querySelector(".t").textContent === "3월 예산 회의" && /^2026년 12월 12일 오후 \d+:\d\d$/.test(recentRows[0].querySelector(".when").textContent) && recentRows[0].querySelector(".dot.file svg"), recentRows[0] && recentRows[0].textContent);
+  check("recent rows have no rename/delete", !d.querySelector("#recent-list .rename, #recent-list .delete"));
+  check("record list (내 기록) shows the record", d.querySelectorAll("#rec-list li").length === 1 && /3월 예산 회의/.test($("rec-list").textContent) && d.querySelector("#rec-list .rename") && d.querySelector("#rec-list .delete"));
   const ev2 = new w.Event("beforeunload", { cancelable: true });
   w.dispatchEvent(ev2);
   check("no beforeunload warning when idle", ev2.defaultPrevented === false);
 
-  // ================================================================ 그만하기
-  t.pick($("file"), "긴 회의.m4a");
-  $("btn-start").click();
+  // ================================================================ 녹음하기
+  $("card-rec").click();
+  check("record tab: support ok, start button enabled", !$("btn-rec-start").disabled && $("rec-error").hidden && $("rec-time").textContent === "0:00");
+  const recStartClock = env.clock;
+  $("btn-rec-start").click();
   await flush();
-  const wk2 = env.workers[1];
+  const mr = env.recorders[0], stream = env.streams[0];
+  check("recording: asked for audio only", env.lastConstraints && env.lastConstraints.audio === true && !env.lastConstraints.video);
+  check("recording: MediaRecorder started on the mic stream", mr && mr.state === "recording" && mr.stream === stream);
+  check("recording: stop button shown, start hidden, file tab locked, start disabled", !$("btn-rec-stop").hidden && $("btn-rec-start").hidden && $("tab-file").disabled && $("btn-start").disabled && /녹음을 끝내면/.test($("start-hint").textContent) && d.activeElement === $("btn-rec-stop"));
+  check("recording: timer starts at 0:00", $("rec-time").textContent === "0:00" && st_recording(t));
+  const evR = new w.Event("beforeunload", { cancelable: true });
+  w.dispatchEvent(evR);
+  check("beforeunload warns while recording", evR.defaultPrevented === true);
+  mr.push([1, 2, 3]);
+  env.clock += 65000;
+  $("btn-rec-stop").click();
+  check("stop: timer shows elapsed", $("rec-time").textContent === "1:05", $("rec-time").textContent);
+  await flush();
+  const recName = L.recordingName(recStartClock, "audio/webm");
+  check("stop: mic tracks stopped", stream.tracks.every(x => x.stopped) && mr.state === "inactive");
+  check("stop: recording becomes the chosen file", t.st().pickedKind === "record" && t.st().picked.name === recName && t.st().picked.size === 6 && /^녹음 2026-12-12 \d\d-\d\d\.webm$/.test(recName), [t.st().picked && t.st().picked.name, t.st().picked && t.st().picked.size]);
+  check("stop: start enabled, 다시 녹음하기 offered, state names recording", !$("btn-start").disabled && $("rec-start-label").textContent === "다시 녹음하기" && $("rec-state").textContent.includes(recName) && !$("tab-file").disabled && d.activeElement === $("btn-start"));
+  check("file tab does not show the recording as a file", (() => { $("tab-file").click(); const ok = $("fname").hidden; $("tab-rec").click(); return ok; })());
+  d.querySelector('input[name="lang"][value="en"]').checked = true;
+  d.querySelector('input[name="level"][value="fast"]').checked = true;
+  $("btn-start").click();
+  check("recording run: dialog closed, running view, stage names recording", !t.dlgShown() && t.view() === "view-run" && /녹음한 소리를 읽는 중/.test($("run-stage").textContent));
+  await flush();
+  check("recording run: the recorded blob was decoded", env.decoded.length >= 2 && env.decoded[env.decoded.length - 1].byteLength === 6);
+  const wkR = env.workers[env.workers.length - 1];
+  check("recording run: same language/accuracy flow", wkR.posted[0].m.language === "en" && wkR.posted[0].m.model === "onnx-community/whisper-base");
+  finishJob(t, wkR);
+  await flush();
+  check("recording result shown", t.view() === "view-result" && $("r-title").value === recName.replace(/\.webm$/, "") && /녹음/.test($("r-meta").textContent));
+  check("recording result: player plays the recorded blob", !$("r-player").hidden && env.blobs[env.blobs.length - 1].name === recName);
+  const storedR = Array.from(env.idb._stores.records.map.values()).find(r => r.fileName === recName);
+  check("recording saved with kind record", storedR && storedR.kind === "record" && storedR.language === "en" && storedR.level === "fast");
+  $("nav-home").click();
+  const firstRecent = d.querySelector("#recent-list li");
+  check("home recent: newest first, shows 녹음 with mic icon", firstRecent.querySelector(".k").textContent === "녹음" && firstRecent.querySelector(".dot.record svg") && d.querySelectorAll("#recent-list li").length === 2);
+  $("nav-records").click();
+  check("내 기록 shows 녹음 label too", d.querySelector("#rec-list li .k").textContent === "녹음" && d.querySelectorAll("#rec-list li").length === 2);
+  d.querySelector("#rec-list li .open").click();
+  check("old recording: repick note says audio was not kept", t.view() === "view-result" && !$("r-repick").hidden && /보관하지 않아서/.test($("r-repick-text").textContent));
+  $("nav-home").click();
+
+  // 녹음하는 중에 창 닫기
+  $("card-rec").click();
+  $("btn-rec-start").click();
+  await flush();
+  const mr2 = env.recorders[1], stream2 = env.streams[1];
+  env.confirmAnswer = false;
+  t.key("Escape");
+  check("Esc while recording: asks, and 'no' keeps recording", t.dlgShown() && mr2.state === "recording" && !stream2.tracks[0].stopped);
+  env.confirmAnswer = true;
+  $("dlg-close").click();
+  await flush();
+  check("closing while recording: tracks stopped, nothing picked", !t.dlgShown() && stream2.tracks[0].stopped && mr2.state === "inactive" && !t.st().picked && !t.st().recording);
+  $("card-rec").click();
+  check("after discard: recording tab is fresh", $("rec-start-label").textContent === "녹음 시작" && $("rec-time").textContent === "0:00" && $("btn-start").disabled && !$("btn-rec-start").hidden && $("btn-rec-stop").hidden);
+  // 소리가 없는 녹음
+  env.emptyRecording = true;
+  $("btn-rec-start").click(); await flush();
+  $("btn-rec-stop").click(); await flush();
+  check("empty recording: message, nothing picked", !$("rec-error").hidden && /녹음된 소리가 없어요/.test($("rec-error").textContent) && !t.st().picked && env.streams[2].tracks[0].stopped);
+  env.emptyRecording = false;
+  // 마이크 허락 거절
+  env.micDeny = "NotAllowedError";
+  $("btn-rec-start").click(); await flush();
+  check("permission refused: plain Korean message, no recorder", !$("rec-error").hidden && /허락/.test($("rec-error").textContent) && /파일/.test($("rec-error").textContent) && env.recorders.length === 3 && !$("btn-rec-start").disabled && !t.st().recording);
+  $("tab-file").click();
+  t.pick($("file"), "다른 녹음.m4a");
+  check("permission refused: file tab still usable", !$("btn-start").disabled && t.st().pickedKind === "file");
+  env.micDeny = "NotFoundError";
+  $("tab-rec").click();
+  $("btn-rec-start").click(); await flush();
+  check("no microphone: own message", /마이크를 찾지 못했어요/.test($("rec-error").textContent));
+  env.micDeny = null;
+  $("dlg-cancel").click();
+
+  // ================================================================ 그만하기
+  t.startFile("긴 회의.m4a");
+  await flush();
+  const wk2 = env.workers[env.workers.length - 1];
   const job2 = wk2.posted[0].m;
   wk2.emit({ type: "ready", device: "webgpu" });
   env.clock += 30000;
@@ -276,17 +486,17 @@ const WIN = [
   $("btn-stop").click();
   await flush();
   check("stop terminates worker", wk2.terminated === true);
-  check("stop keeps partial text as result", !$("view-result").hidden && !$("r-stopped").hidden && /중간에 멈춤/.test($("r-stopped").textContent));
+  check("stop keeps partial text as result", t.view() === "view-result" && !$("r-stopped").hidden && /중간에 멈춤/.test($("r-stopped").textContent));
   check("stopped speed sentence", /^녹음 1분 10초 중 앞 \d+초를 30초 만에 받아썼어요$/.test($("r-speed").textContent), $("r-speed").textContent);
   const stored2 = Array.from(env.idb._stores.records.map.values()).find(r => r.title === "긴 회의");
-  check("stopped record saved with 중간에 멈춤 flag", stored2 && stored2.stopped === true && stored2.paragraphs.length >= 1);
-  $("r-new").click();
-  check("list marks stopped record", /중간에 멈춤/.test($("rec-list").textContent) && d.querySelectorAll("#rec-list li").length === 2);
+  check("stopped record saved with 중간에 멈춤 flag", stored2 && stored2.stopped === true && stored2.paragraphs.length >= 1 && stored2.kind === "file");
+  $("nav-records").click();
+  check("list marks stopped record", /중간에 멈춤/.test($("rec-list").textContent) && d.querySelectorAll("#rec-list li").length === 3);
 
   // ================================================================ 내 기록: 열기, 이름 바꾸기, 지우기
   const openBtn = Array.from(d.querySelectorAll("#rec-list .open")).find(b => /3월 예산 회의/.test(b.textContent));
   openBtn.click();
-  check("open old record shows result", !$("view-result").hidden && $("r-title").value === "3월 예산 회의");
+  check("open old record shows result", t.view() === "view-result" && $("r-title").value === "3월 예산 회의");
   check("old record: repick prompt instead of player", $("r-player").hidden && !$("r-repick").hidden && /다시 골라 주세요/.test($("r-repick").textContent));
   const playedBefore = env.played;
   d.querySelector("#r-paras .stamp").click();
@@ -295,38 +505,40 @@ const WIN = [
   check("repick shows player", !$("r-player").hidden && $("r-repick").hidden);
   d.querySelectorAll("#r-paras .stamp")[1].click();
   check("after repick stamp seeks", $("r-audio").currentTime === 12 && env.played === playedBefore + 1);
-  $("r-new").click();
+  $("nav-records").click();
 
   env.promptAnswer = "예산 회의 (고침)";
   Array.from(d.querySelectorAll("#rec-list li")).find(li => /3월 예산 회의/.test(li.textContent)).querySelector(".rename").click();
   await flush();
-  check("rename updates list and storage", /예산 회의 \(고침\)/.test($("rec-list").textContent) && Array.from(env.idb._stores.records.map.values()).some(r => r.title === "예산 회의 (고침)"));
+  check("rename updates list, recent list and storage", /예산 회의 \(고침\)/.test($("rec-list").textContent) && /예산 회의 \(고침\)/.test($("recent-list").textContent) && Array.from(env.idb._stores.records.map.values()).some(r => r.title === "예산 회의 (고침)"));
   env.confirmAnswer = false;
   Array.from(d.querySelectorAll("#rec-list li")).find(li => /긴 회의/.test(li.textContent)).querySelector(".delete").click();
   await flush();
-  check("delete cancelled keeps record", d.querySelectorAll("#rec-list li").length === 2);
+  check("delete cancelled keeps record", d.querySelectorAll("#rec-list li").length === 3);
   env.confirmAnswer = true;
   Array.from(d.querySelectorAll("#rec-list li")).find(li => /긴 회의/.test(li.textContent)).querySelector(".delete").click();
   await flush();
-  check("delete removes from list and storage", d.querySelectorAll("#rec-list li").length === 1 && env.idb._stores.records.map.size === 1);
+  check("delete removes from both lists and storage", d.querySelectorAll("#rec-list li").length === 2 && d.querySelectorAll("#recent-list li").length === 2 && env.idb._stores.records.map.size === 2);
 
   // ================================================================ 일꾼 오류
-  t.pick($("file"), "오류.m4a");
-  $("btn-start").click();
+  $("nav-home").click();
+  t.startFile("오류.m4a");
   await flush();
-  const wk3 = env.workers[2];
+  const wk3 = env.workers[env.workers.length - 1];
   wk3.emit({ type: "stage", stage: "download" });
   wk3.emit({ type: "error", stage: "download", detail: "Error: fetch failed for decoder_model_merged_q4.onnx" });
   await flush();
-  check("error returns to start with Korean message", !$("view-start").hidden && !$("start-error").hidden && /내려받거나 준비하지 못했어요/.test($("start-error-text").textContent), $("start-error-text").textContent);
+  check("error returns to home with Korean message", t.view() === "view-home" && !$("start-error").hidden && /내려받거나 준비하지 못했어요/.test($("start-error-text").textContent), $("start-error-text").textContent);
   check("error details collapsed and hold technical text", $("start-error-details").open === false && /fetch failed/.test($("start-error-detail").textContent));
   check("error with no text: no partial button", $("btn-partial").hidden);
-  check("worker terminated on error", wk3.terminated);
+  check("worker terminated on error, rail enabled", wk3.terminated && !$("nav-home").disabled);
+  $("btn-retry").click();
+  check("다시 해 보기 opens dialog with the same file", t.dlgShown() && $("fname").textContent === "오류.m4a" && !$("btn-start").disabled);
 
   // 받아쓴 뒤에 생긴 오류는 그때까지의 글을 남김
   $("btn-start").click();
   await flush();
-  const wk4 = env.workers[3];
+  const wk4 = env.workers[env.workers.length - 1];
   const j4 = wk4.posted[0].m;
   wk4.emit({ type: "ready", device: "webgpu" });
   wk4.emit({ type: "window", index: 0, start: j4.windows[0].start, end: j4.windows[0].end, startSec: 0, durSec: j4.windows[0].end / SR, chunks: WIN[0] });
@@ -334,26 +546,26 @@ const WIN = [
   await flush();
   check("transcribe error message + partial saved", /받아쓰는 중에 문제가 생겼어요/.test($("start-error-text").textContent) && !$("btn-partial").hidden && Array.from(env.idb._stores.records.map.values()).some(r => r.stopped && r.title === "오류"));
   $("btn-partial").click();
-  check("partial button opens stopped result", !$("view-result").hidden && !$("r-stopped").hidden);
-  $("r-new").click();
+  check("partial button opens stopped result", t.view() === "view-result" && !$("r-stopped").hidden);
 
   // 그래픽 가속 실패 → CPU
-  $("btn-start").click();
+  $("nav-home").click();
+  $("btn-retry").click(); $("btn-start").click();
   await flush();
-  const wk5 = env.workers[4];
+  const wk5 = env.workers[env.workers.length - 1];
   wk5.emit({ type: "fallback", detail: "GPU device lost" });
   check("fallback notice shown", !$("run-notice").hidden && /CPU로 바꿔/.test($("run-notice").textContent));
   $("btn-stop").click();
-  check("stop with no text: back to start with note", !$("view-start").hidden && /멈췄어요/.test($("start-error-text").textContent));
+  check("stop with no text: back to home with note", t.view() === "view-home" && /멈췄어요/.test($("start-error-text").textContent));
 
   // ================================================================ 소리 풀기 실패
   env.decodeFail = new w.RangeError("Array buffer allocation failed");
-  $("btn-start").click();
+  $("btn-retry").click(); $("btn-start").click();
   await flush();
   check("decode out-of-memory message", /메모리/.test($("start-error-text").textContent) && /설치판/.test($("start-error-text").textContent) && /RangeError/.test($("start-error-detail").textContent), $("start-error-text").textContent);
   check("AudioContext closed after failure", env.ctxs[env.ctxs.length - 1].closed);
   env.decodeFail = Object.assign(new Error("Unable to decode audio data"), { name: "EncodingError" });
-  $("btn-start").click();
+  $("btn-retry").click(); $("btn-start").click();
   await flush();
   check("decode unsupported message", /열 수 없어요/.test($("start-error-text").textContent) && !/메모리/.test($("start-error-text").textContent));
   env.decodeFail = null;
@@ -361,21 +573,73 @@ const WIN = [
   // 전부 조용한 녹음: 일꾼을 만들지 않고 알려 줌
   env.silentAudio = true;
   const nWorkers = env.workers.length;
-  $("btn-start").click();
+  $("btn-retry").click(); $("btn-start").click();
   await flush();
-  check("all-silent recording: no worker, plain message", env.workers.length === nWorkers && /말소리를 찾지 못했어요/.test($("start-error-text").textContent) && !$("view-start").hidden);
+  check("all-silent recording: no worker, plain message", env.workers.length === nWorkers && /말소리를 찾지 못했어요/.test($("start-error-text").textContent) && t.view() === "view-home");
   env.silentAudio = false;
+
+  // 홈에 파일을 끌어다 놓기
+  const dropEv = new w.Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(dropEv, "dataTransfer", { value: { files: [new w.File([new Uint8Array([9])], "끌어온 녹음.mp3", { type: "audio/mpeg" })] } });
+  d.querySelector("#view-home .starts").dispatchEvent(dropEv);
+  check("drop on home opens dialog with the file", dropEv.defaultPrevented && t.dlgShown() && $("fname").textContent === "끌어온 녹음.mp3" && $("tab-file").getAttribute("aria-selected") === "true");
+  $("dlg-cancel").click();
   check("no JS errors", t.errors.length === 0, t.errors);
 
   // 키보드: 주요 단추들은 진짜 button
-  check("controls are buttons (keyboard reachable)", ["btn-pick", "btn-start", "btn-stop", "r-copy", "r-save", "r-new", "diag-copy"].every(id => $(id).tagName === "BUTTON"));
+  check("controls are buttons (keyboard reachable)", ["nav-home", "nav-new", "nav-records", "btn-theme", "card-file", "card-rec", "btn-all", "btn-pick", "btn-start", "btn-rec-start", "btn-rec-stop", "tab-file", "tab-rec", "dlg-close", "btn-stop", "r-copy", "r-save", "r-new", "diag-copy"].every(id => $(id).tagName === "BUTTON"));
+  check("tabs semantics", $("tabs").getAttribute("role") === "tablist" && $("tab-file").getAttribute("role") === "tab" && $("tab-file").getAttribute("aria-controls") === "panel-file" && $("panel-rec").getAttribute("role") === "tabpanel");
   check("focus ring style present", /:focus-visible\s*\{\s*outline/.test(html));
   check("reduced motion respected", /prefers-reduced-motion: reduce/.test(html));
+  const narrow = (html.match(/@media \(max-width: 720px\) \{[\s\S]*?\n  \}/) || [""])[0];
+  check("narrow screens: rail becomes a bottom bar, cards stack, dialog options stack", /\.rail \{ grid-row: 2; flex-direction: row/.test(narrow) && /start-card \{ flex-basis: 100%/.test(narrow) && /\.opts\.three \{ grid-template-columns: 1fr; \}/.test(narrow) && html.indexOf(narrow) > html.indexOf(".opts.three { grid-template-columns: repeat(3"), narrow.slice(0, 80));
 
   $("diag-copy").click(); await flush();
-  check("diagnostics copy", env.clip && /받아쓰기 도구: @huggingface\/transformers 4\.3\.2/.test(env.clip) && /whisper-small/.test(env.clip));
-
+  check("diagnostics copy", env.clip && /받아쓰기 도구: @huggingface\/transformers 4\.3\.2/.test(env.clip) && /whisper-(small|base)/.test(env.clip) && /녹음하기\(MediaRecorder\): 있음/.test(env.clip));
   t.dom.window.close();
+
+  // ================================================================ 녹음을 못 하는 브라우저
+  {
+    const u = makeDom({ gpu: { ok: true, f16: true }, noMic: true });
+    await flush();
+    u.$("card-rec").click();
+    check("no MediaRecorder: plain message, record button disabled", u.dlgShown() && !u.$("rec-error").hidden && /이 브라우저에서는 녹음할 수 없어요/.test(u.$("rec-error").textContent) && u.$("btn-rec-start").disabled);
+    check("no MediaRecorder: focus still inside dialog", u.$("dlg-new").contains(u.d.activeElement));
+    u.$("tab-file").click();
+    u.pick(u.$("file"), "파일로 하기.wav");
+    check("no MediaRecorder: file tab usable", !u.$("btn-start").disabled);
+    check("no JS errors (no-mic page)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+
+  // ================================================================ 기록이 많을 때: 최근 6개, 예전 기록(kind 없음)은 파일
+  {
+    const base = new Date(2026, 11, 2, 17, 32).getTime();
+    const recs = [];
+    for (let i = 0; i < 8; i++) {
+      const r = { id: "old" + i, title: "보기 기록 " + (i + 1), fileName: "보기" + i + ".m4a", createdAt: base - i * 86400000, duration: 60 + i, level: "normal", paragraphs: [{ start: 0, end: 5, text: "보기 문장 " + (i + 1) + " 입니다." }], segments: [] };
+      if (i === 1) r.kind = "record";
+      if (i === 2) r.kind = "file";
+      recs.push(r);
+    }
+    recs.reverse(); // 저장소 순서와 상관없이 새것부터
+    const u = makeDom({ gpu: { ok: false }, records: recs });
+    await flush();
+    const rows = Array.from(u.d.querySelectorAll("#recent-list li"));
+    check("recent list: at most 6, newest first", rows.length === 6 && rows.map(li => li.querySelector(".t").textContent).join("|") === [1, 2, 3, 4, 5, 6].map(n => "보기 기록 " + n).join("|"), rows.map(li => li.querySelector(".t").textContent));
+    check("recent list: date-time format", rows[0].querySelector(".when").textContent === "2026년 12월 2일 오후 5:32", rows[0].querySelector(".when").textContent);
+    check("old record without kind shows 파일", rows[0].querySelector(".k").textContent === "파일" && rows[0].querySelector(".dot.file") && rows[1].querySelector(".k").textContent === "녹음" && rows[1].querySelector(".dot.record"));
+    check("내 기록 shows all 8", u.d.querySelectorAll("#rec-list li").length === 8 && u.d.querySelectorAll("#rec-list .m").length === 8);
+    rows[3].querySelector(".open").click();
+    check("recent row opens that record", u.view() === "view-result" && u.$("r-title").value === "보기 기록 4" && /파일/.test(u.$("r-meta").textContent) && u.$("nav-records").getAttribute("aria-current") === "page");
+    u.$("nav-home").click();
+    check("home again after result", u.view() === "view-home" && u.$("nav-home").getAttribute("aria-current") === "page");
+    check("no JS errors (many records)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log("FAIL crashed: " + (e && e.stack || e)); console.log("RESULT: " + pass + " passed, " + (fail + 1) + " failed"); process.exit(1); });
+
+function st_recording(t) { return t.st().recording === true; }

@@ -76,16 +76,101 @@
   .badge { display: inline-block; font-size: 12px; font-weight: 600; line-height: 1; padding: 4px 8px; border-radius: 999px; background: var(--leaf-pale); color: var(--leaf-strong); }
   .badge.clay { background: var(--clay-pale); color: var(--clay-ink); }
 
-  /* ---------- 틀 ---------- */
-  .top { display: flex; align-items: center; gap: 10px; max-width: 860px; margin: 0 auto; padding: 18px 16px 6px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -.3px; }
-  .brand svg { width: 34px; height: 34px; flex: none; }
-  .col { max-width: 860px; margin: 0 auto; padding: 12px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
+
+  /* ---------- 틀: 왼쪽 메뉴 + 본문 (설치판과 같은 짜임) ---------- */
+  .app { display: grid; grid-template-columns: 80px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); height: 100vh; height: 100dvh; }
+  .rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; padding: 14px 6px; overflow-y: auto; min-height: 0; }
+  .brand { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px 0 14px; text-align: center; }
+  .brand svg { width: 38px; height: 38px; flex: none; margin-bottom: 2px; }
+  .brand .bname { font-weight: 700; font-size: 13.5px; letter-spacing: -.2px; }
+  .brand .btag { font-size: 11px; color: var(--muted); font-weight: 600; line-height: 1.2; }
+  button.nav {
+    flex-direction: column; gap: 3px; min-height: 58px; padding: 8px 2px; border: 0; background: transparent; color: var(--soft);
+    font-size: 12.5px; font-weight: 600; border-radius: 12px; white-space: normal; line-height: 1.25; text-align: center;
+  }
+  .nav svg.ic { width: 22px; height: 22px; }
+  button.nav:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+  button.nav[aria-current="page"] { background: var(--leaf-pale); color: var(--leaf-strong); }
+  .main { min-width: 0; min-height: 0; overflow-y: auto; }
+  .page { max-width: 1170px; padding: 36px 40px 32px; }
+  .page.narrow { max-width: 900px; }
+  .page-foot { max-width: 1170px; padding: 0 40px 32px; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
   .card h1 { font-size: 22px; letter-spacing: -.4px; }
   .card h2 { font-size: 17px; }
+  .page-title { font-size: 24px; font-weight: 700; letter-spacing: -.4px; }
   .lead { color: var(--soft); margin-top: 6px; }
-  .block { margin-top: 18px; }
+  [tabindex="-1"]:focus { outline: none; }
+
+  /* ---------- 홈 ---------- */
+  .today { color: var(--muted); font-size: 14px; font-weight: 600; }
+  .hello { font-size: 30px; font-weight: 700; letter-spacing: -.6px; margin-top: 4px; }
+  .sec { margin-top: 32px; }
+  .sec-title { font-size: 17px; margin-bottom: 12px; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .sec-head h2 { font-size: 17px; }
+  button.link { background: transparent; border-color: transparent; color: var(--leaf-strong); padding: 0 8px; min-height: 32px; font-size: 14px; }
+  button.link:hover:not(:disabled) { background: var(--leaf-pale); }
+  .starts { display: flex; flex-wrap: wrap; gap: 16px; }
+  button.start-card {
+    flex: 1 1 280px; min-width: 0; max-width: 520px; display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 18px;
+    text-align: left; white-space: normal; min-height: 112px; padding: 22px 24px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line);
+    transition: background-color .15s, border-color .15s, transform .15s;
+  }
+  button.start-card:hover:not(:disabled) { background: var(--surface); border-color: var(--leaf-line); transform: translateY(-1px); }
+  .start-card .bubble { width: 56px; height: 56px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: var(--leaf-pale); color: var(--leaf-strong); }
+  .start-card .bubble svg.ic { width: 27px; height: 27px; }
+  .start-card.clay .bubble { background: var(--clay-pale); color: var(--clay-ink); }
+  button.start-card.clay:hover:not(:disabled) { border-color: var(--clay-line); }
+  .start-card .words { display: flex; flex-direction: column; min-width: 0; }
+  .start-card b { font-size: 19px; font-weight: 700; }
+  .start-card .desc { color: var(--muted); font-size: 14px; font-weight: 400; margin-top: 2px; line-height: 1.5; }
+  .privacy { margin-top: 12px; font-size: 13px; color: var(--muted); max-width: 1056px; }
+  #view-home.dragging .starts { outline: 2px dashed var(--leaf); outline-offset: 8px; border-radius: 18px; }
+  #start-error { margin-top: 20px; max-width: 1056px; }
+
+  /* ---------- 기록 목록 (홈의 최근 기록과 내 기록이 같은 모양) ---------- */
+  .rlist { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); }
+  .rlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 4px 10px 4px 6px; border-top: 1px solid var(--line); }
+  .rlist li:first-child { border-top: 0; }
+  .rlist button.open {
+    flex: 1 1 260px; min-width: 0; display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 12px; align-items: center;
+    text-align: left; background: transparent; border-color: transparent; white-space: normal; padding: 8px 8px; font-weight: 400; min-height: 56px;
+  }
+  .rlist button.open:hover:not(:disabled) { background: var(--hover); }
+  .rlist .dot { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--leaf-pale); color: var(--leaf-strong); }
+  .rlist .dot.record { background: var(--clay-pale); color: var(--clay-ink); }
+  .rlist .dot svg.ic { width: 18px; height: 18px; }
+  .rlist .tt { display: flex; flex-direction: column; min-width: 0; }
+  .rlist .k { font-size: 12px; color: var(--muted); font-weight: 600; line-height: 1.3; }
+  .rlist .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rlist .m { font-size: 12.5px; color: var(--muted); }
+  .rlist .when { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .rlist .acts { display: flex; gap: 4px; }
+  .empty { color: var(--muted); font-size: 14.5px; text-align: center; padding: 24px 12px; border: 1px dashed var(--line-strong); border-radius: 14px; }
+
+  /* ---------- 새 받아쓰기 창 ---------- */
+  .modal { position: fixed; inset: 0; background: var(--scrim); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 50; }
+  .dialog { background: var(--surface); border: 1px solid var(--line-strong); border-radius: 18px; box-shadow: var(--shadow); width: 100%; max-width: 760px; max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); display: flex; flex-direction: column; }
+  .dlg-head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 14px 12px 24px; border-bottom: 1px solid var(--line); }
+  .dlg-head h2 { font-size: 18px; }
+  button.icon-btn { width: 38px; padding: 0; }
+  .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 18px 24px 22px; }
+  .dlg-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; padding: 14px 24px; border-top: 1px solid var(--line); }
+  .dlg-foot .note { margin-right: auto; min-width: 0; }
+  .tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+  button.tab { min-height: 34px; border: 0; background: transparent; color: var(--soft); border-radius: 9px; padding: 0 16px; }
+  button.tab svg.ic { width: 18px; height: 18px; }
+  button.tab[aria-selected="true"] { background: var(--surface); color: var(--leaf-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); }
+  .recbox { margin-top: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; min-height: 180px; border: 1px solid var(--line-strong); border-radius: 14px; padding: 22px; background: var(--surface-2); }
+  .recbox.on { border-color: var(--clay-line); background: var(--clay-pale); }
+  .rec-time { font-size: 32px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+  .rec-state { color: var(--soft); font-size: 14.5px; }
+  .rec-state b { color: var(--ink); word-break: break-all; }
+  .recbox .row { justify-content: center; margin-top: 4px; }
+  .rec-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--clay); display: inline-block; }
+  #rec-error, #dlg-error { margin-top: 14px; }
+
 
   /* ---------- 시작 ---------- */
   .drop {
@@ -116,18 +201,6 @@
   .gpu .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); margin-top: 7px; flex: none; }
   .gpu.ok .dot { background: var(--leaf); }
   .gpu.no .dot { background: var(--clay); }
-  .privacy { margin-top: 14px; font-size: 13.5px; color: var(--soft); background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; }
-  .start-row { margin-top: 18px; }
-  #start-error { margin-top: 16px; }
-  .rlist { list-style: none; margin: 12px 0 0; padding: 0; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .rlist li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
-  .rlist li:first-child { border-top: 0; }
-  .rlist .open { flex: 1 1 240px; justify-content: flex-start; text-align: left; background: transparent; border-color: transparent; white-space: normal; min-width: 0; flex-direction: column; align-items: flex-start; gap: 0; padding: 6px 8px; }
-  .rlist .open:hover:not(:disabled) { background: var(--hover); }
-  .rlist .open .t { font-weight: 600; }
-  .rlist .open .m { font-weight: 400; font-size: 13px; color: var(--muted); }
-  .rlist .acts { display: flex; gap: 4px; }
-
   /* ---------- 받아쓰는 중 ---------- */
   .status { font-size: 19px; font-weight: 700; }
   .sub { color: var(--soft); font-size: 14px; margin: 4px 0 14px; min-height: 1.4em; font-variant-numeric: tabular-nums; }
@@ -171,15 +244,31 @@
   .stamp:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); }
   mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
   .rfoot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
-  .empty { color: var(--muted); font-size: 14.5px; text-align: center; padding: 24px 12px; }
 
   /* ---------- 진단 정보 ---------- */
   .diag { font-size: 13px; color: var(--muted); }
   .diag summary { cursor: pointer; padding: 4px 0; }
   .diag .row { margin-top: 6px; }
 
-  @media (max-width: 600px) {
+  @media (max-width: 720px) {
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+    .rail { grid-row: 2; flex-direction: row; align-items: stretch; gap: 2px; padding: 4px 4px; padding-bottom: max(4px, env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
+    .brand, .rail .spacer { display: none; }
+    button.nav { flex: 1 1 0; min-width: 0; min-height: 54px; font-size: 11.5px; padding: 6px 2px; }
+    .main { grid-row: 1; }
+    .page, .page-foot { padding-left: 16px; padding-right: 16px; }
+    .page { padding-top: 22px; }
+    .hello { font-size: 24px; }
+    button.start-card { flex-basis: 100%; max-width: none; min-height: 92px; padding: 18px; }
     .card { padding: 18px 14px; }
+    .rlist button.open { grid-template-columns: 32px minmax(0, 1fr); flex-basis: 100%; }
+    .rlist .when { grid-column: 2; }
+    .rlist .dot { width: 32px; height: 32px; }
+    .modal { padding: 10px; align-items: flex-end; }
+    .dialog { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
+    .dlg-head { padding-left: 16px; }
+    .dlg-body { padding: 14px 16px 18px; }
+    .dlg-foot { padding: 12px 16px; }
     .opts.three { grid-template-columns: 1fr; }
     .prow { grid-template-columns: 1fr; gap: 4px; }
   }
@@ -189,36 +278,196 @@
 </style>
 </head>
 <body>
-<header class="top">
-  <div class="brand">
-    <svg viewBox="0 0 48 48" aria-hidden="true">
-      <rect width="48" height="48" rx="12" fill="#2f6f5e"/>
-      <g stroke="#fff" stroke-width="3.4" stroke-linecap="round">
-        <line x1="10" y1="20" x2="10" y2="28"/><line x1="16" y1="14" x2="16" y2="34"/>
-        <line x1="22" y1="18" x2="22" y2="30"/><line x1="28" y1="22" x2="38" y2="22"/><line x1="28" y1="29" x2="35" y2="29"/>
-      </g>
-    </svg>
-    <span>소리글 웹 시험판</span>
-  </div>
-  <span class="spacer"></span>
-  <button type="button" class="ghost" id="btn-theme">밝은 화면</button>
-</header>
+<!-- 목록에서 쓰는 작은 그림. 화면에서는 이 그림을 복사해서 씁니다. -->
+<template id="icons">
+  <svg class="ic" data-icon="file" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 17.5v-6M9.5 14 12 11.5 14.5 14"/></svg>
+  <svg class="ic" data-icon="mic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>
+</template>
 
-<main class="col">
-  <!-- ===================== 시작 ===================== -->
-  <section id="view-start" aria-labelledby="start-title">
-    <div class="card">
-      <h1 id="start-title">녹음을 글로 받아써요</h1>
-      <p class="lead">설치하지 않고 이 브라우저 안에서 받아써요. 아직 시험판이라 속도와 정확도를 알아보는 중이에요.</p>
+<div class="app" id="app">
+  <nav class="rail" aria-label="메뉴">
+    <div class="brand">
+      <svg viewBox="0 0 48 48" aria-hidden="true">
+        <rect width="48" height="48" rx="12" fill="#2f6f5e"/>
+        <g stroke="#fff" stroke-width="3.4" stroke-linecap="round">
+          <line x1="10" y1="20" x2="10" y2="28"/><line x1="16" y1="14" x2="16" y2="34"/>
+          <line x1="22" y1="18" x2="22" y2="30"/>
+          <line x1="29" y1="17" x2="39" y2="17"/><line x1="29" y1="24" x2="39" y2="24"/><line x1="29" y1="31" x2="35" y2="31"/>
+        </g>
+      </svg>
+      <span class="bname">소리글</span>
+      <span class="btag">웹 시험판</span>
+    </div>
+    <button type="button" class="nav" id="nav-home"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></svg>홈</button>
+    <button type="button" class="nav" id="nav-new" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 8v8M8 12h8"/></svg>새 받아쓰기</button>
+    <button type="button" class="nav" id="nav-records"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>내 기록</button>
+    <span class="spacer"></span>
+    <button type="button" class="nav" id="btn-theme"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg><span id="theme-label">밝은 화면</span></button>
+    <p class="sr-only" id="nav-busy-note">받아쓰는 동안에는 다른 화면으로 갈 수 없어요. 다 끝나거나 ‘그만하기’를 누르면 돼요.</p>
+  </nav>
 
-      <div class="drop" id="drop">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
-        <p class="big" id="drop-big">녹음 파일을 여기에 끌어다 놓으세요</p>
-        <p class="note" id="drop-hint">m4a, mp3, wav, ogg, webm, mp4, aac, flac 파일을 열 수 있어요.</p>
-        <p class="fname" id="fname" hidden></p>
-        <button type="button" id="btn-pick">파일 고르기</button>
-        <input type="file" id="file" class="sr-only" tabindex="-1" aria-hidden="true"
-               accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.oga,.webm,.mp4,.aac,.flac">
+  <main class="main" id="main">
+    <!-- ===================== 홈 ===================== -->
+    <section id="view-home" aria-labelledby="home-title">
+      <div class="page">
+        <p class="today" id="today"></p>
+        <h1 class="hello" id="home-title" tabindex="-1">무엇을 받아쓸까요?</h1>
+
+        <div class="notice" id="start-error" hidden role="alert">
+          <p id="start-error-text"></p>
+          <details id="start-error-details"><summary>자세한 내용 (문의할 때 복사해 주세요)</summary><pre id="start-error-detail"></pre></details>
+          <div class="row" style="margin-top:8px">
+            <button type="button" id="btn-retry" aria-haspopup="dialog">다시 해 보기</button>
+            <button type="button" id="btn-partial" hidden>여기까지 받아쓴 글 보기</button>
+          </div>
+        </div>
+
+        <section class="sec" aria-labelledby="sec-start-title">
+          <h2 class="sec-title" id="sec-start-title">받아쓰기</h2>
+          <div class="starts">
+            <button type="button" class="start-card" id="card-file" aria-haspopup="dialog">
+              <span class="bubble"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 17.5v-6M9.5 14 12 11.5 14.5 14"/></svg></span>
+              <span class="words"><b>파일</b><span class="desc">녹음 파일을 골라 받아쓰기</span></span>
+            </button>
+            <button type="button" class="start-card clay" id="card-rec" aria-haspopup="dialog">
+              <span class="bubble"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg></span>
+              <span class="words"><b>녹음</b><span class="desc">지금 말을 녹음해서 받아쓰기</span></span>
+            </button>
+          </div>
+          <p class="privacy" id="privacy">녹음은 이 브라우저 안에서만 받아쓰고, 어디에도 올리지 않아요. 처음 한 번은 받아쓰기 모델을 Hugging Face 에서 내려받고, 브라우저가 다음을 위해 보관해 둬요. 아직 시험판이라 속도와 정확도를 알아보는 중이에요.</p>
+        </section>
+
+        <section class="sec" aria-labelledby="recent-title">
+          <div class="sec-head">
+            <h2 id="recent-title">최근 기록</h2>
+            <button type="button" class="link" id="btn-all">전체 보기</button>
+          </div>
+          <ul class="rlist" id="recent-list" aria-labelledby="recent-title" hidden></ul>
+          <p class="empty" id="recent-empty">아직 기록이 없어요. 위에서 받아쓰기를 시작해 보세요.</p>
+        </section>
+      </div>
+    </section>
+
+    <!-- ===================== 내 기록 ===================== -->
+    <section id="view-records" hidden aria-labelledby="rec-title">
+      <div class="page">
+        <h1 class="page-title" id="rec-title" tabindex="-1">내 기록</h1>
+        <p class="note" style="margin:6px 0 16px">기록은 이 PC의 이 브라우저 안에만 남아요. 다른 PC나 다른 브라우저에서는 보이지 않고, 브라우저의 사이트 데이터를 지우면 함께 지워져요. 녹음 파일은 보관하지 않아요.</p>
+        <ul class="rlist" id="rec-list" aria-labelledby="rec-title" hidden></ul>
+        <p class="empty" id="rec-empty">아직 기록이 없어요.</p>
+      </div>
+    </section>
+
+    <!-- ===================== 받아쓰는 중 ===================== -->
+    <section id="view-run" hidden aria-labelledby="run-stage">
+      <div class="page narrow">
+        <div class="card">
+          <p class="status" id="run-stage" aria-live="polite" tabindex="-1">녹음 파일을 읽는 중</p>
+          <p class="sub" id="run-sub"></p>
+          <div class="bar busy" id="run-bar" role="progressbar" aria-label="진행" aria-valuemin="0" aria-valuemax="100"><div id="run-fill"></div></div>
+          <p class="note" id="run-device" style="margin-top:8px"></p>
+          <p class="notice" id="run-notice" hidden></p>
+          <div class="live" id="live" tabindex="0" aria-label="지금까지 받아쓴 글"></div>
+          <div class="run-foot">
+            <span class="note">받아쓰는 동안 이 탭을 닫지 말아 주세요. 다른 탭은 써도 돼요.</span>
+            <button type="button" class="danger" id="btn-stop">그만하기</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================== 결과 ===================== -->
+    <section id="view-result" hidden aria-label="받아쓴 글">
+      <div class="page narrow">
+        <div class="card">
+          <div class="row">
+            <input type="text" class="title-input" id="r-title" aria-label="제목" maxlength="120">
+          </div>
+          <p class="meta" id="r-meta"></p>
+          <p class="speed" id="r-speed"></p>
+          <p style="margin-top:6px" id="r-stopped" hidden><span class="badge clay">중간에 멈춤</span> <span class="note">그만하기 전까지 받아쓴 글만 있어요.</span></p>
+          <p class="note" id="r-store-note" hidden></p>
+
+          <div class="player" id="r-player" hidden><audio id="r-audio" controls preload="metadata"></audio></div>
+          <div class="repick" id="r-repick" hidden>
+            <span id="r-repick-text">다시 들으려면 녹음 파일을 다시 골라 주세요</span>
+            <button type="button" id="r-repick-btn">녹음 파일 고르기</button>
+            <input type="file" id="r-repick-file" class="sr-only" tabindex="-1" aria-hidden="true"
+                   accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.oga,.webm,.mp4,.aac,.flac">
+          </div>
+
+          <div class="find">
+            <label for="r-q" class="sr-only">글 안에서 찾기</label>
+            <input type="search" id="r-q" placeholder="글 안에서 찾기">
+            <span class="count" id="r-count" aria-live="polite"></span>
+          </div>
+          <div class="kw-row" id="r-kw" hidden>
+            <span class="kw-label" id="r-kw-label">자주 나온 낱말</span>
+            <div class="kw-chips" id="r-kw-chips" role="group" aria-labelledby="r-kw-label"></div>
+          </div>
+
+          <div class="paras" id="r-paras"></div>
+
+          <div class="row rfoot">
+            <label class="check"><input type="checkbox" id="r-ts" checked> 시각 표시 넣기</label>
+            <button type="button" id="r-copy">전체 복사</button>
+            <button type="button" id="r-save">글 파일로 저장</button>
+            <span class="spacer"></span>
+            <button type="button" class="primary" id="r-new" aria-haspopup="dialog">새 받아쓰기</button>
+          </div>
+          <p class="note" id="r-msg" role="status" aria-live="polite" style="margin-top:8px"></p>
+        </div>
+      </div>
+    </section>
+
+    <div class="page-foot">
+      <details class="diag" id="diag">
+        <summary>진단 정보</summary>
+        <pre id="diag-text"></pre>
+        <div class="row"><button type="button" id="diag-copy">복사</button><span class="note" id="diag-msg" aria-live="polite"></span></div>
+      </details>
+    </div>
+  </main>
+</div>
+
+<!-- ===================== 새 받아쓰기 창 ===================== -->
+<div class="modal" id="dlg-new" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-new-title">
+    <div class="dlg-head">
+      <h2 id="dlg-new-title">새 받아쓰기</h2>
+      <button type="button" class="ghost icon-btn" id="dlg-close" aria-label="닫기"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="dlg-body">
+      <div class="tabs" role="tablist" aria-label="받아쓸 소리" id="tabs">
+        <button type="button" class="tab" role="tab" id="tab-file" aria-controls="panel-file" aria-selected="true">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5"/></svg>파일</button>
+        <button type="button" class="tab" role="tab" id="tab-rec" aria-controls="panel-rec" aria-selected="false" tabindex="-1">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6"/></svg>녹음</button>
+      </div>
+
+      <div role="tabpanel" id="panel-file" aria-labelledby="tab-file">
+        <div class="drop" id="drop">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3"/></svg>
+          <p class="big" id="drop-big">녹음 파일을 여기에 끌어다 놓으세요</p>
+          <p class="note" id="drop-hint">m4a, mp3, wav, ogg, webm, mp4, aac, flac 파일을 열 수 있어요.</p>
+          <p class="fname" id="fname" hidden></p>
+          <button type="button" id="btn-pick">파일 고르기</button>
+          <input type="file" id="file" class="sr-only" tabindex="-1" aria-hidden="true"
+                 accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.oga,.webm,.mp4,.aac,.flac">
+        </div>
+      </div>
+
+      <div role="tabpanel" id="panel-rec" aria-labelledby="tab-rec" hidden>
+        <div class="recbox" id="recbox">
+          <p class="rec-time" id="rec-time" role="timer" aria-label="녹음한 시간">0:00</p>
+          <p class="rec-state" id="rec-state" aria-live="polite">‘녹음 시작’을 누르면 이 PC의 마이크로 녹음해요.</p>
+          <div class="row">
+            <button type="button" class="primary" id="btn-rec-start"><span class="rec-dot" aria-hidden="true"></span><span id="rec-start-label">녹음 시작</span></button>
+            <button type="button" class="danger" id="btn-rec-stop" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 7h10v10H7z"/></svg>녹음 끝내기</button>
+          </div>
+        </div>
+        <p class="notice" id="rec-error" role="alert" hidden></p>
+        <p class="note" style="margin-top:10px">녹음한 소리도 이 브라우저 안에서만 받아써요. 소리는 기록에 남기지 않고, 받아쓴 글만 남아요.</p>
       </div>
 
       <fieldset>
@@ -241,100 +490,22 @@
       </fieldset>
 
       <p class="gpu" id="gpu-status"><span class="dot" aria-hidden="true"></span><span id="gpu-text">이 PC에서 그래픽 가속을 쓸 수 있는지 알아보는 중이에요…</span></p>
-
-      <p class="privacy" id="privacy">녹음은 이 브라우저 안에서만 받아쓰고, 어디에도 올리지 않아요. 처음 한 번은 받아쓰기 모델을 Hugging Face 에서 내려받고, 브라우저가 다음을 위해 보관해 둬요.</p>
-
-      <div class="notice" id="start-error" hidden role="alert">
-        <p id="start-error-text"></p>
-        <details id="start-error-details"><summary>자세한 내용 (문의할 때 복사해 주세요)</summary><pre id="start-error-detail"></pre></details>
-        <div class="row" style="margin-top:8px"><button type="button" id="btn-partial" hidden>여기까지 받아쓴 글 보기</button></div>
-      </div>
-
-      <div class="row start-row">
-        <button type="button" class="primary" id="btn-start" disabled>받아쓰기 시작</button>
-        <span class="note" id="start-hint">먼저 녹음 파일을 골라 주세요.</span>
-      </div>
+      <p class="notice" id="dlg-error" role="alert" hidden></p>
     </div>
-
-    <div class="card" style="margin-top:16px">
-      <h2 id="rec-title">내 기록</h2>
-      <p class="note" style="margin-top:4px">기록은 이 PC의 이 브라우저 안에만 남아요. 다른 PC나 다른 브라우저에서는 보이지 않고, 브라우저의 사이트 데이터를 지우면 함께 지워져요. 녹음 파일은 보관하지 않아요.</p>
-      <ul class="rlist" id="rec-list" aria-labelledby="rec-title" hidden></ul>
-      <p class="empty" id="rec-empty">아직 기록이 없어요.</p>
+    <div class="dlg-foot">
+      <span class="note" id="start-hint">먼저 녹음 파일을 골라 주세요.</span>
+      <button type="button" id="dlg-cancel">취소</button>
+      <button type="button" class="primary" id="btn-start" disabled>받아쓰기 시작</button>
     </div>
-  </section>
-
-  <!-- ===================== 받아쓰는 중 ===================== -->
-  <section id="view-run" hidden aria-labelledby="run-stage">
-    <div class="card">
-      <p class="status" id="run-stage" aria-live="polite">녹음 파일을 읽는 중</p>
-      <p class="sub" id="run-sub"></p>
-      <div class="bar busy" id="run-bar" role="progressbar" aria-label="진행" aria-valuemin="0" aria-valuemax="100"><div id="run-fill"></div></div>
-      <p class="note" id="run-device" style="margin-top:8px"></p>
-      <p class="notice" id="run-notice" hidden></p>
-      <div class="live" id="live" tabindex="0" aria-label="지금까지 받아쓴 글"></div>
-      <div class="run-foot">
-        <span class="note">받아쓰는 동안 이 탭을 닫지 말아 주세요. 다른 탭은 써도 돼요.</span>
-        <button type="button" class="danger" id="btn-stop">그만하기</button>
-      </div>
-    </div>
-  </section>
-
-  <!-- ===================== 결과 ===================== -->
-  <section id="view-result" hidden aria-label="받아쓴 글">
-    <div class="card">
-      <div class="row">
-        <input type="text" class="title-input" id="r-title" aria-label="제목" maxlength="120">
-      </div>
-      <p class="meta" id="r-meta"></p>
-      <p class="speed" id="r-speed"></p>
-      <p style="margin-top:6px" id="r-stopped" hidden><span class="badge clay">중간에 멈춤</span> <span class="note">그만하기 전까지 받아쓴 글만 있어요.</span></p>
-      <p class="note" id="r-store-note" hidden></p>
-
-      <div class="player" id="r-player" hidden><audio id="r-audio" controls preload="metadata"></audio></div>
-      <div class="repick" id="r-repick" hidden>
-        <span id="r-repick-text">다시 들으려면 녹음 파일을 다시 골라 주세요</span>
-        <button type="button" id="r-repick-btn">녹음 파일 고르기</button>
-        <input type="file" id="r-repick-file" class="sr-only" tabindex="-1" aria-hidden="true"
-               accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.oga,.webm,.mp4,.aac,.flac">
-      </div>
-
-      <div class="find">
-        <label for="r-q" class="sr-only">글 안에서 찾기</label>
-        <input type="search" id="r-q" placeholder="글 안에서 찾기">
-        <span class="count" id="r-count" aria-live="polite"></span>
-      </div>
-      <div class="kw-row" id="r-kw" hidden>
-        <span class="kw-label" id="r-kw-label">자주 나온 낱말</span>
-        <div class="kw-chips" id="r-kw-chips" role="group" aria-labelledby="r-kw-label"></div>
-      </div>
-
-      <div class="paras" id="r-paras"></div>
-
-      <div class="row rfoot">
-        <label class="check"><input type="checkbox" id="r-ts" checked> 시각 표시 넣기</label>
-        <button type="button" id="r-copy">전체 복사</button>
-        <button type="button" id="r-save">글 파일로 저장</button>
-        <span class="spacer"></span>
-        <button type="button" class="primary" id="r-new">새 받아쓰기</button>
-      </div>
-      <p class="note" id="r-msg" role="status" aria-live="polite" style="margin-top:8px"></p>
-    </div>
-  </section>
-
-  <details class="diag" id="diag">
-    <summary>진단 정보</summary>
-    <pre id="diag-text"></pre>
-    <div class="row"><button type="button" id="diag-copy">복사</button><span class="note" id="diag-msg" aria-live="polite"></span></div>
-  </details>
-</main>
+  </div>
+</div>
 
 <script src="lib.js"></script>
 <script>
 (function () {
   "use strict";
   var L = window.SorigulLib;
-  // 시험에서 가짜 일꾼·가짜 소리 장치·가짜 저장소를 넣을 수 있게 한 곳에 모았습니다.
+  // 시험에서 가짜 일꾼·가짜 소리 장치·가짜 저장소·가짜 마이크를 넣을 수 있게 한 곳에 모았습니다.
   var hooks = window.sorigulHooks || {};
   var createWorker = hooks.createWorker || function () { return new Worker("worker.js", { type: "module" }); };
   var createAudioContext = hooks.createAudioContext || function (opts) {
@@ -344,6 +515,10 @@
   };
   var idb = hooks.indexedDB !== undefined ? hooks.indexedDB : window.indexedDB;
   var now = hooks.now || function () { return Date.now(); };
+  // 녹음: getUserMedia(constraints) → Promise<MediaStream>, MediaRecorder 생성자. null 이면 "녹음할 수 없음".
+  var getUserMedia = "getUserMedia" in hooks ? hooks.getUserMedia
+    : (navigator.mediaDevices && navigator.mediaDevices.getUserMedia ? function (c) { return navigator.mediaDevices.getUserMedia(c); } : null);
+  var MediaRec = "MediaRecorder" in hooks ? hooks.MediaRecorder : (window.MediaRecorder || null);
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -353,14 +528,81 @@
     return e;
   }
   function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function icon(name) {
+    var src = $("icons").content.querySelector('[data-icon="' + name + '"]');
+    return src.cloneNode(true);
+  }
+  function shown(node) {
+    for (var n = node; n && n !== document.body; n = n.parentElement) {
+      if (n.hidden || (n.classList && n.classList.contains("hidden"))) return false;
+    }
+    return !!node;
+  }
+
+  // ------------------------------------------------------------------ 화면 바꾸기
+  var VIEWS = ["view-home", "view-records", "view-run", "view-result"];
+  var NAV_OF = { "view-home": "nav-home", "view-records": "nav-records", "view-result": "nav-records" };
+  var curView = "view-home";
   function show(view) {
-    ["view-start", "view-run", "view-result"].forEach(function (v) { $(v).hidden = v !== view; });
+    if (curView === "view-result" && view !== "view-result") leaveResult();
+    curView = view;
+    VIEWS.forEach(function (v) { $(v).hidden = v !== view; });
+    ["nav-home", "nav-records"].forEach(function (id) {
+      if (NAV_OF[view] === id) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
+    });
+    try { $("main").scrollTop = 0; } catch (e) {}
     if (window.scrollTo) try { window.scrollTo(0, 0); } catch (e) {}
   }
+  function goHome(focus) {
+    if (run) return;
+    renderHome();
+    show("view-home");
+    if (focus) $("home-title").focus();
+  }
+  function goRecords(focus) {
+    if (run) return;
+    show("view-records");
+    if (focus) $("rec-title").focus();
+  }
+  function renderHome() { $("today").textContent = L.fmtLongDate(now()); }
+
+  $("nav-home").addEventListener("click", function () { goHome(true); });
+  $("nav-records").addEventListener("click", function () { goRecords(true); });
+  $("nav-new").addEventListener("click", function () { openNew("file"); });
+  $("btn-all").addEventListener("click", function () { goRecords(true); });
+  $("card-file").addEventListener("click", function () { openNew("file"); });
+  $("card-rec").addEventListener("click", function () { openNew("record"); });
+
+  // 받아쓰는 동안에는 메뉴로 다른 화면에 가지 못하게 막고, 왜 막혔는지 알려 줍니다.
+  function setWorking(on) {
+    ["nav-home", "nav-new", "nav-records"].forEach(function (id) {
+      var b = $(id);
+      b.disabled = !!on;
+      if (on) { b.title = $("nav-busy-note").textContent; b.setAttribute("aria-describedby", "nav-busy-note"); }
+      else { b.removeAttribute("title"); b.removeAttribute("aria-describedby"); }
+    });
+  }
+
+  // 홈 화면 아무 곳에나 파일을 끌어다 놓으면 그 파일로 새 받아쓰기 창을 엽니다.
+  var homeView = $("view-home");
+  homeView.addEventListener("dragover", function (e) {
+    if (run || dlgOpen) return;
+    e.preventDefault(); homeView.classList.add("dragging");
+  });
+  homeView.addEventListener("dragleave", function (e) {
+    if (!e.relatedTarget || !homeView.contains(e.relatedTarget)) homeView.classList.remove("dragging");
+  });
+  homeView.addEventListener("drop", function (e) {
+    homeView.classList.remove("dragging");
+    if (run || dlgOpen) return;
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) { setFile(f, "file"); openNew("file"); }
+  });
 
   // ------------------------------------------------------------------ 화면 색
   function syncThemeBtn() {
-    $("btn-theme").textContent = document.documentElement.getAttribute("data-theme") === "light" ? "어두운 화면" : "밝은 화면";
+    $("theme-label").textContent = document.documentElement.getAttribute("data-theme") === "light" ? "어두운 화면" : "밝은 화면";
   }
   $("btn-theme").addEventListener("click", function () {
     var light = document.documentElement.getAttribute("data-theme") !== "light";
@@ -381,6 +623,7 @@
       "메모리(대략): " + (nav.deviceMemory ? nav.deviceMemory + "GB" : "알 수 없음"),
       "CPU 코어: " + (nav.hardwareConcurrency || "알 수 없음"),
       "교차 출처 격리(crossOriginIsolated): " + (window.crossOriginIsolated ? "예" : "아니오"),
+      "녹음하기(MediaRecorder): " + (getUserMedia && MediaRec ? "있음" : "없음"),
       "받아쓰기 도구: @huggingface/transformers " + diag.version,
       "고른 모델: " + (diag.model || "아직 없음") + (diag.device ? " (" + diag.device + ")" : "")
     ];
@@ -486,6 +729,7 @@
   function dbPut(rec) { return dbTx("readwrite", function (s) { s.put(rec); }); }
   function dbDel(id) { return dbTx("readwrite", function (s) { s.delete(id); }); }
 
+  var RECENT_MAX = 6;
   var records = [];
   var storeOk = true;
   function loadRecords() {
@@ -497,36 +741,50 @@
     });
   }
   function recordMeta(r) {
-    var parts = [L.fmtDate(r.createdAt), "길이 " + L.fmtDurationKo(r.duration), (L.LEVELS[r.level] || {}).label || ""];
+    var parts = ["길이 " + L.fmtDurationKo(r.duration), (L.LEVELS[r.level] || {}).label || ""];
     return parts.filter(Boolean).join(" · ");
   }
-  function renderRecords() {
-    var ul = $("rec-list"); clear(ul);
-    records.forEach(function (r) {
-      var li = el("li");
-      var open = el("button", "open"); open.type = "button";
-      open.setAttribute("data-id", r.id);
-      open.appendChild(el("span", "t", r.title || "제목 없음"));
-      var m = el("span", "m", recordMeta(r));
-      open.appendChild(m);
-      open.setAttribute("aria-label", (r.title || "제목 없음") + " 열기");
-      open.addEventListener("click", function () { openRecord(r.id); });
-      li.appendChild(open);
-      if (r.stopped) li.appendChild(el("span", "badge clay", "중간에 멈춤"));
+  // 한 줄: 둥근 그림, 종류(파일/녹음) 위에 제목, 오른쪽에 때. full 이면 길이·정확도와 이름 바꾸기·지우기도.
+  function recordRow(r, full) {
+    var li = el("li");
+    var kind = L.recordKind(r), title = r.title || "제목 없음", when = L.fmtWhen(r.createdAt);
+    var open = el("button", "open"); open.type = "button";
+    open.setAttribute("data-id", r.id);
+    var dot = el("span", "dot " + kind); dot.appendChild(icon(kind === "record" ? "mic" : "file"));
+    var tt = el("span", "tt");
+    tt.appendChild(el("span", "k", L.kindLabel(r)));
+    tt.appendChild(el("span", "t", title));
+    if (full) tt.appendChild(el("span", "m", recordMeta(r)));
+    open.appendChild(dot); open.appendChild(tt); open.appendChild(el("span", "when", when));
+    open.setAttribute("aria-label", title + " 열기 (" + L.kindLabel(r) + ", " + when + ")");
+    open.addEventListener("click", function () { openRecord(r.id); });
+    li.appendChild(open);
+    if (r.stopped) li.appendChild(el("span", "badge clay", "중간에 멈춤"));
+    if (full) {
       var acts = el("span", "acts");
       var ren = el("button", "ghost rename", "이름 바꾸기"); ren.type = "button";
-      ren.setAttribute("aria-label", (r.title || "제목 없음") + " 이름 바꾸기");
+      ren.setAttribute("aria-label", title + " 이름 바꾸기");
       ren.addEventListener("click", function () { renameRecord(r.id); });
       var del = el("button", "ghost danger delete", "지우기"); del.type = "button";
-      del.setAttribute("aria-label", (r.title || "제목 없음") + " 지우기");
+      del.setAttribute("aria-label", title + " 지우기");
       del.addEventListener("click", function () { deleteRecord(r.id); });
       acts.appendChild(ren); acts.appendChild(del);
       li.appendChild(acts);
-      ul.appendChild(li);
+    }
+    return li;
+  }
+  function renderRecords() {
+    var ul = $("rec-list"), recent = $("recent-list");
+    clear(ul); clear(recent);
+    records.forEach(function (r, i) {
+      ul.appendChild(recordRow(r, true));
+      if (i < RECENT_MAX) recent.appendChild(recordRow(r, false));
     });
-    ul.hidden = !records.length;
-    $("rec-empty").hidden = !!records.length;
-    $("rec-empty").textContent = storeOk ? "아직 기록이 없어요." : "이 브라우저에서는 기록을 남길 수 없어요. (사생활 보호 창이거나 저장이 막혀 있어요.)";
+    ul.hidden = recent.hidden = !records.length;
+    $("rec-empty").hidden = $("recent-empty").hidden = !!records.length;
+    var blocked = "이 브라우저에서는 기록을 남길 수 없어요. (사생활 보호 창이거나 저장이 막혀 있어요.)";
+    $("rec-empty").textContent = storeOk ? "아직 기록이 없어요." : blocked;
+    $("recent-empty").textContent = storeOk ? "아직 기록이 없어요. 위에서 받아쓰기를 시작해 보세요." : blocked;
   }
   function findRecord(id) { for (var i = 0; i < records.length; i++) if (records[i].id === id) return records[i]; return null; }
   function saveRecord(rec) {
@@ -552,22 +810,147 @@
     dbDel(id).catch(function () {});
   }
 
-  // ------------------------------------------------------------------ 파일 고르기
-  var pickedFile = null;
-  function setFile(f) {
+  // ------------------------------------------------------------------ 새 받아쓰기 창
+  var dlgOpen = false, dlgReturn = null, curTab = "file";
+  function focusables(root) {
+    return Array.prototype.filter.call(root.querySelectorAll("button, input, select, textarea, a[href], [tabindex]"), function (e) {
+      if (e.disabled || e.getAttribute("tabindex") === "-1" || !shown(e)) return false;
+      if (e.type === "radio" && !e.checked) {
+        // 묶음 안에 고른 것이 있으면 그것만 Tab 으로 닿습니다.
+        var g = root.querySelector('input[type="radio"][name="' + e.name + '"]:checked');
+        if (g && !g.disabled) return false;
+      }
+      return true;
+    });
+  }
+  function firstFocus() {
+    var want = curTab === "record" ? ($("btn-rec-start").disabled || $("btn-rec-start").hidden ? $("tab-rec") : $("btn-rec-start")) : $("btn-pick");
+    return shown(want) && !want.disabled ? want : focusables($("dlg-new"))[0];
+  }
+  function openNew(tab, file) {
+    if (run) return;
+    if (file) setFile(file, "file");
+    if (!dlgOpen) {
+      dlgReturn = document.activeElement;
+      $("dlg-new").hidden = false;
+      dlgOpen = true;
+      $("app").setAttribute("inert", "");
+      $("app").setAttribute("aria-hidden", "true");
+    }
+    $("dlg-error").hidden = true;
+    selectTab(tab || curTab, false);
+    var f = firstFocus(); if (f) f.focus();
+  }
+  // returnFocus: false 이면 포커스를 되돌리지 않음 (받아쓰기를 시작할 때)
+  function closeNew(returnFocus) {
+    if (!dlgOpen) return true;
+    if (recSt && !recSt.stopping) {
+      if (!window.confirm("녹음하는 중이에요. 창을 닫으면 지금까지 녹음한 소리는 사라져요. 닫을까요?")) return false;
+    }
+    discardRecording();
+    $("dlg-new").hidden = true;
+    dlgOpen = false;
+    $("app").removeAttribute("inert");
+    $("app").removeAttribute("aria-hidden");
+    if (returnFocus !== false) {
+      var r = dlgReturn;
+      if (r && r !== document.body && r.focus && document.body.contains(r) && shown(r) && !r.disabled) { try { r.focus(); } catch (e) {} }
+      else if (curView === "view-home") $("home-title").focus();
+    }
+    dlgReturn = null;
+    return true;
+  }
+  $("dlg-close").addEventListener("click", function () { closeNew(); });
+  $("dlg-cancel").addEventListener("click", function () { closeNew(); });
+  $("dlg-new").addEventListener("mousedown", function (e) { if (e.target === $("dlg-new")) closeNew(); });
+  document.addEventListener("keydown", function (e) {
+    if (!dlgOpen) return;
+    if (e.key === "Escape") { e.preventDefault(); closeNew(); return; }
+    if (e.key === "Tab") {
+      var d = $("dlg-new"), f = focusables(d);
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1], a = document.activeElement;
+      if (!d.contains(a)) { e.preventDefault(); first.focus(); }
+      else if (e.shiftKey && a === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+    }
+  });
+  // 창 밖으로 포커스가 나가면 (예: 라디오 묶음에서 Tab) 다시 창 안으로
+  document.addEventListener("focusin", function (e) {
+    if (!dlgOpen || $("dlg-new").contains(e.target)) return;
+    var f = focusables($("dlg-new"))[0]; if (f) f.focus();
+  });
+
+  function selectTab(name, focus) {
+    if (recSt) return;
+    curTab = name === "record" ? "record" : "file";
+    var rec = curTab === "record";
+    $("tab-file").setAttribute("aria-selected", rec ? "false" : "true");
+    $("tab-rec").setAttribute("aria-selected", rec ? "true" : "false");
+    $("tab-file").tabIndex = rec ? -1 : 0;
+    $("tab-rec").tabIndex = rec ? 0 : -1;
+    $("panel-file").hidden = rec;
+    $("panel-rec").hidden = !rec;
+    if (rec) checkRecSupport();
+    updateStartState();
+    if (focus) $(rec ? "tab-rec" : "tab-file").focus();
+  }
+  $("tab-file").addEventListener("click", function () { selectTab("file", false); });
+  $("tab-rec").addEventListener("click", function () { selectTab("record", false); });
+  $("tabs").addEventListener("keydown", function (e) {
+    var k = e.key;
+    if (k === "ArrowLeft" || k === "ArrowRight" || k === "Home" || k === "End") {
+      e.preventDefault();
+      var next = k === "Home" ? "file" : k === "End" ? "record" : (curTab === "file" ? "record" : "file");
+      selectTab(next, true);
+    }
+  });
+
+  // ------------------------------------------------------------------ 받아쓸 소리 고르기 (파일 또는 녹음)
+  var pickedFile = null, pickedKind = null;
+  function setFile(f, kind) {
     if (!f) return;
     pickedFile = f;
-    $("fname").textContent = f.name;
-    $("fname").hidden = false;
-    $("drop-big").textContent = "이 파일을 받아써요";
-    $("drop").classList.add("has");
-    $("btn-pick").textContent = "다른 파일 고르기";
-    $("btn-start").disabled = false;
-    $("start-hint").textContent = "";
+    pickedKind = kind === "record" ? "record" : "file";
     hideStartError();
+    $("dlg-error").hidden = true;
+    renderPicked();
+  }
+  function resetPick() {
+    pickedFile = null; pickedKind = null;
+    try { $("file").value = ""; } catch (e) {}
+    renderPicked();
+  }
+  function renderPicked() {
+    var isFile = !!pickedFile && pickedKind === "file";
+    $("fname").textContent = isFile ? pickedFile.name : "";
+    $("fname").hidden = !isFile;
+    $("drop-big").textContent = isFile ? "이 파일을 받아써요" : "녹음 파일을 여기에 끌어다 놓으세요";
+    $("drop").classList.toggle("has", isFile);
+    $("btn-pick").textContent = isFile ? "다른 파일 고르기" : "파일 고르기";
+    if (!recSt) {
+      var isRec = !!pickedFile && pickedKind === "record";
+      $("rec-start-label").textContent = isRec ? "다시 녹음하기" : "녹음 시작";
+      clear($("rec-state"));
+      if (isRec) {
+        $("rec-state").appendChild(document.createTextNode("녹음을 마쳤어요: "));
+        $("rec-state").appendChild(el("b", null, pickedFile.name));
+      } else {
+        $("rec-state").textContent = "‘녹음 시작’을 누르면 이 PC의 마이크로 녹음해요.";
+      }
+      if (!isRec) $("rec-time").textContent = "0:00";
+    }
+    updateStartState();
+  }
+  function updateStartState() {
+    var busy = !!recSt;
+    $("btn-start").disabled = !pickedFile || busy;
+    $("start-hint").textContent = busy ? "녹음을 끝내면 받아쓸 수 있어요."
+      : pickedFile ? "받아쓸 것: " + pickedFile.name + (pickedKind === "record" ? " (녹음)" : "")
+      : curTab === "record" ? "먼저 녹음해 주세요." : "먼저 녹음 파일을 골라 주세요.";
   }
   $("btn-pick").addEventListener("click", function () { $("file").click(); });
-  $("file").addEventListener("change", function () { var f = $("file").files && $("file").files[0]; if (f) setFile(f); });
+  $("file").addEventListener("change", function () { var f = $("file").files && $("file").files[0]; if (f) setFile(f, "file"); });
   var drop = $("drop");
   ["dragenter", "dragover"].forEach(function (ev) {
     drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); });
@@ -578,9 +961,138 @@
   drop.addEventListener("drop", function (e) {
     e.preventDefault();
     var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (f) setFile(f);
+    if (f) setFile(f, "file");
   });
 
+  // ------------------------------------------------------------------ 녹음하기 (마이크)
+  var recSt = null;      // 녹음하는 중: { stream, mr, chunks, startedAt, timer, stopping, done, discard }
+  var recPending = null; // 마이크 허락을 기다리는 중
+  function recSupported() { return !!(getUserMedia && MediaRec); }
+  function showRecError(text) { $("rec-error").textContent = text; $("rec-error").hidden = false; }
+  function hideRecError() { $("rec-error").hidden = true; }
+  function checkRecSupport() {
+    if (recSupported()) { $("btn-rec-start").disabled = false; return true; }
+    $("btn-rec-start").disabled = true;
+    showRecError("이 브라우저에서는 녹음할 수 없어요. ‘파일’에서 녹음 파일을 골라 받아써 주세요.");
+    return false;
+  }
+  function stopTracks(stream) {
+    try { (stream && stream.getTracks ? stream.getTracks() : []).forEach(function (t) { try { t.stop(); } catch (e) {} }); } catch (e) {}
+  }
+  function micErrorText(e) {
+    var n = e && e.name || "";
+    if (n === "NotAllowedError" || n === "SecurityError" || n === "PermissionDeniedError")
+      return "마이크를 쓰도록 허락받지 못해서 녹음할 수 없어요. 브라우저 주소창 옆의 마이크 표시에서 허락한 뒤 다시 눌러 주세요. ‘파일’에서 녹음 파일을 골라 받아써도 돼요.";
+    if (n === "NotFoundError" || n === "DevicesNotFoundError" || n === "OverconstrainedError")
+      return "마이크를 찾지 못했어요. 마이크가 연결되어 있는지 확인해 주세요. ‘파일’에서 녹음 파일을 골라 받아써도 돼요.";
+    if (n === "NotReadableError" || n === "TrackStartError")
+      return "마이크를 열지 못했어요. 다른 프로그램이 마이크를 쓰고 있는지 확인해 주세요.";
+    return "녹음을 시작하지 못했어요. ‘파일’에서 녹음 파일을 골라 받아써 주세요.";
+  }
+  function recTick() {
+    if (!recSt) return;
+    $("rec-time").textContent = L.fmtClock((now() - recSt.startedAt) / 1000);
+  }
+  function setRecUi(on) {
+    $("recbox").classList.toggle("on", on);
+    $("btn-rec-start").hidden = on;
+    $("btn-rec-stop").hidden = !on;
+    $("btn-rec-stop").disabled = false;
+    $("tab-file").disabled = on;
+  }
+  function startRecording() {
+    if (recSt || recPending || run) return;
+    if (!checkRecSupport()) return;
+    hideRecError();
+    var token = {};
+    recPending = token;
+    $("btn-rec-start").disabled = true;
+    $("rec-state").textContent = "마이크를 여는 중이에요… 브라우저가 물으면 마이크를 허락해 주세요.";
+    Promise.resolve().then(function () { return getUserMedia({ audio: true }); }).then(function (stream) {
+      if (recPending !== token) { stopTracks(stream); return; }
+      recPending = null;
+      var mr;
+      try { mr = new MediaRec(stream); } catch (e) { stopTracks(stream); throw e; }
+      var st = { stream: stream, mr: mr, chunks: [], startedAt: now(), timer: null, stopping: false, done: false, discard: false };
+      mr.ondataavailable = function (ev) { if (ev && ev.data && ev.data.size) st.chunks.push(ev.data); };
+      mr.onstop = function () { finishRecording(st); };
+      mr.onerror = function (ev) {
+        if (st.done) return;
+        st.failed = (ev && ev.error && ev.error.name) || "error";
+        try { if (mr.state !== "inactive") mr.stop(); else finishRecording(st); } catch (e) { finishRecording(st); }
+      };
+      mr.start(1000);
+      recSt = st;
+      st.timer = setInterval(recTick, 500);
+      recTick();
+      setRecUi(true);
+      $("btn-rec-start").disabled = false;
+      $("rec-state").textContent = "녹음하는 중이에요. 다 말했으면 ‘녹음 끝내기’를 눌러 주세요.";
+      updateStartState();
+      $("btn-rec-stop").focus();
+    }).catch(function (e) {
+      if (recPending !== token) return;
+      recPending = null;
+      $("btn-rec-start").disabled = false;
+      renderPicked();
+      showRecError(micErrorText(e));
+    });
+  }
+  function stopRecording() {
+    var st = recSt;
+    if (!st || st.stopping) return;
+    st.stopping = true;
+    recTick();
+    clearInterval(st.timer);
+    $("btn-rec-stop").disabled = true;
+    $("rec-state").textContent = "녹음을 마무리하는 중이에요…";
+    try { if (st.mr.state !== "inactive") st.mr.stop(); else finishRecording(st); } catch (e) { finishRecording(st); }
+    stopTracks(st.stream);
+  }
+  function finishRecording(st) {
+    if (st.done) return;
+    st.done = true;
+    clearInterval(st.timer);
+    stopTracks(st.stream);
+    if (recSt === st) recSt = null;
+    if (st.discard) return;
+    setRecUi(false);
+    var type = st.mr.mimeType || (st.chunks[0] && st.chunks[0].type) || "audio/webm";
+    var blob = new Blob(st.chunks, { type: type });
+    st.chunks = [];
+    if (!blob.size) {
+      renderPicked();
+      showRecError(st.failed ? "녹음하는 중에 문제가 생겨서 소리를 남기지 못했어요. 다시 녹음해 주세요." : "녹음된 소리가 없어요. 다시 녹음해 주세요.");
+      return;
+    }
+    var name = L.recordingName(st.startedAt, type), file;
+    try { file = new File([blob], name, { type: type, lastModified: now() }); }
+    catch (e) { file = blob; try { file.name = name; } catch (e2) {} }
+    setFile(file, "record");
+    if (st.failed) showRecError("녹음하는 중에 문제가 생겨서 거기까지만 녹음했어요.");
+    if (dlgOpen) $("btn-start").focus();
+  }
+  // 창을 닫을 때: 녹음을 버리고 마이크를 끕니다.
+  function discardRecording() {
+    recPending = null;
+    var st = recSt;
+    if (st) {
+      st.discard = true;
+      recSt = null;
+      clearInterval(st.timer);
+      try { if (st.mr.state !== "inactive") st.mr.stop(); } catch (e) {}
+      stopTracks(st.stream);
+      st.chunks = [];
+      setRecUi(false);
+    }
+    $("btn-rec-start").disabled = !recSupported();
+    renderPicked();
+  }
+  $("btn-rec-start").addEventListener("click", startRecording);
+  $("btn-rec-stop").addEventListener("click", stopRecording);
+
+  // ------------------------------------------------------------------ 안내 (홈 화면 위쪽)
+  var partialForError = null, partialFile = null;
   function showStartError(text, detail, partialRec) {
     $("start-error-text").textContent = text;
     $("start-error-detail").textContent = detail || "(자세한 내용 없음)";
@@ -590,9 +1102,14 @@
     $("start-error").hidden = false;
   }
   function hideStartError() { $("start-error").hidden = true; partialForError = null; }
-  var partialForError = null;
   $("btn-partial").addEventListener("click", function () { if (partialForError) showResult(partialForError, partialFile); });
-  var partialFile = null;
+  $("btn-retry").addEventListener("click", function () { openNew(pickedKind === "record" ? "record" : "file"); });
+  function backHomeWithError(text, detail, partialRec) {
+    renderHome();
+    show("view-home");
+    showStartError(text, detail, partialRec);
+    $("home-title").focus();
+  }
 
   // ------------------------------------------------------------------ 소리 풀기
   function readBuffer(file) {
@@ -658,24 +1175,31 @@
   }
 
   function startRun() {
-    if (!pickedFile || run) return;
+    if (!pickedFile || run || recSt) return;
     var level = selectedValue("level") || "normal";
     var plan = L.levelPlan(level, gpu);
-    if (!plan) { showStartError("이 PC에서는 그 정확도를 쓸 수 없어요. 다른 정확도를 골라 주세요.", "no plan for level " + level); return; }
+    if (!plan) {
+      $("dlg-error").textContent = "이 PC에서는 그 정확도를 쓸 수 없어요. 다른 정확도를 골라 주세요.";
+      $("dlg-error").hidden = false;
+      return;
+    }
     var lang = selectedValue("lang") || "ko";
     hideStartError();
+    closeNew(false);
     run = {
-      file: pickedFile, level: level, plan: plan, language: lang === "auto" ? null : lang,
+      file: pickedFile, kind: pickedKind || "file", level: level, plan: plan, language: lang === "auto" ? null : lang,
       startedAt: now(), workStart: null, segments: [], doneSamples: 0, total: 0, duration: 0,
       worker: null, cancelled: false, device: plan.device, liveText: ""
     };
+    setWorking(true);
     diag.model = plan.model; diag.device = plan.device; renderDiag();
     clear($("live"));
     $("run-notice").hidden = true;
     $("run-device").textContent = plan.device === "webgpu" ? "그래픽 가속으로 받아써요." : "그래픽 가속 없이 CPU로 받아써요. 시간이 꽤 걸려요.";
-    setStage("녹음 파일을 읽는 중");
+    setStage(run.kind === "record" ? "녹음한 소리를 읽는 중" : "녹음 파일을 읽는 중");
     setBar(null);
     show("view-run");
+    $("run-stage").focus();
     run.timer = setInterval(tick, 1000);
     tick();
     var myRun = run;
@@ -701,8 +1225,7 @@
     r.windowCount = todo.length;
     if (!todo.length) {
       endRun();
-      show("view-start");
-      showStartError("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.", "all " + windows.length + " windows below silence threshold");
+      backHomeWithError("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.", "all " + windows.length + " windows below silence threshold");
       return;
     }
     var w;
@@ -798,6 +1321,7 @@
     if (r.worker) { try { r.worker.terminate(); } catch (e) {} }
     r.worker = null;
     run = null;
+    setWorking(false);
     return r;
   }
 
@@ -805,6 +1329,7 @@
     var workSec = r.workStart != null ? (now() - r.workStart) / 1000 : 0;
     return {
       id: "r" + now().toString(36) + Math.random().toString(36).slice(2, 8),
+      kind: r.kind === "record" ? "record" : "file",
       title: L.baseName(r.file.name), fileName: r.file.name,
       createdAt: now(), duration: r.duration, doneSec: r.doneSamples / L.SAMPLE_RATE,
       level: r.level, model: r.plan.model, device: r.device, language: r.language,
@@ -816,6 +1341,7 @@
   function finishRun(stopped) {
     var r = endRun(); if (!r) return;
     var rec = makeRecord(r, stopped);
+    if (pickedFile === r.file) resetPick();
     saveRecord(rec).then(function (ok) { if (!ok && cur && cur.rec === rec) storeNote(); });
     showResult(rec, r.file);
   }
@@ -828,8 +1354,7 @@
       saveRecord(rec);
     }
     partialFile = r.file;
-    show("view-start");
-    showStartError(text + (rec ? " 그때까지 받아쓴 글은 ‘중간에 멈춤’으로 남겨 두었어요." : ""), detail, rec);
+    backHomeWithError(text + (rec ? " 그때까지 받아쓴 글은 ‘중간에 멈춤’으로 남겨 두었어요." : ""), detail, rec);
   }
 
   $("btn-start").addEventListener("click", startRun);
@@ -838,11 +1363,10 @@
     run.cancelled = true;
     if (run.segments.length) { finishRun(true); return; }
     endRun();
-    show("view-start");
-    showStartError("받아쓰기를 멈췄어요. 아직 받아쓴 글이 없어서 기록은 남기지 않았어요.", "stopped by user before any text");
+    backHomeWithError("받아쓰기를 멈췄어요. 아직 받아쓴 글이 없어서 기록은 남기지 않았어요.", "stopped by user before any text");
   });
   window.addEventListener("beforeunload", function (e) {
-    if (!run) return;
+    if (!run && !recSt) return;
     e.preventDefault();
     e.returnValue = "";
     return "";
@@ -869,17 +1393,28 @@
       $("r-repick").hidden = false;
     }
   }
+  // 결과 화면을 떠날 때: 제목을 저장하고 소리를 놓아 줍니다.
+  function leaveResult() {
+    clearTimeout(titleTimer);
+    commitTitle();
+    try { $("r-audio").pause(); } catch (e) {}
+    setAudio(null); $("r-repick").hidden = true;
+    cur = null;
+  }
   function showResult(rec, file) {
-    if (cur && cur.audioUrl) { try { URL.revokeObjectURL(cur.audioUrl); } catch (e) {} }
+    if (curView === "view-result") leaveResult();
     cur = { rec: rec, audioUrl: null };
     $("r-title").value = rec.title || "";
-    $("r-meta").textContent = recordMeta(rec) + (rec.device ? " · " + (rec.device === "webgpu" ? "그래픽 가속" : "CPU") : "");
+    $("r-meta").textContent = [L.fmtWhen(rec.createdAt), L.kindLabel(rec), recordMeta(rec)].join(" · ") + (rec.device ? " · " + (rec.device === "webgpu" ? "그래픽 가속" : "CPU") : "");
     $("r-speed").textContent = rec.workSec > 0 ? L.speedSentence(rec.duration, rec.workSec, rec.stopped ? rec.doneSec : null) : "";
     $("r-stopped").hidden = !rec.stopped;
     $("r-store-note").hidden = true;
     if (!storeOk) storeNote();
     $("r-msg").textContent = "";
     $("r-q").value = "";
+    $("r-repick-text").textContent = L.recordKind(rec) === "record"
+      ? "녹음한 소리는 보관하지 않아서 다시 들을 수 없어요. 소리 파일이 있으면 골라 주세요"
+      : "다시 들으려면 녹음 파일을 다시 골라 주세요";
     setAudio(file || null);
     renderParas();
     renderKeywords();
@@ -991,20 +1526,23 @@
     $("r-msg").textContent = "글 파일을 내려받기 폴더에 저장했어요.";
   });
   $("r-new").addEventListener("click", function () {
-    commitTitle();
-    setAudio(null); $("r-repick").hidden = true;
-    cur = null;
-    show("view-start");
+    goHome(false);
+    openNew("file");
   });
 
   // ------------------------------------------------------------------ 시작
+  renderHome();
   renderLevels();
   renderDiag();
+  renderPicked();
+  show("view-home");
   loadRecords();
   detectGpu().then(applyGpu, function () { applyGpu({ ok: false, reason: "error" }); });
 
   // 시험에서만 씁니다.
-  window.sorigulWeb = { state: function () { return { run: run, cur: cur, records: records, gpu: gpu }; } };
+  window.sorigulWeb = {
+    state: function () { return { run: run, cur: cur, records: records, gpu: gpu, view: curView, dialog: dlgOpen, tab: curTab, picked: pickedFile, pickedKind: pickedKind, recording: !!recSt }; }
+  };
 })();
 </script>
 </body>
