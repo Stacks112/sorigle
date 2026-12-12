@@ -173,6 +173,66 @@
   }
 
   function normText(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
+  function cleanText(t) { return normText(collapseLoops(normText(t))); }
+
+  // 아무도 하지 않은 말인데 모델이 조용한 곳이나 잡음에서 지어내는 줄들 (영상 자막에서 배운 끝인사·자막 표시).
+  // 이 중 하나라도 들어 있는 조각은 늘 버립니다. 새로 보이면 여기에 한 줄씩 더하면 됩니다.
+  var HALLUCINATIONS = [
+    /자막\s*by/i,
+    /한글\s*자막/,
+    /자막\s*제공/,
+    /자막\s*제작/,
+    /시청\s*해\s*주셔서\s*감사/,
+    /구독\s*과\s*좋아요/,
+    /다음\s*영상에서\s*만나/,
+    /[A-Z]{2,5}\s*뉴스\s*[가-힣]{2,4}\s*입니다/,   // 방송 뉴스의 끝맺음 ("XYZ 뉴스 홍길동입니다")
+    /thanks?\s+(you\s+)?for\s+watching/i,
+    /subtitles?\s+by/i
+  ];
+  function isHallucination(text) {
+    var t = String(text || "");
+    return HALLUCINATIONS.some(function (re) { return re.test(t); });
+  }
+
+  var PUNCT_ALL = /[\s　.,!?;:'"`~\-–—…·()[\]{}<>«»“”‘’。、！？「」『』♪♫*#_/\\|]+/g;
+  function bareText(text) { return String(text || "").replace(PUNCT_ALL, ""); }
+
+  /** "아 아", "음...", "어 어 어" 처럼 뜻 없는 소리(아·어·음·으·에·오·흠)만 있는 조각. "네", "응" 같은 대답은 아님. */
+  function isFillerOnly(text) {
+    var b = bareText(text);
+    return !!b && /^[아어음으에오흠]+$/.test(b);
+  }
+
+  // 인사말만 있는 조각: 조용한 곳에서 모델이 지어내는 흔한 말들.
+  var STOCK_ONLY = /^(?:안녕하세요|안녕하십니까|감사합니다|감사드립니다|고맙습니다|수고하셨습니다|수고많으셨습니다|수고하세요)+$/;
+  function isStockOnly(text) {
+    var b = bareText(text);
+    return !!b && STOCK_ONLY.test(b);
+  }
+
+  function nonSpaceLen(text) { return String(text || "").replace(/\s+/g, "").length; }
+
+  /**
+   * 한 조각(창)에서 나온 [{start,end,text}] 를 거릅니다 (다른 창과 상관없는 규칙만).
+   * - 지어낸 끝인사·자막 표시, 뜻 없는 소리만 있는 줄은 버림
+   * - 남은 것이 모두 인사말뿐이고, 창 길이에 비해 글이 아주 적으면(문장부호·빈칸 빼고 1초에 1자 미만) 창 전체를 버림
+   * 남긴 조각은 text 를 다듬어 돌려줍니다.
+   */
+  var STOCK_SPARSE_CPS = 1;
+  function dropWindowNoise(segs, winDurSec) {
+    var out = [];
+    (segs || []).forEach(function (s) {
+      var text = cleanText(s && s.text);
+      if (!text || ONLY_PUNCT.test(text) || isHallucination(text) || isFillerOnly(text)) return;
+      out.push({ start: s.start, end: s.end, text: text });
+    });
+    if (out.length) {
+      var all = out.map(function (s) { return s.text; }).join(" ");
+      var dur = Math.max(1, num(winDurSec) || 0);
+      if (isStockOnly(all) && bareText(all).length < dur * STOCK_SPARSE_CPS) return [];
+    }
+    return out;
+  }
 
   /**
    * 헛소리 거르기. kept 는 지금까지 남긴 조각들(바꾸지 않음), incoming 은 새 조각들.
@@ -182,13 +242,203 @@
     var last = (kept || []).slice(-2).map(function (s) { return normText(s.text); });
     var out = [];
     (incoming || []).forEach(function (seg) {
-      var text = normText(collapseLoops(normText(seg.text)));
-      if (!text || ONLY_PUNCT.test(text)) return;
+      var text = cleanText(seg.text);
+      if (!text || ONLY_PUNCT.test(text) || isHallucination(text) || isFillerOnly(text)) return;
       if (last.length === 2 && last[0] === text && last[1] === text) return;
       out.push({ start: seg.start, end: seg.end, text: text });
       last.push(text); if (last.length > 2) last.shift();
     });
     return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 말소리 찾기 (일꾼에서 씀). 일꾼은 import "./lib.js" 로 이 파일을 읽어 self.SorigulLib 로 씁니다.
+  // ---------------------------------------------------------------------------
+  var VAD = {
+    model: "onnx-community/silero-vad",
+    frame: 512,            // 16kHz 에서 한 번에 보는 표본 수
+    frameSec: 0.032,       // 512 / 16000
+    stateSize: 2 * 1 * 128,
+    threshold: 0.35,       // 이 값 이상이면 말소리로 봄
+    minSpeechSec: 0.4,     // 말소리가 이보다 적은 창은 받아쓰지 않음
+    retrySpeechSec: 8,     // 말소리가 이만큼 넘는데
+    retryCps: 1            // 남은 글이 말소리 1초에 1자 미만이면 반으로 나눠 다시 받아씀
+  };
+
+  /** 말소리 확률들 → 말소리 초 (문턱 이상인 칸 수 × 칸 길이) */
+  function speechSecFromProbs(probs, threshold, frameSec) {
+    var thr = threshold == null ? VAD.threshold : threshold;
+    var fs = frameSec == null ? VAD.frameSec : frameSec;
+    var n = 0;
+    for (var i = 0; i < (probs ? probs.length : 0); i++) if (probs[i] >= thr) n++;
+    return r2(n * fs);
+  }
+
+  /**
+   * 말소리 찾기 모델이 한 칸에 돌려준 결과를 검사합니다.
+   * 알맞으면 {prob, state} (state 는 다음 칸에 넣을 stateN), 모양이나 값이 이상하면 null.
+   */
+  function readVadStep(out) {
+    if (!out || typeof out !== "object") return null;
+    var o = out.output, st = out.stateN;
+    if (!o || !o.data || !(o.data.length >= 1)) return null;
+    var p = Number(o.data[0]);
+    if (!isFinite(p) || p < -1e-3 || p > 1 + 1e-3) return null;
+    if (!st || !st.data || st.data.length !== VAD.stateSize) return null;
+    if (Array.isArray(st.dims) && st.dims.join(",") !== "2,1,128") return null;
+    for (var i = 0; i < st.data.length; i++) if (!isFinite(st.data[i])) return null;
+    return { prob: Math.min(1, Math.max(0, p)), state: st };
+  }
+
+  /** 말소리 찾기가 꺼졌을 때 쓰는 대신값: 0.2초 칸 가운데 소리 세기가 문턱을 넘는 칸들의 시간 */
+  function loudSec(samples, opts) {
+    opts = opts || {};
+    var sr = opts.sampleRate || SAMPLE_RATE;
+    var frame = Math.max(1, Math.round((opts.frameSec || 0.2) * sr));
+    var thr = opts.silenceRms == null ? 0.003 : opts.silenceRms;
+    var n = 0, total = samples ? samples.length : 0;
+    for (var i = 0; i < total; i += frame) if (rms(samples, i, Math.min(total, i + frame)) >= thr) n++;
+    return r2(n * frame / sr);
+  }
+
+  /** 창을 반으로 나눌 자리: 가운데 1/3 안에서 가장 조용한 칸(512 표본)의 가운데. 표본 번호. */
+  function quietestCut(samples, frame) {
+    var n = samples ? samples.length : 0;
+    frame = Math.max(1, frame || VAD.frame);
+    var lo = Math.floor(n / 3), hi = Math.floor(2 * n / 3);
+    var best = -1, bestE = Infinity;
+    for (var f = lo; f + frame <= hi; f += frame) {
+      var e = rms(samples, f, f + frame);
+      if (e < bestE) { bestE = e; best = f; }
+    }
+    var cut = best < 0 ? Math.floor(n / 2) : best + Math.floor(frame / 2);
+    return Math.min(Math.max(cut, 1), Math.max(1, n - 1));
+  }
+
+  /** 모델 조각들(창 안 시각) → 거른 뒤 남는 글자 수 (빈칸 빼고) */
+  function windowTextChars(chunks, winDurSec) {
+    return dropWindowNoise(offsetSegments(chunks, 0, winDurSec), winDurSec)
+      .reduce(function (a, s) { return a + nonSpaceLen(s.text); }, 0);
+  }
+
+  function needsRetry(speechSec, chars) {
+    return speechSec >= VAD.retrySpeechSec && chars < speechSec * VAD.retryCps;
+  }
+
+  /**
+   * 창 하나를 받아쓰는 순서 (일꾼이 씀, 시험은 가짜로).
+   * samples: 이 창의 소리. deps = {
+   *   sampleRate,
+   *   detectSpeech(samples) → Promise<말소리 초 | null>   (null 이면 말소리 찾기가 꺼진 것)
+   *   transcribe(samples)   → Promise<[{text, timestamp:[s,e]}]>  (시각은 넘겨준 소리 안의 초)
+   * }
+   * 돌려주는 값: Promise<{ chunks, speechSec, vad, noSpeech, retried, retryUsed }>
+   *  - 말소리 찾기가 켜져 있고 말소리가 0.4초 미만이면 받아쓰지 않고 noSpeech
+   *  - 말소리가 8초 이상인데 글이 아주 적으면 가장 조용한 자리에서 반으로 나눠 한 번 더 받아쓰고, 글이 더 많은 쪽을 씀
+   *  - 말소리 찾기가 꺼져 있으면 말소리 초 대신 loudSec 을 씀 (건너뛰기는 하지 않음)
+   */
+  function transcribeWindow(samples, deps) {
+    var sr = deps.sampleRate || SAMPLE_RATE;
+    var dur = samples.length / sr;
+    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false };
+    return Promise.resolve().then(function () { return deps.detectSpeech ? deps.detectSpeech(samples) : null; })
+      .then(function (sp) {
+        res.vad = typeof sp === "number" && isFinite(sp);
+        res.speechSec = res.vad ? r2(sp) : loudSec(samples, { sampleRate: sr });
+        if (res.vad && res.speechSec < VAD.minSpeechSec) { res.noSpeech = true; return res; }
+        return deps.transcribe(samples).then(function (chunks) {
+          res.chunks = chunks || [];
+          var chars = windowTextChars(res.chunks, dur);
+          if (!needsRetry(res.speechSec, chars) || samples.length < 2) return res;
+          res.retried = true;
+          var cut = quietestCut(samples, Math.round(VAD.frameSec * sr));
+          var cutSec = cut / sr;
+          return deps.transcribe(samples.subarray(0, cut)).then(function (a) {
+            return deps.transcribe(samples.subarray(cut)).then(function (b) {
+              var merged = (a || []).concat((b || []).map(function (c) {
+                var ts = Array.isArray(c.timestamp) ? c.timestamp : [];
+                var s = num(ts[0]), e = num(ts[1]);
+                return { text: c.text, timestamp: [isNaN(s) ? null : r2(s + cutSec), isNaN(e) ? null : r2(e + cutSec)] };
+              }));
+              if (windowTextChars(merged, dur) > chars) { res.chunks = merged; res.retryUsed = true; }
+              return res;
+            });
+          });
+        });
+      });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 문단 안의 문장 조각 (들으면서 지금 문장 칠하기)
+  // ---------------------------------------------------------------------------
+  /**
+   * 문단마다 그 문단을 이루는 조각들: [[{start, end, from, to}], ...]
+   * from/to 는 문단 글 안의 글자 자리. 조각 글을 " " 로 이으면 문단 글과 같아야 하고,
+   * 맞지 않거나(예전 기록에 조각이 없을 때) 하면 문단 전체를 한 조각(whole)으로 둡니다.
+   */
+  function paragraphPieces(paragraphs, segments) {
+    var segs = (segments || []).filter(function (s) { return s && String(s.text || "").trim(); });
+    var k = 0;
+    return (paragraphs || []).map(function (p) {
+      var text = String(p.text || "");
+      var whole = [{ start: p.start, end: p.end, from: 0, to: text.length, whole: true }];
+      var j = k;
+      while (j < segs.length && segs[j].start !== p.start) j++;
+      if (j >= segs.length) j = k;
+      var pieces = [], pos = 0;
+      while (j < segs.length && pos < text.length) {
+        var t = String(segs[j].text).trim();
+        if (text.substr(pos, t.length) !== t) break;
+        pieces.push({ start: num(segs[j].start), end: num(segs[j].end), from: pos, to: pos + t.length });
+        pos += t.length; j++;
+        if (pos < text.length) { if (text.charAt(pos) !== " ") break; pos++; }
+      }
+      if (!pieces.length || pieces[pieces.length - 1].to !== text.length || pieces.some(function (x) { return isNaN(x.start) || isNaN(x.end); })) return whole;
+      k = j;
+      return pieces;
+    });
+  }
+
+  /**
+   * 문단 글을 조각과 찾은 글자로 나눈 토막들: { runs: [{text, piece, hit}], hits }
+   * piece 는 조각 번호(조각 사이 빈칸은 -1), hit 은 찾은 글자 번호(아니면 -1).
+   * 찾기는 문단 전체에서 하므로 조각 경계를 넘는 찾은 글자도 하나로 셉니다.
+   */
+  function pieceRuns(text, pieces, q) {
+    text = String(text || "");
+    var hits = [], pos = 0;
+    splitMatches(text, q).forEach(function (part) {
+      if (part.hit) hits.push([pos, pos + part.text.length]);
+      pos += part.text.length;
+    });
+    var cuts = [0, text.length];
+    (pieces || []).forEach(function (p) { cuts.push(p.from, p.to); });
+    hits.forEach(function (h) { cuts.push(h[0], h[1]); });
+    cuts = cuts.filter(function (c) { return c >= 0 && c <= text.length; }).sort(function (a, b) { return a - b; });
+    var runs = [];
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      var a = cuts[i], b = cuts[i + 1];
+      if (b <= a) continue;
+      var pi = -1, hi = -1;
+      for (var x = 0; x < (pieces || []).length; x++) if (pieces[x].from <= a && b <= pieces[x].to) { pi = x; break; }
+      for (var y = 0; y < hits.length; y++) if (hits[y][0] <= a && b <= hits[y][1]) { hi = y; break; }
+      var last = runs[runs.length - 1];
+      if (last && last.piece === pi && last.hit === hi) last.text += text.slice(a, b);
+      else runs.push({ text: text.slice(a, b), piece: pi, hit: hi });
+    }
+    return { runs: runs, hits: hits.length };
+  }
+
+  /** 오름차순 starts 에서 start <= t 인 마지막 번호 (없으면 -1). 사이 빈 시간에는 앞 조각이 남습니다. */
+  function pieceAt(starts, t) {
+    t = num(t);
+    if (isNaN(t) || !starts || !starts.length || t < starts[0]) return -1;
+    var lo = 0, hi = starts.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= t) lo = mid; else hi = mid - 1;
+    }
+    return lo;
   }
 
   // ---------------------------------------------------------------------------
@@ -421,6 +671,11 @@
     levelPlan: levelPlan, sizeText: sizeText,
     mixDown: mixDown, rms: rms, planWindows: planWindows,
     offsetSegments: offsetSegments, collapseLoops: collapseLoops, guardSegments: guardSegments,
+    HALLUCINATIONS: HALLUCINATIONS, isHallucination: isHallucination, isFillerOnly: isFillerOnly, isStockOnly: isStockOnly,
+    dropWindowNoise: dropWindowNoise,
+    VAD: VAD, speechSecFromProbs: speechSecFromProbs, readVadStep: readVadStep, loudSec: loudSec, quietestCut: quietestCut,
+    windowTextChars: windowTextChars, needsRetry: needsRetry, transcribeWindow: transcribeWindow,
+    paragraphPieces: paragraphPieces, pieceRuns: pieceRuns, pieceAt: pieceAt,
     buildParagraphs: buildParagraphs,
     fmtStamp: fmtStamp, fmtClock: fmtClock, fmtDurationKo: fmtDurationKo, objParticle: objParticle,
     speedSentence: speedSentence, remainingText: remainingText, fmtMB: fmtMB, fmtDate: fmtDate,

@@ -18,6 +18,7 @@
     --leaf: #111111; --leaf-strong: #333333; --leaf-ink: #ffffff; --leaf-pale: #f1f1f1; --leaf-line: #8f8f8f;
     --clay: #b3261e; --clay-pale: #fdf0ee; --clay-ink: #8c1d18; --clay-line: #f0c4bf;
     --focus: #111111; --mark: #fff1a8; --mark-cur: #ffd84d; --mark-cur-ink: #111111; --star: #8a6d00;
+    --now: #d4d4d4; --now-ink: #111111;
     --shadow: 0 16px 48px rgba(0, 0, 0, .14); --scrim: rgba(0, 0, 0, .4);
   }
   [data-theme="dark"] {
@@ -28,6 +29,7 @@
     --leaf: #f2f2f2; --leaf-strong: #ffffff; --leaf-ink: #0f0f0f; --leaf-pale: rgba(255, 255, 255, .1); --leaf-line: rgba(255, 255, 255, .45);
     --clay: #ff8a7a; --clay-pale: rgba(255, 138, 122, .14); --clay-ink: #ffb4a8; --clay-line: rgba(255, 138, 122, .45);
     --focus: #ffffff; --mark: rgba(238, 196, 88, .32); --mark-cur: rgba(238, 196, 88, .75); --mark-cur-ink: #0f0f0f; --star: #e8b84a;
+    --now: #4a4a4a; --now-ink: #ffffff;
     --shadow: 0 16px 48px rgba(0, 0, 0, .5); --scrim: rgba(0, 0, 0, .62);
   }
   .brand .logo-bg { fill: var(--leaf); }
@@ -245,6 +247,9 @@
   }
   .stamp:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); }
   mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
+  /* 들으면서 지금 나오는 문장 (--now). 줄이 넘어가도 줄마다 둥글게. */
+  .ptext .piece { cursor: pointer; border-radius: 4px; }
+  .ptext .piece.now { background: var(--now); color: var(--now-ink); padding: 1px 0; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
   .rfoot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 
   /* ---------- 진단 정보 ---------- */
@@ -387,6 +392,7 @@
           </div>
           <p class="meta" id="r-meta"></p>
           <p class="speed" id="r-speed"></p>
+          <p class="note" id="r-skip" hidden></p>
           <p style="margin-top:6px" id="r-stopped" hidden><span class="badge clay">중간에 멈춤</span> <span class="note">그만하기 전까지 받아쓴 글만 있어요.</span></p>
           <p class="note" id="r-store-note" hidden></p>
 
@@ -615,7 +621,7 @@
   syncThemeBtn();
 
   // ------------------------------------------------------------------ 진단 정보
-  var diag = { gpu: "알아보는 중", adapter: "", model: "", device: "", version: L.TJS_VERSION };
+  var diag = { gpu: "알아보는 중", adapter: "", model: "", device: "", version: L.TJS_VERSION, vad: "" };
   function renderDiag() {
     var nav = window.navigator || {};
     var lines = [
@@ -627,7 +633,8 @@
       "교차 출처 격리(crossOriginIsolated): " + (window.crossOriginIsolated ? "예" : "아니오"),
       "녹음하기(MediaRecorder): " + (getUserMedia && MediaRec ? "있음" : "없음"),
       "받아쓰기 도구: @huggingface/transformers " + diag.version,
-      "고른 모델: " + (diag.model || "아직 없음") + (diag.device ? " (" + diag.device + ")" : "")
+      "고른 모델: " + (diag.model || "아직 없음") + (diag.device ? " (" + diag.device + ")" : ""),
+      "말소리 찾기(" + L.VAD.model + "): " + (diag.vad || "아직 안 씀")
     ];
     $("diag-text").textContent = lines.join("\n");
   }
@@ -1198,7 +1205,7 @@
     run = {
       file: pickedFile, kind: pickedKind || "file", level: level, plan: plan, language: lang === "auto" ? null : lang,
       startedAt: now(), workStart: null, segments: [], doneSamples: 0, total: 0, duration: 0,
-      worker: null, cancelled: false, device: plan.device, liveText: ""
+      worker: null, cancelled: false, device: plan.device, liveText: "", noSpeechCount: 0, retriedCount: 0
     };
     setWorking(true);
     diag.model = plan.model; diag.device = plan.device; renderDiag();
@@ -1281,6 +1288,10 @@
         $("run-device").textContent = "그래픽 가속 없이 CPU로 받아써요.";
         r.fallbackDetail = m.detail || "";
         break;
+      case "vad":
+        diag.vad = m.ok ? "켜짐" : "꺼짐" + (m.detail ? " — " + String(m.detail).slice(0, 200) : "");
+        renderDiag();
+        break;
       case "ready":
         r.device = m.device || r.device;
         if (m.version) { diag.version = m.version; }
@@ -1290,7 +1301,9 @@
         setBar(r.doneSamples / r.total);
         break;
       case "window":
-        var segs = L.offsetSegments(m.chunks, m.startSec, m.durSec);
+        if (m.noSpeech) r.noSpeechCount++;
+        if (m.retried) r.retriedCount++;
+        var segs = L.dropWindowNoise(L.offsetSegments(m.chunks, m.startSec, m.durSec), m.durSec);
         var kept = L.guardSegments(r.segments, segs);
         Array.prototype.push.apply(r.segments, kept);
         r.doneSamples = Math.max(r.doneSamples, m.end || 0);
@@ -1343,6 +1356,7 @@
       createdAt: now(), duration: r.duration, doneSec: r.doneSamples / L.SAMPLE_RATE,
       level: r.level, model: r.plan.model, device: r.device, language: r.language,
       workSec: workSec, totalSec: (now() - r.startedAt) / 1000, stopped: !!stopped,
+      skippedNoSpeech: r.noSpeechCount || 0, retriedWindows: r.retriedCount || 0,
       segments: r.segments.slice(), paragraphs: L.buildParagraphs(r.segments)
     };
   }
@@ -1408,6 +1422,7 @@
     commitTitle();
     try { $("r-audio").pause(); } catch (e) {}
     setAudio(null); $("r-repick").hidden = true;
+    hl.items = []; hl.starts = []; hl.idx = -1;
     cur = null;
   }
   function showResult(rec, file) {
@@ -1417,6 +1432,9 @@
     $("r-meta").textContent = [L.fmtWhen(rec.createdAt), L.kindLabel(rec), recordMeta(rec)].join(" · ") + (rec.device ? " · " + (rec.device === "webgpu" ? "그래픽 가속" : "CPU") : "");
     $("r-speed").textContent = rec.workSec > 0 ? L.speedSentence(rec.duration, rec.workSec, rec.stopped ? rec.doneSec : null) : "";
     $("r-stopped").hidden = !rec.stopped;
+    var skipped = rec.skippedNoSpeech | 0;
+    $("r-skip").textContent = skipped > 0 ? "말소리가 없는 구간 " + skipped + "곳은 건너뛰었어요." : "";
+    $("r-skip").hidden = !(skipped > 0);
     $("r-store-note").hidden = true;
     if (!storeOk) storeNote();
     $("r-msg").textContent = "";
@@ -1432,31 +1450,120 @@
   }
   function openRecord(id) { var r = findRecord(id); if (r) showResult(r, null); }
 
+  // 문단은 한 줄(시각 단추 + 글)이고, 글 안의 문장 조각마다 <span class="piece"> 를 둡니다.
+  // 소리를 들으면 지금 시각이 든 조각에 now 를 붙입니다 (hl). 조각이 없는 예전 기록은 문단 전체가 한 조각.
+  var hl = { items: [], starts: [], idx: -1, userScrollAt: -Infinity, autoScrollAt: -Infinity };
+  var USER_SCROLL_HOLD_MS = 4000;
   function renderParas() {
     var box = $("r-paras"); clear(box); rows = [];
+    hl.items = []; hl.starts = []; hl.idx = -1;
     var paras = cur.rec.paragraphs || [];
     if (!paras.length) { box.appendChild(el("p", "empty", "받아쓴 글이 없어요.")); return; }
-    paras.forEach(function (p) {
+    var pieceLists = L.paragraphPieces(paras, cur.rec.segments);
+    var items = [];
+    paras.forEach(function (p, i) {
       var row = el("div", "prow");
       var b = el("button", "stamp", "[" + L.fmtStamp(p.start) + "]"); b.type = "button";
       b.setAttribute("aria-label", L.fmtStamp(p.start) + "부터 듣기");
       b.addEventListener("click", function () { seekTo(p.start); });
-      var t = el("div", "ptext", p.text);
+      var t = el("div", "ptext");
       row.appendChild(b); row.appendChild(t); box.appendChild(row);
-      rows.push({ el: row, textEl: t, text: p.text });
+      var r = { el: row, textEl: t, text: p.text, pieces: pieceLists[i], items: [] };
+      r.pieces.forEach(function (pc, j) {
+        var it = { start: pc.start, end: pc.end, row: r, j: j, el: null, k: 0 };
+        r.items.push(it); items.push(it);
+      });
+      rows.push(r);
     });
+    // 시작 시각 차례로 (같으면 글 차례 그대로)
+    items.forEach(function (it, n) { it.n = n; });
+    items.sort(function (a, b) { return a.start - b.start || a.n - b.n; });
+    items.forEach(function (it, k) { it.k = k; });
+    hl.items = items;
+    hl.starts = items.map(function (it) { return it.start; });
+  }
+  // 한 문단의 글을 다시 그립니다: 조각 span 과 찾은 글자 mark. 글자는 문단 글과 똑같습니다.
+  function fillRow(r, q) {
+    clear(r.textEl);
+    var res = L.pieceRuns(r.text, r.pieces, q);
+    var spans = [];
+    res.runs.forEach(function (run) {
+      var parent = r.textEl;
+      if (run.piece >= 0) {
+        var sp = spans[run.piece];
+        if (!sp) {
+          var it = r.items[run.piece];
+          sp = spans[run.piece] = el("span", "piece");
+          sp.setAttribute("data-k", String(it.k));
+          it.el = sp;
+          r.textEl.appendChild(sp);
+        }
+        parent = sp;
+      }
+      if (run.hit >= 0) parent.appendChild(el("mark", null, run.text));
+      else parent.appendChild(document.createTextNode(run.text));
+    });
+    return res.hits;
+  }
+  function setNow(idx, scroll) {
+    var prev = hl.items[hl.idx], next = hl.items[idx];
+    if (prev && prev !== next && prev.el) prev.el.classList.remove("now");
+    hl.idx = next ? idx : -1;
+    if (!next || !next.el) return;
+    next.el.classList.add("now");
+    if (scroll && prev !== next) keepInView(next.el);
+  }
+  function outOfView(node) {
+    if (!node.getBoundingClientRect) return false;
+    var box = $("main").getBoundingClientRect(), r = node.getBoundingClientRect();
+    var top = Math.max(box.top, 0), bottom = Math.min(box.bottom, window.innerHeight || box.bottom);
+    if (!(bottom > top)) return false;
+    return r.top < top || r.bottom > bottom;
+  }
+  function keepInView(node) {
+    if (now() - hl.userScrollAt < USER_SCROLL_HOLD_MS) return;
+    if (!outOfView(node) || !node.scrollIntoView) return;
+    hl.autoScrollAt = now();
+    try { node.scrollIntoView({ block: "nearest" }); } catch (e) {}
+  }
+  function audioReady() { var a = $("r-audio"); return !$("r-player").hidden && !!a.getAttribute("src"); }
+  function syncNow() {
+    if (!cur || !audioReady()) return;
+    var a = $("r-audio");
+    setNow(L.pieceAt(hl.starts, a.currentTime), !a.paused);
+  }
+  ["timeupdate", "seeking", "seeked", "play"].forEach(function (ev) { $("r-audio").addEventListener(ev, syncNow); });
+  // 손으로 글을 굴리면 몇 초 동안은 따라가며 굴리지 않습니다.
+  function userScrolled() { hl.userScrollAt = now(); }
+  ["wheel", "touchmove"].forEach(function (ev) { $("main").addEventListener(ev, userScrolled, { passive: true }); });
+  $("main").addEventListener("scroll", function () { if (now() - hl.autoScrollAt > 400) userScrolled(); }, { passive: true });
+
+  function noAudioNote() {
+    $("r-msg").textContent = "다시 들으려면 먼저 녹음 파일을 다시 골라 주세요.";
+    $("r-repick-btn").focus();
   }
   function seekTo(sec) {
     var a = $("r-audio");
-    if ($("r-player").hidden || !a.getAttribute("src")) {
-      $("r-msg").textContent = "다시 들으려면 먼저 녹음 파일을 다시 골라 주세요.";
-      $("r-repick-btn").focus();
-      return;
-    }
+    if (!audioReady()) { noAudioNote(); return; }
     try { a.currentTime = sec; } catch (e) {}
+    setNow(L.pieceAt(hl.starts, sec), false);
     var p = a.play && a.play();
     if (p && p.catch) p.catch(function () {});
   }
+  // 문장을 누르면 그 문장의 처음으로 갑니다. 듣던 중이면 계속 듣고, 멈춰 있으면 자리만 옮깁니다.
+  $("r-paras").addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest(".piece") : null;
+    if (!t || !cur) return;
+    var sel = window.getSelection && window.getSelection();
+    if (sel && !sel.isCollapsed && String(sel)) return; // 글을 고르는 중이면 옮기지 않음
+    var it = hl.items[Number(t.getAttribute("data-k"))];
+    if (!it) return;
+    if (!audioReady()) { noAudioNote(); return; }
+    var a = $("r-audio"), playing = !a.paused;
+    try { a.currentTime = it.start; } catch (err) {}
+    setNow(it.k, false);
+    if (playing) { var p = a.play && a.play(); if (p && p.catch) p.catch(function () {}); }
+  });
   $("r-repick-btn").addEventListener("click", function () { $("r-repick-file").click(); });
   $("r-repick-file").addEventListener("change", function () {
     var f = $("r-repick-file").files && $("r-repick-file").files[0];
@@ -1466,13 +1573,8 @@
   function applySearch() {
     var q = $("r-q").value.trim();
     var hits = 0;
-    rows.forEach(function (r) {
-      clear(r.textEl);
-      L.splitMatches(r.text, q).forEach(function (part) {
-        if (part.hit) { r.textEl.appendChild(el("mark", null, part.text)); hits++; }
-        else if (part.text) r.textEl.appendChild(document.createTextNode(part.text));
-      });
-    });
+    rows.forEach(function (r) { hits += fillRow(r, q); });
+    var keep = hl.idx; hl.idx = -1; setNow(keep, false);
     $("r-count").textContent = !q ? "" : hits ? hits + "곳" : "없어요";
     var first = q && document.querySelector("#r-paras mark");
     if (first && first.scrollIntoView) try { first.scrollIntoView({ block: "nearest" }); } catch (e) {}
