@@ -1,7 +1,7 @@
 # 소리글 (Sorigul)
 
 녹음 파일을 **PC 안에서** 글로 받아쓰고, 그 글로 요약·회의록·담당자별 할 일까지 만드는 윈도우용 무료 프로그램입니다.
-녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.2.0** 입니다.
+녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.3.0** 입니다.
 
 쓰는 사람은 개발 지식이 없는 일반 사용자입니다. 그래서 화면 글은 모두 쉬운 한국어이고, 설치는 압축을 풀고 `소리글 시작`을 두 번 누르는 것이 전부입니다.
 
@@ -12,6 +12,7 @@
 - 요약·회의록·담당자별 할 일: PC 안의 무료 AI(Ollama + 공개 모델)로 작성
 - 내 기록 표(검색, 별표, 폴더), 단어장(이름·전문 용어를 더 잘 알아듣게), 어두운/밝은 화면
 - 내보내기: `.txt`, `.srt`
+- (1.3.0, 시험용) 두 번째 받아쓰기 엔진 **Cohere Transcribe 2 Nano** (transformers + torch, CPU). 따로 설치(`Cohere 엔진 설치.bat`)해야 쓸 수 있으며, 단어장은 쓰지 않습니다. 아래 "Cohere(시험용) 엔진" 참고.
 
 아직 없는 것: 말한 사람 자동 구분, 유튜브 링크 받아쓰기, 받아쓴 글을 두고 묻는 AI 채팅.
 
@@ -23,9 +24,10 @@
 | `pkg/Sorigul/app/sorigul.py` | 프로그램 본체. 파이썬 표준 라이브러리 HTTP 서버(127.0.0.1:47615) + 받아쓰기 + AI 작업 |
 | `pkg/Sorigul/app/index.html` | 화면 전체(파일 하나, 바닐라 JS, 외부 자원 없음). Edge 앱 창으로 열림 |
 | `pkg/Sorigul/app/setup.ps1` | 첫 실행 때 파이썬(임베더블)과 필요한 패키지를 받아 설치 |
+| `pkg/Sorigul/Cohere 엔진 설치.bat`, `app/setup-cohere.ps1`, `app/requirements-cohere.txt` | (1.3.0) 시험용 Cohere 엔진을 원할 때만 따로 설치 (torch, torchaudio, transformers) |
 | `docs/SPEC-1.2.md` | 1.2.0 을 만들 때 쓴 명세 |
 | `docs/BACKEND_CONTRACT.md` | 서버 API 의 정확한 모양 (화면을 고칠 때 먼저 읽기) |
-| `t/` | API 시험, 묶음(zip) 만들기, 시험용 소리 파일 |
+| `t/` | API 시험, 묶음(zip) 만들기, 시험용 소리 파일. `t/test_cohere.py` + `t/cohere_stub/`(가짜 torch·transformers·torchaudio) 는 Cohere 엔진 시험 |
 | `stub/fake_ollama.py` | 시험용 가짜 Ollama |
 | `uitest/` | 화면 시험(jsdom), 서버 없이 보는 미리보기 만들기 |
 | `web/` | 설치 없는 **웹 시험판** (브라우저 안에서 받아쓰기만). 아래 "웹 시험판" 참고 |
@@ -45,8 +47,9 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 120개 통과가 기준
-node uitest/run3.js                                   # 화면 흐름: 124개 통과가 기준
+bash t/api_test2.sh                                   # 서버 API: 138개 통과가 기준 (아래 test_cohere.py 도 안에서 돌림)
+node uitest/run3.js                                   # 화면 흐름: 153개 통과가 기준
+venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 9개
 bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(출력을 읽어서 확인)
 ```
@@ -73,6 +76,18 @@ node web/test/ui.test.js    # 화면 흐름 시험 (jsdom, 가짜 일꾼·가짜
 venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 ```
 
+## Cohere(시험용) 엔진 (1.3.0)
+
+- 기본 설치는 그대로입니다. `Cohere 엔진 설치.bat` 을 실행한 사람만 `runtime\python` 에 torch 2.11.0, torchaudio 2.11.1,
+  transformers 5.27.1 이 더 깔립니다 (`pip install -c requirements.txt -r requirements-cohere.txt`, 기본 버전 고정 유지).
+- 서버는 시작할 때 torch 를 불러오지 않고 `find_spec` 으로 설치 여부만 봅니다 (`/api/state` 의 `engines`).
+- 모델 `CohereLabs/cohere-transcribe-2.0-nano` (약 933MB) 는 처음 쓸 때 `runtime/models/cohere-transcribe-2.0-nano` 로 받습니다.
+- `CohereModel` (sorigul.py): Silero VAD(faster-whisper 안의 것, 안 되면 소리 크기)로 말소리를 찾고, 30초 이하 창으로 묶어
+  창마다 `apply_transcription_request` → `generate(return_alignment_logits=True)` → `decode` → `align_word_timestamps`.
+  낱말 시각이 안 되면(torchaudio 등) 그 작업 동안은 시각 없이(`generate` + `decode`) 하고, 문장 시각은 글자 수로 나눕니다.
+- 시험은 진짜 모델 없이 합니다: `t/test_cohere.py` 가 `t/cohere_stub/` 의 가짜 모듈로 진짜 `CohereModel` 코드를 돌립니다.
+  FAKE 서버에서는 `SORIGUL_FAKE_COHERE=1` 이면 설치된 것으로 칩니다.
+
 ## 지금 상태: 확인한 것과 못 한 것
 
 확인한 것: 위 자동 시험 전부 통과(리눅스, 가짜 모델).
@@ -88,6 +103,9 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 7. 웹 시험판으로 진짜 녹음을 받아썼을 때의 속도와 정확도는 모릅니다.
 8. 웹 시험판에서 아주 긴 파일(예: 90분 .m4a)을 열 때 메모리가 버티는지 모릅니다.
 9. 웹 시험판의 녹음하기와 새 화면(왼쪽 메뉴, 홈)은 실제 브라우저와 진짜 마이크로 확인하지 못했습니다 (가짜 마이크와 jsdom 으로만 시험).
+10. Cohere(시험용) 엔진은 진짜 모델로 한 번도 돌리지 못했습니다: `Cohere 엔진 설치.bat`/`setup-cohere.ps1` (윈도우·PowerShell 에서 실행해 본 적 없음),
+    torch/transformers 설치, 모델 내려받기(로그인 요구 여부 포함), 불러오기, 받아쓴 품질과 속도(90분 녹음, CPU), 메모리, 낱말 시각(torchaudio)
+    모두 확인하지 못했습니다. API 모양은 transformers 5.27.1 소스를 읽고 맞췄고, 시험은 가짜 모듈로만 했습니다.
 
 ## 지켜야 할 것
 

@@ -16,11 +16,14 @@ ROOT = Path(__file__).resolve().parent.parent
 PKG = ROOT / "pkg" / "Sorigul"
 FILES = [
     "소리글 시작.bat",
+    "Cohere 엔진 설치.bat",
     "읽어주세요.txt",
     "app/sorigul.py",
     "app/index.html",
     "app/setup.ps1",
+    "app/setup-cohere.ps1",
     "app/requirements.txt",
+    "app/requirements-cohere.txt",
     "app/icon.ico",
 ]
 UTF8_FLAG = 0x800  # 파일 이름이 UTF-8 이라는 표시 (윈도우 탐색기에서 한글 이름이 깨지지 않게)

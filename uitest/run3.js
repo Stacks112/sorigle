@@ -1,6 +1,6 @@
-// 소리글 1.2.0 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama)
+// 소리글 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용) 검사를 더했다.
 // 쓰는 법: node uitest/run3.js
-// 포트: 서버 47731, 가짜 Ollama 11481. 시험용 복사본: tmp-ui/run3
+// 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732. 시험용 복사본: tmp-ui/run3, tmp-ui/run3c
 const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs");
 const path = require("path");
@@ -132,7 +132,7 @@ process.on("exit", stopAll);
 
   // ================================================================ 설정
   $("nav-settings").click();
-  check("settings dialog", vis("dlg-settings") && $("theme-dark").checked && $("set-keep-audio").checked && /1\.2\.1/.test($("ver").textContent), $("ver").textContent);
+  check("settings dialog", vis("dlg-settings") && $("theme-dark").checked && $("set-keep-audio").checked && /1\.3\.0/.test($("ver").textContent), $("ver").textContent);
   $("theme-light").checked = true; $("theme-light").dispatchEvent(new w.Event("change", { bubbles: true }));
   check("light theme applied", d.documentElement.getAttribute("data-theme") === "light");
   check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "light", 3000));
@@ -153,6 +153,17 @@ process.on("exit", stopAll);
   const ev = new w.Event("drop", { bubbles: true }); ev.dataTransfer = { files: [new w.File([new Uint8Array(10)], "회의 녹음.m4a")] };
   w.dispatchEvent(ev);
   check("file chosen by drop", $("file-name").textContent === "회의 녹음.m4a" && !$("btn-start").disabled);
+  // Cohere(시험용): 설치되지 않았으면 시작하지 않고 안내한다
+  const coh = d.querySelector('input[name="quality"][value="cohere"]');
+  check("cohere trial option shown", !!coh && coh.closest("label").textContent.includes("시험용") && coh.closest("label").textContent.includes("단어장"));
+  coh.checked = true; coh.dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("cohere not installed hint", await until(() => $("model-hint").textContent.includes("Cohere 엔진 설치"), 3000), $("model-hint").textContent);
+  const nStarts = starts.length;
+  $("btn-start").click(); await sleep(200);
+  check("cohere not installed: no job, message in dialog", starts.length === nStarts && vis("dlg-new") && vis("new-error") &&
+    $("new-error").textContent.includes("Cohere 엔진 설치") && (await server("/api/state")).job === null, $("new-error").textContent);
+  const cres = await fetch(base + "/api/start?name=a.m4a&quality=cohere", { method: "POST", body: AUDIO });
+  check("API refuses cohere when not installed", cres.status === 400 && (await cres.json()).error.includes("Cohere 엔진 설치"));
   const fast = d.querySelector('input[name="quality"][value="fast"]'); fast.checked = true; fast.dispatchEvent(new w.Event("change", { bubbles: true }));
   $("auto").value = "summary"; $("new-folder").value = "회사"; $("use-vocab").checked = true;
   type("new-memo", "첫 메모: 고객 미팅");
@@ -177,6 +188,7 @@ process.on("exit", stopAll);
   const rid = (await server("/api/records")).records[0].id;
   check("title, folder, memo filled", $("rec-title").value === "회의 녹음" && $("rec-folder").value === "회사" && $("memo").value === "첫 메모: 고객 미팅", [$("rec-title").value, $("rec-folder").value]);
   check("note after transcription", $("saved-note").textContent.includes("다 받아썼어요"));
+  check("engine shown in record details", $("rec-sub").textContent.includes("받아쓰기 엔진: 기본(빠르게)"), $("rec-sub").textContent);
   const srows = d.querySelectorAll("#script-rows .srow");
   check("read mode rows with stamps", srows.length >= 2 && srows[0].querySelector(".stamp").textContent === "00:00" && srows[0].querySelector(".stext").textContent.startsWith("시험 문장 1번"), srows.length && srows[0].textContent);
   check("textarea hidden in read mode", !vis("text") && vis("script-rows"));
@@ -442,6 +454,57 @@ process.on("exit", stopAll);
   check("second page", d.querySelectorAll("#rec-rows tr").length === 3 && $("page-text").textContent === "2 / 2" && $("page-next").disabled);
   $("nav-home").click(); await sleep(50);
   check("home shows latest 6", d.querySelectorAll("#recent .rrow").length === 6);
+
+  // ================================================================ Cohere(시험용)가 설치된 것처럼 (두 번째 서버)
+  const WORK2 = ROOT + "/tmp-ui/run3c", PORT2 = 47732, base2 = "http://127.0.0.1:" + PORT2;
+  fs.rmSync(WORK2, { recursive: true, force: true });
+  fs.mkdirSync(WORK2 + "/Sorigul/app", { recursive: true });
+  for (const f of ["sorigul.py", "index.html", "icon.ico"]) fs.copyFileSync(ROOT + "/pkg/Sorigul/app/" + f, WORK2 + "/Sorigul/app/" + f);
+  const srv2 = spawn(PY, [WORK2 + "/Sorigul/app/sorigul.py", "--no-browser", "--port", String(PORT2)],
+    { env: Object.assign({}, env, { SORIGUL_FAKE_COHERE: "1" }), stdio: ["ignore", fs.openSync(WORK2 + "/server.out", "w"), fs.openSync(WORK2 + "/server.err", "w")] });
+  procs.push(srv2);
+  let up2 = false;
+  for (let i = 0; i < 60 && !up2; i++) { try { up2 = (await fetch(base2 + "/api/ping")).ok; } catch (e) {} if (!up2) await sleep(250); }
+  check("second server (cohere installed) up", up2);
+  const errors2 = [], starts2 = [];
+  const vc2 = new VirtualConsole();
+  vc2.on("jsdomError", e => errors2.push(String(e.stack || e)));
+  vc2.on("error", e => errors2.push(String(e)));
+  const dom2 = new JSDOM(await (await fetch(base2 + "/")).text(), {
+    url: base2 + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc2,
+    beforeParse(w2) {
+      w2.fetch = (u, o = {}) => {
+        const opts = { method: o.method || "GET", headers: o.headers };
+        if (typeof o.body === "string") opts.body = o.body; else if (o.body) opts.body = AUDIO;
+        if (String(u).startsWith("/api/start")) starts2.push(String(u));
+        return fetch(new URL(u, base2), opts);
+      };
+      w2.confirm = () => true;
+      w2.URL.createObjectURL = () => "blob:x"; w2.URL.revokeObjectURL = () => {};
+      w2.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
+      w2.HTMLMediaElement.prototype.pause = function () {};
+    }
+  });
+  const w2 = dom2.window, d2 = w2.document, $2 = id => d2.getElementById(id);
+  await until(() => /1\.3\.0/.test($2("ver").textContent), 5000);
+  w2.sorigul.openNew(new w2.File([new Uint8Array(10)], "시험 회의.m4a"));
+  const coh2 = d2.querySelector('input[name="quality"][value="cohere"]');
+  coh2.checked = true; coh2.dispatchEvent(new w2.Event("change", { bubbles: true }));
+  check("cohere installed: model size hint", await until(() => $2("model-hint").textContent.includes("933MB") && $2("model-hint").textContent.includes("단어장"), 4000), $2("model-hint").textContent);
+  $2("btn-start").click();
+  await sleep(200);
+  const sq2 = new URL(starts2[starts2.length - 1] || "/", base2).searchParams;
+  check("cohere start request", sq2.get("quality") === "cohere" && sq2.get("name") === "시험 회의.m4a", starts2);
+  check("cohere options remembered", JSON.parse(w2.localStorage.getItem("sorigul.newOptions")).quality === "cohere");
+  const vis2 = e => { if (typeof e === "string") e = $2(e); while (e && e !== d2) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  check("cohere job finishes into record view", await until(() => vis2("view-rec"), 30000));
+  check("record shows Cohere engine", $2("rec-sub").textContent.includes("받아쓰기 엔진: Cohere(시험용)"), $2("rec-sub").textContent);
+  const rid3 = (await (await fetch(base2 + "/api/records")).json()).records[0].id;
+  check("cohere record engine on server", (await (await fetch(base2 + "/api/record?id=" + rid3)).json()).engine === "cohere");
+  w2.sorigul.openNew(null);
+  check("cohere choice restored next time", d2.querySelector('input[name="quality"][value="cohere"]').checked);
+  check("no script errors (cohere page)", errors2.length === 0, errors2.slice(0, 3));
+  w2.close();
 
   // ================================================================ 마무리
   const html2 = d.documentElement.outerHTML;

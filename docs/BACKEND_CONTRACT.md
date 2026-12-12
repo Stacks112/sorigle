@@ -1,4 +1,4 @@
-# 소리글 1.2.0 backend contract (sorigul.py)
+# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0"
 
 Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 120 passed, 0 failed; old checks via
 `bash t/run_api_test.sh` behave as in 1.1.0).
@@ -10,7 +10,7 @@ General
 - Unknown record id or id not matching `^\d{8}-\d{6}-[0-9a-f]{6}$` -> 404 `{"error":"기록을 찾지 못했어요."}`.
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
-- `VERSION` = `"1.2.0"` (in `/api/ping` and `/api/state`).
+- `VERSION` = `"1.3.0"` (in `/api/ping` and `/api/state`).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -42,8 +42,11 @@ Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.
 {"id", "title", "filename", "created", "date", "people", "duration", "script",
  "docs": {"summary": {"text": "...", "made"?, "model"?, "edited"?}, "minutes": {...}, "tasks": {...}},
  "has_segments": bool,
- "folder": "", "star": false, "memo": "", "has_audio": bool}
+ "folder": "", "star": false, "memo": "", "has_audio": bool,
+ "engine": "" | "whisper" | "cohere", "quality": "" | "accurate" | "fast" | "cohere"}
 ```
+1.3.0: `engine` / `quality` say how the record was transcribed. New records store `engine` on disk;
+records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may still give `quality`).
 (docs entries always present; `{"text": ""}` when not made.)
 
 ### POST /api/record/save?id=   (JSON body, all keys optional)
@@ -110,13 +113,18 @@ Setting off -> nothing kept, `has_audio` false.
 
 ## POST /api/start  (raw file bytes as body, as 1.1.0)
 Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|auto, default ko),
-`quality` (accurate|fast, default accurate), NEW optional:
+`quality` (accurate|fast|cohere, default accurate; 1.3.0 adds `cohere`), NEW optional:
 - `folder`: "" or an existing folder name; unknown -> 400 `"그런 폴더가 없어요."`
 - `vocab`: `0` | `1` (default 0). With 1 and a non-empty word list the words are passed to Whisper as hotwords.
 - `auto`: `none` | `summary` | `all` (default none). Other values -> 400 `"설정이 올바르지 않아요."`
 - `memo`: URL-encoded UTF-8 text, max 5000 chars, else 400 `"메모가 너무 길어요. 5000자까지 쓸 수 있어요."`
   (`encodeURIComponent` it; the whole URL must stay under ~60 KB).
 `folder` and `memo` are copied into the new record.
+1.3.0 `quality=cohere` (trial engine): when the Cohere engine is not installed -> 400
+`{"error": "Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요."}`
+(check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
+the job shows `vocab: false`, no hotwords), `lang=auto` means the model detects the language. Model download
+on first use as for the other qualities (`downloading`, `dl_done`/`dl_total`, ~933 MB).
 Responses: 200 `{"ok": true, "id": "<job id>"}`; 400 `"빈 파일이에요."` / `"설정이 올바르지 않아요."`;
 413 `"파일이 너무 커요 (8GB까지)."`; 409 `"지금 다른 파일을 받아쓰는 중이에요."` or
 `"AI가 글을 만드는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."`; 500 upload failure.
@@ -129,8 +137,11 @@ transcription job turns `done`, so the first `/api/state` that shows `job.status
 than 20 chars, nothing is started (no error). Note: while that AI job runs, a new upload gets 409.
 
 ## GET /api/state?since=N[&ai=1]
-`{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool},
-  "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>}`
+`{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
+  "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>,
+  "engines": {"cohere": {"installed": bool}}}`  (1.3.0: `cohere` in models/model_mb, and `engines`)
+- `engines.cohere.installed`: torch and transformers are importable (checked once with `importlib.util.find_spec`,
+  nothing is imported at start). With `SORIGUL_FAKE=1` it is `SORIGUL_FAKE_COHERE == "1"` instead.
 - job: `{"id","filename","status" (preparing|downloading|loading|decoding|transcribing|done|error|cancelled),
   "progress" 0..1, "duration","elapsed","eta","error","result_file","record_id","dl_done","dl_total",
   "n_segments","segments" (from index since),"quality","lang",`
@@ -172,5 +183,8 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
   `SORIGUL_FAKE=1 SORIGUL_OLLAMA=http://127.0.0.1:<ollama port> venv/bin/python <copy>/Sorigul/app/sorigul.py --no-browser --port <port>`
   and `venv/bin/python stub/fake_ollama.py <ollama port> [model tags already present...]`
   (with no tags the first AI start pulls the model, which the stub fakes in ~0.5 s).
-- Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-1.2.0.zip`),
+- 1.3.0: `python sorigul.py --selfcheck-cohere` prints ASCII lines (`torch <ver>`, `transformers <ver>`,
+  `torchaudio <ver>`, `TRANSCRIBE OK|NO`, `WORD_TIMING OK|NO`) and exits 0 when transcription can work,
+  1 otherwise. Details go to `runtime/log.txt`. Used by `app/setup-cohere.ps1`.
+- Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-<VERSION>.zip`),
   `t/run_api_test.sh` (runs the old `t/api_test.sh` against a temp copy).

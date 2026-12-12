@@ -7,6 +7,7 @@
 녹음 파일과 글은 밖으로 나가지 않습니다.
 """
 import hashlib
+import importlib.util
 import inspect
 import http.client
 import json
@@ -19,6 +20,7 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import urllib.parse
 import urllib.request
 import uuid
@@ -28,7 +30,7 @@ from pathlib import Path
 
 APP_NAME = "소리글"
 APP_ID = "sorigul"
-VERSION = "1.2.1"
+VERSION = "1.3.0"
 
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = APP_DIR.parent
@@ -47,13 +49,23 @@ os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
 os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
 os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
+MODEL_FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+# 모델마다: 내려받을 파일(allow), 받지 않을 파일(ignore), 다 받았는지 볼 파일(require)과 폴더(require_dirs)
 MODELS = {
     "accurate": {"name": "large-v3-turbo", "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
-                 "approx_bytes": 1_620_000_000},
+                 "approx_bytes": 1_620_000_000, "engine": "whisper",
+                 "allow": MODEL_FILES, "require": ["model.bin"]},
     "fast": {"name": "small", "repo": "Systran/faster-whisper-small",
-             "approx_bytes": 485_000_000},
+             "approx_bytes": 485_000_000, "engine": "whisper",
+             "allow": MODEL_FILES, "require": ["model.bin"]},
+    # 시험용: Cohere 의 공개 음성 인식 모델 (Apache 2.0). 따로 설치(Cohere 엔진 설치.bat)해야 쓸 수 있다.
+    "cohere": {"name": "cohere-transcribe-2.0-nano", "repo": "CohereLabs/cohere-transcribe-2.0-nano",
+               "approx_bytes": 933_000_000, "engine": "cohere",
+               "allow": ["*.json", "*.jinja", "*.safetensors", "alignment_tokenizer/*"],
+               "ignore": ["assets/*", "tests/*"],
+               "require": ["config.json", "processor_config.json", "tokenizer.json", "model.safetensors"],
+               "require_dirs": ["alignment_tokenizer"]},
 }
-MODEL_FILES = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
 LANGS = {"ko", "en", "ja", "zh", "auto"}
 MAX_UPLOAD = 8 * 1024 ** 3
 
@@ -243,16 +255,57 @@ def dir_size(p):
     return total
 
 
+def model_missing(key, d=None):
+    """다 받았는지 볼 파일·폴더 가운데 없는 것들 (빈 목록이면 다 있음)."""
+    m = MODELS[key]
+    d = Path(d) if d is not None else model_dir(key)
+    missing = [f for f in m.get("require", []) if not (d / f).is_file()]
+    for sub in m.get("require_dirs", []):
+        p = d / sub
+        if not p.is_dir() or not any(x.is_file() for x in p.rglob("*")):
+            missing.append(sub + "/")
+    return missing
+
+
+def http_denied(err):
+    """내려받기가 거절됐는지(401/403, 로그인이나 동의가 필요한 저장소, 없는 저장소)."""
+    seen = set()
+    while err is not None and id(err) not in seen:
+        seen.add(id(err))
+        if type(err).__name__ in ("GatedRepoError", "RepositoryNotFoundError"):
+            return True
+        resp = getattr(err, "response", None)
+        if getattr(resp, "status_code", None) in (401, 403):
+            return True
+        err = err.__cause__ or err.__context__
+    return False
+
+
+def download_error_text(key, denied):
+    if MODELS[key]["engine"] == "cohere":
+        if denied:
+            return ("Cohere 모델을 내려받을 수 없어요. 모델을 올려 둔 곳에서 로그인이나 이용 동의를 요구하고 있어요. "
+                    "지금은 ‘정확하게’나 ‘빠르게’로 받아써 주세요.")
+        return "Cohere 모델을 내려받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요."
+    if denied:
+        return "음성 인식 모델을 내려받을 수 없어요. 모델을 올려 둔 곳에서 내려받기를 거절했어요. 다른 방식으로 받아써 주세요."
+    return "음성 인식 모델을 내려받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요."
+
+
 class DownloadThread(threading.Thread):
     def __init__(self, key):
         super().__init__(daemon=True)
         self.key = key
         self.total = MODELS[key]["approx_bytes"]
         self.error = None
+        self.denied = False
 
     def run(self):
         key = self.key
         d = model_dir(key)
+        m = MODELS[key]
+        allow = m.get("allow") or MODEL_FILES
+        ignore = m.get("ignore") or []
         try:
             d.mkdir(parents=True, exist_ok=True)
             if FAKE:
@@ -264,25 +317,32 @@ class DownloadThread(threading.Thread):
                 return
             import fnmatch
             import huggingface_hub
-            repo = MODELS[key]["repo"]
+            repo = m["repo"]
             try:
                 info = huggingface_hub.HfApi().model_info(repo, files_metadata=True, timeout=15)
                 size = 0
                 for sib in info.siblings or []:
-                    if any(fnmatch.fnmatch(sib.rfilename, pat) for pat in MODEL_FILES):
+                    name = sib.rfilename
+                    if any(fnmatch.fnmatch(name, pat) for pat in allow) and \
+                            not any(fnmatch.fnmatch(name, pat) for pat in ignore):
                         size += int(getattr(sib, "size", 0) or 0)
                 if size > 0:
                     self.total = size
             except Exception as e:
                 log("model size lookup failed:", repr(e))
             log("download start:", repo, "->", d)
-            huggingface_hub.snapshot_download(repo, local_dir=str(d), allow_patterns=MODEL_FILES)
-            if not (d / "model.bin").exists():
-                raise RuntimeError("model.bin 이 내려받아지지 않았습니다")
+            kw = {"allow_patterns": allow}
+            if ignore:
+                kw["ignore_patterns"] = ignore
+            huggingface_hub.snapshot_download(repo, local_dir=str(d), **kw)
+            missing = model_missing(key, d)
+            if missing:
+                raise RuntimeError("내려받지 못한 파일: " + ", ".join(missing))
             (d / ".complete").write_text("ok", encoding="ascii")
             log("download done:", repo)
         except Exception as e:
             log("download failed:", traceback.format_exc())
+            self.denied = http_denied(e)
             self.error = e
 
 
@@ -349,6 +409,9 @@ def whisper_takes_hotwords():
 def ensure_model(job, key):
     """모델이 없으면 내려받고(진행 상황을 job 에 적음), 메모리에 올려서 돌려준다."""
     d = model_dir(key)
+    cohere = MODELS[key]["engine"] == "cohere"
+    if cohere and not cohere_installed():
+        raise UserError(COHERE_MISSING)
     if not model_ready(key):
         with _dl_lock:
             t = _downloads.get(key)
@@ -363,7 +426,7 @@ def ensure_model(job, key):
             job.set(dl_done=dir_size(d), dl_total=t.total)
             time.sleep(0.5)
         if t.error is not None:
-            raise UserError("음성 인식 모델을 내려받지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.")
+            raise UserError(download_error_text(key, t.denied))
     if job.cancel.is_set():
         raise Cancelled()
     with _load_lock:
@@ -374,6 +437,8 @@ def ensure_model(job, key):
         _loaded["key"] = None
         if FAKE:
             model = FakeModel()
+        elif cohere:
+            model = load_cohere(d)
         else:
             from faster_whisper import WhisperModel
             try:
@@ -388,6 +453,424 @@ def ensure_model(job, key):
         _loaded["key"] = key
         _loaded["model"] = model
         return model
+
+
+# ----------------------------------------------------------------------------
+# 시험용 엔진: Cohere Transcribe (transformers + torch, CPU)
+# 따로 설치해야 쓸 수 있다 (Cohere 엔진 설치.bat -> setup-cohere.ps1 -> requirements-cohere.txt).
+# 서버를 띄울 때는 torch 를 불러오지 않는다. 설치됐는지는 find_spec 으로만 본다.
+# ----------------------------------------------------------------------------
+SR = 16000
+COHERE_MISSING = ("Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 "
+                  "‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요.")
+COHERE_WINDOW = 30.0      # 모델에 한 번에 넣는 소리 길이(초)의 최대
+COHERE_PAD = 0.2          # 말소리 구간 앞뒤로 더 넣는 여유(초)
+COHERE_MERGE_GAP = 1.5    # 이보다 짧게 쉬면 한 창에 이어서 넣는다(초)
+COHERE_CUT_FROM = 20.0    # 30초보다 긴 말소리는 20~30초 사이의 가장 조용한 곳에서 자른다
+SENT_GAP = 1.2            # 낱말 사이가 이보다 벌어지면 문장을 나눈다(초)
+SENT_MAX = 15.0           # 한 문장 조각의 최대 길이(초)
+_END_PUNCT = tuple(".?!…。？！．")
+_cohere_avail = None
+
+
+def cohere_installed():
+    """Cohere 엔진에 필요한 부품(torch, transformers)이 깔려 있는지. 불러오지는 않는다."""
+    global _cohere_avail
+    if FAKE:
+        return os.environ.get("SORIGUL_FAKE_COHERE") == "1"
+    if _cohere_avail is None:
+        try:
+            _cohere_avail = all(importlib.util.find_spec(m) is not None for m in ("torch", "transformers"))
+        except Exception:
+            log("cohere check failed:", traceback.format_exc())
+            _cohere_avail = False
+        log("cohere engine installed:", _cohere_avail)
+    return _cohere_avail
+
+
+def engines_view():
+    return {"cohere": {"installed": cohere_installed()}}
+
+
+def load_cohere(d):
+    try:
+        import torch  # noqa: F401
+        import transformers  # noqa: F401
+    except Exception:
+        log("cohere import failed:", traceback.format_exc())
+        raise UserError(COHERE_MISSING)
+    try:
+        return CohereModel(d, threads=cpu_threads())
+    except MemoryError:
+        raise
+    except Exception:
+        log("cohere model load failed:", traceback.format_exc())
+        try:
+            (Path(d) / ".complete").unlink()  # 파일이 깨졌을 수 있으니 다음에 다시 확인하게 한다
+        except OSError:
+            pass
+        raise UserError("Cohere 모델을 불러오지 못했어요. 다시 시도하면 모델 파일을 다시 확인해요. "
+                        "계속 안 되면 ‘정확하게’로 받아써 주세요.")
+
+
+def frame_rms(audio, frame=0.1, sr=SR):
+    """frame 초마다의 소리 크기(RMS). 마지막의 모자란 조각은 뺀다."""
+    import numpy as np
+    a = np.asarray(audio, dtype=np.float32)
+    n = int(round(sr * frame))
+    m = len(a) // n
+    if m <= 0:
+        return np.zeros(0, dtype=np.float32)
+    x = a[:m * n].reshape(m, n)
+    return np.sqrt(np.mean(x * x, axis=1))
+
+
+def energy_speech(audio, sr=SR, frame=0.03, min_gap=0.3, min_len=0.2):
+    """Silero VAD 를 못 쓸 때의 간단한 말소리 찾기: 조용한 바탕보다 충분히 큰 곳. [(시작, 끝), ...] 초."""
+    import numpy as np
+    rms = frame_rms(audio, frame, sr)
+    if len(rms) == 0 or float(rms.max()) < 1e-4:
+        return []
+    db = 20 * np.log10(np.maximum(rms, 1e-6))
+    floor = float(np.percentile(db, 10))
+    thr = max(floor + 12.0, -55.0)
+    if float(db.max()) < thr:
+        return []
+    out = []
+    start = None
+    for i, on in enumerate(db >= thr):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            out.append([start * frame, i * frame])
+            start = None
+    if start is not None:
+        out.append([start * frame, len(db) * frame])
+    merged = []
+    for s, e in out:
+        if merged and s - merged[-1][1] < min_gap:
+            merged[-1][1] = e
+        else:
+            merged.append([s, e])
+    return [(round(s, 3), round(e, 3)) for s, e in merged if e - s >= min_len]
+
+
+def detect_speech(audio, sr=SR):
+    """말소리 구간 [(시작, 끝), ...] 초. faster-whisper 안의 Silero VAD, 안 되면 소리 크기로 찾는다."""
+    try:
+        from faster_whisper.vad import VadOptions, get_speech_timestamps
+        opts = VadOptions(min_speech_duration_ms=200, min_silence_duration_ms=500, speech_pad_ms=100)
+        ts = get_speech_timestamps(audio, opts, sampling_rate=sr)
+        return [(t["start"] / sr, t["end"] / sr) for t in ts]
+    except Exception:
+        log("silero vad failed, energy detector instead:", traceback.format_exc())
+        return energy_speech(audio, sr)
+
+
+def _quiet_cut(rms, frame, lo, hi):
+    """lo~hi 초 사이에서 가장 조용한 frame 의 가운데(초). 찾을 수 없으면 None."""
+    if rms is None:
+        return None
+    first = int(-(-lo // frame))           # lo 이후에 시작하는 첫 칸
+    last = int(hi // frame) - 1            # hi 전에 끝나는 마지막 칸
+    last = min(last, len(rms) - 1)
+    if first > last:
+        return None
+    best = min(range(first, last + 1), key=lambda i: (float(rms[i]), i))
+    return (best + 0.5) * frame
+
+
+def plan_windows(regions, duration, rms=None, frame=0.1, max_len=COHERE_WINDOW, pad=COHERE_PAD,
+                 merge_gap=COHERE_MERGE_GAP, cut_from=COHERE_CUT_FROM):
+    """말소리 구간들을 모델에 넣을 창 [(시작, 끝), ...] 으로 묶는다. 창 하나는 max_len 초를 넘지 않는다.
+    앞뒤로 pad 초를 더하고, merge_gap 초보다 짧게 쉰 이웃 구간은 창이 max_len 을 넘지 않는 한 잇는다.
+    max_len 보다 긴 구간 하나는 cut_from~max_len 초 사이의 가장 조용한 frame 에서 자른다(없으면 max_len 에서)."""
+    pieces = []
+    for s, e in sorted((float(a), float(b)) for a, b in regions):
+        s, e = max(0.0, s - pad), min(float(duration), e + pad)
+        if e <= s:
+            continue
+        if pieces and s <= pieces[-1][1]:
+            pieces[-1][1] = max(pieces[-1][1], e)
+        else:
+            pieces.append([s, e])
+    split = []
+    for s, e in pieces:
+        while e - s > max_len:
+            cut = _quiet_cut(rms, frame, s + cut_from, s + max_len)
+            if cut is None or not (s < cut <= s + max_len):
+                cut = s + max_len
+            split.append((s, cut))
+            s = cut
+        split.append((s, e))
+    windows = []
+    for s, e in split:
+        if windows and s - windows[-1][1] < merge_gap and e - windows[-1][0] <= max_len:
+            windows[-1] = (windows[-1][0], e)
+        else:
+            windows.append((s, e))
+    return [(round(s, 3), round(e, 3)) for s, e in windows if e - s > 0.01]
+
+
+def _loose(text):
+    """낱말을 느슨하게 맞춰 보기 위한 모양: NFKC + casefold, 글자와 숫자만."""
+    t = unicodedata.normalize("NFKC", text or "").casefold()
+    return "".join(ch for ch in t if ch.isalnum())
+
+
+def match_word_times(tokens, words):
+    """띄어쓰기로 자른 글 조각마다 맞는 낱말 시각 (시작, 끝) 또는 None.
+    words = [(낱말, 시작, 끝), ...] (문장부호만인 낱말은 없음). 순서대로, 느슨하게 맞춘다."""
+    keys = [_loose(w[0]) for w in words]
+    out, j = [], 0
+    for i, tok in enumerate(tokens):
+        k = _loose(tok)
+        if not k or j >= len(words):
+            out.append(None)
+            continue
+        hit = None
+        for step in range(4):  # 몇 낱말 건너뛴 곳에서 맞는지
+            if j + step < len(words) and keys[j + step] == k:
+                hit = j + step
+                break
+        if hit is None:
+            # 글자가 조금 다르게 적힌 같은 낱말: 서로 포함하거나, 다음 조각이 다음 낱말과 맞거나, 마지막 조각
+            nxt = _loose(tokens[i + 1]) if i + 1 < len(tokens) else None
+            if (keys[j] and (k in keys[j] or keys[j] in k)) or nxt is None or \
+                    (j + 1 < len(words) and nxt == keys[j + 1]):
+                hit = j
+        if hit is None:
+            out.append(None)
+            continue
+        out.append((float(words[hit][1]), float(words[hit][2])))
+        j = hit + 1
+    return out
+
+
+_SENT_SPLIT_RE = re.compile(r"(?<=[.?!…。？！．])\s*")
+
+
+def spread_sentences(text, start, end):
+    """낱말 시각이 없을 때: 문장으로 나눠 글자 수에 비례해 start~end 에 나눠 놓는다."""
+    parts = [p.strip() for p in _SENT_SPLIT_RE.split(text or "") if p and p.strip()]
+    total = sum(len(p) for p in parts)
+    out, t = [], float(start)
+    span = max(0.0, float(end) - float(start))
+    for p in parts:
+        e = t + span * len(p) / total
+        out.append({"start": round(t, 2), "end": round(e, 2), "text": p})
+        t = e
+    if out:
+        out[-1]["end"] = round(float(end), 2)
+    return out
+
+
+def cohere_segments(text, words, win_start, win_end):
+    """창 하나의 받아쓴 글과 낱말 시각으로 문장 조각 [{"start","end","text"}, ...] 을 만든다.
+    words: [(낱말, 시작, 끝), ...] 창 안에서의 초, 또는 None/빈 목록(시각 없음)."""
+    text = (text or "").strip()
+    if not text:
+        return []
+    win_start, win_end = float(win_start), float(win_end)
+    tokens = text.split()
+    # 시각이 없거나, 띄어 쓰지 않는 글(중국어·일본어: 낱말이 토큰마다라 조각과 맞지 않음)
+    if not words or len(tokens) * 3 < len(words):
+        return spread_sentences(text, win_start, win_end)
+    times = match_word_times(tokens, words)
+    if not any(times):
+        return spread_sentences(text, win_start, win_end)
+    groups = []
+    cur = {"tokens": [], "first": None, "last": None}
+
+    def close():
+        nonlocal cur
+        if cur["tokens"]:
+            groups.append(cur)
+        cur = {"tokens": [], "first": None, "last": None}
+
+    for tok, tm in zip(tokens, times):
+        if tm is not None and cur["first"] is not None:
+            if tm[0] - cur["last"] > SENT_GAP or tm[1] - cur["first"] > SENT_MAX:
+                close()
+        cur["tokens"].append(tok)
+        if tm is not None:
+            if cur["first"] is None:
+                cur["first"] = tm[0]
+            cur["last"] = max(tm[1], cur["last"] if cur["last"] is not None else tm[1])
+        if tok.endswith(_END_PUNCT):
+            close()
+    close()
+    length = win_end - win_start
+    out = []
+    for i, g in enumerate(groups):
+        s, e = g["first"], g["last"]
+        if s is None:  # 시각이 하나도 없는 조각은 이웃에게서 빌린다
+            s = out[-1]["_e"] if out else 0.0
+            nxt = next((h["first"] for h in groups[i + 1:] if h["first"] is not None), None)
+            e = nxt if nxt is not None else length
+        s = min(max(0.0, s), length)
+        e = min(max(0.0, e), length)
+        if out:
+            s = max(s, out[-1]["_s"])
+        e = max(e, s)
+        out.append({"_s": s, "_e": e, "text": " ".join(g["tokens"])})
+    return [{"start": round(win_start + o["_s"], 2), "end": round(win_start + o["_e"], 2), "text": o["text"]}
+            for o in out if o["text"].strip()]
+
+
+_Seg = _FakeSeg  # 조각 모양: .start .end .text
+
+
+class _CohereInfo:
+    def __init__(self, language):
+        self.language = language
+
+
+def _is_set(cancel):
+    if cancel is None:
+        return False
+    if hasattr(cancel, "is_set"):
+        return cancel.is_set()
+    return bool(cancel())
+
+
+class CohereModel:
+    """Cohere Transcribe 를 faster-whisper 와 같은 모양으로 쓰게 하는 껍데기.
+    transcribe() 는 (조각들, info) 를 돌려주고, 조각마다 .start .end .text 가 있다."""
+
+    def __init__(self, path, threads=None):
+        import torch
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor
+        self.torch = torch
+        self.threads = threads
+        if threads:
+            torch.set_num_threads(threads)
+        self.processor = AutoProcessor.from_pretrained(str(path))
+        try:
+            model = AutoModelForSpeechSeq2Seq.from_pretrained(str(path), dtype=torch.float32)
+        except (TypeError, ValueError):
+            log("cohere: from_pretrained(dtype=) refused, retry with torch_dtype:", traceback.format_exc())
+            model = AutoModelForSpeechSeq2Seq.from_pretrained(str(path), torch_dtype=torch.float32)
+        if hasattr(model, "eval"):
+            model.eval()
+        self.model = model
+        try:
+            self.align_ok = importlib.util.find_spec("torchaudio") is not None
+        except Exception:
+            self.align_ok = False
+        log("cohere model loaded:", path, "threads", threads, "torchaudio", self.align_ok)
+
+    def transcribe(self, audio, language=None, cancel=None, on_progress=None, **ignored):
+        lang = None if language in (None, "", "auto") else language
+        return self._run(audio, lang, cancel, on_progress), _CohereInfo(lang)
+
+    def _window(self, clip, lang, state):
+        """창 하나: (글, 낱말 시각 목록 또는 None, alignment_error)."""
+        torch = self.torch
+        proc, model = self.processor, self.model
+        with torch.inference_mode():
+            inputs = proc.apply_transcription_request(clip, language=lang).to(model.device, dtype=model.dtype)
+            out = None
+            if state["words"]:
+                try:
+                    out = model.generate(**inputs, return_alignment_logits=True)
+                    texts = proc.decode(out.sequences, skip_special_tokens=True)
+                    ts = proc.align_word_timestamps(texts, out.alignment_logits, inputs["attention_mask"],
+                                                    language=lang, audio_chunk_index=inputs["audio_chunk_index"])
+                    r = ts[0] if isinstance(ts, list) else ts
+                    words = [(c["text"], float(c["timestamp"][0]), float(c["timestamp"][1]))
+                             for c in r.get("chunks") or []]
+                    return r.get("text") or "", words, r.get("alignment_error")
+                except Exception:
+                    log("cohere: word timing failed, off for the rest of this job:", traceback.format_exc())
+                    state["words"] = False
+            if out is not None and getattr(out, "sequences", None) is not None:
+                seqs = out.sequences
+            else:
+                plain = model.generate(**inputs)
+                seqs = getattr(plain, "sequences", plain)
+            text = proc.decode(seqs, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"])
+            if isinstance(text, (list, tuple)):
+                text = text[0] if text else ""
+            return text or "", None, None
+
+    def _run(self, audio, lang, cancel, on_progress):
+        import numpy as np
+        if self.threads:
+            self.torch.set_num_threads(self.threads)
+        audio = np.asarray(audio, dtype=np.float32)
+        duration = len(audio) / float(SR)
+        state = {"words": self.align_ok}
+        stats = {"windows": 0, "done": 0, "model_s": 0.0, "align_errors": 0}
+        t_job = time.time()
+        try:
+            regions = detect_speech(audio)
+            windows = plan_windows(regions, duration, frame_rms(audio))
+            stats["windows"] = len(windows)
+            log("cohere: %d speech regions -> %d windows (%.0fs audio, lang %s)"
+                % (len(regions), len(windows), duration, lang or "auto"))
+            for ws, we in windows:
+                if _is_set(cancel):
+                    raise Cancelled()
+                clip = audio[int(ws * SR):int(we * SR)]
+                t0 = time.time()
+                text, words, err = self._window(clip, lang, state)
+                stats["model_s"] += time.time() - t0
+                stats["done"] += 1
+                if err:
+                    stats["align_errors"] += 1
+                    log("cohere: alignment_error at %.1fs: %s" % (ws, err))
+                for seg in cohere_segments(text, words, ws, we):
+                    yield _Seg(seg["start"], seg["end"], seg["text"])
+                if on_progress is not None:
+                    on_progress(we / duration if duration > 0 else 1.0)
+                if _is_set(cancel):
+                    raise Cancelled()
+        finally:
+            log("cohere job: windows %d (done %d), model %.1fs, total %.1fs, word timing %s, alignment errors %d"
+                % (stats["windows"], stats["done"], stats["model_s"], time.time() - t_job,
+                   "on" if state["words"] else "off", stats["align_errors"]))
+
+
+def selfcheck_cohere():
+    """Cohere 엔진 부품 확인. 글자는 영어(ASCII)로만 찍고, 자세한 내용은 log.txt 에 남긴다.
+    받아쓰기가 될 것 같으면 0, 아니면 1."""
+    ok, words = True, False
+    torch = None
+    try:
+        import torch
+        print("torch", torch.__version__)
+    except Exception:
+        log("selfcheck-cohere torch:", traceback.format_exc())
+        print("torch MISSING")
+        ok = False
+    try:
+        import transformers
+        print("transformers", transformers.__version__)
+        getattr(transformers, "CohereAsrV2ForConditionalGeneration")
+        getattr(transformers, "CohereAsrV2Processor")
+        from transformers import AutoModelForSpeechSeq2Seq, AutoProcessor  # noqa: F401
+        print("cohere classes OK")
+    except Exception:
+        log("selfcheck-cohere transformers:", traceback.format_exc())
+        print("transformers or cohere classes MISSING")
+        ok = False
+    try:
+        import torchaudio
+        print("torchaudio", torchaudio.__version__)
+        if torch is None:
+            raise RuntimeError("no torch")
+        from torchaudio.functional import forced_align
+        g = torch.Generator().manual_seed(0)
+        lp = torch.randn(1, 12, 5, generator=g).log_softmax(-1)
+        forced_align(lp, torch.tensor([[1, 2, 3]]), blank=0)
+        words = True
+    except Exception:
+        log("selfcheck-cohere torchaudio:", traceback.format_exc())
+        print("torchaudio forced_align NOT WORKING")
+    print("TRANSCRIBE", "OK" if ok else "NO")
+    print("WORD_TIMING", "OK" if (ok and words) else "NO")
+    return 0 if ok else 1
 
 
 # ----------------------------------------------------------------------------
@@ -487,16 +970,23 @@ def run_job(job):
         if job.cancel.is_set():
             raise Cancelled()
 
-        opts = dict(language=None if job.lang == "auto" else job.lang, beam_size=5,
-                    condition_on_previous_text=False)
-        if job.hotwords and (FAKE or whisper_takes_hotwords()):
-            opts["hotwords"] = job.hotwords
-        try:
-            segments, _info = model.transcribe(audio, vad_filter=True, **opts)
-        except Exception:
-            # 말소리 구간 찾기(VAD)가 안 되는 PC에서는 그 기능 없이 진행한다
-            log("transcribe with VAD failed, retry without:", traceback.format_exc())
-            segments, _info = model.transcribe(audio, vad_filter=False, **opts)
+        language = None if job.lang == "auto" else job.lang
+        if MODELS[job.quality]["engine"] == "cohere":
+            # 시험용 엔진: 말소리 찾기와 30초 창 나누기는 엔진 안에서 한다. 단어장(hotwords)은 없다.
+            def on_progress(p):
+                with job.lock:
+                    job.progress = max(job.progress, min(0.999, float(p)))
+            segments, _info = model.transcribe(audio, language=language, cancel=job.cancel, on_progress=on_progress)
+        else:
+            opts = dict(language=language, beam_size=5, condition_on_previous_text=False)
+            if job.hotwords and (FAKE or whisper_takes_hotwords()):
+                opts["hotwords"] = job.hotwords
+            try:
+                segments, _info = model.transcribe(audio, vad_filter=True, **opts)
+            except Exception:
+                # 말소리 구간 찾기(VAD)가 안 되는 PC에서는 그 기능 없이 진행한다
+                log("transcribe with VAD failed, retry without:", traceback.format_exc())
+                segments, _info = model.transcribe(audio, vad_filter=False, **opts)
 
         for seg in segments:
             if job.cancel.is_set():
@@ -512,7 +1002,7 @@ def run_job(job):
         rec = new_record(job)
         auto_ai(job, rec)  # '받아쓴 뒤 자동으로' - 끝났다고 알리기 전에 AI 일을 걸어 둔다
         job.set(progress=1.0, status="done", t_end=time.time(), result_file=out.name, record_id=rec["id"])
-        log("job done:", job.filename, "%.0fs audio" % duration, "in %.0fs" % (job.t_end - job.t_start))
+        log("job done:", job.filename, job.quality, "%.0fs audio" % duration, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
         job.set(status="cancelled", t_end=time.time())
         log("job cancelled:", job.filename)
@@ -663,6 +1153,7 @@ def new_record(job):
         "id": rid, "title": safe_stem(job.filename), "filename": job.filename,
         "created": time.time(), "date": time.strftime("%Y-%m-%d"), "people": "",
         "duration": round(job.duration, 1), "lang": job.lang, "quality": job.quality,
+        "engine": MODELS.get(job.quality, {}).get("engine", ""),
         "segments": list(job.segments), "script": to_text(job.segments, timestamps=True),
         "docs": {}, "folder": folder, "star": False, "memo": job.memo or "",
         "audio": keep_audio(job, rid),
@@ -724,6 +1215,9 @@ def record_view(rec):
     v["memo"] = rec["memo"]
     p = audio_path(rec)
     v["has_audio"] = bool(p and p.is_file())
+    # 어느 엔진으로 받아썼는지 (1.3.0 부터 적는다. 예전 기록은 "")
+    v["engine"] = rec.get("engine") if isinstance(rec.get("engine"), str) else ""
+    v["quality"] = rec.get("quality") if isinstance(rec.get("quality"), str) else ""
     return v
 
 
@@ -1608,6 +2102,7 @@ class Handler(BaseHTTPRequestHandler):
                     "model_mb": {k: round(v["approx_bytes"] / 1e6) for k, v in MODELS.items()},
                     "ai": ai_status_view() if q.get("ai") == "1" else None,
                     "ai_job": _ai_job.snapshot() if _ai_job else None,
+                    "engines": engines_view(),
                 })
             if path == "/api/records":
                 touch()
@@ -1956,6 +2451,11 @@ class Handler(BaseHTTPRequestHandler):
         if folder and folder not in load_folders():
             self._drain()
             return self._send(400, {"error": "그런 폴더가 없어요."})
+        if MODELS[quality]["engine"] == "cohere":
+            if not cohere_installed():
+                self._drain()
+                return self._send(400, {"error": COHERE_MISSING})
+            vocab = "0"  # 이 엔진은 단어장을 쓰지 못한다
         hotwords = " ".join(load_vocab()) if vocab == "1" else ""
         with _state_lock:
             if _current is not None and _current.active:
@@ -2068,6 +2568,14 @@ def selfcheck():
 
 
 def main(argv):
+    if "--selfcheck-cohere" in argv:
+        try:
+            return selfcheck_cohere()
+        except Exception:
+            log("selfcheck-cohere failed:", traceback.format_exc())
+            print("TRANSCRIBE NO")
+            print("WORD_TIMING NO")
+            return 1
     if "--selfcheck" in argv:
         selfcheck()
         return 0

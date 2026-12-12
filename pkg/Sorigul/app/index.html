@@ -344,6 +344,7 @@
   .seg label span { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.4; }
   .seg label.on { border-color: var(--leaf); background: var(--leaf-pale); }
   .seg label.on b { color: var(--leaf-strong); }
+  #quality label.trial { grid-column: 1 / -1; }
   .seg label:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   .optnote { font-size: 12.5px; color: var(--muted); font-weight: 400; line-height: 1.5; }
   .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -704,6 +705,7 @@
             <div class="seg" id="quality">
               <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>권장 · 시간이 더 걸려요</span></label>
               <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>
+              <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere (시험용)</b><span>다른 공개 음성 인식 모델로 받아써 봐요 · 한 번 따로 설치해야 해요 · 단어장은 쓰지 않아요</span></label>
             </div>
             <span class="optnote" id="model-hint"></span>
           </div>
@@ -861,7 +863,7 @@
   var records = [], recordsLoaded = false, folders = [], vocab = { words: [], max: 50 }, settings = { theme: "dark", keep_audio: true };
   var listFilter = { kind: "all", folder: "" }, sortDesc = true, page = 0;
   var file = null, jobId = null, seenJob = null, nSeg = 0, timer = null, fails = 0, uploading = false, handledJob = null, runJob = null;
-  var models = {}, modelMb = {};
+  var models = {}, modelMb = {}, engines = null;
   var rec = null, docTab = "summary", scriptEdited = false, scriptEditing = false, docEditing = false, docSig = "";
   var dirty = {}, saveTimer = null;
   var ai = null, aiJob = null, handledAi = null, aiBusyHere = false, aiSelectSig = "";
@@ -1377,13 +1379,18 @@
       l.classList.toggle("on", l.querySelector("input").checked);
     });
   }
+  function cohereMissing() { return !!engines && !(engines.cohere && engines.cohere.installed); }
   function updateHint() {
     var q = quality(), h = $("model-hint");
-    if (models[q] === false) {
+    if (q === "cohere" && cohereMissing()) {
+      h.textContent = "Cohere 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치해 주세요.";
+    } else if (models[q] === false) {
       var mb = modelMb[q] || 0, size = mb >= 1000 ? (mb / 1000).toFixed(1) + "GB" : mb + "MB";
       h.textContent = "이 방식을 처음 쓸 때 한 번만 음성 인식 모델(약 " + size + ")을 내려받아요. 인터넷이 연결돼 있어야 해요.";
-    } else h.textContent = "";
+      if (q === "cohere") h.textContent += " 시험용이라 단어장은 쓰지 않아요.";
+    } else h.textContent = q === "cohere" ? "시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요." : "";
   }
+  function qualityOf(v) { return v === "fast" || v === "cohere" ? v : "accurate"; }
   function renderVocabOption() {
     var n = vocab.words.length, box = $("use-vocab");
     box.disabled = !n;
@@ -1398,7 +1405,7 @@
     if (uploading) return;
     var o = loadOpts();
     $("lang").value = o.lang || "ko"; if (!$("lang").value) $("lang").value = "ko";
-    setQuality(o.quality === "fast" ? "fast" : "accurate");
+    setQuality(qualityOf(o.quality));
     $("auto").value = o.auto || (aiReady() ? "summary" : "none"); if (!$("auto").value) $("auto").value = "none";
     fillFolderSelect($("new-folder"), o.folder || "");
     $("use-vocab").checked = !!o.vocab;
@@ -1439,7 +1446,12 @@
   $("btn-go-vocab").addEventListener("click", function () { closeDialog("dlg-new"); goVocab(); });
   $("btn-start").addEventListener("click", function () {
     if (!file || uploading) return;
-    var o = currentOpts(); saveOpts(o);
+    var o = currentOpts();
+    if (o.quality === "cohere" && cohereMissing()) {
+      showNewError("Cohere(시험용) 엔진이 아직 설치되지 않아서 시작하지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 실행한 뒤 다시 열어 주세요. 지금은 ‘정확하게’나 ‘빠르게’를 골라 주세요.");
+      return;
+    }
+    saveOpts(o);
     o.memo = $("new-memo").value.trim();
     var f = file;
     startUpload(f, f.name, o, function (msg) { openNew(f); showNewError(msg); });
@@ -1512,7 +1524,7 @@
     api("GET", "/api/state?since=" + nSeg + (wantAi() ? "&ai=1" : "")).then(function (r) { return r.json(); }).then(function (st) {
       fails = 0; $("gone").classList.add("hidden");
       if (st.version) { version = st.version; $("ver").textContent = "소리글 " + version; }
-      models = st.models || {}; modelMb = st.model_mb || {}; updateHint();
+      models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) engines = st.engines; updateHint();
       if (st.ai) { var was = aiReady(); ai = st.ai; if (was !== aiReady()) renderAutoNote(); renderHomeAi(); }
       aiJob = st.ai_job || null;
       if (uploading) { schedule(1000); return; }
@@ -1578,6 +1590,7 @@
       var sub = [];
       if (rec.filename) sub.push(rec.filename);
       sub.push("녹음 길이 " + fmtDur(rec.duration || 0)); sub.push("만든 때 " + fmtDate(rec.created || 0));
+      var eng = engineLabel(rec); if (eng) sub.push("받아쓰기 엔진: " + eng);
       $("rec-sub").textContent = sub.join(" · ");
       $("text").value = rec.script || "";
       $("ts").checked = /^\s*\[\d/.test(rec.script || "");
@@ -1594,6 +1607,11 @@
       setDocTab(opts.tab || "summary");
       schedule(0);
     }).catch(function () { toast("기록을 열지 못했어요."); goHome(null); });
+  }
+  function engineLabel(r) {
+    if (r.engine === "cohere") return "Cohere(시험용)";
+    if (r.engine === "whisper") return r.quality === "fast" ? "기본(빠르게)" : "기본(정확하게)";
+    return "";
   }
   function renderRecMeta() {
     if (!rec) return;
