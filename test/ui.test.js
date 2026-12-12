@@ -645,6 +645,188 @@ function finishJob(t, wk, stepMs) {
     u.dom.window.close();
   }
 
+  // ================================================================ 지어낸 말 거르기 + 말소리 없는 창 건너뛰기
+  {
+    const u = makeDom({ gpu: { ok: true, f16: true } });
+    await flush();
+    u.startFile("잡음 회의.m4a");
+    await flush();
+    const wk = u.env.workers[0];
+    wk.emit({ type: "vad", ok: true });
+    wk.emit({ type: "ready", device: "webgpu", version: "4.3.2", vad: true });
+    const N = 6, total = 70 * SR;
+    const bound = i => Math.round(i * total / N);
+    const win = (i, chunks, extra) => Object.assign({ type: "window", index: i, start: bound(i), end: bound(i + 1), startSec: bound(i) / SR, durSec: (bound(i + 1) - bound(i)) / SR, chunks }, extra || {});
+    u.env.clock += 10000;
+    wk.emit(win(0, [], { noSpeech: true, speechSec: 0.1, vad: true }));
+    check("noSpeech window: progress still moves", u.$("run-stage").textContent === "받아쓰는 중 … 17%" && u.$("run-bar").getAttribute("aria-valuenow") === "17", u.$("run-stage").textContent);
+    u.env.clock += 10000;
+    wk.emit(win(1, [{ timestamp: [2, 6], text: " 한글자막 by 홍길동" }], { speechSec: 3, vad: true }));
+    wk.emit(win(2, [{ timestamp: [0, 2], text: " 아 아" }, { timestamp: [5, 6], text: " 음..." }], { speechSec: 2, vad: true }));
+    wk.emit(win(3, [{ timestamp: [1, 3], text: " 안녕하세요." }, { timestamp: [6, 9], text: " 감사합니다." }], { speechSec: 4, vad: true }));
+    wk.emit(win(4, [], { noSpeech: true, speechSec: 0, vad: true }));
+    check("junk windows add nothing to live text", u.$("live").textContent === "", u.$("live").textContent);
+    check("remaining-time guess still shown while skipping", /흐른 시간/.test(u.$("run-sub").textContent) && /남음/.test(u.$("run-sub").textContent), u.$("run-sub").textContent);
+    u.env.clock += 10000;
+    wk.emit(win(5, [{ timestamp: [1, 4], text: " 회의를 시작할게요." }, { timestamp: [4.5, 8], text: " 네" }, { timestamp: [9, 11], text: " 예산부터 봐요." }], { speechSec: 10, vad: true, retried: true, retryUsed: true }));
+    wk.emit({ type: "done" });
+    await flush();
+    const texts = Array.from(u.d.querySelectorAll("#r-paras .ptext")).map(x => x.textContent);
+    const stamps = Array.from(u.d.querySelectorAll("#r-paras .stamp")).map(x => x.textContent);
+    const s5 = Math.floor(bound(5) / SR + 1);
+    check("only the normal text appears", texts.length === 1 && texts[0] === "회의를 시작할게요. 네 예산부터 봐요.", texts);
+    check("stamp of the kept text is right", stamps.length === 1 && stamps[0] === "[" + L.fmtStamp(s5) + "]", [stamps, s5]);
+    check("skipped-count line shown on result", !u.$("r-skip").hidden && u.$("r-skip").textContent === "말소리가 없는 구간 2곳은 건너뛰었어요.", u.$("r-skip").textContent);
+    check("skip line sits next to the meta line", u.$("r-skip").previousElementSibling === u.$("r-speed") && u.$("r-speed").previousElementSibling === u.$("r-meta"));
+    await flush();
+    const rec = Array.from(u.env.idb._stores.records.map.values())[0];
+    check("record stores skipped and retried counts", rec && rec.skippedNoSpeech === 2 && rec.retriedWindows === 1 && rec.segments.length === 3, rec && [rec.skippedNoSpeech, rec.retriedWindows]);
+    check("diagnostics show speech detector on", /말소리 찾기\(onnx-community\/silero-vad\): 켜짐/.test(u.$("diag-text").textContent), u.$("diag-text").textContent);
+    check("no JS errors (junk filtering)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+  {
+    // 말소리 찾기가 꺼졌을 때: 진단에 적고, 건너뛴 곳이 없으면 줄을 숨김
+    const u = makeDom({ gpu: { ok: true, f16: true } });
+    await flush();
+    u.startFile("보통 회의.m4a");
+    await flush();
+    const wk = u.env.workers[0];
+    wk.emit({ type: "vad", ok: false, detail: "Error: no vad" });
+    finishJob(u, wk);
+    await flush();
+    check("detector off: noted in diagnostics", /말소리 찾기\(onnx-community\/silero-vad\): 꺼짐 — Error: no vad/.test(u.$("diag-text").textContent));
+    check("no skipped windows: line hidden", u.$("r-skip").hidden && u.view() === "view-result");
+    u.dom.window.close();
+  }
+
+  // ================================================================ 들으면서 지금 문장 칠하기
+  {
+    const u = makeDom({ gpu: { ok: true, f16: true } });
+    const { $: q, d: dd, w: ww, env: en } = u;
+    await flush();
+    u.startFile("문장 회의.m4a");
+    await flush();
+    finishJob(u, en.workers[0]);
+    await flush();
+    const rec = u.st().cur.rec;
+    const audio = q("r-audio");
+    const pieces = () => Array.from(dd.querySelectorAll("#r-paras .piece"));
+    const nowText = () => Array.from(dd.querySelectorAll("#r-paras .piece.now")).map(x => x.textContent);
+    const fire = (t, ev) => { audio.currentTime = t; audio.dispatchEvent(new ww.Event(ev || "timeupdate")); };
+    check("each segment is its own span inside the paragraphs", pieces().length === rec.segments.length && pieces().map(p => p.textContent).join("|") === rec.segments.map(x => x.text).join("|"), pieces().map(p => p.textContent));
+    check("paragraph text unchanged character for character", Array.from(dd.querySelectorAll("#r-paras .ptext")).map(x => x.textContent).join("\n") === rec.paragraphs.map(p => p.text).join("\n"));
+    check("nothing highlighted before playing", nowText().length === 0);
+    fire(5);
+    check("timeupdate highlights the sentence being played", nowText().join() === "예산이 조금 모자라요.", nowText());
+    fire(10.5);
+    check("gap keeps the previous sentence highlighted", nowText().join() === "예산이 조금 모자라요.", nowText());
+    fire(12.2);
+    check("next sentence takes over when it starts", nowText().join() === "일정은 다음 주로 미뤄요." && dd.querySelectorAll(".piece.now").length === 1, nowText());
+    fire(1, "seeking");
+    check("seeking back moves the highlight", nowText().join() === "오늘 회의는 예산 이야기부터 할게요.", nowText());
+    fire(53, "seeked");
+    check("seeked into the last paragraph", /^마지막으로 예산과 일정을 정리할게요\.$/.test(nowText().join()), nowText());
+    check("paused: highlight stays when no more events", (() => { audio.currentTime = 2; return nowText().join() === "마지막으로 예산과 일정을 정리할게요."; })());
+
+    // 자동으로 굴리기: 듣는 중 + 보이는 곳 밖이면 scrollIntoView({block:"nearest"})
+    const scrolled = [];
+    ww.Element.prototype.scrollIntoView = function (o) { scrolled.push({ el: this, o }); };
+    q("main").getBoundingClientRect = () => ({ top: 0, bottom: 500, left: 0, right: 800, height: 500, width: 800 });
+    const placeAt = top => { ww.HTMLElement.prototype.getBoundingClientRect = function () { return { top, bottom: top + 20, left: 0, right: 100, height: 20, width: 100 }; }; };
+    placeAt(900);
+    fire(5); // 멈춰 있음 (paused true)
+    check("paused: no auto-scroll", scrolled.length === 0);
+    Object.defineProperty(audio, "paused", { configurable: true, get: () => false });
+    fire(12.2);
+    check("playing + out of view: scrolled into view (nearest)", scrolled.length === 1 && scrolled[0].el.textContent === "일정은 다음 주로 미뤄요." && scrolled[0].o && scrolled[0].o.block === "nearest", scrolled.map(x => x.el.textContent));
+    fire(12.5);
+    check("same sentence: no repeated scroll", scrolled.length === 1);
+    placeAt(200);
+    fire(25);
+    check("playing + already visible: no scroll", scrolled.length === 1 && nowText().join() === "예산을 다시 봐야 해요.", nowText());
+    placeAt(900);
+    q("main").dispatchEvent(new ww.Event("wheel"));
+    fire(31);
+    check("user scrolled a moment ago: no auto-scroll", scrolled.length === 1 && nowText().join() === "일정이 빠듯해요.", nowText());
+    en.clock += 5000;
+    fire(53);
+    check("a few seconds after user scroll: auto-scroll again", scrolled.length === 2, scrolled.length);
+    en.clock += 1000;
+    q("main").dispatchEvent(new ww.Event("scroll"));
+    fire(57);
+    check("scroll event (scrollbar/keys) also pauses auto-scroll", scrolled.length === 2 && nowText().join() === "일정 확인 부탁드려요.", nowText());
+    en.clock += 5000;
+
+    // 문장 누르기
+    const playedA = en.played;
+    const target = pieces().find(p => p.textContent === "예산이 조금 모자라요.");
+    target.click();
+    check("click while playing: seeks to sentence start and keeps playing", audio.currentTime === 4.2 && en.played === playedA + 1 && nowText().join() === "예산이 조금 모자라요.", [audio.currentTime, en.played - playedA]);
+    Object.defineProperty(audio, "paused", { configurable: true, get: () => true });
+    pieces().find(p => p.textContent === "일정이 빠듯해요.").click();
+    check("click while paused: seeks without playing", Math.abs(audio.currentTime - (rec.segments.find(x => x.text === "일정이 빠듯해요.").start)) < 1e-9 && en.played === playedA + 1 && nowText().join() === "일정이 빠듯해요.", [audio.currentTime, en.played - playedA]);
+    const sel = dd.getSelection(); const range = dd.createRange(); range.selectNodeContents(target); sel.removeAllRanges(); sel.addRange(range);
+    target.click();
+    check("click with text selected (copying) does not seek", nowText().join() === "일정이 빠듯해요.");
+    sel.removeAllRanges();
+    dd.querySelectorAll("#r-paras .stamp")[0].click();
+    check("stamp click still seeks, plays and highlights", audio.currentTime === 0 && en.played === playedA + 2 && nowText().join() === "오늘 회의는 예산 이야기부터 할게요.");
+
+    // 찾기와 함께
+    fire(5);
+    u.type("r-q", "예산");
+    const marks = Array.from(dd.querySelectorAll("#r-paras mark"));
+    check("search marks inside sentence spans, count unchanged", marks.length === 4 && q("r-count").textContent === "4곳" && marks.every(m => m.parentElement.classList.contains("piece")), [marks.length, q("r-count").textContent]);
+    check("highlight survives search re-render", nowText().join() === "예산이 조금 모자라요." && dd.querySelector(".piece.now mark") && dd.querySelector(".piece.now mark").textContent === "예산");
+    fire(12.2);
+    check("highlight moves while search is on", nowText().join() === "일정은 다음 주로 미뤄요." && dd.querySelectorAll("#r-paras mark").length === 4);
+    u.type("r-q", "요. 예산");
+    // "…요. 예산…" 은 두 문단에 한 번씩: 조각 경계를 넘는 찾은 글자는 한 곳으로 세고, 표시는 조각·빈칸·조각 세 토막
+    check("match across two sentences counted once", q("r-count").textContent === "2곳" && dd.querySelectorAll("#r-paras mark").length === 6, [q("r-count").textContent, dd.querySelectorAll("#r-paras mark").length]);
+    check("text still identical with search + highlight", Array.from(dd.querySelectorAll("#r-paras .ptext")).map(x => x.textContent).join("\n") === rec.paragraphs.map(p => p.text).join("\n"));
+    u.type("r-q", "");
+
+    q("r-copy").click(); await flush();
+    check("copy output unchanged (stamps)", en.clip === L.toTxt(rec.paragraphs, true).replace(/^﻿/, ""), en.clip);
+    q("r-ts").checked = false;
+    q("r-copy").click(); await flush();
+    check("copy output unchanged (no stamps)", en.clip === L.toTxt(rec.paragraphs, false).replace(/^﻿/, ""));
+    q("r-save").click();
+    const blob = en.blobs[en.blobs.length - 1];
+    const txt = await new Promise(res => { const fr = new ww.FileReader(); fr.onload = () => res(fr.result); fr.readAsText(blob); });
+    check("saved file unchanged", txt.replace(/^﻿/, "") === L.toTxt(rec.paragraphs, false).replace(/^﻿/, ""));
+    q("r-ts").checked = true;
+    check("no JS errors (highlight)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+  {
+    // 예전 기록: 조각(segments) 없음 → 문단 전체를 시각 범위로 칠함. 소리가 없으면 문장 누르기는 다시 고르라고 함.
+    const old = { id: "oldA", title: "예전 회의", fileName: "예전.m4a", createdAt: T0 - 86400000, duration: 60, level: "normal",
+      paragraphs: [{ start: 0, end: 10, text: "첫 문단이에요. 둘째 문장이에요." }, { start: 20, end: 30, text: "둘째 문단이에요." }] };
+    const u = makeDom({ gpu: { ok: false }, records: [old] });
+    await flush();
+    u.d.querySelector("#recent-list .open").click();
+    const audio = u.$("r-audio");
+    const pieces = Array.from(u.d.querySelectorAll("#r-paras .piece"));
+    check("old record: one span per paragraph", pieces.length === 2 && pieces[0].textContent === old.paragraphs[0].text);
+    check("old record: no skip line", u.$("r-skip").hidden);
+    const played = u.env.played;
+    pieces[1].click();
+    check("old record without audio: sentence click asks to re-pick", u.env.played === played && /다시 골라/.test(u.$("r-msg").textContent) && u.d.activeElement === u.$("r-repick-btn") && !u.d.querySelector(".piece.now"));
+    audio.currentTime = 25; audio.dispatchEvent(new u.w.Event("timeupdate"));
+    check("old record without audio: no highlight", !u.d.querySelector(".piece.now"));
+    u.pick(u.$("r-repick-file"), "예전.m4a");
+    audio.currentTime = 25; audio.dispatchEvent(new u.w.Event("timeupdate"));
+    check("old record after re-pick: whole paragraph highlighted by its time", u.d.querySelectorAll(".piece.now").length === 1 && u.d.querySelector(".piece.now").textContent === "둘째 문단이에요.");
+    audio.currentTime = 15; audio.dispatchEvent(new u.w.Event("timeupdate"));
+    check("old record: gap between paragraphs keeps the earlier one", u.d.querySelector(".piece.now").textContent === old.paragraphs[0].text);
+    check("no JS errors (old record)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+  check("highlight colour: --now variable for light and dark, rounded, clone", /--now: #d4d4d4; --now-ink: #111111;/.test(html) && /\[data-theme="dark"\][^}]*--now: #4a4a4a; --now-ink: #ffffff;/.test(html) &&
+    /\.piece\.now \{[^}]*background: var\(--now\);[^}]*color: var\(--now-ink\);[^}]*box-decoration-break: clone;/.test(html) && /\.ptext \.piece \{[^}]*border-radius: 4px;/.test(html));
+
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log("FAIL crashed: " + (e && e.stack || e)); console.log("RESULT: " + pass + " passed, " + (fail + 1) + " failed"); process.exit(1); });
