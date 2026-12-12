@@ -1,0 +1,16 @@
+# AI 작업자를 위한 안내
+
+이 저장소에서 작업하는 AI(코딩 에이전트)는 먼저 아래를 읽으세요.
+
+1. `README.md` — 무엇을 만드는지, 폴더 구성, 시험 방법, **아직 확인하지 못한 것**, 지켜야 할 것.
+2. `docs/BACKEND_CONTRACT.md` — 서버 API 의 정확한 모양. 화면(`index.html`)이나 API 를 고치기 전에 읽기.
+3. `docs/SPEC-1.2.md` — 1.2.0 화면과 기능의 명세.
+
+일하는 방식:
+
+- 고칠 파일은 대부분 `pkg/Sorigul/app/sorigul.py` (서버) 와 `pkg/Sorigul/app/index.html` (화면) 두 개입니다. 둘 다 큰 파일이니 고칠 곳을 찾아서 읽으세요.
+- 고친 뒤에는 `bash t/api_test2.sh`, `node uitest/run3.js`, `node uitest/make_demo.js && node uitest/check_demo.js` 를 모두 돌리고, 기능을 바꿨으면 시험도 같이 고칩니다. API 를 바꿨으면 `docs/BACKEND_CONTRACT.md` 도 고칩니다.
+- 사용자에게 보이는 것이 바뀌면 `pkg/Sorigul/읽어주세요.txt` (UTF-8 BOM, CRLF 유지) 와 `VERSION` 을 같이 고칩니다.
+- 실제 브라우저나 윈도우에서 확인할 수 있는 환경이라면 README 의 "아직 아무도 확인하지 못한 것"부터 확인하고, 결과를 README 에 반영하세요.
+- 확인하지 못한 것을 확인했다고 쓰지 마세요.
+- 다른 서비스의 이름·로고·문구·화면을 베끼지 마세요. 외부로 자료를 보내는 코드를 넣지 마세요.

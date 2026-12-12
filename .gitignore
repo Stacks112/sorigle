@@ -1,0 +1,14 @@
+# 실행하면 생기는 것
+pkg/Sorigul/runtime/
+pkg/Sorigul/기록/
+pkg/Sorigul/받아쓴 글/
+__pycache__/
+*.pyc
+# 개발 도구
+venv/
+node_modules
+dist/
+demo/
+tmp-backend/
+tmp-ui/
+*.out

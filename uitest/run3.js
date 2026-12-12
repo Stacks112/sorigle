@@ -1,0 +1,418 @@
+// 소리글 1.2.0 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama)
+// 쓰는 법: node uitest/run3.js
+// 포트: 서버 47731, 가짜 Ollama 11481. 시험용 복사본: tmp-ui/run3
+const { JSDOM, VirtualConsole } = require("jsdom");
+const fs = require("fs");
+const path = require("path");
+const { spawn } = require("child_process");
+
+const ROOT = path.resolve(__dirname, "..");
+const WORK = ROOT + "/tmp-ui/run3";
+const PY = process.env.PY || ROOT + "/venv/bin/python";
+const PORT = 47731, OPORT = 11481;
+const base = "http://127.0.0.1:" + PORT;
+const AUDIO = fs.readFileSync(ROOT + "/t/녹음_테스트.m4a");
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let pass = 0, fail = 0;
+const check = (name, ok, extra) => {
+  if (ok) pass++; else fail++;
+  console.log((ok ? "PASS " : "FAIL ") + name + (ok || extra === undefined ? "" : " -> " + JSON.stringify(extra).slice(0, 300)));
+};
+const procs = [];
+function stopAll() { procs.forEach(p => { try { process.kill(p.pid); } catch (e) {} }); }
+process.on("exit", stopAll);
+
+(async () => {
+  // ---- 시험용 복사본 준비
+  fs.rmSync(WORK, { recursive: true, force: true });
+  fs.mkdirSync(WORK + "/Sorigul/app", { recursive: true });
+  for (const f of ["sorigul.py", "index.html", "icon.ico"]) fs.copyFileSync(ROOT + "/pkg/Sorigul/app/" + f, WORK + "/Sorigul/app/" + f);
+  const env = Object.assign({}, process.env, { SORIGUL_FAKE: "1", SORIGUL_OLLAMA: "http://127.0.0.1:" + OPORT });
+  const srv = spawn(PY, [WORK + "/Sorigul/app/sorigul.py", "--no-browser", "--port", String(PORT)],
+    { env, stdio: ["ignore", fs.openSync(WORK + "/server.out", "w"), fs.openSync(WORK + "/server.err", "w")] });
+  procs.push(srv);
+  let up = false;
+  for (let i = 0; i < 60 && !up; i++) { try { up = (await fetch(base + "/api/ping")).ok; } catch (e) {} if (!up) await sleep(250); }
+  if (!up) { console.log("FAIL server did not start"); process.exit(1); }
+
+  const server = async p => (await fetch(base + p)).json();
+  const errors = [], starts = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", e => errors.push(String(e.stack || e)));
+  vc.on("error", e => errors.push(String(e)));
+  const html = await (await fetch(base + "/")).text();
+  const dom = new JSDOM(html, {
+    url: base + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
+    beforeParse(w) {
+      w.fetch = (u, o = {}) => {
+        const opts = { method: o.method || "GET", headers: o.headers };
+        if (typeof o.body === "string") opts.body = o.body; else if (o.body) opts.body = AUDIO;
+        if (String(u).startsWith("/api/start")) starts.push(String(u));
+        return fetch(new URL(u, base), opts);
+      };
+      w.confirm = () => true;
+      w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
+      w.HTMLAnchorElement.prototype.click = function () { w.__dl = this.download; };
+      w.__played = 0;
+      w.HTMLMediaElement.prototype.play = function () { w.__played++; return Promise.resolve(); };
+      w.HTMLMediaElement.prototype.pause = function () {};
+      Object.defineProperty(w.navigator, "clipboard", { value: { writeText: t => { w.__clip = t; return Promise.resolve(); } } });
+      w.__mic = "deny";
+      Object.defineProperty(w.navigator, "mediaDevices", { value: { getUserMedia: () => w.__mic === "deny"
+        ? Promise.reject(Object.assign(new Error("denied"), { name: "NotAllowedError" }))
+        : Promise.resolve({ getTracks: () => [{ stop() { w.__trackStopped = true; } }] }) } });
+      w.MediaRecorder = class {
+        constructor(stream, opts) { this.state = "inactive"; this.opts = opts; w.__mr = this; }
+        static isTypeSupported(t) { return t === "audio/webm;codecs=opus"; }
+        start() { this.state = "recording"; }
+        pause() { this.state = "paused"; }
+        resume() { this.state = "recording"; }
+        stop() { this.state = "inactive"; setTimeout(() => { this.ondataavailable({ data: new w.Blob([new Uint8Array(300)]) }); this.onstop(); }, 20); }
+      };
+    }
+  });
+  const w = dom.window, d = w.document, $ = id => d.getElementById(id);
+  const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(120); } return false; };
+  const type = (id, v, ev) => { const e = typeof id === "string" ? $(id) : id; e.value = v; e.dispatchEvent(new w.Event(ev || "input", { bubbles: true })); };
+  const key = (e, k, extra) => e.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, extra || {})));
+  const menuItem = text => Array.from(d.querySelectorAll("#menu button")).find(b => b.textContent.trim() === text);
+  const savedOk = () => until(() => $("save-state").textContent === "저장됨", 5000);
+  const rowsText = () => Array.from(d.querySelectorAll("#rec-rows tr")).map(tr => tr.querySelector(".ttl b").textContent);
+
+  // ================================================================ 홈
+  await until(() => vis("recent-empty"), 4000);
+  check("home first, nav highlighted", vis("view-home") && !vis("view-rec") && $("nav-home").getAttribute("aria-current") === "page");
+  check("home empty state + date", vis("recent-empty") && /^\d{4}년 \d{1,2}월 \d{1,2}일 .요일$/.test($("today").textContent), $("today").textContent);
+  check("dark theme by default", d.documentElement.getAttribute("data-theme") === "dark");
+  check("quiet privacy line", d.querySelector("footer.quiet").textContent.includes("이 컴퓨터 밖으로 나가지 않아요"));
+  check("AI hint on home when AI missing", await until(() => vis("home-ai"), 9000) && $("home-ai-text").textContent.includes("설치"));
+  $("btn-home-ai").click();
+  check("AI guide dialog from home", vis("dlg-ai") && vis("home-ai-install"));
+  key(d.body, "Escape");
+  check("Esc closes dialog", !vis("dlg-ai"));
+
+  // ================================================================ 단어장
+  $("nav-vocab").click();
+  check("vocab view", vis("view-vocab") && $("nav-vocab").getAttribute("aria-current") === "page" && vis("vocab-empty"));
+  type("vocab-input", "김민지"); key($("vocab-input"), "Enter");
+  check("vocab add with Enter", await until(() => d.querySelectorAll("#vocab-list .chip").length === 1, 3000) && $("vocab-count").textContent === "1 / 50", $("vocab-count").textContent);
+  type("vocab-input", "가"); $("btn-vocab-add").click();
+  check("vocab server error shown", await until(() => vis("vocab-error") && $("vocab-error").textContent.includes("2자에서 24자"), 3000), $("vocab-error").textContent);
+  type("vocab-input", "김민지"); $("btn-vocab-add").click();
+  check("vocab duplicate message", vis("vocab-error") && $("vocab-error").textContent.includes("이미"));
+  type("vocab-input", "소리글"); $("btn-vocab-add").click();
+  await until(() => d.querySelectorAll("#vocab-list .chip").length === 2, 3000);
+  d.querySelectorAll("#vocab-list .chip button")[1].click();
+  check("vocab remove", await until(() => d.querySelectorAll("#vocab-list .chip").length === 1, 3000) && !vis("vocab-error"));
+  check("vocab saved on server", JSON.stringify((await server("/api/vocab")).words) === '["김민지"]');
+
+  // ================================================================ 폴더
+  $("nav-records").click();
+  check("records view empty state", vis("view-records") && await until(() => vis("list-empty") && $("list-empty").textContent.includes("아직 기록이 없어요"), 3000));
+  const addFolder = async name => {
+    $("btn-add-folder").click(); await sleep(30);
+    type("name-input", name); $("name-ok").click();
+    return until(() => !vis("dlg-name"), 3000);
+  };
+  check("add folder 회사", await addFolder("회사") && $("folder-list").textContent.includes("회사"));
+  check("filter switches to new folder", $("list-title").textContent === "회사");
+  await addFolder("집");
+  $("btn-add-folder").click(); type("name-input", "회사"); $("name-ok").click();
+  check("duplicate folder error in dialog", await until(() => vis("name-error") && $("name-error").textContent.includes("같은 이름"), 3000), $("name-error").textContent);
+  $("name-cancel").click();
+  const folderMore = name => Array.from(d.querySelectorAll("#folder-list .fitem")).find(f => f.querySelector(".nm").textContent === name).querySelector(".more");
+  folderMore("집").click();
+  check("folder menu opens", vis("menu") && !!menuItem("이름 바꾸기"));
+  menuItem("이름 바꾸기").click();
+  check("rename dialog prefilled", vis("dlg-name") && $("name-input").value === "집");
+  type("name-input", "우리 집"); $("name-ok").click();
+  check("folder renamed", await until(async () => JSON.stringify((await server("/api/folders")).folders) === '["회사","우리 집"]', 3000) && $("list-title").textContent === "우리 집");
+
+  // ================================================================ 설정
+  $("nav-settings").click();
+  check("settings dialog", vis("dlg-settings") && $("theme-dark").checked && $("set-keep-audio").checked && /1\.2\.0/.test($("ver").textContent), $("ver").textContent);
+  $("theme-light").checked = true; $("theme-light").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("light theme applied", d.documentElement.getAttribute("data-theme") === "light");
+  check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "light", 3000));
+  $("set-keep-audio").checked = false; $("set-keep-audio").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("keep_audio off saved", await until(async () => (await server("/api/settings")).keep_audio === false, 3000));
+  $("set-keep-audio").checked = true; $("set-keep-audio").dispatchEvent(new w.Event("change", { bubbles: true }));
+  $("theme-dark").checked = true; $("theme-dark").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("settings restored", await until(async () => { const s = await server("/api/settings"); return s.keep_audio === true && s.theme === "dark"; }, 3000) && d.documentElement.getAttribute("data-theme") === "dark");
+  $("set-done").click();
+
+  // ================================================================ 새 받아쓰기 창
+  $("nav-home").click(); await sleep(50);
+  $("card-file").click();
+  check("new dialog opens", vis("dlg-new") && $("btn-start").disabled && $("lang").value === "ko");
+  check("auto defaults to none with note (AI missing)", $("auto").value === "none" && $("auto-note").textContent.includes("준비되지"), $("auto-note").textContent);
+  await until(() => !$("use-vocab").disabled, 3000);
+  check("vocab option shows count", !$("use-vocab").disabled && $("vocab-note").textContent.includes("1개"), $("vocab-note").textContent);
+  const ev = new w.Event("drop", { bubbles: true }); ev.dataTransfer = { files: [new w.File([new Uint8Array(10)], "회의 녹음.m4a")] };
+  w.dispatchEvent(ev);
+  check("file chosen by drop", $("file-name").textContent === "회의 녹음.m4a" && !$("btn-start").disabled);
+  const fast = d.querySelector('input[name="quality"][value="fast"]'); fast.checked = true; fast.dispatchEvent(new w.Event("change", { bubbles: true }));
+  $("auto").value = "summary"; $("new-folder").value = "회사"; $("use-vocab").checked = true;
+  type("new-memo", "첫 메모: 고객 미팅");
+  $("btn-start").click();
+  await sleep(200);
+  const su = starts[starts.length - 1] || "", sq = new URL(su, base).searchParams;
+  check("start request carries options", sq.get("name") === "회의 녹음.m4a" && sq.get("lang") === "ko" && sq.get("quality") === "fast" &&
+    sq.get("folder") === "회사" && sq.get("vocab") === "1" && sq.get("auto") === "summary" && sq.get("memo") === "첫 메모: 고객 미팅", su);
+  check("options remembered", JSON.parse(w.localStorage.getItem("sorigul.newOptions")).folder === "회사");
+  check("run view after start", vis("view-run") && !vis("dlg-new"));
+  let sawPct = false, sawJob = null;
+  for (let i = 0; i < 120 && !vis("view-rec"); i++) {
+    if (/받아쓰는 중… \d+%/.test($("run-status").textContent)) sawPct = true;
+    if (!sawJob) { const st = await server("/api/state"); if (st.job && st.job.status !== "done") sawJob = st.job; }
+    await sleep(150);
+  }
+  check("saw transcribing percent", sawPct);
+  check("server job has folder/vocab/auto/hotwords", sawJob && sawJob.folder === "회사" && sawJob.vocab === true && sawJob.auto === "summary" && sawJob.hotwords === "김민지", sawJob && { f: sawJob.folder, v: sawJob.vocab, a: sawJob.auto, h: sawJob.hotwords });
+
+  // ================================================================ 기록 화면
+  check("record view opens when done", vis("view-rec") && $("nav-records").getAttribute("aria-current") === "page");
+  const rid = (await server("/api/records")).records[0].id;
+  check("title, folder, memo filled", $("rec-title").value === "회의 녹음" && $("rec-folder").value === "회사" && $("memo").value === "첫 메모: 고객 미팅", [$("rec-title").value, $("rec-folder").value]);
+  check("note after transcription", $("saved-note").textContent.includes("다 받아썼어요"));
+  const srows = d.querySelectorAll("#script-rows .srow");
+  check("read mode rows with stamps", srows.length >= 2 && srows[0].querySelector(".stamp").textContent === "00:00" && srows[0].querySelector(".stext").textContent.startsWith("시험 문장 1번"), srows.length && srows[0].textContent);
+  check("textarea hidden in read mode", !vis("text") && vis("script-rows"));
+  check("player shown with audio src", vis("player") && $("audio").getAttribute("src") === "/api/record/audio?id=" + rid && $("audio").getAttribute("preload") === "metadata");
+  check("audio endpoint serves kept file", (await fetch(base + "/api/record/audio?id=" + rid)).status === 200);
+  check("summary tab selected by default", $("tab-summary").getAttribute("aria-selected") === "true" && $("tab-memo").getAttribute("aria-selected") === "false");
+
+  // 찾기
+  type("script-q", "문장 2");
+  const nMarks = d.querySelectorAll("#script-rows mark").length;
+  check("script search highlights + count", nMarks >= 1 && $("script-count").textContent === "1 / " + nMarks && d.querySelector("#script-rows mark.cur"), $("script-count").textContent);
+  type("script-q", "시험");
+  const nAll = d.querySelectorAll("#script-rows mark").length;
+  $("script-next").click();
+  check("search next moves current", $("script-count").textContent === "2 / " + nAll && d.querySelectorAll("#script-rows mark")[1].classList.contains("cur"), $("script-count").textContent);
+  $("script-prev").click(); $("script-prev").click();
+  check("search prev wraps", $("script-count").textContent === nAll + " / " + nAll);
+  type("script-q", "없는말");
+  check("search no match", $("script-count").textContent === "없어요" && !d.querySelector("#script-rows mark"));
+  type("script-q", "");
+
+  // 시간 누르기
+  const st2 = d.querySelectorAll("#script-rows .srow .stamp")[1];
+  const t2 = Number(st2.getAttribute("data-t"));
+  const played0 = w.__played;
+  st2.click();
+  check("stamp click seeks + plays", $("audio").currentTime === t2 && w.__played === played0 + 1 && st2.parentNode.classList.contains("now"), { t: $("audio").currentTime, t2 });
+  $("speed").value = "1.5"; $("speed").dispatchEvent(new w.Event("change"));
+  check("speed select", $("audio").playbackRate === 1.5);
+
+  // 고치기
+  $("btn-edit-script").click();
+  check("edit mode shows textarea", vis("text") && !vis("script-rows") && $("btn-edit-script").textContent.includes("다 고쳤어요") && $("script-q").disabled);
+  type("text", $("text").value + "\n\n[00:30] 직접 덧붙인 문장.");
+  check("script autosave", await savedOk() && (await server("/api/record?id=" + rid)).script.includes("[00:30] 직접 덧붙인 문장."));
+  $("btn-edit-script").click();
+  const last = Array.from(d.querySelectorAll("#script-rows .srow")).pop();
+  check("back to read mode re-parsed", vis("script-rows") && last.querySelector(".stamp").textContent === "00:30" && last.querySelector(".stext").textContent === "직접 덧붙인 문장.");
+
+  // 제목, 날짜, 참석자, 별, 폴더
+  type("rec-title", "주간 회의"); type("rec-people", "김민지, 박준호"); type("rec-date", "2026-12-10", "change");
+  $("rec-star").click(); $("rec-folder").value = ""; $("rec-folder").dispatchEvent(new w.Event("change"));
+  await savedOk();
+  let r = await server("/api/record?id=" + rid);
+  check("autosave title/people/date/star/folder", r.title === "주간 회의" && r.people === "김민지, 박준호" && r.date === "2026-12-10" && r.star === true && r.folder === "" && $("rec-star").getAttribute("aria-pressed") === "true", { t: r.title, s: r.star, f: r.folder, d: r.date });
+  $("rec-folder").value = "회사"; $("rec-folder").dispatchEvent(new w.Event("change"));
+  await savedOk();
+  check("folder change saved", (await server("/api/record?id=" + rid)).folder === "회사");
+
+  // 메모
+  $("tab-memo").click();
+  check("memo tab", vis("memo-panel") && !vis("doc-panel") && $("tab-memo").getAttribute("aria-selected") === "true" && !!$("tab-memo").querySelector(".dot"));
+  type("memo", "다음 주에 견적 다시 보기");
+  check("memo autosave", await savedOk() && (await server("/api/record?id=" + rid)).memo === "다음 주에 견적 다시 보기");
+
+  // ================================================================ AI 글
+  $("tab-summary").click();
+  check("install guide when AI missing", await until(() => vis("ai-install"), 9000) && !vis("ai-ready"));
+  check("empty doc message", vis("doc-empty") && $("doc-empty").textContent.includes("아직 만든 요약"));
+  $("btn-make-all").click(); await sleep(200);
+  check("no AI job without AI", (await server("/api/state")).ai_job === null);
+
+  const stub = spawn(PY, [ROOT + "/stub/fake_ollama.py", String(OPORT), "--slow"], { stdio: "ignore" });
+  procs.push(stub);
+  check("ready bar once AI runs", await until(() => vis("ai-ready"), 15000) && !vis("ai-install"));
+  check("model option says download", ($("ai-model").options[0] || {}).textContent.includes("내려받기"));
+  check("make label", $("btn-make-label").textContent === "요약 만들기");
+  $("btn-make-all").click();
+  check("AI run box appears", await until(() => vis("ai-run"), 5000));
+  let sawPull = false, sawWrite = false, sawLive = false, sawLock = false;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 120000 && vis("ai-run")) {
+    if ($("ai-status").textContent.includes("내려받는") && /KB|MB/.test($("ai-sub").textContent)) sawPull = true;
+    if ($("ai-status").textContent.includes("요약 쓰는 중… (1/3)")) sawWrite = true;
+    if ($("btn-doc-edit").disabled) sawLock = true;
+    if ($("doc-view").textContent.includes("한눈에")) sawLive = true;
+    await sleep(100);
+  }
+  check("saw model download progress", sawPull);
+  check("saw writing status (1/3)", sawWrite);
+  check("live text while writing, editing locked", sawLive && sawLock);
+  await until(() => !$("btn-doc-edit").disabled && $("doc-view").querySelector("h4"), 4000);
+  const h4 = $("doc-view").querySelector("h4");
+  check("summary rendered with headings + bullets", h4 && h4.textContent === "한눈에 보기" && $("doc-view").querySelectorAll("li").length >= 3, $("doc-view").textContent.slice(0, 60));
+  check("no raw markdown marks", !$("doc-view").textContent.includes("##"));
+  const dstamps = $("doc-view").querySelectorAll(".stamp");
+  check("document stamps are buttons", dstamps.length >= 3 && dstamps[1].textContent === "00:03", dstamps.length);
+  check("make label becomes remake", $("btn-make-label").textContent === "요약 다시 만들기");
+  check("dots on summary/minutes/tasks/memo", d.querySelectorAll("#tabs .dot").length === 4);
+  const p0 = w.__played; dstamps[1].click();
+  const flashed = d.querySelector("#script-rows .srow.flash");
+  check("doc stamp seeks audio + flashes row", $("audio").currentTime === 3 && w.__played === p0 + 1 && flashed && Number(flashed.querySelector(".stamp").getAttribute("data-t")) <= 3, $("audio").currentTime);
+
+  // 할 일
+  $("tab-tasks").click();
+  const cards = d.querySelectorAll("#people .person");
+  check("task cards per person", vis("people") && cards.length === 3 && cards[0].querySelector("h4 span").textContent === "김민지 (2)", cards.length);
+  cards[0].querySelector("button").click(); await sleep(80);
+  check("copy one person's tasks", w.__clip === "[주간 회의] 김민지 할 일\n- 견적서 다시 보내기 (기한: 금요일)\n- 고객사에 일정 확인 (기한: 12월 15일)", w.__clip);
+  $("btn-doc-edit").click();
+  check("doc edit mode", vis("doc") && !vis("people") && $("doc").value.includes("김민지 | 견적서"));
+  type("doc", $("doc").value + "\n이서연 | 장소 답사 | 다음 주 | 직접 추가\n");
+  await savedOk();
+  $("btn-doc-edit").click();
+  check("cards follow edits", d.querySelectorAll("#people .person").length === 4 && !vis("doc"), [d.querySelectorAll("#people .person").length, vis("doc"), vis("people"), $("btn-doc-edit").textContent]);
+  check("tasks autosave", (await server("/api/record?id=" + rid)).docs.tasks.text.includes("이서연 | 장소 답사"));
+
+  // 회의록
+  $("tab-minutes").click();
+  check("minutes rendered", $("doc-view").querySelector("h3").textContent === "회의록" && !vis("people"));
+  $("btn-doc-save").click();
+  check("minutes download name", w.__dl === "주간 회의_회의록.txt", w.__dl);
+  $("btn-doc-copy").click(); await sleep(80);
+  check("copy whole doc", (w.__clip || "").startsWith("# 회의록"));
+
+  // 다시 만들다가 그만두면 전 글이 남는다
+  $("tab-summary").click();
+  const before = (await server("/api/record?id=" + rid)).docs.summary.text;
+  $("btn-make").click();
+  check("rewrite started", await until(() => vis("ai-run") && $("ai-status").textContent.includes("요약 쓰는 중"), 8000), $("ai-status").textContent);
+  await sleep(900);
+  $("btn-ai-cancel").click();
+  check("cancel returns to ready", await until(() => vis("ai-ready") && !vis("ai-run"), 8000));
+  await sleep(700);
+  check("old summary kept after cancel", (await server("/api/record?id=" + rid)).docs.summary.text === before && $("doc-view").querySelector("h4").textContent === "한눈에 보기");
+
+  // 내보내기
+  $("btn-export").click();
+  check("export menu", vis("menu") && $("btn-export").getAttribute("aria-expanded") === "true" && !!$("btn-srt"));
+  $("btn-save").click();
+  check("script download name", w.__dl === "주간 회의_스크립트.txt" && !vis("menu"), w.__dl);
+  $("btn-export").click(); key(d.activeElement || d.body, "Escape");
+  check("Esc closes menu", !vis("menu"));
+  $("btn-export").click(); $("btn-srt").click(); await sleep(400);
+  check("srt download name", w.__dl === "주간 회의_자막.srt", w.__dl);
+  $("ts").checked = false; $("ts").dispatchEvent(new w.Event("change")); await sleep(500);
+  check("timestamps off: rows without stamps", !d.querySelector("#script-rows .stamp") && d.querySelector("#script-rows .stext").textContent.startsWith("시험 문장 1번"));
+  $("ts").checked = true; $("ts").dispatchEvent(new w.Event("change")); await sleep(500);
+  check("timestamps back on (new format)", (d.querySelector("#script-rows .stamp") || {}).textContent === "00:00");
+  $("btn-copy").click(); await sleep(80);
+  check("copy whole script", (w.__clip || "").startsWith("[00:00]"));
+  await savedOk();
+
+  // ================================================================ 지금 녹음하기
+  $("nav-home").click(); await sleep(100);
+  check("home recent list", d.querySelectorAll("#recent .rrow").length === 1 && d.querySelector("#recent .rrow b").textContent === "주간 회의");
+  $("card-rec").click();
+  const today = new Date(), two = n => (n < 10 ? "0" : "") + n;
+  const iso = today.getFullYear() + "-" + two(today.getMonth() + 1) + "-" + two(today.getDate());
+  check("recorder view prefilled", vis("view-recorder") && $("recorder-title").value === iso + " 녹음" && $("btn-rec-pause").disabled);
+  $("btn-rec-start").click();
+  check("mic refused message", await until(() => vis("rec-msg") && $("rec-msg").textContent.includes("허용"), 2000) && !$("btn-rec-start").disabled);
+  w.__mic = "ok";
+  $("btn-rec-start").click();
+  check("recording started", await until(() => w.__mr && w.__mr.state === "recording", 2000) && w.__mr.opts.mimeType === "audio/webm;codecs=opus" && !$("btn-rec-stop").disabled && $("rec-dot").classList.contains("on"));
+  await sleep(1300);
+  check("timer runs", $("rec-timer").textContent === "00:01", $("rec-timer").textContent);
+  $("btn-rec-pause").click();
+  check("pause", w.__mr.state === "paused" && $("btn-rec-pause").textContent.includes("이어서"));
+  $("btn-rec-pause").click();
+  check("resume", w.__mr.state === "recording" && $("btn-rec-pause").textContent.includes("잠깐 멈춤"));
+  type("recorder-memo", "녹음 메모");
+  const ns = starts.length;
+  $("btn-rec-stop").click();
+  check("stop uploads", await until(() => starts.length === ns + 1, 3000) && w.__trackStopped === true);
+  const rq = new URL(starts[ns], base).searchParams;
+  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모", starts[ns]);
+  check("recorder -> record view", await until(() => vis("view-rec") && $("rec-title").value === iso + " 녹음", 25000), $("rec-title").value);
+  check("auto summary starts on new record", await until(() => vis("ai-run"), 5000) || (await server("/api/state")).ai_job !== null);
+  check("auto summary finishes", await until(() => !vis("ai-run") && $("doc-view").querySelector("h4"), 60000));
+  check("recorded memo kept", $("memo").value === "녹음 메모");
+  const rid2 = (await server("/api/records")).records[0].id;
+
+  // ================================================================ 내 기록 표
+  $("btn-back").click();
+  await until(() => vis("view-records") && d.querySelectorAll("#rec-rows tr").length >= 1, 3000);
+  d.querySelectorAll("#fixed-filters .pick")[0].click();
+  check("records table rows", JSON.stringify(rowsText()) === JSON.stringify([iso + " 녹음", "주간 회의"]), rowsText());
+  const row1 = Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.querySelector(".ttl b").textContent === "주간 회의");
+  check("badges and folder column", row1.querySelectorAll(".badge").length === 3 && row1.querySelector("td.fold").textContent === "회사" && row1.querySelector(".pv").textContent.startsWith("시험 문장"), row1.textContent);
+  check("star shown", row1.querySelector(".star-btn").getAttribute("aria-pressed") === "true");
+  $("sort-created").click();
+  check("sort toggles", JSON.stringify(rowsText()) === JSON.stringify(["주간 회의", iso + " 녹음"]) && $("th-created").getAttribute("aria-sort") === "ascending");
+  $("sort-created").click();
+  type("rec-q", "주간");
+  check("search filters", JSON.stringify(rowsText()) === '["주간 회의"]');
+  type("rec-q", "문장 1번");
+  check("search uses preview", rowsText().length === 2);
+  type("rec-q", "아무것도없음");
+  check("search empty state", !vis("rec-table") && $("list-empty").textContent.includes("찾은 기록이 없어요"));
+  type("rec-q", "");
+  d.querySelectorAll("#fixed-filters .pick")[1].click();
+  check("star filter", JSON.stringify(rowsText()) === '["주간 회의"]' && $("list-title").textContent === "중요 표시한 기록");
+  const starBtn = d.querySelector("#rec-rows tr .star-btn"); starBtn.click();
+  check("unstar from table", await until(async () => (await server("/api/record?id=" + rid)).star === false, 3000) && await until(() => vis("list-empty"), 2000));
+  d.querySelectorAll("#fixed-filters .pick")[0].click();
+  Array.from(d.querySelectorAll("#folder-list .pick")).find(b => b.textContent.includes("회사")).click();
+  check("folder filter", JSON.stringify(rowsText()) === '["주간 회의"]' && $("list-title").textContent === "회사");
+  d.querySelectorAll("#fixed-filters .pick")[0].click();
+  const row2 = Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2);
+  row2.querySelector("td:last-child button").click();
+  check("row menu with folders", vis("menu") && !!menuItem("우리 집") && !!menuItem("지우기"));
+  menuItem("우리 집").click();
+  check("move to folder", await until(async () => (await server("/api/record?id=" + rid2)).folder === "우리 집", 3000) &&
+    await until(() => Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2).querySelector("td.fold").textContent === "우리 집", 2000));
+  check("folder count", Array.from(d.querySelectorAll("#folder-list .fitem")).find(f => f.querySelector(".nm").textContent === "우리 집").querySelector(".n").textContent === "1");
+  folderMore("우리 집").click(); menuItem("폴더 지우기").click();
+  check("delete folder keeps records", await until(async () => JSON.stringify((await server("/api/folders")).folders) === '["회사"]', 3000) &&
+    (await server("/api/record?id=" + rid2)).folder === "" && (await server("/api/records")).records.length === 2);
+  check("row opens with Enter", (key(d.querySelector("#rec-rows tr"), "Enter"), await until(() => vis("view-rec"), 3000)));
+  $("btn-back").click(); await until(() => vis("view-records"), 2000);
+  const kept = fs.readdirSync(WORK + "/Sorigul/기록").filter(f => f.startsWith(rid2) && !f.endsWith(".json"));
+  Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2).querySelector("td:last-child button").click();
+  menuItem("지우기").click();
+  check("delete record + its audio", await until(async () => (await server("/api/records")).records.length === 1, 3000) && kept.length === 1 &&
+    !fs.existsSync(WORK + "/Sorigul/기록/" + kept[0]) && await until(() => rowsText().length === 1, 2000), kept);
+
+  // 쪽 나누기: 기록 파일을 직접 22개 만든다
+  for (let i = 0; i < 22; i++) {
+    const id = "20250101-0000" + two(i) + "-abcd" + two(i);
+    fs.writeFileSync(WORK + "/Sorigul/기록/" + id + ".json", JSON.stringify({ id, title: "예전 기록 " + (i + 1), created: 1735689600 + i, date: "2025-01-01", duration: 60, script: "[00:00] 예전 글", segments: [], docs: {} }));
+  }
+  $("nav-home").click(); await sleep(50); $("nav-records").click();
+  check("pager shows 20 rows", await until(() => d.querySelectorAll("#rec-rows tr").length === 20 && vis("pager") && $("page-text").textContent === "1 / 2", 3000), $("page-text").textContent);
+  $("page-next").click();
+  check("second page", d.querySelectorAll("#rec-rows tr").length === 3 && $("page-text").textContent === "2 / 2" && $("page-next").disabled);
+  $("nav-home").click(); await sleep(50);
+  check("home shows latest 6", d.querySelectorAll("#recent .rrow").length === 6);
+
+  // ================================================================ 마무리
+  const html2 = d.documentElement.outerHTML;
+  check("no stray script text", !/<script[^>]*src=/.test(html2));
+  const slog = await (await fetch("http://127.0.0.1:" + OPORT + "/__log")).json();
+  check("AI server saw the cancel", slog.some(x => x.client_gone === "/api/chat"));
+  check("no script errors", errors.length === 0, errors.slice(0, 3));
+  console.log("RESULT: " + pass + " passed, " + fail + " failed");
+  w.close(); stopAll();
+  process.exit(fail ? 1 : 0);
+})().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); stopAll(); process.exit(1); });

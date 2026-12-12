@@ -1,0 +1,89 @@
+# -*- coding: utf-8 -*-
+"""시험용 가짜 Ollama. 진짜 AI 대신 정해진 글을 조금씩 흘려보낸다."""
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+MODELS = set(a for a in sys.argv[2:] if not a.startswith("--"))
+SLOW = "--slow" in sys.argv
+LOG = []
+
+
+def answer_for(prompt):
+    if "담당자 | 할 일 | 기한 | 근거" in prompt:
+        return "김민지 | 견적서 다시 보내기 | 금요일 | 민지 씨가 금요일까지 보내기로 함\n박준호 | 회의실 예약 | - | 준호 씨가 맡기로 함\n김민지 | 고객사에 일정 확인 | 12월 15일 | 확인해 보겠다고 함\n미정 | 발표 자료 검토 | - | 누가 할지 정하지 않음\n"
+    if "# 회의록" in prompt:
+        return "# 회의록\n- 회의명: 시험 회의\n- 일시: 2026-12-11\n- 참석자: 김민지, 박준호\n\n## 안건\n1. 견적 [00:00]\n\n## 논의 내용\n견적을 다시 보내기로 했다. [00:03]\n\n## 결정 사항\n- 금요일까지 견적서 발송 [00:03]\n\n## 할 일\n- 김민지 / 견적서 보내기 / 금요일 [00:03]\n\n## 다음 일정과 기타\n- 확인 필요\n"
+    if "## 한눈에 보기" in prompt:
+        return "## 한눈에 보기\n견적과 일정을 이야기했다. [00:00]\n\n## 주요 내용\n- 견적서 재발송 [00:03]\n\n## 결정된 것\n- 금요일까지 발송 [00:03]\n\n## 다음에 할 일\n- 김민지: 견적서 보내기 [00:06]\n"
+    if "절반 길이로" in prompt:
+        return "- 줄인 메모: 견적서 금요일까지, 담당 김민지 [00:10]\n"
+    return "- 메모: 견적서를 다시 보내기로 함 (김민지, 금요일)\n- 메모: 회의실 예약은 박준호\n"
+
+
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, obj, code=200):
+        b = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        if self.path == "/api/version":
+            return self._json({"version": "0.0.0-fake"})
+        if self.path == "/api/tags":
+            return self._json({"models": [{"name": m, "model": m} for m in sorted(MODELS)]})
+        if self.path == "/__log":
+            return self._json(LOG)
+        self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        req = json.loads(self.rfile.read(n).decode("utf-8"))
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+
+        def emit(obj):
+            self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+            self.wfile.flush()
+        try:
+            if self.path == "/api/pull":
+                LOG.append({"pull": req.get("model")})
+                emit({"status": "pulling manifest"})
+                for d in ("sha256:aaa", "sha256:bbb"):
+                    for i in range(1, 6):
+                        emit({"status": "pulling", "digest": d, "total": 1000, "completed": i * 200})
+                        time.sleep(0.4 if SLOW else 0.05)
+                MODELS.add(req["model"])
+                emit({"status": "success"})
+            elif self.path == "/api/chat":
+                prompt = req["messages"][-1]["content"]
+                LOG.append({"chat": req.get("model"), "chars": len(prompt), "options": req.get("options"),
+                            "system": req["messages"][0]["role"] == "system", "head": prompt[:60]})
+                if req.get("model") not in MODELS:
+                    emit({"error": "model not found"})
+                    return
+                if "고장" in prompt:
+                    emit({"error": "model requires more system memory (9.0 GiB) than is available"})
+                    return
+                text = answer_for(prompt)
+                emit({"message": {"role": "assistant", "content": "", "thinking": "생각 중"}, "done": False})
+                step = 6
+                for i in range(0, len(text), step):
+                    emit({"message": {"role": "assistant", "content": text[i:i + step]}, "done": False})
+                    time.sleep(0.25 if SLOW else 0.01)
+                emit({"message": {"role": "assistant", "content": ""}, "done": True})
+        except (BrokenPipeError, ConnectionError):
+            LOG.append({"client_gone": self.path})
+
+
+if __name__ == "__main__":
+    port = int(sys.argv[1])
+    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()

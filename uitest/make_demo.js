@@ -1,0 +1,215 @@
+// 화면을 눈으로 확인하기 위한 데모 페이지를 만든다.
+// 쓰는 법: node uitest/make_demo.js  ->  demo/index.html (서버 없이 열리는 한 파일)
+// 시작 화면은 주소 끝의 #으로 고른다: #home #records #record #record-tasks #new #vocab #recorder #settings (+ &light)
+const fs = require("fs");
+const path = require("path");
+
+const ROOT = path.resolve(__dirname, "..");
+const SRC = path.join(ROOT, "pkg/Sorigul/app/index.html");
+const OUT_DIR = path.join(ROOT, "demo");
+
+// 2초짜리 조용한 WAV (재생 막대를 보여 주려고만 쓴다)
+function silentWav(sec) {
+  const rate = 8000, n = rate * sec, b = Buffer.alloc(44 + n, 128);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n, 4); b.write("WAVE", 8); b.write("fmt ", 12);
+  b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24);
+  b.writeUInt32LE(rate, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write("data", 36); b.writeUInt32LE(n, 40);
+  return "data:audio/wav;base64," + b.toString("base64");
+}
+
+const SCRIPT = [
+  ["00:00", "네, 다들 오셨으니까 시작할게요. 오늘은 3분기 신제품 출시 일정이랑 각자 맡을 일을 정리하려고 해요. 한 시간 안에 끝내 보죠."],
+  ["00:21", "먼저 지난주 상황부터 짧게 볼게요. 준호 씨, 개발 쪽은 어디까지 됐어요?"],
+  ["00:34", "결제 화면이랑 회원 가입 흐름은 거의 끝났고요, 알림 기능이 조금 밀려 있어요. 외부 문자 발송 업체 연동에서 시험 계정 승인이 아직 안 났거든요."],
+  ["01:05", "승인은 언제쯤 날 것 같아요? 그게 늦어지면 출시일에 바로 걸리잖아요."],
+  ["01:16", "업체에서는 이번 주 금요일까지 해 주겠다고 했어요. 그래도 안 되면 알림은 앱 안 알림만 먼저 내보내는 쪽으로 준비해 둘게요."],
+  ["01:48", "좋아요, 그렇게 대비책이 있으면 마음이 놓이네요. 서연 씨, 디자인 쪽은요?"],
+  ["02:02", "메인 화면 시안 두 가지 중에 지난번 고객 설문에서 B안이 훨씬 반응이 좋았어요. 그래서 B안으로 정리하고 있고, 아이콘만 조금 더 다듬으면 돼요."],
+  ["02:40", "B안으로 가는 걸로 확정할게요. 그럼 다음으로 출시 일정이요. 원래 7월 셋째 주였는데, 솔직히 좀 빠듯하죠?"],
+  ["03:05", "네, 지금 속도면 시험 기간이 일주일밖에 안 나와요. 2주는 있어야 큰 문제 없이 내보낼 수 있을 것 같아요."],
+  ["03:31", "저도 같은 생각이에요. 마케팅 자료도 화면이 확정돼야 만들 수 있어서, 일주일 정도 여유가 있으면 좋겠어요."],
+  ["03:58", "그럼 출시를 7월 넷째 주 화요일로 일주일 미룰게요. 대표님께는 제가 오늘 오후에 말씀드릴게요."],
+  ["04:40", "다음은 가격이요. 한빛물산 쪽에서 묶음 가격을 물어봤는데, 기본 요금제랑 팀 요금제 사이에 하나 더 두는 게 어떨까 해요."],
+  ["05:12", "중간 요금제를 두면 팀 요금제 가입이 줄 수도 있어서, 숫자를 한번 뽑아 보고 정하면 좋겠어요."],
+  ["05:44", "맞아요. 민지 씨가 지난 분기 가입 자료로 비교표를 만들어서 다음 회의 때 보여 주기로 해요."],
+  ["06:20", "네, 제가 다음 주 수요일까지 정리해 둘게요. 한빛물산에 보낼 견적서도 그 표를 보고 다시 맞출게요."],
+  ["07:02", "그리고 출시 행사 말인데요, 온라인으로만 할지 작게라도 오프라인 자리를 만들지 정해야 해요."],
+  ["07:35", "작년처럼 오프라인으로 하면 장소 예약을 지금 해야 해요. 7월은 금방 차거든요."],
+  ["08:10", "이번엔 온라인 발표로 하고, 주요 고객사 다섯 곳만 따로 찾아가는 걸로 하죠. 비용도 줄고 반응도 더 자세히 들을 수 있을 거예요."],
+  ["08:52", "좋네요. 그럼 고객사 방문 일정은 제가 잡을게요. 발표 영상은 서연 씨가 맡아 줄 수 있어요?"],
+  ["09:20", "네, 영상 대본 초안을 이번 주 안에 공유드릴게요. 촬영은 다음 주 화요일쯤 하면 될 것 같아요."],
+  ["10:05", "마지막으로 시험 계획이요. 내부 시험은 다음 주 월요일부터 시작하고, 외부 체험단은 열 명 정도 모집할게요."],
+  ["10:38", "체험단 모집 글은 제가 쓸게요. 신청 양식은 준호 씨가 간단하게 만들어 줄 수 있죠?"],
+  ["10:55", "네, 목요일까지 만들어 둘게요. 신청한 분들한테 자동으로 안내 메일이 가게도 해 둘게요."],
+  ["11:30", "좋아요. 오늘 정한 건 제가 정리해서 공유할게요. 다음 회의는 다음 주 목요일 오전 10시예요. 수고 많으셨어요."]
+].map(([t, x]) => "[" + t + "] " + x).join("\n\n") + "\n";
+
+const SUMMARY = `## 한눈에 보기
+3분기 신제품 출시 준비 상황을 점검하고, 출시일을 7월 넷째 주 화요일로 일주일 미루기로 했다. [03:58]
+
+## 진행 상황
+- 결제 화면과 회원 가입 흐름은 거의 끝났고, 문자 알림 연동만 업체 승인을 기다리는 중 [00:34]
+- 승인이 늦어지면 앱 안 알림만 먼저 내보내는 대비책을 준비 [01:16]
+- 메인 화면은 고객 설문 반응이 좋았던 **B안**으로 확정 [02:40]
+
+## 정한 것
+- 출시일을 7월 셋째 주에서 **7월 넷째 주 화요일**로 변경 [03:58]
+- 출시 행사는 온라인 발표로 하고, 주요 고객사 다섯 곳은 직접 방문 [08:10]
+- 내부 시험은 다음 주 월요일 시작, 외부 체험단은 10명 모집 [10:05]
+
+## 더 이야기할 것
+- 중간 요금제를 둘지는 지난 분기 가입 자료를 보고 다음 회의에서 결정 [05:44]
+`;
+
+const MINUTES = `# 회의록
+- 회의명: 3분기 신제품 출시 회의
+- 일시: 2026-12-09
+- 참석자: 김민지, 박준호, 이서연
+
+## 안건
+1. 개발과 디자인 진행 상황 [00:21]
+2. 출시 일정 [02:40]
+3. 가격과 출시 행사 [04:40]
+4. 시험 계획 [10:05]
+
+## 논의 내용
+- 문자 알림 연동은 업체의 시험 계정 승인을 기다리는 중이며, 금요일까지 승인 예정 [01:16]
+- 지금 속도로는 시험 기간이 일주일뿐이라 2주가 필요하다는 의견 [03:05]
+- 중간 요금제를 두면 팀 요금제 가입이 줄 수 있어 숫자를 보고 정하기로 함 [05:12]
+
+## 결정 사항
+- 메인 화면은 B안으로 확정 [02:40]
+- 출시일을 7월 넷째 주 화요일로 일주일 미룸 [03:58]
+- 출시 행사는 온라인 발표 + 주요 고객사 5곳 방문 [08:10]
+
+## 할 일
+- 김민지 / 가입 자료 비교표와 한빛물산 견적서 / 다음 주 수요일 [06:20]
+- 박준호 / 체험단 신청 양식 / 목요일 [10:55]
+- 이서연 / 발표 영상 대본 초안 / 이번 주 [09:20]
+
+## 다음 일정과 기타
+- 다음 회의: 다음 주 목요일 오전 10시 [11:30]
+`;
+
+const TASKS = `김민지 | 지난 분기 가입 자료로 요금제 비교표 만들기 | 다음 주 수요일 | [05:44] 다음 회의 때 보여 주기로 함
+김민지 | 한빛물산 견적서 다시 맞추기 | 다음 주 수요일 | [06:20] 비교표를 보고 맞추겠다고 함
+김민지 | 대표님께 출시일 변경 보고 | 오늘 오후 | [03:58]
+박준호 | 문자 발송 업체 승인 확인, 안 되면 앱 안 알림으로 준비 | 금요일 | [01:16]
+박준호 | 체험단 신청 양식과 안내 메일 만들기 | 목요일 | [10:55]
+이서연 | 메인 화면 B안 아이콘 다듬기 | - | [02:02]
+이서연 | 발표 영상 대본 초안 공유 | 이번 주 | [09:20] 촬영은 다음 주 화요일쯤
+`;
+
+const DATA = {
+  main: "20261209-140212-a1b2c3",
+  script: SCRIPT, summary: SUMMARY, minutes: MINUTES, tasks: TASKS,
+  memo: "대표님께 출시일 바뀐 것 꼭 말씀드리기.\n한빛물산 견적은 비교표 나오고 나서 보내기.",
+  folders: ["회사", "개인"],
+  words: ["김민지", "박준호", "이서연", "한빛물산", "소리글", "3분기 로드맵"],
+  records: [
+    { id: "20261209-140212-a1b2c3", title: "3분기 신제품 출시 회의", ago: 3, hour: 14, duration: 724, folder: "회사", star: true, has: [1, 1, 1], audio: true, filename: "3분기 신제품 출시 회의.m4a", people: "김민지, 박준호, 이서연" },
+    { id: "20261205-103011-d4e5f6", title: "고객사 미팅 - 한빛물산", ago: 7, hour: 10, duration: 2290, folder: "회사", star: false, has: [1, 0, 0], audio: true, filename: "한빛물산 미팅.m4a",
+      preview: "오늘 시간 내 주셔서 감사합니다. 지난번에 말씀드린 묶음 가격 건으로 몇 가지 여쭤보려고 왔어요." },
+    { id: "20261202-093045-0a1b2c", title: "주간 팀 회의", ago: 10, hour: 9, duration: 1512, folder: "회사", star: false, has: [1, 1, 0], audio: false, filename: "주간회의_1202.mp3",
+      preview: "이번 주 공유할 거 각자 짧게 말해 주세요. 저부터 하면, 고객 문의가 지난주보다 조금 늘었어요." },
+    { id: "20261128-161520-3d4e5f", title: "치과 상담 녹음", ago: 14, hour: 16, duration: 371, folder: "개인", star: false, has: [0, 0, 0], audio: true, filename: "치과 상담.m4a",
+      preview: "오른쪽 아래 어금니는 지금 바로 치료하지 않아도 되고, 석 달 뒤에 다시 사진 찍어 보면 돼요." },
+    { id: "20261121-201033-6a7b8c", title: "면접 연습", ago: 21, hour: 20, duration: 1034, folder: "", star: true, has: [1, 0, 0], audio: true, filename: "면접연습.webm",
+      preview: "자기소개 한번 해 볼게요. 저는 5년 동안 작은 회사에서 기획 일을 해 왔고, 사용자 이야기를 듣는 걸 좋아해요." },
+    { id: "20261114-190000-9d0e1f", title: "강의 - 데이터 분석 기초 3강", ago: 28, hour: 19, duration: 4335, folder: "", star: false, has: [0, 0, 0], audio: false, filename: "데이터분석 3강.mp4",
+      preview: "지난 시간에는 평균과 중앙값을 봤고요, 오늘은 표를 묶어서 보는 방법을 해 볼게요." }
+  ]
+};
+
+const MOCK = `
+(function () {
+  "use strict";
+  var D = ${JSON.stringify(DATA)};
+  var SILENT = ${JSON.stringify(silentWav(2))};
+  var hash = (location.hash || "#home").slice(1).split("&");
+  var start = hash[0] || "home", light = hash.indexOf("light") >= 0;
+  document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
+  try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
+  var now = Date.now() / 1000;
+  var settings = { theme: light ? "light" : "dark", keep_audio: true };
+  var vocab = D.words.slice(), folders = D.folders.slice();
+  var KINDS = ["summary", "minutes", "tasks"];
+  var recs = D.records.map(function (r) {
+    var c = new Date(); c.setDate(c.getDate() - r.ago); c.setHours(r.hour, 12, 0, 0);
+    var main = r.id === D.main;
+    var script = main ? D.script : "[00:00] " + r.preview + "\\n\\n[00:24] (데모용 짧은 글이에요.)\\n";
+    var docs = {};
+    KINDS.forEach(function (k, i) { docs[k] = { text: r.has[i] ? (main ? D[k] : "## 한눈에 보기\\n데모용 " + ["요약", "회의록", "할 일"][i] + "이에요. [00:00]\\n") : "" }; });
+    if (!main && r.has[2]) docs.tasks = { text: "김민지 | 데모 할 일 | - | [00:00]" };
+    return { id: r.id, title: r.title, filename: r.filename, created: c.getTime() / 1000, date: c.toISOString().slice(0, 10),
+             people: r.people || "", duration: r.duration, script: script, docs: docs, has_segments: true,
+             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio };
+  });
+  function brief(r) {
+    return { id: r.id, title: r.title, created: r.created, date: r.date, duration: r.duration,
+             has: { summary: !!r.docs.summary.text, minutes: !!r.docs.minutes.text, tasks: !!r.docs.tasks.text },
+             folder: r.folder, star: r.star, has_audio: r.has_audio, filename: r.filename,
+             preview: r.script.replace(/\\[[0-9:]+\\]\\s?/g, "").replace(/\\s+/g, " ").trim().slice(0, 90) };
+  }
+  function find(id) { return recs.filter(function (r) { return r.id === id; })[0]; }
+  function json(obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } })); }
+  function text(t) { return Promise.resolve(new Response(t, { status: 200, headers: { "Content-Type": "text/plain" } })); }
+  var AI = { running: true, installed: true, version: "0.0.0", known: true, ram_gb: 16, chosen: "gemma3:4b",
+             choices: [{ tag: "gemma3:4b", name: "Gemma 3 4B", gb: 3.3, ram: 8, note: "대부분의 PC에 알맞아요", ready: true, recommended: true },
+                       { tag: "gemma3:12b", name: "Gemma 3 12B", gb: 8.1, ram: 24, note: "더 꼼꼼하지만 느려요", ready: false, recommended: true }] };
+  window.fetch = function (url, o) {
+    o = o || {};
+    var u = new URL(url, "http://demo.local"), p = u.pathname, q = u.searchParams, m = (o.method || "GET").toUpperCase();
+    var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
+    if (p === "/api/state") return json({ app: "sorigul", version: "1.2.0", job: null, models: { accurate: true, fast: true }, model_mb: { accurate: 1600, fast: 500 }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
+    if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }) });
+    if (p === "/api/folders" && m === "GET") return json({ folders: folders });
+    if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
+    if (p === "/api/folders/rename") { folders = folders.map(function (f) { return f === body.from ? body.to : f; }); recs.forEach(function (r) { if (r.folder === body.from) r.folder = body.to; }); return json({ folders: folders }); }
+    if (p === "/api/vocab" && m === "GET") return json({ words: vocab, max: 50 });
+    if (p === "/api/vocab") { var bad = (body.words || []).filter(function (w) { w = w.trim(); return w.length < 2 || w.length > 24; })[0];
+      if (bad !== undefined) return json({ error: "'" + bad + "' — 단어는 2자에서 24자 사이로 적어 주세요." }, 400);
+      vocab = body.words; return json({ words: vocab, max: 50 }); }
+    if (p === "/api/settings") { if (m === "POST") Object.keys(body).forEach(function (k) { settings[k] = body[k]; }); return json(settings); }
+    var r = find(q.get("id") || "");
+    if (p === "/api/record") return r ? json(r) : json({ error: "기록을 찾지 못했어요." }, 404);
+    if (p === "/api/record/save" && r) {
+      Object.keys(body).forEach(function (k) { if (k === "docs") Object.keys(body.docs).forEach(function (d) { r.docs[d] = { text: body.docs[d] }; }); else r[k] = body[k]; });
+      return json({ ok: true, brief: brief(r) });
+    }
+    if (p === "/api/record/delete" && r) { recs.splice(recs.indexOf(r), 1); return json({ ok: true }); }
+    if (p === "/api/record/text" && r) return text(q.get("ts") === "1" ? r.script : r.script.replace(/\\[[0-9:]+\\]\\s?/g, ""));
+    if (p === "/api/record/srt" && r) return text("1\\n00:00:00,000 --> 00:00:21,000\\n데모 자막이에요.\\n");
+    if (p === "/api/start") return json({ error: "데모 화면이라 받아쓰기를 시작하지 않아요." }, 409);
+    if (p === "/api/ai/start") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
+    return json({ ok: true });
+  };
+  try { navigator.sendBeacon = function () { return true; }; } catch (e) {}
+  var desc = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+  Object.defineProperty(HTMLMediaElement.prototype, "src", { configurable: true, get: desc.get,
+    set: function (v) { desc.set.call(this, /\\/api\\/record\\/audio/.test(String(v)) ? SILENT : v); } });
+  window.addEventListener("load", function () {
+    var S = window.sorigul;
+    if (!S) return;
+    setTimeout(function () {
+      if (start === "records") S.records();
+      else if (start === "record") S.openRecord(D.main, { tab: "summary" });
+      else if (start === "record-tasks") S.openRecord(D.main, { tab: "tasks" });
+      else if (start === "new") S.openNew(new File([new Uint8Array(18400000)], "3분기 신제품 출시 회의.m4a", { type: "audio/mp4" }));
+      else if (start === "vocab") S.vocab();
+      else if (start === "recorder") S.openRecorder();
+      else if (start === "settings") S.openSettings();
+    }, 60);
+  });
+})();
+`;
+
+let html = fs.readFileSync(SRC, "utf8");
+const marker = "<script>\n(function () {\n  \"use strict\";\n  var $ = function";
+const at = html.indexOf(marker);
+if (at < 0) throw new Error("app script not found in index.html");
+html = html.slice(0, at) + "<script>" + MOCK.replace(/<\/script/gi, "<\\/script") + "</script>\n" + html.slice(at);
+html = html.replace('<link rel="icon" href="/icon.ico">', "");
+fs.mkdirSync(OUT_DIR, { recursive: true });
+fs.writeFileSync(path.join(OUT_DIR, "index.html"), html);
+console.log("wrote " + path.join(OUT_DIR, "index.html") + " (" + Math.round(html.length / 1024) + " KB)");

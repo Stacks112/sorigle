@@ -1,0 +1,251 @@
+#!/bin/bash
+# 소리글 1.2.0 API 시험 (가짜 Whisper + 가짜 Ollama).
+# 패키지를 임시 폴더에 복사해서 돌리므로 pkg/Sorigul/기록 에는 아무것도 남지 않는다.
+# 쓰는 법: bash t/api_test2.sh            (포트 47721, 가짜 Ollama 11471)
+#          PORT=47722 OPORT=11472 bash t/api_test2.sh
+# 끝나면 PASS/FAIL 개수를 찍고, 하나라도 FAIL 이면 1 로 끝난다. 임시 폴더 경로를 마지막에 알려 준다.
+set -u
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+PY=${PY:-$ROOT/venv/bin/python}; export PY
+PORT=${PORT:-47721}
+OPORT=${OPORT:-11471}
+B=http://127.0.0.1:$PORT
+OL=http://127.0.0.1:$OPORT
+mkdir -p "$ROOT/tmp-backend"
+WORK=$(mktemp -d "$ROOT/tmp-backend/run-XXXXXX")
+mkdir -p "$WORK/Sorigul"
+cp -r "$ROOT/pkg/Sorigul/app" "$WORK/Sorigul/app"
+rm -rf "$WORK/Sorigul/app/__pycache__"
+REC="$WORK/Sorigul/기록"
+TMPF="$WORK/tmpfiles"; mkdir -p "$TMPF"
+
+C() { curl -s --noproxy '*' --max-time 20 "$@"; }
+PASS=0; FAIL=0
+ok() { PASS=$((PASS+1)); echo "PASS $1"; }
+bad() { FAIL=$((FAIL+1)); echo "FAIL $1 ${2:-}"; }
+check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "(got: $2 | want: $3)"; fi; }
+# jq 대신: 표준 입력의 JSON 을 d 로 읽고 식을 계산해 찍는다
+J() { $PY -c 'import sys,json
+d=json.load(sys.stdin)
+v=eval(sys.argv[1])
+print(json.dumps(v, ensure_ascii=False) if not isinstance(v,str) else v)' "$1"; }
+code() { C -o "$TMPF/body" -w '%{http_code}' "$@"; }
+post_json() { C -X POST -H 'Content-Type: application/json' --data-binary "$2" "$B$1"; }
+post_code() { C -o "$TMPF/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$2" "$B$1"; }
+body() { cat "$TMPF/body"; }
+wait_job() { local s=""; for i in $(seq 1 150); do s=$(C "$B/api/state" | J 'd["job"]["status"] if d["job"] else "none"'); [ "$s" = "$1" ] && return 0; sleep 0.2; done; echo "TIMEOUT job $1 (last $s)"; return 1; }
+wait_ai() { local s=""; for i in $(seq 1 300); do s=$(C "$B/api/state" | J 'd["ai_job"]["status"] if d["ai_job"] else "none"'); [ "$s" = "$1" ] && return 0; sleep 0.2; done; echo "TIMEOUT ai $1 (last $s)"; return 1; }
+
+# --- 띄우기 ---
+$PY "$ROOT/stub/fake_ollama.py" "$OPORT" > "$WORK/ollama.out" 2>&1 &
+OPID=$!
+SORIGUL_FAKE=1 SORIGUL_OLLAMA=$OL $PY "$WORK/Sorigul/app/sorigul.py" --no-browser --port "$PORT" > "$WORK/server.out" 2>&1 &
+SPID=$!
+cleanup() { kill "$SPID" 2>/dev/null; [ -n "${OPID:-}" ] && kill "$OPID" 2>/dev/null; }
+trap cleanup EXIT
+for i in $(seq 1 50); do C "$B/api/ping" >/dev/null && break; sleep 0.2; done
+
+echo "== basics"
+check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.2.0"
+check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.2.0"
+check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folders")" "403"
+check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
+
+echo "== settings"
+check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "dark", "keep_audio": true}'
+check "settings partial theme" "$(post_json /api/settings '{"theme":"light"}' | J 'd')" '{"theme": "light", "keep_audio": true}'
+check "settings bad theme 400" "$(post_code /api/settings '{"theme":"blue"}')" "400"
+check "settings bad theme text" "$(body | J 'd["error"]')" "설정이 올바르지 않아요."
+check "settings bad keep_audio 400" "$(post_code /api/settings '{"keep_audio":"yes"}')" "400"
+check "settings not json 400" "$(post_code /api/settings 'xx')" "400"
+check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "light", "keep_audio": true}'
+
+echo "== folders"
+check "folders empty" "$(C "$B/api/folders" | J 'd')" '{"folders": []}'
+check "folders replace trims" "$(post_json /api/folders '{"folders":["회사"," 집 ","공부"]}' | J 'd["folders"]')" '["회사", "집", "공부"]'
+check "folders kept order" "$(C "$B/api/folders" | J 'd["folders"]')" '["회사", "집", "공부"]'
+check "folders dup 400" "$(post_code /api/folders '{"folders":["회사","회사 "]}')" "400"
+check "folders dup text" "$(body | J 'd["error"]')" "같은 이름의 폴더가 이미 있어요."
+check "folders empty name" "$(post_code /api/folders '{"folders":["  "]}'; echo -n ' '; body | J 'd["error"]')" "400 폴더 이름을 적어 주세요."
+LONG31=$($PY -c 'print("가"*31)')
+check "folders long name" "$(post_code /api/folders "{\"folders\":[\"$LONG31\"]}"; echo -n ' '; body | J 'd["error"]')" "400 폴더 이름은 30자까지 쓸 수 있어요."
+MANY=$($PY -c 'import json; print(json.dumps({"folders":["f%d"%i for i in range(31)]}))')
+check "folders max 30" "$(post_code /api/folders "$MANY"; echo -n ' '; body | J 'd["error"]')" "400 폴더는 30개까지 만들 수 있어요."
+check "folders control char" "$(post_code /api/folders '{"folders":["a\nb"]}'; echo -n ' '; body | J 'd["error"]')" "400 폴더 이름에 쓸 수 없는 글자가 있어요."
+check "folders bad body" "$(post_code /api/folders '{"folders":"회사"}'; echo -n ' '; body | J 'd["error"]')" "400 폴더 목록이 올바르지 않아요."
+check "folders unchanged after errors" "$(C "$B/api/folders" | J 'd["folders"]')" '["회사", "집", "공부"]'
+
+echo "== vocab"
+check "vocab empty" "$(C "$B/api/vocab" | J 'd')" '{"words": [], "max": 50}'
+check "vocab save" "$(post_json /api/vocab '{"words":[" 소리글 ","김민지","",  "Kubernetes"]}' | J 'd')" '{"words": ["소리글", "김민지", "Kubernetes"], "max": 50}'
+check "vocab too short" "$(post_code /api/vocab '{"words":["가"]}'; echo -n ' '; body | J 'd["error"]')" "400 '가' — 단어는 2자에서 24자 사이로 적어 주세요."
+check "vocab too long" "$(post_code /api/vocab "{\"words\":[\"$($PY -c 'print("나"*25)')\"]}")" "400"
+check "vocab dup" "$(post_code /api/vocab '{"words":["kubernetes","Kubernetes"]}'; echo -n ' '; body | J 'd["error"]')" "400 'Kubernetes' — 이미 단어장에 있는 단어예요."
+W51=$($PY -c 'import json; print(json.dumps({"words":["단어%d"%i for i in range(51)]}))')
+check "vocab max 50" "$(post_code /api/vocab "$W51"; echo -n ' '; body | J 'd["error"]')" "400 단어장에는 50개까지 넣을 수 있어요."
+W50=$($PY -c 'import json; print(json.dumps({"words":["단어%d"%i for i in range(50)]}))')
+check "vocab 50 ok" "$(post_json /api/vocab "$W50" | J 'len(d["words"])')" "50"
+check "vocab bad body" "$(post_code /api/vocab '{"words":[1,2]}'; echo -n ' '; body | J 'd["error"]')" "400 단어 목록이 올바르지 않아요."
+post_json /api/vocab '{"words":["소리글","김민지"]}' >/dev/null
+check "vocab stored in 기록" "$(J 'd["words"]' < "$REC/_vocab.json")" '["소리글", "김민지"]'
+
+echo "== start validation"
+check "start unknown folder" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&folder=%EC%97%86%EC%9D%8C"; echo -n ' '; body | J 'd["error"]')" "400 그런 폴더가 없어요."
+check "start bad auto" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&auto=everything")" "400"
+check "start bad vocab" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&vocab=2")" "400"
+MEMO_LONG=$($PY -c 'print("%EA%B0%80"*5001)')
+check "start memo too long" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&memo=$MEMO_LONG"; echo -n ' '; body | J 'd["error"]')" "400 메모가 너무 길어요. 5000자까지 쓸 수 있어요."
+check "no job after rejected starts" "$(C "$B/api/state" | J 'd["job"]')" "null"
+
+echo "== start with folder + vocab + memo + auto=all (AI model not pulled yet)"
+MEMO_ENC=$($PY -c 'import urllib.parse; print(urllib.parse.quote("첫 메모 & 둘째=줄\n끝"))')
+check "start ok" "$(C -X POST --data-binary @"$ROOT/t/녹음_테스트.m4a" "$B/api/start?name=%EC%A3%BC%EA%B0%84%ED%9A%8C%EC%9D%98.M4A&lang=ko&quality=fast&folder=%ED%9A%8C%EC%82%AC&vocab=1&auto=all&memo=$MEMO_ENC" | J 'd["ok"]')" "true"
+check "job hotwords (FAKE view)" "$(C "$B/api/state" | J 'd["job"]["hotwords"]')" "소리글 김민지"
+check "job options in view" "$(C "$B/api/state" | J '[d["job"]["folder"], d["job"]["vocab"], d["job"]["auto"]]')" '["회사", true, "all"]'
+wait_job done
+ST=$(C "$B/api/state")
+check "ai job already there at done" "$(echo "$ST" | J 'd["ai_job"] is not None and d["ai_job"]["kinds"]')" '["summary", "minutes", "tasks"]'
+check "auto_started" "$(echo "$ST" | J 'd["job"]["auto_started"]')" "true"
+RID=$(echo "$ST" | J 'd["job"]["record_id"]')
+echo "record: $RID"
+check "busy upload while auto AI runs" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3")" "409"
+wait_ai done
+check "auto AI made three docs" "$(C "$B/api/state" | J 'd["ai_job"]["done_kinds"]')" '["summary", "minutes", "tasks"]'
+C -X POST "$B/api/ai/reset" >/dev/null; C -X POST "$B/api/reset" >/dev/null
+C "$B/api/record?id=$RID" > "$TMPF/rec.json"
+check "record docs all filled" "$(J 'all(d["docs"][k]["text"] for k in ("summary","minutes","tasks"))' < "$TMPF/rec.json")" "true"
+check "summary has stamps" "$(J '"[00:" in d["docs"]["summary"]["text"]' < "$TMPF/rec.json")" "true"
+check "pull happened (pullable model)" "$(C "$OL/__log" | J 'len([x for x in d if "pull" in x])')" "1"
+check "record view new fields" "$(J '[d["folder"], d["star"], d["memo"], d["has_audio"]]' < "$TMPF/rec.json")" '["회사", false, "첫 메모 & 둘째=줄\n끝", true]'
+check "script uses mm:ss stamps" "$(J 'd["script"][:8]' < "$TMPF/rec.json")" "[00:00] "
+check "audio kept as <id>.m4a" "$(ls "$REC" | grep -c "^$RID\.m4a$")" "1"
+check "work dir empty" "$(ls "$WORK/Sorigul/runtime/work" | wc -l)" "0"
+C "$B/api/records" > "$TMPF/recs.json"
+check "records ignore _folders/_vocab/audio" "$(J 'len(d["records"])' < "$TMPF/recs.json")" "1"
+check "brief new keys" "$(J 'sorted(d["records"][0].keys())' < "$TMPF/recs.json")" '["created", "date", "duration", "filename", "folder", "has", "has_audio", "id", "preview", "star", "title"]'
+check "brief values" "$(J '[d["records"][0]["folder"], d["records"][0]["star"], d["records"][0]["has_audio"], d["records"][0]["filename"]]' < "$TMPF/recs.json")" '["회사", false, true, "주간회의.M4A"]'
+check "brief preview clean" "$(J '(lambda p: "[" not in p and "\n" not in p and 0 < len(p) <= 90)(d["records"][0]["preview"])' < "$TMPF/recs.json")" "true"
+check "brief has docs" "$(J 'd["records"][0]["has"]' < "$TMPF/recs.json")" '{"summary": true, "minutes": true, "tasks": true}'
+check "settings kept with ai_model" "$($PY -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("theme"), d.get("ai_model"))' "$WORK/Sorigul/runtime/settings.json")" "light gemma3:4b"
+
+echo "== audio streaming"
+SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
+check "audio full 200" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' "$B/api/record/audio?id=$RID")" "200"
+check "audio full bytes equal" "$(cmp -s "$TMPF/a" "$ROOT/t/녹음_테스트.m4a" && echo same)" "same"
+check "audio content-type" "$(grep -i '^content-type:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "audio/mp4"
+check "audio accept-ranges" "$(grep -i '^accept-ranges:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "bytes"
+check "audio content-length" "$(grep -i '^content-length:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "$SIZE"
+check "range a-b 206" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' -H 'Range: bytes=100-199' "$B/api/record/audio?id=$RID")" "206"
+check "range a-b content-range" "$(grep -i '^content-range:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "bytes 100-199/$SIZE"
+check "range a-b bytes" "$(cmp -s "$TMPF/a" <(tail -c +101 "$ROOT/t/녹음_테스트.m4a" | head -c 100) && echo same)" "same"
+check "range a- 206" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' -H "Range: bytes=$((SIZE-1000))-" "$B/api/record/audio?id=$RID")" "206"
+check "range a- content-range" "$(grep -i '^content-range:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "bytes $((SIZE-1000))-$((SIZE-1))/$SIZE"
+check "range a- size" "$(stat -c %s "$TMPF/a")" "1000"
+check "range -n 206" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' -H 'Range: bytes=-500' "$B/api/record/audio?id=$RID")" "206"
+check "range -n bytes" "$(cmp -s "$TMPF/a" <(tail -c 500 "$ROOT/t/녹음_테스트.m4a") && echo same)" "same"
+check "range end clamped" "$(C -D "$TMPF/h" -o /dev/null -w '%{http_code}' -H "Range: bytes=0-999999999" "$B/api/record/audio?id=$RID"; grep -i '^content-range:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2- | sed 's/^/ /')" "206 bytes 0-$((SIZE-1))/$SIZE"
+check "range past end 416" "$(C -D "$TMPF/h" -o /dev/null -w '%{http_code}' -H "Range: bytes=$SIZE-" "$B/api/record/audio?id=$RID")" "416"
+check "416 content-range" "$(grep -i '^content-range:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "bytes */$SIZE"
+check "range -0 416" "$(C -o /dev/null -w '%{http_code}' -H 'Range: bytes=-0' "$B/api/record/audio?id=$RID")" "416"
+check "multi range -> 200 full" "$(C -o /dev/null -w '%{http_code}' -H 'Range: bytes=0-1,5-6' "$B/api/record/audio?id=$RID")" "200"
+check "HEAD audio" "$(C -I -o /dev/null -w '%{http_code}' "$B/api/record/audio?id=$RID")" "200"
+check "audio bad id 404" "$(code "$B/api/record/audio?id=..%2F..%2Fetc%2Fpasswd")" "404"
+check "audio unknown id 404" "$(code "$B/api/record/audio?id=20260101-000000-abcdef")" "404"
+
+echo "== save folder / star / memo"
+check "save star+memo+folder" "$(post_json "/api/record/save?id=$RID" '{"star":true,"memo":"메모 고침","folder":"집"}' | J '[d["ok"], d["brief"]["star"], d["brief"]["folder"]]')" '[true, true, "집"]'
+check "view after save" "$(C "$B/api/record?id=$RID" | J '[d["star"], d["memo"], d["folder"]]')" '[true, "메모 고침", "집"]'
+check "save unknown folder" "$(post_code "/api/record/save?id=$RID" '{"folder":"없는 폴더"}'; echo -n ' '; body | J 'd["error"]')" "400 그런 폴더가 없어요."
+MEMO20001=$($PY -c 'import json; print(json.dumps({"memo":"가"*20001}))')
+check "save memo too long" "$(post_code "/api/record/save?id=$RID" "$MEMO20001"; echo -n ' '; body | J 'd["error"]')" "400 메모가 너무 길어요. 20000자까지 쓸 수 있어요."
+check "save star non-bool ignored" "$(post_json "/api/record/save?id=$RID" '{"star":"no"}' | J 'd["brief"]["star"]')" "true"
+check "save nothing changed by errors" "$(C "$B/api/record?id=$RID" | J '[d["star"], d["memo"], d["folder"]]')" '[true, "메모 고침", "집"]'
+check "save folder empty" "$(post_json "/api/record/save?id=$RID" '{"folder":""}' | J 'd["brief"]["folder"]')" ""
+post_json "/api/record/save?id=$RID" '{"folder":"회사"}' >/dev/null
+check "save bad id 404" "$(post_code "/api/record/save?id=..%2Fx" '{"star":true}')" "404"
+
+echo "== folder rename / remove (records follow)"
+check "rename" "$(post_json /api/folders/rename '{"from":"회사","to":"본사"}' | J 'd["folders"]')" '["본사", "집", "공부"]'
+check "record followed rename" "$(C "$B/api/record?id=$RID" | J 'd["folder"]')" "본사"
+check "rename to existing" "$(post_code /api/folders/rename '{"from":"본사","to":"집"}'; echo -n ' '; body | J 'd["error"]')" "400 같은 이름의 폴더가 이미 있어요."
+check "rename unknown" "$(post_code /api/folders/rename '{"from":"없음","to":"새"}'; echo -n ' '; body | J 'd["error"]')" "400 그런 폴더가 없어요."
+check "rename empty to" "$(post_code /api/folders/rename '{"from":"본사","to":" "}'; echo -n ' '; body | J 'd["error"]')" "400 폴더 이름을 적어 주세요."
+check "rename same name" "$(post_json /api/folders/rename '{"from":"본사","to":"본사"}' | J 'd["folders"]')" '["본사", "집", "공부"]'
+check "rename bad body" "$(post_code /api/folders/rename '{"from":1}')" "400"
+check "remove folder" "$(post_json /api/folders '{"folders":["공부","집"]}' | J 'd["folders"]')" '["공부", "집"]'
+check "record folder cleared" "$(C "$B/api/record?id=$RID" | J 'd["folder"]')" ""
+check "folders file in 기록" "$(J 'd["folders"]' < "$REC/_folders.json")" '["공부", "집"]'
+
+echo "== old record + bad audio names"
+OLD=20250101-101010-abc123
+printf '%s' '{"id":"'$OLD'","title":"옛 기록","filename":"old.mp3","created":1735700000,"date":"2025-01-01","people":"","duration":12.0,"segments":[{"start":0,"end":3,"text":"옛 문장"}],"script":"[00:00:00] 옛 문장입니다.\n\n[00:00:05] 둘째 문단","docs":{"summary":{"text":"요약"}}}' > "$REC/$OLD.json"
+check "old record view defaults" "$(C "$B/api/record?id=$OLD" | J '[d["folder"], d["star"], d["memo"], d["has_audio"]]')" '["", false, "", false]'
+check "old record brief" "$(C "$B/api/records" | J '[ (r["folder"], r["star"], r["has_audio"], r["preview"]) for r in d["records"] if r["id"]=="'$OLD'"][0]')" '["", false, false, "옛 문장입니다. 둘째 문단"]'
+check "old record audio 404" "$(code "$B/api/record/audio?id=$OLD"; echo -n ' '; body | J 'd["error"]')" "404 다시 들을 녹음 파일이 없어요."
+check "old record save works" "$(post_json "/api/record/save?id=$OLD" '{"star":true}' | J 'd["brief"]["star"]')" "true"
+EVIL=20250101-101011-abc124
+echo "secret" > "$WORK/Sorigul/secret.mp3"
+printf '%s' '{"id":"'$EVIL'","title":"x","created":1,"script":"","segments":[],"docs":{},"audio":"../secret.mp3"}' > "$REC/$EVIL.json"
+check "traversal audio 404" "$(code "$B/api/record/audio?id=$EVIL")" "404"
+check "traversal has_audio false" "$(C "$B/api/record?id=$EVIL" | J 'd["has_audio"]')" "false"
+printf '%s' '{"id":"'$EVIL'","title":"x","created":1,"script":"","segments":[],"docs":{},"audio":"'$RID'.m4a"}' > "$REC/$EVIL.json"
+check "other record's audio 404" "$(code "$B/api/record/audio?id=$EVIL")" "404"
+check "delete evil keeps other audio" "$(C -X POST "$B/api/record/delete?id=$EVIL" | J 'd["ok"]'; ls "$REC" | grep -c "^$RID\.m4a$")" "true
+1"
+check "secret untouched" "$(cat "$WORK/Sorigul/secret.mp3")" "secret"
+echo '{"id":"x"}' > "$REC/notes.json"
+check "stray json ignored" "$(C "$B/api/records" | J 'len(d["records"])')" "2"
+
+echo "== keep_audio off + no auto + no vocab"
+post_json /api/settings '{"keep_audio":false}' >/dev/null
+C -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=b.mp3&lang=ko&quality=fast&auto=none" >/dev/null
+check "hotwords empty without vocab" "$(C "$B/api/state" | J 'd["job"]["hotwords"]')" ""
+wait_job done
+ST=$(C "$B/api/state"); RID2=$(echo "$ST" | J 'd["job"]["record_id"]')
+check "no ai job with auto=none" "$(echo "$ST" | J '[d["ai_job"], d["job"]["auto_started"]]')" '[null, false]'
+check "no audio kept when off" "$(C "$B/api/record?id=$RID2" | J 'd["has_audio"]'; ls "$REC" | grep -c "^$RID2\.")" "false
+1"
+check "work dir empty (off)" "$(ls "$WORK/Sorigul/runtime/work" | wc -l)" "0"
+C -X POST "$B/api/reset" >/dev/null
+post_json /api/settings '{"keep_audio":true}' >/dev/null
+
+echo "== delete removes audio"
+check "delete ok" "$(C -X POST "$B/api/record/delete?id=$RID" | J 'd["ok"]')" "true"
+check "audio file gone" "$(ls "$REC" | grep -c "^$RID")" "0"
+check "deleted record 404" "$(code "$B/api/record?id=$RID")" "404"
+check "delete bad id 404" "$(C -o /dev/null -w '%{http_code}' -X POST "$B/api/record/delete?id=..%2Fx")" "404"
+
+echo "== auto=summary while AI is off -> skipped silently"
+kill "$OPID"; wait "$OPID" 2>/dev/null; OPID=""
+sleep 0.5
+C -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=c.webm&lang=ko&quality=fast&auto=summary" >/dev/null
+wait_job done
+ST=$(C "$B/api/state"); RID3=$(echo "$ST" | J 'd["job"]["record_id"]')
+check "auto skipped (no error)" "$(echo "$ST" | J '[d["job"]["status"], d["job"]["auto_started"], d["ai_job"]]')" '["done", false, null]'
+check "webm audio type" "$(C -D "$TMPF/h" -o /dev/null -w '%{http_code}' "$B/api/record/audio?id=$RID3"; grep -i '^content-type:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2- | sed 's/^/ /')" "200 audio/webm"
+
+echo "== unit checks (python)"
+UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '
+import sys; sys.path.insert(0, ".")
+import sorigul as s
+r = s.parse_range
+cases = [(None, 100, None), ("bytes=0-9", 100, (0, 9)), ("bytes=90-", 100, (90, 99)), ("bytes=-10", 100, (90, 99)),
+         ("bytes=-200", 100, (0, 99)), ("bytes=100-", 100, "bad"), ("bytes=-0", 100, "bad"), ("bytes=5-2", 100, None),
+         ("bytes=0-1,4-5", 100, None), ("items=0-1", 100, None), ("bytes=0-", 0, "bad"), ("bytes=-", 100, None)]
+bad = [c for c in cases if r(c[0], c[1]) != c[2]]
+print("range", "ok" if not bad else bad)
+print("hotwords", s.whisper_takes_hotwords())
+print("ext", s.audio_ext("a.MP3"), s.audio_ext("a.toolongext"), s.audio_ext("noext"), s.audio_ext("a.m-4"))
+print("stamp", s.fmt_stamp(5), s.fmt_stamp(760), s.fmt_stamp(3723))
+print("preview", s.script_preview("[1:02:03] 가\n\n[00:00:05] 나 [12:40] 다"))
+')
+check "parse_range cases" "$(echo "$UNIT" | grep '^range')" "range ok"
+check "installed faster-whisper takes hotwords" "$(echo "$UNIT" | grep '^hotwords')" "hotwords True"
+check "audio ext rule" "$(echo "$UNIT" | grep '^ext')" "ext mp3 bin bin bin"
+check "stamp format" "$(echo "$UNIT" | grep '^stamp')" "stamp 00:05 12:40 1:02:03"
+check "preview strips stamps" "$(echo "$UNIT" | grep '^preview')" "preview 가 나 다"
+
+echo
+echo "RESULT: $PASS passed, $FAIL failed"
+echo "temp dir: $WORK"
+[ "$FAIL" -eq 0 ]
