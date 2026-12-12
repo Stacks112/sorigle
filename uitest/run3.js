@@ -132,7 +132,7 @@ process.on("exit", stopAll);
 
   // ================================================================ 설정
   $("nav-settings").click();
-  check("settings dialog", vis("dlg-settings") && $("theme-dark").checked && $("set-keep-audio").checked && /1\.2\.0/.test($("ver").textContent), $("ver").textContent);
+  check("settings dialog", vis("dlg-settings") && $("theme-dark").checked && $("set-keep-audio").checked && /1\.2\.1/.test($("ver").textContent), $("ver").textContent);
   $("theme-light").checked = true; $("theme-light").dispatchEvent(new w.Event("change", { bubbles: true }));
   check("light theme applied", d.documentElement.getAttribute("data-theme") === "light");
   check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "light", 3000));

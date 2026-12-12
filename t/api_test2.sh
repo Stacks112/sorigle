@@ -46,8 +46,8 @@ trap cleanup EXIT
 for i in $(seq 1 50); do C "$B/api/ping" >/dev/null && break; sleep 0.2; done
 
 echo "== basics"
-check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.2.0"
-check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.2.0"
+check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.2.1"
+check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.2.1"
 check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folders")" "403"
 check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
 
