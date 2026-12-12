@@ -222,6 +222,15 @@
   .find { display: flex; align-items: center; gap: 2px; flex: 1 1 220px; min-width: 200px; }
   .find .searchbox { flex: 1 1 auto; min-width: 120px; }
   .find .count { font-size: 12.5px; color: var(--muted); min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .kw-row { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 7px 16px 7px 20px; border-bottom: 1px solid var(--line); }
+  .kw-label { flex: none; font-size: 12px; color: var(--muted); line-height: 26px; white-space: nowrap; }
+  .kw-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; max-height: 56px; overflow: hidden; padding: 2px; margin: -2px; }
+  button.kw {
+    min-height: 24px; height: 24px; padding: 0 9px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--line); color: var(--soft);
+  }
+  button.kw:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); color: var(--ink); }
+  button.kw[aria-pressed="true"], button.kw[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-strong); color: var(--leaf-strong); }
   .player { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
   .player audio { flex: 1 1 auto; min-width: 0; height: 40px; }
   .speed { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
@@ -525,6 +534,10 @@
               <button type="button" class="icon-btn ghost" id="script-next" aria-label="다음 찾은 곳"><i data-icon="down"></i></button>
             </div>
             <button type="button" id="btn-edit-script"><i data-icon="pencil"></i><span>고치기</span></button>
+          </div>
+          <div class="kw-row" id="script-kw" hidden>
+            <span class="kw-label" id="script-kw-label">자주 나온 낱말</span>
+            <div class="kw-chips" id="script-kw-chips" role="group" aria-labelledby="script-kw-label"></div>
           </div>
           <div class="player hidden" id="player">
             <audio id="audio" controls preload="metadata"></audio>
@@ -1660,7 +1673,66 @@
       rows.push({ t: t, el: row, textEl: tx, text: tx.textContent });
     });
     $("script-empty").classList.toggle("hidden", rows.length > 0 || scriptEditing);
+    renderKeywords();
     applySearch();
+  }
+
+  // 자주 나온 낱말: 스크립트에서 여러 번 나온 낱말을 브라우저 안에서만 센다
+  var KW_TAILS = ["입니다", "습니다", "이라는", "에서는", "으로는", "에서", "에게", "한테", "으로", "이랑", "이라", "라는", "처럼", "보다",
+    "까지", "부터", "이나", "이고", "인데", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑", "나"];
+  var KW_ENDS = ["는데", "지만", "니까", "어서", "아서", "해서", "하는", "되는", "있는", "없는", "하고", "되고", "한다", "된다", "했던", "하게", "되게", "면서",
+    "다", "요", "죠", "고", "서", "면", "며", "게", "지", "할", "될", "한", "된", "인", "하", "되", "있", "없", "했", "됐", "겠", "았", "었"];
+  var KW_STOP = ("그래서 그리고 그런데 근데 그러면 그러니까 그래도 그러나 하지만 이제 일단 지금 아까 약간 그냥 조금 좀더 이런 저런 그런 이렇게 저렇게 그렇게 " +
+    "여기 거기 저기 이거 그거 저거 이것 그것 저것 저희 우리 제가 내가 네가 경우 같은 같이 때문 정도 부분 하나 다른 어떤 무슨 이게 그게 저게 뭔가 사실 혹시 " +
+    "아니 그럼 네네 예예 오늘 내일 어제 씨가 씨는 씨도 씨를 씨랑 씨한테 아마 진짜 정말 너무 많이 다시 계속 바로 먼저 이번 다음 모두 전부 다들 모든 각각 어디 언제 누가 무엇 뭐가 어떻게 왜냐 " +
+    "the and that this with for you are was not but have from they will what there about just like okay yeah").split(" ");
+  function topWords(text, limit) {
+    var counts = {}, order = [];
+    String(text || "").split(/[^가-힣A-Za-z0-9]+/).forEach(function (tok) {
+      if (!tok || /^\d+$/.test(tok)) return;
+      var word = tok;
+      if (/[가-힣]/.test(tok)) {
+        for (var i = 0; i < KW_TAILS.length; i++) {
+          var t = KW_TAILS[i];
+          if (word.length - t.length >= 2 && word.slice(-t.length) === t) { word = word.slice(0, -t.length); break; }
+        }
+        if (word.length >= 3 && word.slice(-1) === "들") word = word.slice(0, -1);
+        if (KW_ENDS.some(function (e) { return word.slice(-e.length) === e; })) return;
+      }
+      var key = word.toLowerCase();
+      if (word.length < 2 || KW_STOP.indexOf(key) >= 0) return;
+      if (!counts[key]) { counts[key] = { word: word, count: 0, first: order.length }; order.push(key); }
+      counts[key].count++;
+    });
+    return order.map(function (k) { return counts[k]; })
+      .filter(function (c) { return c.count >= 3; })
+      .sort(function (a, b) { return b.count - a.count || a.first - b.first; })
+      .slice(0, limit || 10)
+      .map(function (c) { return { word: c.word, count: c.count }; });
+  }
+  function renderKeywords() {
+    var box = $("script-kw-chips"); clear(box);
+    var words = scriptEditing ? [] : topWords(rec && rec.script || "", 10);
+    words.forEach(function (w) {
+      var b = el("button", "kw", w.word); b.type = "button";
+      b.setAttribute("data-word", w.word);
+      b.setAttribute("aria-pressed", "false");
+      b.title = w.count + "번 나왔어요";
+      b.addEventListener("click", function () {
+        var q = $("script-q");
+        q.value = q.value.trim().toLowerCase() === w.word.toLowerCase() ? "" : w.word;
+        applySearch();
+      });
+      box.appendChild(b);
+    });
+    $("script-kw").hidden = words.length < 3;
+    syncKeywords();
+  }
+  function syncKeywords() {
+    var q = $("script-q").value.trim().toLowerCase();
+    Array.prototype.forEach.call($("script-kw-chips").children, function (b) {
+      b.setAttribute("aria-pressed", q && b.getAttribute("data-word").toLowerCase() === q ? "true" : "false");
+    });
   }
   function setScriptEditing(on) {
     scriptEditing = on;
@@ -1671,7 +1743,7 @@
     b.lastChild.textContent = on ? "다 고쳤어요" : "고치기";
     b.classList.toggle("primary", on);
     ["script-q", "script-prev", "script-next"].forEach(function (id) { $(id).disabled = on; });
-    if (on) { $("script-empty").classList.add("hidden"); $("script-count").textContent = ""; $("text").focus(); }
+    if (on) { $("script-empty").classList.add("hidden"); $("script-kw").hidden = true; $("script-count").textContent = ""; $("text").focus(); }
     else renderRows();
   }
   $("btn-edit-script").addEventListener("click", function () {
@@ -1706,6 +1778,7 @@
       if (i < r.text.length) r.textEl.appendChild(document.createTextNode(r.text.slice(i)));
     });
     matchCur = matches.length ? 0 : -1;
+    syncKeywords();
     showMatch();
   }
   function showMatch() {
@@ -2294,7 +2367,7 @@
   // ---------------------------------------------------------------- 시작
   window.sorigul = {
     show: show, home: goHome, records: goRecords, vocab: goVocab, openNew: openNew, openRecorder: openRecorder,
-    openSettings: openSettings, openRecord: openRecord, setDocTab: setDocTab, seekTo: seekTo
+    openSettings: openSettings, openRecord: openRecord, setDocTab: setDocTab, seekTo: seekTo, topWords: topWords
   };
   show("home"); renderHome();
   loadSettings(); loadRecords(); loadVocab();

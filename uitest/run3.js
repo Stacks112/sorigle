@@ -216,6 +216,43 @@ process.on("exit", stopAll);
   const last = Array.from(d.querySelectorAll("#script-rows .srow")).pop();
   check("back to read mode re-parsed", vis("script-rows") && last.querySelector(".stamp").textContent === "00:30" && last.querySelector(".stext").textContent === "직접 덧붙인 문장.");
 
+  // 자주 나온 낱말: topWords 함수
+  const tw = (t, n) => w.sorigul.topWords(t, n || 10);
+  const twWords = (t, n) => tw(t, n).map(x => x.word);
+  let twr = tw("도감이 좋아요. 도감을 봤어요. 도감은 새것. 도감. 지도가 있고 지도를 펴고 지도에서 찾고");
+  check("topWords strips particles + orders by count", JSON.stringify(twr) === '[{"word":"도감","count":4},{"word":"지도","count":3}]', twr);
+  check("topWords drops fillers", twWords("그래서 이제 그래서 이제 그래서 이제 그래서 이제 회의 회의 회의").join() === "회의", twWords("그래서 이제 그래서 이제 그래서 이제 그래서 이제 회의 회의 회의"));
+  check("topWords drops verb forms", twWords("됩니다 됩니다 됩니다 하고요 하고요 하고요 했는데 했는데 했는데 예산 예산 예산").join() === "예산");
+  check("topWords needs 3 times", twWords("예산이 예산을 일정이 일정을 일정은").join() === "일정");
+  const many = ["사과", "포도", "수박", "참외", "딸기", "자두", "앵두", "살구", "매실", "유자", "모과", "대추"].map((x, i) => Array(3 + (i % 2)).fill(x).join(" ")).join(" ");
+  twr = twWords(many);
+  check("topWords at most 10, ties by first appearance", twr.length === 10 && twr[0] === "포도" && twr[5] === "대추" && twr[6] === "사과" && twr[9] === "앵두", twr);
+  check("topWords ignores stamps and numbers", twWords("[12:40] 서버 [12:40] 서버 [12:40] 서버 2026 2026 2026 40 40 40").join() === "서버", twWords("[12:40] 서버 [12:40] 서버 [12:40] 서버 2026 2026 2026"));
+  check("topWords Latin case-insensitive, first form shown", JSON.stringify(tw("Wwise 연동, wwise 설정, WWISE 버전")) === '[{"word":"Wwise","count":3}]', tw("Wwise 연동, wwise 설정, WWISE 버전"));
+
+  // 자주 나온 낱말: 화면
+  const scriptKeep = $("text").value;
+  const kwChips = () => Array.from(d.querySelectorAll("#script-kw-chips button.kw"));
+  check("keyword row exists, hidden for few repeats", !!$("script-kw") && $("script-kw").hidden && d.querySelector("#script-kw .kw-label").textContent === "자주 나온 낱말", kwChips().map(b => b.textContent));
+  const editScript = async t => { $("btn-edit-script").click(); type("text", t); await savedOk(); $("btn-edit-script").click(); };
+  await editScript("[00:00] 오늘 회의를 시작합니다.\n[00:05] 예산과 일정을 봅니다.\n[00:10] 마지막으로 정리합니다.");
+  check("keyword row hidden with no repeated words", $("script-kw").hidden && kwChips().length === 0);
+  await editScript("[00:00] 도감이 나왔어요. 도감을 고치고 배포 일정도 봐요.\n[00:05] 도감은 크고, 배포는 다음 주예요. 예산 예산 예산.\n[00:10] 그래서 도감 배포를 마쳐요. 이제 이제 이제 그래서 그래서.");
+  const chipWords = kwChips().map(b => b.textContent);
+  check("keyword chips after edit + save", !$("script-kw").hidden && chipWords[0] === "도감" && chipWords.includes("배포") && chipWords.includes("예산") && !chipWords.includes("그래서") && !chipWords.includes("이제") && kwChips().every(b => b.type === "button" && b.getAttribute("aria-pressed") === "false"), chipWords);
+  kwChips()[0].click();
+  const kwMarks = d.querySelectorAll("#script-rows mark").length;
+  check("keyword chip runs search", $("script-q").value === "도감" && kwMarks === 4 && !!d.querySelector("#script-rows mark.cur") && $("script-count").textContent === "1 / 4" && kwChips()[0].getAttribute("aria-pressed") === "true" && kwChips()[1].getAttribute("aria-pressed") === "false", { q: $("script-q").value, kwMarks });
+  kwChips()[0].click();
+  check("keyword chip again clears search", $("script-q").value === "" && !d.querySelector("#script-rows mark") && kwChips().every(b => b.getAttribute("aria-pressed") === "false"));
+  type("script-q", "배포");
+  check("typed search marks matching chip", kwChips().find(b => b.textContent === "배포").getAttribute("aria-pressed") === "true");
+  type("script-q", "");
+  $("btn-edit-script").click();
+  check("keyword row hidden while editing", $("script-kw").hidden);
+  type("text", scriptKeep); await savedOk(); $("btn-edit-script").click();
+  check("script restored after keyword checks", (await server("/api/record?id=" + rid)).script === scriptKeep && $("script-kw").hidden);
+
   // 제목, 날짜, 참석자, 별, 폴더
   type("rec-title", "주간 회의"); type("rec-people", "김민지, 박준호"); type("rec-date", "2026-12-10", "change");
   $("rec-star").click(); $("rec-folder").value = ""; $("rec-folder").dispatchEvent(new w.Event("change"));
