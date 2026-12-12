@@ -262,7 +262,9 @@
     threshold: 0.35,       // 이 값 이상이면 말소리로 봄
     minSpeechSec: 0.4,     // 말소리가 이보다 적은 창은 받아쓰지 않음
     retrySpeechSec: 8,     // 말소리가 이만큼 넘는데
-    retryCps: 1            // 남은 글이 말소리 1초에 1자 미만이면 반으로 나눠 다시 받아씀
+    retryCps: 1,           // 남은 글이 말소리 1초에 1자 미만이면 반으로 나눠 다시 받아씀
+    padSec: 0.3,           // 말소리 앞뒤로 이만큼은 남기고
+    trimMinSec: 1          // 말소리 없는 앞뒤가 이보다 길면 잘라 내고 받아씀 (시각이 실제 말과 맞도록)
   };
 
   /** 말소리 확률들 → 말소리 초 (문턱 이상인 칸 수 × 칸 길이) */
@@ -272,6 +274,15 @@
     var n = 0;
     for (var i = 0; i < (probs ? probs.length : 0); i++) if (probs[i] >= thr) n++;
     return r2(n * fs);
+  }
+
+  /** 칸마다의 말소리 확률 → { speechSec, firstSec, lastSec } (말소리가 처음 시작되는 때와 마지막으로 끝나는 때, 없으면 null) */
+  function speechSpanFromProbs(probs, threshold, frameSec) {
+    var thr = threshold == null ? VAD.threshold : threshold;
+    var fs = frameSec == null ? VAD.frameSec : frameSec;
+    var n = 0, first = -1, last = -1;
+    for (var i = 0; i < (probs ? probs.length : 0); i++) if (probs[i] >= thr) { n++; if (first < 0) first = i; last = i; }
+    return { speechSec: r2(n * fs), firstSec: first < 0 ? null : r2(first * fs), lastSec: last < 0 ? null : r2((last + 1) * fs) };
   }
 
   /**
@@ -329,7 +340,7 @@
    * 창 하나를 받아쓰는 순서 (일꾼이 씀, 시험은 가짜로).
    * samples: 이 창의 소리. deps = {
    *   sampleRate,
-   *   detectSpeech(samples) → Promise<말소리 초 | null>   (null 이면 말소리 찾기가 꺼진 것)
+   *   detectSpeech(samples) → Promise<말소리 초 | {speechSec, firstSec, lastSec} | null>   (null 이면 말소리 찾기가 꺼진 것)
    *   transcribe(samples)   → Promise<[{text, timestamp:[s,e]}]>  (시각은 넘겨준 소리 안의 초)
    * }
    * 돌려주는 값: Promise<{ chunks, speechSec, vad, noSpeech, retried, retryUsed }>
@@ -339,28 +350,44 @@
    */
   function transcribeWindow(samples, deps) {
     var sr = deps.sampleRate || SAMPLE_RATE;
-    var dur = samples.length / sr;
-    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false };
+    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0 };
+    function shift(chunks, by) {
+      if (!by) return chunks || [];
+      return (chunks || []).map(function (c) {
+        var ts = Array.isArray(c.timestamp) ? c.timestamp : [];
+        var s = num(ts[0]), e = num(ts[1]);
+        return { text: c.text, timestamp: [r2((isNaN(s) ? 0 : s) + by), isNaN(e) ? null : r2(e + by)] };
+      });
+    }
     return Promise.resolve().then(function () { return deps.detectSpeech ? deps.detectSpeech(samples) : null; })
       .then(function (sp) {
-        res.vad = typeof sp === "number" && isFinite(sp);
-        res.speechSec = res.vad ? r2(sp) : loudSec(samples, { sampleRate: sr });
+        var span = sp && typeof sp === "object" ? sp : null;
+        var spSec = span ? span.speechSec : sp;
+        res.vad = typeof spSec === "number" && isFinite(spSec);
+        res.speechSec = res.vad ? r2(spSec) : loudSec(samples, { sampleRate: sr });
         if (res.vad && res.speechSec < VAD.minSpeechSec) { res.noSpeech = true; return res; }
-        return deps.transcribe(samples).then(function (chunks) {
-          res.chunks = chunks || [];
-          var chars = windowTextChars(res.chunks, dur);
-          if (!needsRetry(res.speechSec, chars) || samples.length < 2) return res;
+        // 말소리 없는 앞뒤가 길면 잘라 내고 받아씁니다. 그래야 문장의 시각이 실제 말과 맞습니다.
+        var from = 0, to = samples.length;
+        if (res.vad && span && typeof span.firstSec === "number" && typeof span.lastSec === "number") {
+          var f = Math.floor((span.firstSec - VAD.padSec) * sr);
+          var t = Math.ceil((span.lastSec + VAD.padSec) * sr);
+          if (f >= VAD.trimMinSec * sr) from = f;
+          if (samples.length - t >= VAD.trimMinSec * sr && t > from) to = t;
+        }
+        var base = from > 0 || to < samples.length ? samples.subarray(from, to) : samples;
+        var baseSec = from / sr, dur = base.length / sr;
+        res.trimSec = r2(baseSec);
+        return deps.transcribe(base).then(function (chunks) {
+          res.chunks = shift(chunks, baseSec);
+          var chars = windowTextChars(chunks || [], dur);
+          if (!needsRetry(res.speechSec, chars) || base.length < 2) return res;
           res.retried = true;
-          var cut = quietestCut(samples, Math.round(VAD.frameSec * sr));
+          var cut = quietestCut(base, Math.round(VAD.frameSec * sr));
           var cutSec = cut / sr;
-          return deps.transcribe(samples.subarray(0, cut)).then(function (a) {
-            return deps.transcribe(samples.subarray(cut)).then(function (b) {
-              var merged = (a || []).concat((b || []).map(function (c) {
-                var ts = Array.isArray(c.timestamp) ? c.timestamp : [];
-                var s = num(ts[0]), e = num(ts[1]);
-                return { text: c.text, timestamp: [isNaN(s) ? null : r2(s + cutSec), isNaN(e) ? null : r2(e + cutSec)] };
-              }));
-              if (windowTextChars(merged, dur) > chars) { res.chunks = merged; res.retryUsed = true; }
+          return deps.transcribe(base.subarray(0, cut)).then(function (a) {
+            return deps.transcribe(base.subarray(cut)).then(function (b) {
+              var merged = (a || []).concat(shift(b, cutSec));
+              if (windowTextChars(merged, dur) > chars) { res.chunks = shift(merged, baseSec); res.retryUsed = true; }
               return res;
             });
           });
@@ -673,7 +700,7 @@
     offsetSegments: offsetSegments, collapseLoops: collapseLoops, guardSegments: guardSegments,
     HALLUCINATIONS: HALLUCINATIONS, isHallucination: isHallucination, isFillerOnly: isFillerOnly, isStockOnly: isStockOnly,
     dropWindowNoise: dropWindowNoise,
-    VAD: VAD, speechSecFromProbs: speechSecFromProbs, readVadStep: readVadStep, loudSec: loudSec, quietestCut: quietestCut,
+    VAD: VAD, speechSecFromProbs: speechSecFromProbs, speechSpanFromProbs: speechSpanFromProbs, readVadStep: readVadStep, loudSec: loudSec, quietestCut: quietestCut,
     windowTextChars: windowTextChars, needsRetry: needsRetry, transcribeWindow: transcribeWindow,
     paragraphPieces: paragraphPieces, pieceRuns: pieceRuns, pieceAt: pieceAt,
     buildParagraphs: buildParagraphs,

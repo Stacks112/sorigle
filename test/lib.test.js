@@ -318,6 +318,21 @@ function covers(ws, total) {
   let failed = null;
   await L.transcribeWindow(win, { sampleRate: sr, detectSpeech: () => Promise.resolve(5), transcribe: () => Promise.reject(new Error("boom")) }).catch(e => { failed = e; });
   check("window: transcribe error propagates (worker handles it)", failed && failed.message === "boom");
+  // 말소리 없는 앞뒤 잘라 내기: 시각이 실제 말과 맞아야 함
+  const sp = L.speechSpanFromProbs(Float32Array.from([0, 0, 0.9, 0.1, 0.8, 0]));
+  check("span: first/last speech frame", sp.speechSec === 0.06 && sp.firstSec === 0.06 && sp.lastSec === 0.16, sp);
+  const none = L.speechSpanFromProbs(new Float32Array(4));
+  check("span: no speech → nulls", none.speechSec === 0 && none.firstSec === null && none.lastSec === null, none);
+  f = fake({ speechSec: 6, firstSec: 11, lastSec: 17.5 }, [[{ text: " 오늘 회의는 예산 이야기부터 할게요.", timestamp: [0, 3] }, { text: " 일정도 정해요.", timestamp: [3.5, null] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("trim: long lead-in and tail cut before transcribing", f.calls.length === 1 && f.calls[0] === Math.ceil(17.8 * sr) - Math.floor(10.7 * sr), f.calls);
+  check("trim: times shifted back to window time", r.chunks[0].timestamp[0] === 10.7 && r.chunks[0].timestamp[1] === 13.7 && r.chunks[1].timestamp[0] === 14.2 && r.chunks[1].timestamp[1] === null && r.trimSec === 10.7, r);
+  f = fake({ speechSec: 15, firstSec: 0.5, lastSec: 19.6 }, [[{ text: " 오늘 회의는 예산 이야기부터 할게요. 그리고 일정을 정해요.", timestamp: [0, 6] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("trim: short lead-in and tail left alone", f.calls[0] === win.length && r.chunks[0].timestamp[0] === 0 && r.trimSec === 0, r);
+  f = fake({ speechSec: 0.2, firstSec: 3, lastSec: 3.2 }, []);
+  r = await L.transcribeWindow(win, f.deps);
+  check("trim: span object with too little speech → noSpeech", r.noSpeech && f.calls.length === 0);
 })().then(() => workerTests()).then(() => {
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
@@ -362,8 +377,11 @@ function covers(ws, total) {
 async function workerTests() {
   const vm = require("vm");
   const src = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
-  check("worker loads lib.js from its own folder", /^import "\.\/lib\.js";$/m.test(src) && /const L = self\.SorigulLib;/.test(src));
-  const patched = src.replace('import "./lib.js";', "").replace("await import(TJS_URL)", "await __fakeImport(TJS_URL)");
+  const pageSrc = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+  const vs = [(/src="lib\.js\?v=([0-9a-z]+)"/.exec(pageSrc) || [])[1], (/Worker\("worker\.js\?v=([0-9a-z]+)"/.exec(pageSrc) || [])[1], (/import "\.\/lib\.js\?v=([0-9a-z]+)"/.exec(src) || [])[1]];
+  check("page and worker ask for the same file version", !!vs[0] && vs[0] === vs[1] && vs[1] === vs[2], vs);
+  check("worker loads lib.js from its own folder", /^import "\.\/lib\.js\?v=[0-9a-z]+";$/m.test(src) && /const L = self\.SorigulLib;/.test(src));
+  const patched = src.replace(/^import "\.\/lib\.js\?v=[0-9a-z]+";$/m, "").replace("await import(TJS_URL)", "await __fakeImport(TJS_URL)");
   check("worker source patchable for test", patched !== src && !/\bimport\s*\(/.test(patched) && !/^import /m.test(patched));
 
   // 가짜 도구: Tensor, AutoModel(말소리 찾기), pipeline(받아쓰기)
