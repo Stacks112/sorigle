@@ -26,13 +26,13 @@
     },
     normal: {
       key: "normal", label: "보통", model: "onnx-community/whisper-small",
-      desc: "속도와 정확도의 중간이에요. 대부분의 회의 녹음에 권해요.",
+      desc: "속도와 정확도의 중간이에요. 짧고 또렷한 녹음에 알맞아요.",
       gpu: { device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, sizeMB: 590 },
       cpu: { device: "wasm", dtype: "q8", sizeMB: 250 }
     },
     accurate: {
       key: "accurate", label: "정확하게", model: "onnx-community/whisper-large-v3-turbo",
-      desc: "가장 정확하지만 가장 무거워요. 그래픽 가속이 있어야 해요.",
+      desc: "가장 정확해요. 회의 녹음에 권해요. 무겁고, 그래픽 가속이 있어야 해요.",
       gpu: { device: "webgpu", dtype: { encoder_model: "fp16", decoder_model_merged: "q4" }, sizeMB: 1600, needsF16: true },
       cpu: null
     }
@@ -395,6 +395,8 @@
       if (!tok || /^\d+$/.test(tok)) return;
       var word = tok;
       if (/[가-힣]/.test(tok)) {
+        // "식으로", "쪽으로", "앞으로" 같은 말은 낱말이 아니라 이음말이라 뺍니다.
+        if (tok.length === 3 && tok.slice(-2) === "으로") return;
         for (var i = 0; i < KW_TAILS.length; i++) {
           var t = KW_TAILS[i];
           if (word.length - t.length >= 2 && word.slice(-t.length) === t) { word = word.slice(0, -t.length); break; }

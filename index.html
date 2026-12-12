@@ -1,35 +1,37 @@
 <!DOCTYPE html>
-<html lang="ko" data-theme="dark">
+<html lang="ko" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>소리글 웹 시험판</title>
 <script>
-  try { if (localStorage.getItem("sorigul.web.theme") === "light") document.documentElement.setAttribute("data-theme", "light"); } catch (e) {}
+  try { if (localStorage.getItem("sorigul.web.theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch (e) {}
 </script>
 <style>
-  /* 색과 글꼴은 설치판 소리글(pkg/Sorigul/app/index.html)과 같습니다. */
-  :root, [data-theme="dark"] {
-    color-scheme: dark;
-    --bg: #121816; --rail: #0e1412; --surface: #19211e; --surface-2: #1f2925; --field: #141b18;
-    --btn: #222c28; --hover: #2a3631; --line: #2a3531; --line-strong: #3a4843;
-    --ink: #e7eeea; --soft: #b0bdb7; --muted: #97a6a0;
-    --leaf: #5cbf98; --leaf-strong: #82d4b3; --leaf-ink: #0b1913; --leaf-pale: rgba(92, 191, 152, .14); --leaf-line: rgba(92, 191, 152, .45);
-    --clay: #e3916b; --clay-pale: rgba(227, 145, 107, .14); --clay-ink: #f2b89c; --clay-line: rgba(227, 145, 107, .45);
-    --focus: #82d4b3; --mark: rgba(238, 196, 88, .32); --mark-cur: rgba(238, 196, 88, .75); --mark-cur-ink: #121816; --star: #e8b84a;
-    --shadow: 0 16px 48px rgba(0, 0, 0, .5); --scrim: rgba(4, 8, 7, .62);
-  }
-  [data-theme="light"] {
+  /* 흰 바탕에 검정 단추인 흑백 테마입니다. 색은 오류와 찾은 글자 표시에만 씁니다. 변수 이름(leaf, clay)은 설치판과 맞춰 둔 것입니다. */
+  :root, [data-theme="light"] {
     color-scheme: light;
-    --bg: #f5f2ea; --rail: #eeeadf; --surface: #fffdf8; --surface-2: #f8f5ed; --field: #ffffff;
-    --btn: #ffffff; --hover: #efebe0; --line: #e3dccd; --line-strong: #d2c9b5;
-    --ink: #22302b; --soft: #4f5e58; --muted: #5b6963;
-    --leaf: #2f6f5e; --leaf-strong: #245648; --leaf-ink: #ffffff; --leaf-pale: #e3efe9; --leaf-line: #a8cabc;
-    --clay: #b4532b; --clay-pale: #fbeee6; --clay-ink: #8a3d1c; --clay-line: #ecc9b6;
-    --focus: #2f6f5e; --mark: #f7e6a0; --mark-cur: #efc94c; --mark-cur-ink: #22302b; --star: #a8770a;
-    --shadow: 0 16px 48px rgba(40, 50, 45, .18); --scrim: rgba(34, 48, 43, .38);
+    --bg: #ffffff; --rail: #fafafa; --surface: #ffffff; --surface-2: #f6f6f6; --field: #ffffff;
+    --btn: #ffffff; --hover: #f0f0f0; --line: #e6e6e6; --line-strong: #cfcfcf;
+    --ink: #111111; --soft: #444444; --muted: #666666;
+    --leaf: #111111; --leaf-strong: #333333; --leaf-ink: #ffffff; --leaf-pale: #f1f1f1; --leaf-line: #8f8f8f;
+    --clay: #b3261e; --clay-pale: #fdf0ee; --clay-ink: #8c1d18; --clay-line: #f0c4bf;
+    --focus: #111111; --mark: #fff1a8; --mark-cur: #ffd84d; --mark-cur-ink: #111111; --star: #8a6d00;
+    --shadow: 0 16px 48px rgba(0, 0, 0, .14); --scrim: rgba(0, 0, 0, .4);
   }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f0f0f; --rail: #0a0a0a; --surface: #171717; --surface-2: #1e1e1e; --field: #121212;
+    --btn: #1f1f1f; --hover: #2a2a2a; --line: #2a2a2a; --line-strong: #3d3d3d;
+    --ink: #f2f2f2; --soft: #c4c4c4; --muted: #a0a0a0;
+    --leaf: #f2f2f2; --leaf-strong: #ffffff; --leaf-ink: #0f0f0f; --leaf-pale: rgba(255, 255, 255, .1); --leaf-line: rgba(255, 255, 255, .45);
+    --clay: #ff8a7a; --clay-pale: rgba(255, 138, 122, .14); --clay-ink: #ffb4a8; --clay-line: rgba(255, 138, 122, .45);
+    --focus: #ffffff; --mark: rgba(238, 196, 88, .32); --mark-cur: rgba(238, 196, 88, .75); --mark-cur-ink: #0f0f0f; --star: #e8b84a;
+    --shadow: 0 16px 48px rgba(0, 0, 0, .5); --scrim: rgba(0, 0, 0, .62);
+  }
+  .brand .logo-bg { fill: var(--leaf); }
+  .brand .logo-fg { stroke: var(--leaf-ink); }
   * { box-sizing: border-box; }
   html, body { margin: 0; }
   body {
@@ -120,8 +122,8 @@
   button.start-card:hover:not(:disabled) { background: var(--surface); border-color: var(--leaf-line); transform: translateY(-1px); }
   .start-card .bubble { width: 56px; height: 56px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: var(--leaf-pale); color: var(--leaf-strong); }
   .start-card .bubble svg.ic { width: 27px; height: 27px; }
-  .start-card.clay .bubble { background: var(--clay-pale); color: var(--clay-ink); }
-  button.start-card.clay:hover:not(:disabled) { border-color: var(--clay-line); }
+  .start-card.clay .bubble { background: var(--leaf-pale); color: var(--leaf); }
+  button.start-card.clay:hover:not(:disabled) { border-color: var(--leaf-line); }
   .start-card .words { display: flex; flex-direction: column; min-width: 0; }
   .start-card b { font-size: 19px; font-weight: 700; }
   .start-card .desc { color: var(--muted); font-size: 14px; font-weight: 400; margin-top: 2px; line-height: 1.5; }
@@ -139,7 +141,7 @@
   }
   .rlist button.open:hover:not(:disabled) { background: var(--hover); }
   .rlist .dot { width: 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--leaf-pale); color: var(--leaf-strong); }
-  .rlist .dot.record { background: var(--clay-pale); color: var(--clay-ink); }
+  .rlist .dot.record { background: var(--leaf-pale); color: var(--leaf); }
   .rlist .dot svg.ic { width: 18px; height: 18px; }
   .rlist .tt { display: flex; flex-direction: column; min-width: 0; }
   .rlist .k { font-size: 12px; color: var(--muted); font-weight: 600; line-height: 1.3; }
@@ -288,8 +290,8 @@
   <nav class="rail" aria-label="메뉴">
     <div class="brand">
       <svg viewBox="0 0 48 48" aria-hidden="true">
-        <rect width="48" height="48" rx="12" fill="#2f6f5e"/>
-        <g stroke="#fff" stroke-width="3.4" stroke-linecap="round">
+        <rect class="logo-bg" width="48" height="48" rx="12"/>
+        <g class="logo-fg" stroke-width="3.4" stroke-linecap="round">
           <line x1="10" y1="20" x2="10" y2="28"/><line x1="16" y1="14" x2="16" y2="34"/>
           <line x1="22" y1="18" x2="22" y2="30"/>
           <line x1="29" y1="17" x2="39" y2="17"/><line x1="29" y1="24" x2="39" y2="24"/><line x1="29" y1="31" x2="35" y2="31"/>
@@ -302,7 +304,7 @@
     <button type="button" class="nav" id="nav-new" aria-haspopup="dialog"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 8v8M8 12h8"/></svg>새 받아쓰기</button>
     <button type="button" class="nav" id="nav-records"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg>내 기록</button>
     <span class="spacer"></span>
-    <button type="button" class="nav" id="btn-theme"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg><span id="theme-label">밝은 화면</span></button>
+    <button type="button" class="nav" id="btn-theme"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor" stroke="none"/></svg><span id="theme-label">어두운 화면</span></button>
     <p class="sr-only" id="nav-busy-note">받아쓰는 동안에는 다른 화면으로 갈 수 없어요. 다 끝나거나 ‘그만하기’를 누르면 돼요.</p>
   </nav>
 
@@ -677,13 +679,20 @@
     });
   }
 
+  // 사람이 정확도를 직접 고르기 전에는, 이 PC가 감당하면 가장 정확한 것을 골라 둡니다.
+  var levelTouched = false;
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="level"]'), function (i) {
+    i.addEventListener("change", function () { levelTouched = true; });
+  });
+
   function applyGpu(g) {
     gpu = g || { ok: false };
+    if (gpu.ok && gpu.f16 && !levelTouched) document.querySelector('input[name="level"][value="accurate"]').checked = true;
     var box = $("gpu-status");
     box.classList.toggle("ok", !!gpu.ok);
     box.classList.toggle("no", !gpu.ok);
     if (gpu.ok && gpu.f16) {
-      $("gpu-text").textContent = "이 PC의 브라우저는 그래픽 가속(WebGPU)을 쓸 수 있어요. 받아쓰기가 빨라요.";
+      $("gpu-text").textContent = "이 PC의 브라우저는 그래픽 가속(WebGPU)을 쓸 수 있어요. 그래서 가장 정확한 ‘정확하게’를 골라 두었어요. 더 빨리 끝내려면 ‘보통’을 고르세요.";
     } else if (gpu.ok) {
       $("gpu-text").textContent = "이 PC의 브라우저는 그래픽 가속(WebGPU)을 쓸 수 있지만, ‘정확하게’에 필요한 기능은 없어요. 그래서 ‘정확하게’는 쓸 수 없고, ‘빠르게’와 ‘보통’은 그래픽 가속으로 돌아가요.";
     } else {
