@@ -1,6 +1,8 @@
 // 소리글 웹 시험판 — 받아쓰기 일꾼 (module Web Worker)
 // 화면에서 16kHz 한 채널 소리(Float32Array)와 자를 자리 목록을 받아,
 // 조각마다 Whisper 로(또는 시험용 Cohere 모델로) 받아쓰고 결과를 바로바로 화면에 돌려줍니다.
+// Cohere 모델은 받아쓰기 도구가 아직 그 종류를 몰라서, 브라우저용으로 바꿔 둔 그래프 두 개(encoder, decoder)를
+// 도구의 "custom" 모델로 불러와 직접 돌립니다 (소리 → 특징 → encoder → decoder 로 토큰을 하나씩 → 글).
 // 받아쓰기 도구(Transformers.js)는 jsDelivr 에서, 모델 파일은 그 도구가 Hugging Face 에서 받아 옵니다.
 // 녹음 자체는 어디로도 보내지 않습니다.
 // 받아쓰기 전에 말소리 찾기 모델(Silero VAD)로 창마다 말소리가 있는지 봅니다. 이 모델을 불러오거나 돌리다
@@ -8,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261213a";
+import "./lib.js?v=20261213b";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -28,8 +30,10 @@ function errDetail(e) {
 }
 
 // 내려받기 진행을 파일별로 모아 바이트로 알립니다.
-function makeProgress() {
+// known = { "폴더/파일.onnx": 바이트 } 를 주면 그 크기를 처음부터 전체에 넣어, 파일이 차례로 시작돼도 막대가 뒤로 가지 않습니다.
+function makeProgress(known) {
   const files = {};
+  if (known) for (const k in known) files[k] = { loaded: 0, total: known[k] };
   let lastTotal = null;
   let lastSent = 0;
   return (x) => {
@@ -37,7 +41,8 @@ function makeProgress() {
     if (x.status === "progress_total" && isFinite(x.loaded) && isFinite(x.total)) {
       lastTotal = { loaded: x.loaded, total: x.total };
     } else if (x.status === "progress" && x.file) {
-      files[x.file] = { loaded: Number(x.loaded) || 0, total: Number(x.total) || 0 };
+      const prev = files[x.file];
+      files[x.file] = { loaded: Number(x.loaded) || 0, total: Number(x.total) || (prev ? prev.total : 0) };
     } else if (x.status === "done" && x.file && files[x.file]) {
       files[x.file].loaded = files[x.file].total;
     } else if (x.status !== "initiate" && x.status !== "download") {
@@ -150,12 +155,107 @@ function chunksOf(out) {
   return chunks;
 }
 
-// Cohere 모델의 결과({text, chunks:[낱말]})를 다른 곳이 쓰는 문장 조각 모양으로 바꿉니다.
-function cohereChunks(out, durSec) {
-  const o = Array.isArray(out) ? out[0] : out;
-  const text = o && o.text != null ? String(o.text) : "";
-  const words = o && Array.isArray(o.chunks) ? o.chunks : [];
-  return L.wordsToChunks(text, words, durSec);
+// ---------------------------------------------------------------- 시험용 Cohere 모델 직접 돌리기
+let cohereRt = null;     // { encoder, decoder, table, device }
+let cohereInfo = "";
+
+async function cohereGraph(name, device, progress) {
+  const C = L.COHERE;
+  const m = await tjs.AutoModel.from_pretrained(C.repo, {
+    config: { model_type: "custom" }, revision: C.revision, subfolder: C.subfolder,
+    model_file_name: name, dtype: "fp32", device, progress_callback: progress,
+  });
+  if (typeof m !== "function") throw new Error("cohere " + name + " graph is not callable");
+  return m;
+}
+
+// 토큰 표(tokenizer.json, 약 1.8MB)는 한 번 받아 브라우저 저장소에 둡니다.
+async function cohereTokenizerJson() {
+  const C = L.COHERE;
+  const url = "https://huggingface.co/" + C.repo + "/resolve/" + C.revision + "/" + C.tokenizerFile;
+  let cache = null, res = null;
+  try { cache = await caches.open("sorigul-web-cohere"); res = await cache.match(url); } catch (_) { cache = null; }
+  if (!res) {
+    res = await fetch(url);
+    if (!res.ok) throw new Error("cohere tokenizer download failed: HTTP " + res.status);
+    if (cache) { try { await cache.put(url, res.clone()); } catch (_) { /* 저장 못 해도 계속 */ } }
+  }
+  return await res.json();
+}
+
+async function disposeCohere() {
+  const rt = cohereRt;
+  cohereRt = null;
+  if (!rt) return;
+  for (const m of [rt.encoder, rt.decoder]) { try { if (m && m.dispose) await m.dispose(); } catch (_) { /* 무시 */ } }
+}
+
+async function loadCohere(device) {
+  const C = L.COHERE;
+  post({ type: "stage", stage: "download", device });
+  const known = {};
+  C.files.forEach((f) => { known[f.path] = f.bytes; });
+  const progress = makeProgress(known);
+  const table = L.cohereTokenTable(await cohereTokenizerJson());
+  if (table.size < 1000) throw new Error("cohere tokenizer looks wrong: " + table.size + " tokens");
+  const encoder = await cohereGraph("encoder", device, progress);
+  const decoder = await cohereGraph("decoder", device, progress);
+  cohereRt = { encoder, decoder, table, device };
+  cohereInfo = "tokens=" + table.size + " kind=" + table.kind + " decoder=" + (table.decoder || "?");
+  usedDevice = device;
+  usedDtype = C.subfolder;
+}
+
+function int64Row(ids) {
+  return new tjs.Tensor("int64", BigInt64Array.from(ids, (v) => BigInt(v)), [1, ids.length]);
+}
+
+// 한 조각(35초 이하)을 받아써 글을 돌려줍니다. 낱말 시각은 이 그래프에 없습니다.
+async function cohereText(piece, language, sr) {
+  const C = L.COHERE, rt = cohereRt;
+  if (piece.length < C.minClipSec * sr) return { text: "", tokens: 0, stopped: "short" };
+  const maxSamples = Math.floor(C.maxClipSec * sr);
+  const feats = L.cohereFeatures(piece.length > maxSamples ? piece.subarray(0, maxSamples) : piece);
+  if (!feats.frames) return { text: "", tokens: 0, stopped: "short" };
+  const t0 = performance.now();
+  const enc = await rt.encoder({ input_features: new tjs.Tensor("float32", feats.data, [1, feats.frames, C.mels]) });
+  const encMs = performance.now() - t0;
+  const cross = {};
+  for (let i = 0; i < C.layers; i++) {
+    for (const k of ["cross_key.", "cross_value."]) {
+      if (!enc || !enc[k + i]) throw new Error("cohere encoder did not return " + k + i);
+      cross[k + i] = enc[k + i];
+    }
+  }
+  const emptyPast = () => {
+    const p = {};
+    for (let i = 0; i < C.layers; i++) {
+      p["past_key." + i] = new tjs.Tensor("float32", new Float32Array(0), [1, C.pastHeads, 0, C.headDim]);
+      p["past_value." + i] = new tjs.Tensor("float32", new Float32Array(0), [1, C.pastHeads, 0, C.headDim]);
+    }
+    return p;
+  };
+  const step = async (ids, past) => {
+    const out = await rt.decoder(Object.assign({ input_ids: int64Row(ids) }, cross, past || emptyPast()));
+    const lg = out && out.logits;
+    if (!lg || !lg.dims || lg.dims.length !== 3) throw new Error("cohere decoder returned no logits");
+    const T = lg.dims[1], V = lg.dims[2];
+    const next = {};
+    for (let i = 0; i < C.layers; i++) {
+      if (!out["present_key." + i] || !out["present_value." + i]) throw new Error("cohere decoder did not return present state " + i);
+      next["past_key." + i] = out["present_key." + i];
+      next["past_value." + i] = out["present_value." + i];
+    }
+    return { logits: lg.data.subarray((T - 1) * V, T * V), past: next };
+  };
+  const t1 = performance.now();
+  // 말이 아무리 빨라도 1초에 토큰 16개를 넘기 어렵습니다. 그보다 길어지면 지어내는 중이라 보고 멈춥니다.
+  const maxNew = Math.ceil(piece.length / sr * 16) + 24;
+  const res = await L.cohereGreedy(L.coherePrompt(language, "verbatim"), step, { maxNew });
+  return {
+    text: L.cohereDecode(rt.table, res.ids), tokens: res.ids.length, stopped: res.stopped,
+    encMs: Math.round(encMs), decMs: Math.round(performance.now() - t1),
+  };
 }
 
 async function run(job) {
@@ -165,41 +265,39 @@ async function run(job) {
     await loadLibrary();
     stage = "download";
     let fellBack = false;
+    // 불러오기. 그래픽 가속으로 안 되면 CPU 로 한 번 바꿔 봅니다.
+    const load = (device) => cohere ? loadCohere(device) : createTranscriber(job.model, device, job.dtype).then((p) => { transcriber = p; });
+    const toWasm = async (e) => {
+      if (!cohere) return fallbackToWasm(job, e);
+      post({ type: "fallback", detail: errDetail(e) });
+      await disposeCohere();
+      await loadCohere("wasm");
+    };
     try {
-      transcriber = await createTranscriber(job.model, job.device, job.dtype);
+      await load(job.device);
     } catch (e) {
       if (job.device !== "webgpu") throw e;
       fellBack = true;
-      await fallbackToWasm(job, e);
+      await toWasm(e);
     }
     // 말소리 찾기 모델은 작아서(몇 MB) 진행 막대에 넣지 않습니다. 실패해도 받아쓰기는 그대로 합니다.
     await loadVad();
     const version = () => (tjs.env && tjs.env.version) || TJS_VERSION;
-    post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad });
+    post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad, info: cohere ? cohereInfo : undefined });
 
     stage = "transcribe";
     const audio = job.audio;
     const sr = job.sampleRate || 16000;
-    // Whisper 에만 있는 설정(task)은 Cohere 모델에 넘기지 않습니다. 언어를 비우면 Cohere 모델이 스스로 알아냅니다.
-    const options = cohere ? {} : { task: "transcribe", return_timestamps: true };
+    const options = { task: "transcribe", return_timestamps: true };
     if (job.language) options.language = job.language;
-    let wordTimes = true; // Cohere: 낱말 시각을 달라고 하는지. 첫 창에서 실패하면 시각 없이 계속합니다.
 
     let transcribedOnce = false;
-    // 한 번 받아쓰기. Cohere 는 낱말 시각으로 부르고, 첫 창에서 그게 실패하면 시각 없이 한 번 더 부르고 그 뒤로도 그렇게 합니다.
+    let lastCohere = null;   // 마지막으로 Cohere 로 받아쓴 조각의 걸린 시간 등 (진단용)
+    // 한 번 받아쓰기. Cohere 는 글만 나와서, 문장으로 나눠 조각 길이에 고르게 펴 놓습니다.
     async function attempt(piece) {
       if (!cohere) return chunksOf(await transcriber(piece, options));
-      const durSec = piece.length / sr;
-      if (wordTimes) {
-        try {
-          return cohereChunks(await transcriber(piece, Object.assign({}, options, { return_timestamps: "word" })), durSec);
-        } catch (e) {
-          if (transcribedOnce) throw e;
-          wordTimes = false;
-          post({ type: "wordtimes", ok: false, detail: errDetail(e) });
-        }
-      }
-      return cohereChunks(await transcriber(piece, options), durSec);
+      lastCohere = await cohereText(piece, job.language, sr);
+      return L.wordsToChunks(lastCohere.text, [], piece.length / sr);
     }
     async function transcribe(piece) {
       let chunks;
@@ -210,10 +308,9 @@ async function run(job) {
         if (usedDevice !== "webgpu" || fellBack || transcribedOnce) throw e;
         fellBack = true;
         stage = "download";
-        await fallbackToWasm(job, e);
-        post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad });
+        await toWasm(e);
+        post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad, info: cohere ? cohereInfo : undefined });
         stage = "transcribe";
-        if (cohere && !wordTimes) { wordTimes = true; post({ type: "wordtimes", ok: true }); }
         chunks = await attempt(piece);
       }
       transcribedOnce = true;
@@ -230,7 +327,7 @@ async function run(job) {
         startSec: w.start / sr, durSec: (w.end - w.start) / sr,
         chunks: res.chunks, ms: Math.round(performance.now() - t0),
         speechSec: res.speechSec, vad: res.vad, noSpeech: res.noSpeech, retried: res.retried, retryUsed: res.retryUsed,
-        wordTimes: cohere ? wordTimes : undefined,
+        wordTimes: cohere ? false : undefined, cohere: cohere && lastCohere ? lastCohere : undefined,
       });
     }
     post({ type: "done" });

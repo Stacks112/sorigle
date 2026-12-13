@@ -36,31 +36,34 @@
       gpu: { device: "webgpu", dtype: { encoder_model: "fp16", decoder_model_merged: "q4" }, sizeMB: 1600, needsF16: true },
       cpu: null
     },
-    // 시험용: Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 의 브라우저용 변환, Apache 2.0).
-    // 모델 페이지는 Node CPU 에서만 확인했다고 하고, 4.3.2 가 이 모델 종류(cohere_asr_v2)를 아는지는 모릅니다.
-    // 그래서 기본으로 고르지 않고, 불러오지 못하면 알아듣기 쉬운 안내로 끝냅니다 (worker.js, index.html).
+    // 시험용: Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 를 브라우저용으로 바꿔 둔 공개 버전, Apache 2.0).
+    // 받아쓰기 도구 4.3.2 는 이 모델 종류를 몰라서, 일꾼이 그래프 두 개를 직접 돌립니다 (아래 COHERE, worker.js).
+    // cpuFirst: 실제 브라우저에서 확인한 것이 CPU(wasm) 쪽뿐이라, 그래픽 가속이 있어도 CPU 로 돌립니다.
+    // 낱말 시각이 없어서 문장 시각은 조각(30초 이하) 안에서 글자 수대로 나눈 어림값입니다.
     cohere: {
-      key: "cohere", label: "Cohere (시험용)", model: "onnx-community/cohere-transcribe-2.0-nano-ONNX", engine: "cohere", trial: true,
-      desc: "다른 공개 모델을 시험해 보는 거예요. 처음 쓸 때 약 0.4~0.5GB를 내려받고, 휴대폰에서는 느리거나 안 될 수 있어요.",
-      gpu: { device: "webgpu", dtype: "q4f16", sizeMB: 370, needsF16: true },
-      gpuNoF16: { device: "webgpu", dtype: "q4", sizeMB: 540 },
-      cpu: { device: "wasm", dtype: "q4", sizeMB: 540 },
+      key: "cohere", label: "Cohere (시험용)", model: "kaptionai/cohere-transcribe-2-nano-web", engine: "cohere", trial: true,
+      desc: "다른 공개 모델을 시험해 보는 거예요. 그래픽 가속을 쓰지 않아 느리고, 문장 시각은 어림값이에요.",
+      gpu: { device: "webgpu", dtype: "q4", sizeMB: 350 },
+      cpu: { device: "wasm", dtype: "q4", sizeMB: 350 },
+      cpuFirst: true,
       wasmDtype: "q4"
     }
   };
   var LEVEL_KEYS = ["fast", "normal", "accurate", "cohere"];
 
   /**
-   * 이 PC 에서 그 정확도를 어떻게 돌릴지. gpu = {ok, f16}
+   * 이 PC 에서 그 정확도를 어떻게 돌릴지. gpu = {ok, f16}, opts = {tryGpu}
    * 돌려주는 값: { level, model, engine("whisper"|"cohere"), device, dtype, sizeMB, wasmDtype } 또는 쓸 수 없으면 null.
    * wasmDtype 은 그래픽 가속이 실패해서 CPU 로 바꿀 때 쓰는 형식입니다.
    */
-  function levelPlan(levelKey, gpu) {
+  function levelPlan(levelKey, gpu, opts) {
     var lv = Object.prototype.hasOwnProperty.call(LEVELS, levelKey) ? LEVELS[levelKey] : null;
     if (!lv) return null;
     var hasGpu = !!(gpu && gpu.ok), f16 = hasGpu && !!gpu.f16;
     var pick = null;
-    if (hasGpu && (!lv.gpu.needsF16 || f16)) pick = lv.gpu;
+    // cpuFirst 인 것은 opts.tryGpu 를 줄 때만 그래픽 가속으로 돌려 봅니다 (시험용).
+    if (lv.cpuFirst && !(opts && opts.tryGpu)) pick = lv.cpu;
+    else if (hasGpu && (!lv.gpu.needsF16 || f16)) pick = lv.gpu;
     else if (hasGpu && lv.gpuNoF16) pick = lv.gpuNoF16;
     else pick = lv.cpu;
     if (!pick) return null;
@@ -780,6 +783,272 @@
   }
 
   // ---------------------------------------------------------------------------
+  // 시험용 Cohere 모델을 직접 돌리기 위한 계산
+  // 받아쓰기 도구(Transformers.js 4.3.2)는 이 모델 종류를 몰라서, 브라우저용으로 따로 바꿔 둔 공개 모델의
+  // 그래프 두 개(encoder, decoder)를 일꾼이 직접 부릅니다. 여기에는 그때 쓰는 순수한 계산만 둡니다:
+  // 소리 → 로그 멜 특징, 처음에 넣는 토큰, 다음 토큰 고르기, 토큰 → 글.
+  // 숫자들은 그 모델 저장소의 cohere.json / processor_config.json 에서 옮긴 것이고, revision 으로 고정합니다.
+  // ---------------------------------------------------------------------------
+  var COHERE = {
+    repo: "kaptionai/cohere-transcribe-2-nano-web",
+    revision: "263517a604acb1ff7f080f421204b6143504fbe6",
+    subfolder: "q4",
+    files: [
+      { name: "encoder", path: "q4/encoder.onnx", bytes: 232731045 },
+      { name: "decoder", path: "q4/decoder.onnx", bytes: 114457441 }
+    ],
+    tokenizerFile: "tokenizer.json",
+    sampleRate: 16000, nFft: 512, winLength: 400, hop: 160, mels: 128,
+    preemphasis: 0.97, dither: 1e-5, maxClipSec: 35, minClipSec: 0.3,
+    layers: 4, pastHeads: 4, headDim: 128,
+    startToken: 13764, eos: 3, maxLength: 512,
+    prefix: [7, 4, 5],                 // <|startofcontext|>, <|startoftranscript|>, <|pnc|>
+    modes: { verbatim: 221, clean: 222 },
+    languages: { ar: 28, de: 76, el: 77, en: 62, es: 169, fr: 69, it: 97, ja: 98, ko: 110, nl: 60, pl: 148, pt: 149, vi: 194, zh: 50 },
+    unknownLanguage: 21
+  };
+
+  /** 처음에 넣는 토큰들. 언어를 모르거나 비우면 모델이 스스로 알아내는 토큰을 넣습니다. */
+  function coherePrompt(language, mode) {
+    var lang = Object.prototype.hasOwnProperty.call(COHERE.languages, String(language || "")) ? COHERE.languages[language] : COHERE.unknownLanguage;
+    var m = Object.prototype.hasOwnProperty.call(COHERE.modes, String(mode || "")) ? COHERE.modes[mode] : COHERE.modes.verbatim;
+    return [COHERE.startToken].concat(COHERE.prefix, [m, lang]);
+  }
+
+  // 512 칸 FFT (제자리 계산, 2의 거듭제곱 길이)
+  var fftCache = {};
+  function fftTables(n) {
+    if (fftCache[n]) return fftCache[n];
+    var rev = new Uint16Array(n), bits = Math.round(Math.log(n) / Math.LN2);
+    for (var i = 0; i < n; i++) {
+      var r = 0;
+      for (var b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+      rev[i] = r;
+    }
+    var cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    for (var k = 0; k < n / 2; k++) { cos[k] = Math.cos(2 * Math.PI * k / n); sin[k] = Math.sin(2 * Math.PI * k / n); }
+    return (fftCache[n] = { rev: rev, cos: cos, sin: sin });
+  }
+  function fftInPlace(re, im) {
+    var n = re.length, t = fftTables(n), rev = t.rev, cos = t.cos, sin = t.sin;
+    for (var i = 0; i < n; i++) {
+      var j = rev[i];
+      if (j > i) { var a = re[i]; re[i] = re[j]; re[j] = a; a = im[i]; im[i] = im[j]; im[j] = a; }
+    }
+    for (var size = 2; size <= n; size <<= 1) {
+      var half = size >> 1, step = n / size;
+      for (var s = 0; s < n; s += size) {
+        for (var k = 0; k < half; k++) {
+          var wr = cos[k * step], wi = -sin[k * step];
+          var p = s + k, q = p + half;
+          var xr = re[q] * wr - im[q] * wi, xi = re[q] * wi + im[q] * wr;
+          re[q] = re[p] - xr; im[q] = im[p] - xi;
+          re[p] += xr; im[p] += xi;
+        }
+      }
+    }
+  }
+
+  // Slaney 멜 눈금 (librosa 와 같은 식)
+  var MEL_LOGSTEP = 27 / Math.log(6.4);
+  function hzToMel(f) { return f >= 1000 ? 15 + Math.log(f / 1000) * MEL_LOGSTEP : 3 * f / 200; }
+  function melToHz(m) { return m >= 15 ? 1000 * Math.exp((m - 15) / MEL_LOGSTEP) : 200 * m / 3; }
+
+  /**
+   * 멜 필터 묶음 (세모 필터, 넓이 정규화). 필터마다 0이 아닌 구간만 담습니다.
+   * 돌려주는 값: [{ start, weights: Float32Array }] (길이 mels)
+   */
+  var melCache = null;
+  function cohereMelFilters() {
+    if (melCache) return melCache;
+    var bins = COHERE.nFft / 2 + 1, M = COHERE.mels, nyq = COHERE.sampleRate / 2;
+    var melMax = hzToMel(nyq), pts = new Float64Array(M + 2);
+    for (var i = 0; i < M + 2; i++) pts[i] = melToHz(melMax * i / (M + 1));
+    var out = [];
+    for (var m = 0; m < M; m++) {
+      var lo = pts[m], mid = pts[m + 1], hi = pts[m + 2], norm = 2 / (hi - lo);
+      var start = -1, w = [];
+      for (var b = 0; b < bins; b++) {
+        var f = nyq * b / (bins - 1);
+        var v = Math.max(0, Math.min((f - lo) / (mid - lo), (hi - f) / (hi - mid)));
+        if (v > 0) { if (start < 0) start = b; w[b - start] = Math.fround(v) * norm; }
+      }
+      var arr = new Float32Array(w.length);
+      for (var j = 0; j < w.length; j++) arr[j] = w[j] || 0;
+      out.push({ start: Math.max(0, start), weights: arr });
+    }
+    return (melCache = out);
+  }
+
+  // 아주 작은 잡음(디더)에 쓰는 난수. 같은 길이의 소리에는 늘 같은 잡음이 나옵니다.
+  function seededGauss(seed) {
+    var a = (seed >>> 0) || 1, spare = null;
+    function uni() {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+    return function () {
+      if (spare != null) { var s = spare; spare = null; return s; }
+      var u = 0, v = 0;
+      while (u < 1e-12) u = uni();
+      v = uni();
+      var r = Math.sqrt(-2 * Math.log(u));
+      spare = r * Math.sin(2 * Math.PI * v);
+      return r * Math.cos(2 * Math.PI * v);
+    };
+  }
+
+  /**
+   * 16kHz 한 채널 소리를 Cohere 모델이 받는 로그 멜 특징으로 바꿉니다 (모델의 공식 전처리와 같은 순서):
+   * 작은 잡음 더하기 → 높은 소리 강조(0.97) → 512칸 FFT(400칸 Hann 창, 160칸씩 이동, 가운데 맞춤)
+   * → 세기 → 멜 128칸 → log → 멜 칸마다 평균 0, 표준편차 1.
+   * 돌려주는 값: { data: Float32Array(frames*128), frames }. 너무 짧으면 frames=0.
+   */
+  function cohereFeatures(samples, opts) {
+    opts = opts || {};
+    var C = COHERE, n = samples ? samples.length : 0, hop = C.hop, N = C.nFft, W = C.winLength, M = C.mels;
+    var frames = Math.floor(n / hop);
+    if (frames < 2) return { data: new Float32Array(0), frames: 0 };
+    var dither = opts.dither == null ? C.dither : opts.dither;
+    var x = new Float64Array(n), i;
+    if (dither > 0) {
+      var g = seededGauss(n);
+      for (i = 0; i < n; i++) x[i] = samples[i] + dither * g();
+    } else {
+      for (i = 0; i < n; i++) x[i] = samples[i];
+    }
+    for (i = n - 1; i >= 1; i--) x[i] = x[i] - C.preemphasis * x[i - 1];
+    var win = new Float64Array(W);
+    for (i = 0; i < W; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (W - 1));
+    var filters = cohereMelFilters();
+    var re = new Float64Array(N), im = new Float64Array(N), bins = N / 2 + 1, power = new Float64Array(bins);
+    var data = new Float32Array(frames * M);
+    var guard = Math.pow(2, -24), left = (N - W) / 2, half = N / 2;
+    for (var t = 0; t < frames; t++) {
+      re.fill(0); im.fill(0);
+      var base = t * hop - half + left;
+      for (var j = 0; j < W; j++) {
+        var idx = base + j;
+        if (idx >= 0 && idx < n) re[left + j] = x[idx] * win[j];
+      }
+      fftInPlace(re, im);
+      for (var b = 0; b < bins; b++) power[b] = re[b] * re[b] + im[b] * im[b];
+      var row = t * M;
+      for (var m = 0; m < M; m++) {
+        var f = filters[m], w = f.weights, s = 0;
+        for (var k = 0; k < w.length; k++) s += w[k] * power[f.start + k];
+        data[row + m] = Math.log(s + guard);
+      }
+    }
+    for (var mm = 0; mm < M; mm++) {
+      var sum = 0;
+      for (t = 0; t < frames; t++) sum += data[t * M + mm];
+      var mean = sum / frames, sq = 0;
+      for (t = 0; t < frames; t++) { var d = data[t * M + mm] - mean; sq += d * d; }
+      var std = Math.sqrt(sq / (frames - 1));
+      for (t = 0; t < frames; t++) data[t * M + mm] = (data[t * M + mm] - mean) / (std + 1e-5);
+    }
+    return { data: data, frames: frames };
+  }
+
+  /** 가장 큰 값의 자리 */
+  function argmax(arr, from, to) {
+    from = from || 0; to = to == null ? arr.length : to;
+    var best = from, bv = -Infinity;
+    for (var i = from; i < to; i++) { var v = arr[i]; if (v > bv) { bv = v; best = i; } }
+    return best - from;
+  }
+
+  /** 토큰 끝이 같은 묶음의 되풀이인지. 되풀이면 그 묶음 길이, 아니면 0. */
+  function tokenLoop(ids) {
+    for (var p = 1; p <= 8; p++) {
+      var reps = Math.max(4, Math.ceil(16 / p)), need = p * reps;
+      if (ids.length < need) continue;
+      var ok = true;
+      for (var i = ids.length - need; i < ids.length - p; i++) {
+        if (ids[i] !== ids[i + p]) { ok = false; break; }
+      }
+      if (ok) return p;
+    }
+    return 0;
+  }
+
+  /**
+   * 다음 토큰을 하나씩 골라 끝 토큰이 나올 때까지 이어 갑니다 (가장 그럴듯한 것만 고름).
+   * step(ids, past) 는 { logits: 마지막 자리의 점수(Float32Array), past } 를 돌려주는 함수입니다 (일꾼이 넣어 줍니다).
+   * 같은 토큰 묶음이 계속 되풀이되면 한 번만 남기고 멈춥니다.
+   * 돌려주는 값: { ids, steps, stopped: "eos"|"max"|"loop" }
+   */
+  async function cohereGreedy(prompt, step, opts) {
+    opts = opts || {};
+    var eos = opts.eos == null ? COHERE.eos : opts.eos;
+    var maxNew = Math.max(1, Math.min(opts.maxNew || Infinity, COHERE.maxLength - prompt.length));
+    var out = [], steps = 0, stopped = "max";
+    var res = await step(prompt, null);
+    for (;;) {
+      steps++;
+      var next = argmax(res.logits);
+      if (next === eos) { stopped = "eos"; break; }
+      out.push(next);
+      var p = tokenLoop(out);
+      if (p) {
+        var reps = Math.max(4, Math.ceil(16 / p));
+        out.length = out.length - p * (reps - 1);
+        stopped = "loop";
+        break;
+      }
+      if (out.length >= maxNew) break;
+      res = await step([next], res.past);
+    }
+    return { ids: out, steps: steps, stopped: stopped };
+  }
+
+  /**
+   * tokenizer.json 에서 토큰 번호 → 글 조각 표를 만듭니다.
+   * 낱말 표가 [조각, 점수] 목록이든 {조각: 번호} 든 받아들이고, 덧붙인 특수 토큰은 따로 표시합니다.
+   * 돌려주는 값: { pieces: [문자열], special: Uint8Array, size, kind, decoder }
+   */
+  function cohereTokenTable(tokJson) {
+    var model = (tokJson && tokJson.model) || {}, vocab = model.vocab, pieces = [];
+    if (Array.isArray(vocab)) {
+      for (var i = 0; i < vocab.length; i++) pieces[i] = String(Array.isArray(vocab[i]) ? vocab[i][0] : vocab[i]);
+    } else if (vocab && typeof vocab === "object") {
+      Object.keys(vocab).forEach(function (k) { var id = vocab[k]; if (typeof id === "number" && id >= 0) pieces[id] = k; });
+    }
+    var added = Array.isArray(tokJson && tokJson.added_tokens) ? tokJson.added_tokens : [];
+    var specials = [];
+    added.forEach(function (a) {
+      if (!a || typeof a.id !== "number" || a.id < 0) return;
+      pieces[a.id] = String(a.content == null ? "" : a.content);
+      if (a.special) specials.push(a.id);
+    });
+    var special = new Uint8Array(pieces.length);
+    specials.forEach(function (id) { special[id] = 1; });
+    for (var j = 0; j < pieces.length; j++) if (pieces[j] == null) pieces[j] = "";
+    return {
+      pieces: pieces, special: special, size: pieces.length,
+      kind: String(model.type || (Array.isArray(vocab) ? "list" : "map")),
+      decoder: String((tokJson && tokJson.decoder && tokJson.decoder.type) || "")
+    };
+  }
+
+  /** 토큰 번호들을 글로 바꿉니다. 특수 토큰은 빼고, ▁ 는 띄어쓰기, <0xHH> 는 글자의 바이트로 읽습니다. */
+  function cohereDecode(table, ids) {
+    var bytes = [], enc = new TextEncoder();
+    (ids || []).forEach(function (id) {
+      if (!(id >= 0 && id < table.size) || table.special[id]) return;
+      var p = table.pieces[id];
+      var hex = /^<0x([0-9A-Fa-f]{2})>$/.exec(p);
+      if (hex) { bytes.push(parseInt(hex[1], 16)); return; }
+      var b = enc.encode(p.replace(/▁/g, " "));
+      for (var i = 0; i < b.length; i++) bytes.push(b[i]);
+    });
+    return new TextDecoder("utf-8").decode(new Uint8Array(bytes)).replace(/\s+/g, " ").trim();
+  }
+
+  // ---------------------------------------------------------------------------
   // 자주 나온 낱말 (설치판 index.html 의 topWords 와 같은 동작)
   // ---------------------------------------------------------------------------
   var KW_TAILS = ["입니다", "습니다", "이라는", "에서는", "으로는", "에서", "에게", "한테", "으로", "이랑", "이라", "라는", "처럼", "보다",
@@ -834,6 +1103,9 @@
     fmtLongDate: fmtLongDate, fmtWhen: fmtWhen, recordingExt: recordingExt, recordingName: recordingName,
     recordKind: recordKind, kindLabel: kindLabel,
     baseName: baseName, safeFileName: safeFileName, toTxt: toTxt, splitMatches: splitMatches,
-    classifyDecodeError: classifyDecodeError, topWords: topWords
+    classifyDecodeError: classifyDecodeError, topWords: topWords,
+    COHERE: COHERE, coherePrompt: coherePrompt, cohereMelFilters: cohereMelFilters, cohereFeatures: cohereFeatures,
+    fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
+    cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode
   };
 });

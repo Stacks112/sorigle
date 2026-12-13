@@ -189,9 +189,11 @@ function covers(ws, total) {
 // ---------------------------------------------------------------- 시험용 Cohere: 정확도 계획과 낱말 시각 → 문장 조각
 {
   const c0 = L.levelPlan("cohere", { ok: false }), c1 = L.levelPlan("cohere", { ok: true, f16: false }), c2 = L.levelPlan("cohere", { ok: true, f16: true });
-  check("cohere: usable without WebGPU (wasm q4)", c0 && c0.device === "wasm" && c0.dtype === "q4" && c0.engine === "cohere" && c0.model === "onnx-community/cohere-transcribe-2.0-nano-ONNX", c0);
-  check("cohere: WebGPU without f16 → q4", c1 && c1.device === "webgpu" && c1.dtype === "q4" && c1.wasmDtype === "q4", c1);
-  check("cohere: WebGPU with f16 → q4f16, CPU fallback q4", c2 && c2.device === "webgpu" && c2.dtype === "q4f16" && c2.wasmDtype === "q4" && c2.sizeMB < c1.sizeMB, c2);
+  check("cohere: usable without WebGPU (wasm q4)", c0 && c0.device === "wasm" && c0.dtype === "q4" && c0.engine === "cohere" && c0.model === "kaptionai/cohere-transcribe-2-nano-web" && c0.model === L.COHERE.repo, c0);
+  check("cohere: CPU even when WebGPU is there (only the CPU path was checked in a real browser)", c1 && c1.device === "wasm" && c2 && c2.device === "wasm" && c2.dtype === "q4" && c2.sizeMB === c0.sizeMB, [c1, c2]);
+  const c3 = L.levelPlan("cohere", { ok: true, f16: true }, { tryGpu: true }), c4 = L.levelPlan("cohere", { ok: false }, { tryGpu: true });
+  check("cohere: tryGpu switches to WebGPU only when there is one", c3 && c3.device === "webgpu" && c3.dtype === "q4" && c3.wasmDtype === "q4" && c4 && c4.device === "wasm", [c3, c4]);
+  check("tryGpu changes nothing for Whisper levels", JSON.stringify(L.levelPlan("normal", { ok: false }, { tryGpu: true })) === JSON.stringify(L.levelPlan("normal", { ok: false })) && JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true }, { tryGpu: true })) === JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true })));
   check("whisper plans carry engine whisper and q8 fallback", L.levelPlan("normal", { ok: false }).engine === "whisper" && L.levelPlan("accurate", { ok: true, f16: true }).wasmDtype === "q8");
   check("unknown level names give no plan", L.levelPlan("toString", { ok: true }) === null && L.levelPlan("", { ok: true }) === null);
   check("level order ends with the trial", L.LEVEL_KEYS.join(",") === "fast,normal,accurate,cohere" && L.LEVELS.cohere.label === "Cohere (시험용)" && L.LEVELS.cohere.trial === true);
@@ -219,7 +221,54 @@ function covers(ws, total) {
   check("full-width sentence marks split too", L.splitSentences("好的。真的吗？是！").length === 3 && L.splitSentences("그래요... \"정말?\" 네").length === 3, L.splitSentences("그래요... \"정말?\" 네"));
   check("unsupported-model errors are recognised", L.isUnsupportedModelError("Error: Unsupported model type: cohere_asr_v2") && !L.isUnsupportedModelError("TypeError: Failed to fetch") && !L.isUnsupportedModelError(""));
   const workerSrc = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
-  check("worker: no Whisper-only options for the trial model", /const options = cohere \? \{\} : \{ task: "transcribe", return_timestamps: true \};/.test(workerSrc) && /return_timestamps: "word"/.test(workerSrc));
+  check("worker: the trial model is run directly, not through the pipeline", /model_file_name: name/.test(workerSrc) && /L\.cohereGreedy\(/.test(workerSrc) && !/return_timestamps: "word"/.test(workerSrc));
+}
+
+// ---------------------------------------------------------------- 시험용 Cohere 직접 돌리기: 특징, 처음 토큰, 토큰 고르기, 글로 바꾸기
+{
+  const C = L.COHERE;
+  check("cohere config: pinned revision, two graphs with sizes", /^[0-9a-f]{40}$/.test(C.revision) && C.files.length === 2 && C.files[0].path === "q4/encoder.onnx" && C.files[1].path === "q4/decoder.onnx" && C.files.every(f => f.bytes > 1e8) && Math.abs(C.files[0].bytes + C.files[1].bytes - L.LEVELS.cohere.cpu.sizeMB * 1e6) < 1e7);
+  check("prompt: start, context, transcript, punctuation, verbatim, language", L.coherePrompt("ko").join() === "13764,7,4,5,221,110" && L.coherePrompt("en").join() === "13764,7,4,5,221,62" && L.coherePrompt("ja", "clean").join() === "13764,7,4,5,222,98");
+  check("prompt: no or unknown language → the model's own detection token", L.coherePrompt(null).join() === "13764,7,4,5,221,21" && L.coherePrompt("xx").join() === L.coherePrompt("").join() && L.coherePrompt("toString").join() === L.coherePrompt(null).join());
+
+  // FFT 를 느린 정의식과 견줌
+  const re = new Float64Array(16), im = new Float64Array(16), src = [];
+  for (let i = 0; i < 16; i++) { src.push(Math.sin(i * 1.3) + 0.3 * Math.cos(i * 0.4) + (i % 3) * 0.1); re[i] = src[i]; }
+  L.fftInPlace(re, im);
+  let fftErr = 0;
+  for (let k = 0; k < 16; k++) {
+    let a = 0, b = 0;
+    for (let n = 0; n < 16; n++) { a += src[n] * Math.cos(2 * Math.PI * k * n / 16); b -= src[n] * Math.sin(2 * Math.PI * k * n / 16); }
+    fftErr = Math.max(fftErr, Math.abs(a - re[k]), Math.abs(b - im[k]));
+  }
+  check("fft matches the definition", fftErr < 1e-9, fftErr);
+
+  const filt = L.cohereMelFilters();
+  check("mel filters: 128 triangles inside 257 bins, rising centre", filt.length === 128 && filt.every(f => f.weights.length >= 1 && f.start >= 0 && f.start + f.weights.length <= 257) && filt[0].start === 1 && filt[127].start + filt[127].weights.length === 256 && filt.every((f, i) => i === 0 || f.start >= filt[i - 1].start), [filt[0].start, filt[127].start, filt[127].weights.length]);
+
+  // 정해 둔 소리로 낸 값을 모델의 공식 전처리(파이썬)를 그대로 옮겨 계산한 값과 견줌 (잡음 더하기는 끔)
+  function sig(n) { const a = new Float32Array(n); let s = 12345; for (let i = 0; i < n; i++) { s = (Math.imul(s, 1103515245) + 12345) >>> 0; const r = (s / 4294967296 - 0.5) * 0.02; a[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 16000) + 0.2 * Math.sin(2 * Math.PI * 1900 * i / 16000 + 1) + 0.1 * Math.sin(2 * Math.PI * 5200 * i / 16000) * Math.sin(2 * Math.PI * 3 * i / 16000) + r; } return a; }
+  const wave = sig(16000 + 77);
+  const f0 = L.cohereFeatures(wave, { dither: 0 });
+  const golden = [[0, 0, 6.7108], [0, 127, 0.3402], [3, 10, -1.6895], [50, 37, -0.3541], [50, 90, -0.2871], [99, 5, 0.3569], [99, 64, 0.3993], [99, 127, -0.6075]];
+  check("features: one row of 128 per 10 ms, last partial hop dropped", f0.frames === 100 && f0.data.length === 100 * 128 && f0.data instanceof Float32Array);
+  check("features: values match the reference preprocessing", golden.every(g => Math.abs(f0.data[g[0] * 128 + g[1]] - g[2]) < 2e-3), golden.map(g => f0.data[g[0] * 128 + g[1]]));
+  let worst = 0;
+  for (let m = 0; m < 128; m++) { let sum = 0, sq = 0; for (let t = 0; t < 100; t++) sum += f0.data[t * 128 + m]; const mean = sum / 100; for (let t = 0; t < 100; t++) sq += Math.pow(f0.data[t * 128 + m] - mean, 2); worst = Math.max(worst, Math.abs(mean), Math.abs(Math.sqrt(sq / 99) - 1)); }
+  check("features: every mel band has mean 0 and deviation 1", worst < 1e-3, worst);
+  const f1 = L.cohereFeatures(wave), f2 = L.cohereFeatures(wave);
+  let same = true, diff = 0;
+  for (let i = 0; i < f1.data.length; i++) { if (f1.data[i] !== f2.data[i]) same = false; diff = Math.max(diff, Math.abs(f1.data[i] - f0.data[i])); }
+  check("features: the tiny added noise is the same every time and barely changes real sound", same && diff > 0 && diff < 0.05, diff);
+  const quiet = L.cohereFeatures(new Float32Array(16000));
+  check("features: digital silence gives finite numbers", quiet.frames === 100 && quiet.data.every(v => isFinite(v)));
+  check("features: too short → nothing", L.cohereFeatures(new Float32Array(300)).frames === 0 && L.cohereFeatures(new Float32Array(0)).frames === 0 && L.cohereFeatures(null).frames === 0);
+
+  check("argmax over a slice", L.argmax(Float32Array.from([0, 3, 9, 2])) === 2 && L.argmax(Float32Array.from([5, 1, 7, 9, 2, 1]), 3, 6) === 0 && L.argmax(Float32Array.from([-5, -1, -7])) === 1);
+  const tm = L.cohereTokenTable({ model: { type: "BPE", vocab: { "<unk>": 0, "\u2581회의": 5, "를": 6, "\u2581시작": 7 } }, added_tokens: [{ id: 0, content: "<unk>", special: true }, { id: 8, content: "<|x|>", special: true }, { id: 9, content: "!", special: false }] });
+  check("token table from a piece→id map, added tokens marked", tm.size === 10 && tm.kind === "BPE" && tm.pieces[5] === "\u2581회의" && tm.special[0] === 1 && tm.special[8] === 1 && tm.special[9] === 0 && tm.pieces[3] === "");
+  check("decode: specials and out-of-range ids skipped, ▁ becomes a space, edges trimmed", L.cohereDecode(tm, [0, 5, 6, 8, 7, 9, 99, -1]) === "회의를 시작!" && L.cohereDecode(tm, []) === "" && L.cohereDecode(L.cohereTokenTable(null), [1, 2]) === "");
+  check("tokenLoop: repeats of one token or a short group", L.tokenLoop(Array(16).fill(7)) === 1 && L.tokenLoop(Array(15).fill(7)) === 0 && L.tokenLoop([1, 2, 3].concat(Array(8).fill([4, 5]).flat())) === 2 && L.tokenLoop([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) === 0 && L.tokenLoop([]) === 0);
 }
 
 // ---------------------------------------------------------------- 자주 나온 낱말 (uitest/run3.js 와 같은 경우)
@@ -412,6 +461,19 @@ function covers(ws, total) {
 // 도구 불러오기(import(TJS_URL))는 가짜 도구로 바꿉니다. 진짜 모델은 여기서 돌릴 수 없습니다.
 async function workerTests() {
   const vm = require("vm");
+  {
+    // 토큰 고르기: 끝 토큰에서 멈춤, 한도에서 멈춤, 되풀이에서 멈춤. step 에는 처음엔 처음 토큰 전부, 그 뒤로는 하나씩.
+    const calls = [];
+    const mk = seq => (ids, past) => { calls.push({ ids: ids.slice(), past }); const lg = new Float32Array(50); const n = (past || 0) + 1; lg[n <= seq.length ? seq[n - 1] : 3] = 1; return Promise.resolve({ logits: lg, past: n }); };
+    let r = await L.cohereGreedy([10, 11, 12], mk([20, 21, 22]));
+    check("greedy: stops at the end token, prompt first then one token at a time", r.ids.join() === "20,21,22" && r.stopped === "eos" && r.steps === 4 && calls[0].ids.join() === "10,11,12" && calls[0].past === null && calls[1].ids.join() === "20" && calls[1].past === 1 && calls.length === 4, r);
+    r = await L.cohereGreedy([10], mk([20, 21, 22, 23, 24, 25]), { maxNew: 4 });
+    check("greedy: stops at the limit", r.ids.join() === "20,21,22,23" && r.stopped === "max", r);
+    r = await L.cohereGreedy([10], mk([20, 21].concat(Array(40).fill(30))));
+    check("greedy: a repeating token is kept once and stops the run", r.ids.join() === "20,21,30" && r.stopped === "loop", r);
+    r = await L.cohereGreedy(Array(510).fill(1), mk(Array(30).fill(0).map((_, i) => 5 + i)));
+    check("greedy: never longer than the model's limit", r.ids.length === 2 && r.stopped === "max", r.ids.length);
+  }
   const src = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
   const pageSrc = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
   const vs = [(/src="lib\.js\?v=([0-9a-z]+)"/.exec(pageSrc) || [])[1], (/Worker\("worker\.js\?v=([0-9a-z]+)"/.exec(pageSrc) || [])[1], (/import "\.\/lib\.js\?v=([0-9a-z]+)"/.exec(src) || [])[1]];
@@ -433,9 +495,36 @@ async function workerTests() {
       const st = new Float32Array(256); st[0] = inputs.state.data[0] + 1; // 상태가 이어지는지 보려고 하나씩 셈
       return Promise.resolve({ output: new Tensor("float32", new Float32Array([loud ? 0.9 : 0.05]), [1, 1]), stateN: new Tensor("float32", st, [2, 1, 128]) });
     };
+    // 가짜 Cohere 그래프: encoder 는 cross_* 를, decoder 는 정해 둔 토큰을 차례로 가장 높은 점수로 돌려줍니다.
+    log.graphs = []; log.enc = []; log.dec = [];
+    function cohereGraph(id, o) {
+      log.graphs.push({ id, o });
+      if (opts.cohereGpuFail && o.device === "webgpu") return Promise.reject(new Error("no webgpu here"));
+      if (o.progress_callback) { o.progress_callback({ status: "progress", file: "q4/" + o.model_file_name + ".onnx", loaded: 1000, total: 0 }); o.progress_callback({ status: "done", file: "q4/" + o.model_file_name + ".onnx" }); }
+      if (o.model_file_name === "encoder") return Promise.resolve(function (feeds) {
+        log.enc.push(feeds);
+        const pos = Math.ceil(feeds.input_features.dims[1] / 8), out = {};
+        for (let i = 0; i < 4; i++) { out["cross_key." + i] = new Tensor("float32", new Float32Array(8 * pos * 128), [1, 8, pos, 128]); out["cross_value." + i] = new Tensor("float32", new Float32Array(8 * pos * 128), [1, 8, pos, 128]); }
+        return Promise.resolve(out);
+      });
+      return Promise.resolve(function (feeds) {
+        log.dec.push(feeds);
+        const T = feeds.input_ids.dims[1], past = feeds["past_key.0"].dims[2], V = 1000;
+        const script = opts.cohereScript || [255, 256, 257, 258, 259, 257, 3];
+        const made = past + T - 6;           // 지금까지 나온 토큰 수 (처음 토큰 6개 뒤)
+        const logits = new Float32Array(T * V);
+        logits[(T - 1) * V + (made < script.length ? script[made] : 3)] = 5;
+        const out = { logits: new Tensor("float32", logits, [1, T, V]) };
+        for (let i = 0; i < 4; i++) { out["present_key." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); out["present_value." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); }
+        return Promise.resolve(out);
+      });
+    }
     const lib = {
       env: { version: "4.3.2" }, Tensor,
-      AutoModel: { from_pretrained: (id, o) => { log.vadLoad = { id, o }; return opts.vadLoadFail ? Promise.reject(new Error("no vad")) : Promise.resolve(vadModel); } },
+      AutoModel: { from_pretrained: (id, o) => {
+        if (o && o.model_file_name) return cohereGraph(id, o);
+        log.vadLoad = { id, o }; return opts.vadLoadFail ? Promise.reject(new Error("no vad")) : Promise.resolve(vadModel);
+      } },
       pipeline: (task, model, o) => {
         log.pipeline = { task, model, o };
         const p = (audio, o2) => { log.asr.push({ len: audio.length, o: o2 }); const ans = (opts.asr || [])[log.asr.length - 1]; return Promise.resolve(ans || { text: " 보기 문장이에요 말이 충분히 길어요 정말로", chunks: [{ text: " 보기 문장이에요 말이 충분히 길어요 정말로 길게 이어져요", timestamp: [0, 3] }] }); };
@@ -444,14 +533,22 @@ async function workerTests() {
     };
     return { lib, log };
   }
-  async function runWorker(opts, audio, windows) {
+  // 가짜 토큰 표: 0~254 는 특수 토큰, 그 뒤로 글 조각 몇 개 (한 글자를 바이트로 나눈 것도 넣음)
+  const vocabList = [];
+  for (let i = 0; i < 1000; i++) vocabList.push(["x" + i, 0]);
+  ["\u2581Hello", "\u2581world", ".", "\u2581안녕", "하세요", "<0xEC>", "<0x95>", "<0x88>"].forEach((p, i) => { vocabList[255 + i] = [p, 0]; });
+  const tokJson = { model: { type: "Unigram", vocab: vocabList }, decoder: { type: "Metaspace" }, added_tokens: [] };
+  for (let i = 0; i < 255; i++) tokJson.added_tokens.push({ id: i, content: "<|t" + i + "|>", special: true });
+  async function runWorker(opts, audio, windows, job) {
     const { lib, log } = makeLib(opts);
     const msgs = [];
     const self = { postMessage: m => msgs.push(m), SorigulLib: L };
-    const ctx = vm.createContext({ self, __fakeImport: () => Promise.resolve(lib), performance: { now: () => 0 }, console });
+    log.fetched = [];
+    const fetch = url => { log.fetched.push(url); return Promise.resolve(opts.tokFail ? { ok: false, status: 404 } : { ok: true, status: 200, clone() { return this; }, json: () => Promise.resolve(tokJson) }); };
+    const ctx = vm.createContext({ self, __fakeImport: () => Promise.resolve(lib), performance: { now: () => 0 }, console, fetch, BigInt64Array, Float32Array, BigInt });
     vm.runInContext(patched, ctx);
-    self.onmessage({ data: { type: "start", audio, sampleRate: SR, windows, model: "m", device: "wasm", dtype: "q8", language: "ko" } });
-    for (let i = 0; i < 200 && !msgs.some(m => m.type === "done" || m.type === "error"); i++) await new Promise(r => setImmediate(r));
+    self.onmessage({ data: Object.assign({ type: "start", audio, sampleRate: SR, windows, model: "m", device: "wasm", dtype: "q8", language: "ko" }, job || {}) });
+    for (let i = 0; i < 400 && !msgs.some(m => m.type === "done" || m.type === "error"); i++) await new Promise(r => setImmediate(r));
     return { msgs, log };
   }
   // 소리: 0~10 s 조용함(아주 작은 잡음), 10~30 s 말(큰 잡음)
@@ -492,4 +589,45 @@ async function workerTests() {
   ({ msgs, log } = await runWorker({ vadLoadFail: true }, audio, windows));
   ws = msgs.filter(m => m.type === "window");
   check("worker: detector load failure → off, everything transcribed", msgs.some(m => m.type === "vad" && !m.ok && /no vad/.test(m.detail)) && msgs.find(m => m.type === "ready").vad === false && ws.length === 2 && log.asr.length === 2 && msgs[msgs.length - 1].type === "done");
+
+  // ---- 시험용 Cohere: 그래프 두 개를 직접 불러와 돌림
+  // 말소리가 6초뿐인 소리로 (8초가 넘으면 글이 적을 때 반으로 나눠 다시 받아쓰는 규칙이 끼어듦)
+  const C = L.COHERE, cjob = { engine: "cohere", model: C.repo, device: "wasm", dtype: "q4", wasmDtype: "q4", language: "ko" };
+  const caudio = audio.slice(0, 16 * SR), cwindows = [{ start: 0, end: 10 * SR }, { start: 10 * SR, end: 16 * SR }];
+  ({ msgs, log } = await runWorker({}, caudio, cwindows, cjob));
+  const g = log.graphs;
+  check("cohere worker: both graphs loaded from the pinned repo as custom models", g.length === 2 && g[0].o.model_file_name === "encoder" && g[1].o.model_file_name === "decoder" &&
+    g.every(x => x.id === C.repo && x.o.revision === C.revision && x.o.subfolder === "q4" && x.o.dtype === "fp32" && x.o.device === "wasm" && x.o.config.model_type === "custom" && typeof x.o.progress_callback === "function"), g.map(x => [x.id, x.o.model_file_name, x.o.device]));
+  check("cohere worker: token table fetched once from the pinned revision", log.fetched.length === 1 && log.fetched[0] === "https://huggingface.co/" + C.repo + "/resolve/" + C.revision + "/tokenizer.json", log.fetched);
+  check("cohere worker: the pipeline is not used", !log.pipeline && log.asr.length === 0);
+  const dl = msgs.filter(m => m.type === "download");
+  check("cohere worker: download progress counts both files from the start", dl.length >= 1 && dl.every(m => m.total === C.files[0].bytes + C.files[1].bytes) && dl[dl.length - 1].loaded === dl[dl.length - 1].total, dl);
+  const cready = msgs.find(m => m.type === "ready");
+  check("cohere worker: ready names the device, variant and token table", cready && cready.device === "wasm" && cready.dtype === "q4" && /tokens=1000 kind=Unigram decoder=Metaspace/.test(cready.info) && cready.vad === true, cready);
+  let cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: quiet window skipped, speech window sent to the encoder once", cw.length === 2 && cw[0].noSpeech === true && log.enc.length === 1 && log.enc[0].input_features.type === "float32" && log.enc[0].input_features.dims.join() === "1,600,128" && log.enc[0].input_features.data.length === 600 * 128, log.enc.map(e => e.input_features.dims));
+  const d0 = log.dec[0], d1 = log.dec[1];
+  check("cohere worker: first decoder call has the Korean prompt and empty past", d0.input_ids.type === "int64" && d0.input_ids.dims.join() === "1,6" && Array.from(d0.input_ids.data).join() === "13764,7,4,5,221,110" && d0["past_key.3"].dims.join() === "1,4,0,128" && d0["past_value.0"].data.length === 0 && d0["cross_key.0"].dims.join() === "1,8,75,128" && d0["cross_value.3"].dims.join() === "1,8,75,128", [d0.input_ids.dims, d0["past_key.3"].dims]);
+  check("cohere worker: later calls feed one token and the returned state", d1.input_ids.dims.join() === "1,1" && d1.input_ids.data[0] === 255n && d1["past_key.0"].dims.join() === "1,4,6,128" && log.dec[2]["past_value.2"].dims.join() === "1,4,7,128" && log.dec.length === 7, [Number(d1.input_ids.data[0]), d1["past_key.0"].dims, log.dec.length]);
+  check("cohere worker: text split into sentences over the window, no word times", cw[1].chunks.map(c => c.text).join("|") === "Hello world.|안녕하세요." && cw[1].chunks[0].timestamp[0] === 0 && cw[1].chunks[1].timestamp[1] === 6 && cw[1].retried === false && cw[1].wordTimes === false && cw[1].cohere.tokens === 6 && cw[1].cohere.stopped === "eos", cw[1]);
+  check("cohere worker: finishes with done", msgs[msgs.length - 1].type === "done" && !msgs.some(m => m.type === "error" || m.type === "fallback"));
+
+  // 언어를 비우면 모델이 스스로 알아내는 토큰, 글자를 바이트로 나눈 토큰도 한 글자로
+  ({ msgs, log } = await runWorker({ cohereScript: [258, 260, 261, 262, 3] }, caudio, cwindows, Object.assign({}, cjob, { language: null })));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: no language → detection token; byte tokens joined into one letter", Array.from(log.dec[0].input_ids.data).join() === "13764,7,4,5,221,21" && cw[1].chunks.length === 1 && cw[1].chunks[0].text === "안녕안", cw[1].chunks);
+
+  // 끝 토큰이 안 나오고 같은 토큰만 되풀이 → 한 번만 남기고 멈춤
+  ({ msgs, log } = await runWorker({ cohereScript: [255, 256].concat(Array(600).fill(259)) }, caudio, cwindows, cjob));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: a repeating token stops the loop early", cw[1].cohere.stopped === "loop" && log.dec.length < 40 && msgs[msgs.length - 1].type === "done", [cw[1].cohere, log.dec.length]);
+
+  // 그래픽 가속으로 불러오지 못하면 CPU 로 바꿔 계속
+  ({ msgs, log } = await runWorker({ cohereGpuFail: true }, caudio, cwindows, Object.assign({}, cjob, { device: "webgpu" })));
+  check("cohere worker: WebGPU load failure falls back to CPU and finishes", msgs.some(m => m.type === "fallback" && /no webgpu/.test(m.detail)) && log.graphs.map(x => x.o.device).join() === "webgpu,wasm,wasm" && msgs.find(m => m.type === "ready").device === "wasm" && msgs[msgs.length - 1].type === "done", log.graphs.map(x => x.o.device));
+
+  // 토큰 표를 못 받으면 내려받기 단계의 오류로 끝남
+  ({ msgs, log } = await runWorker({ tokFail: true }, caudio, cwindows, cjob));
+  const cerr = msgs.find(m => m.type === "error");
+  check("cohere worker: token table failure is a download-stage error", cerr && cerr.stage === "download" && cerr.engine === "cohere" && /tokenizer download failed: HTTP 404/.test(cerr.detail) && log.graphs.length === 0, cerr);
 }
