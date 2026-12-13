@@ -509,14 +509,14 @@
   </div>
 </div>
 
-<script src="lib.js?v=20261213b"></script>
+<script src="lib.js?v=20261213c"></script>
 <script>
 (function () {
   "use strict";
   var L = window.SorigulLib;
   // 시험에서 가짜 일꾼·가짜 소리 장치·가짜 저장소·가짜 마이크를 넣을 수 있게 한 곳에 모았습니다.
   var hooks = window.sorigulHooks || {};
-  var createWorker = hooks.createWorker || function () { return new Worker("worker.js?v=20261213b", { type: "module" }); };
+  var createWorker = hooks.createWorker || function () { return new Worker("worker.js?v=20261213c", { type: "module" }); };
   var createAudioContext = hooks.createAudioContext || function (opts) {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error("AudioContext is not available");
@@ -999,14 +999,16 @@
   }
   $("btn-pick").addEventListener("click", function () { $("file").click(); });
   $("file").addEventListener("change", function () { var f = $("file").files && $("file").files[0]; if (f) setFile(f, "file"); });
-  // 시험용: 주소 끝에 ?sample=1 을 붙이면 저장소에 같이 올려 둔 짧은 시험 소리(기계가 읽은 영어 문장)를 고른 것으로 칩니다.
-  // 파일을 고르는 창 없이 실제 브라우저에서 받아쓰기를 끝까지 돌려 보려는 것입니다. 정해 둔 파일 하나만 읽습니다.
-  if (/[?&]sample=1(&|$)/.test(String(window.location.search || "")) && window.fetch && window.File) {
-    window.fetch("test/sample-en.wav").then(function (res) {
+  // 시험용: 주소 끝에 ?sample=1 (9초) 이나 ?sample=2 (53초) 를 붙이면 저장소에 같이 올려 둔 시험 소리(기계가 읽은 영어 문장)를 고른 것으로 칩니다.
+  // 파일을 고르는 창 없이 실제 브라우저에서 받아쓰기를 끝까지 돌려 보려는 것입니다. 정해 둔 파일만 읽습니다.
+  var sampleName = /[?&]sample=1(&|$)/.test(String(window.location.search || "")) ? "sample-en.wav"
+    : /[?&]sample=2(&|$)/.test(String(window.location.search || "")) ? "sample-long.flac" : "";
+  if (sampleName && window.fetch && window.File) {
+    window.fetch("test/" + sampleName).then(function (res) {
       if (!res.ok) throw new Error("HTTP " + res.status);
       return res.blob();
     }).then(function (b) {
-      if (!pickedFile) setFile(new window.File([b], "sample-en.wav", { type: "audio/wav" }), "file");
+      if (!pickedFile) setFile(new window.File([b], sampleName, { type: /wav$/.test(sampleName) ? "audio/wav" : "audio/flac" }), "file");
     }).catch(function () { /* 시험 소리가 없으면 그냥 둡니다 */ });
   }
   var drop = $("drop");
