@@ -18,9 +18,9 @@ async function open(hash) {
 (async () => {
   const vis = (d, id) => { let e = d.getElementById(id); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
   let o = await open("#home");
-  check("#home recent rows", vis(o.d, "view-home") && o.d.querySelectorAll("#recent .rrow").length === 6 && o.d.documentElement.dataset.theme === "dark");
-  o = await open("#records&light");
-  check("#records table + folders, light", vis(o.d, "view-records") && o.d.querySelectorAll("#rec-rows tr").length === 6 && o.d.querySelectorAll("#folder-list .fitem").length === 2 && o.d.documentElement.dataset.theme === "light");
+  check("#home recent rows", vis(o.d, "view-home") && o.d.querySelectorAll("#recent .rrow").length === 6 && o.d.documentElement.dataset.theme === "light");
+  o = await open("#records&dark");
+  check("#records table + folders, dark", vis(o.d, "view-records") && o.d.querySelectorAll("#rec-rows tr").length === 6 && o.d.querySelectorAll("#folder-list .fitem").length === 2 && o.d.documentElement.dataset.theme === "dark");
   o = await open("#record");
   check("#record rows + summary rendered", vis(o.d, "view-rec") && o.d.querySelectorAll("#script-rows .srow").length === 24 && o.d.querySelector("#doc-view h4").textContent === "한눈에 보기" && vis(o.d, "ai-ready") && vis(o.d, "player"), o.d.querySelectorAll("#script-rows .srow").length);
   o = await open("#record-tasks");

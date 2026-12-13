@@ -1,7 +1,7 @@
 # 소리글 (Sorigul)
 
 녹음 파일을 **PC 안에서** 글로 받아쓰고, 그 글로 요약·회의록·담당자별 할 일까지 만드는 윈도우용 무료 프로그램입니다.
-녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.3.0** 입니다.
+녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.3.1** 입니다.
 
 쓰는 사람은 개발 지식이 없는 일반 사용자입니다. 그래서 화면 글은 모두 쉬운 한국어이고, 설치는 압축을 풀고 `소리글 시작`을 두 번 누르는 것이 전부입니다.
 
@@ -9,8 +9,10 @@
 
 - 녹음·동영상 파일 받아쓰기 (faster-whisper, CPU), 마이크로 바로 녹음해서 받아쓰기
 - 기록 화면: 왼쪽 스크립트(시각을 누르면 그 부분부터 다시 듣기, 검색, 고치기), 오른쪽 요약 / 회의록 / 할 일 / 메모
+- (1.3.1) 다시 듣는 동안 지금 나오는 **문장**에 배경색이 따라가고, 문장을 누르면 그 문장부터 재생 (문장 시각은 저장된 조각 시각으로 어림)
 - 요약·회의록·담당자별 할 일: PC 안의 무료 AI(Ollama + 공개 모델)로 작성
-- 내 기록 표(검색, 별표, 폴더), 단어장(이름·전문 용어를 더 잘 알아듣게), 어두운/밝은 화면
+- (1.3.1) **AI 프로그램 설치하기** 단추: Ollama 공식 설치 파일을 내려받아 서명을 확인하고 조용히 설치한 뒤 기본 모델까지 받음. 안 되면 "직접 설치하기"로 안내. **윈도우에서 한 번도 돌려 보지 못했음** (`t/test_install.py` 와 화면 시험은 가짜 설치로 흐름만 확인)
+- 내 기록 표(검색, 별표, 폴더), 단어장(이름·전문 용어를 더 잘 알아듣게), 밝은/어두운 화면 (1.3.1 부터 흑백 테마, 밝은 화면이 기본)
 - 내보내기: `.txt`, `.srt`
 - (1.3.0, 시험용) 두 번째 받아쓰기 엔진 **Cohere Transcribe 2 Nano** (transformers + torch, CPU). 따로 설치(`Cohere 엔진 설치.bat`)해야 쓸 수 있으며, 단어장은 쓰지 않습니다. 아래 "Cohere(시험용) 엔진" 참고.
 
@@ -47,9 +49,10 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 138개 통과가 기준 (아래 test_cohere.py 도 안에서 돌림)
-node uitest/run3.js                                   # 화면 흐름: 153개 통과가 기준
+bash t/api_test2.sh                                   # 서버 API: 139개 통과가 기준 (아래 test_cohere.py, test_install.py 도 안에서 돌림)
+node uitest/run3.js                                   # 화면 흐름: 182개 통과가 기준
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
+venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 9개
 bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(출력을 읽어서 확인)
 ```
@@ -106,6 +109,9 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 10. Cohere(시험용) 엔진은 진짜 모델로 한 번도 돌리지 못했습니다: `Cohere 엔진 설치.bat`/`setup-cohere.ps1` (윈도우·PowerShell 에서 실행해 본 적 없음),
     torch/transformers 설치, 모델 내려받기(로그인 요구 여부 포함), 불러오기, 받아쓴 품질과 속도(90분 녹음, CPU), 메모리, 낱말 시각(torchaudio)
     모두 확인하지 못했습니다. API 모양은 transformers 5.27.1 소스를 읽고 맞췄고, 시험은 가짜 모듈로만 했습니다.
+11. (1.3.1) AI 프로그램 설치 단추는 윈도우에서 한 번도 돌려 보지 못했습니다: 내려받는 주소, 서명 확인(PowerShell `Get-AuthenticodeSignature`, 서명자 이름),
+    조용히 설치하는 옵션, 설치 뒤 Ollama 가 스스로 켜지는지 모두 확인하지 못했습니다. 어느 단계든 실패하면 "직접 설치하기"로 안내합니다.
+12. (1.3.1) 설치판의 흑백 테마와 문장 배경색은 jsdom 시험만 통과했고 실제 브라우저에서 본 적이 없습니다. 문장 시각은 조각 시각으로 어림한 값입니다.
 
 ## 지켜야 할 것
 

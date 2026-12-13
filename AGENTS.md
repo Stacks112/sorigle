@@ -14,5 +14,6 @@
 - 실제 브라우저나 윈도우에서 확인할 수 있는 환경이라면 README 의 "아직 아무도 확인하지 못한 것"부터 확인하고, 결과를 README 에 반영하세요.
 - 1.3.0 의 Cohere(시험용) 엔진을 고치면 `t/test_cohere.py` 도 돌리고(api_test2.sh 안에서도 돈다), 가짜 모듈 `t/cohere_stub/` 은
   transformers 의 실제 API 모양(README "Cohere(시험용) 엔진")과 어긋나지 않게 고칩니다. 기본 설치(`setup.ps1`, `requirements.txt`)에는 torch 를 넣지 않습니다.
+- 1.3.1 의 AI 프로그램 설치 단추(`ai_install_run` 등)를 고치면 `t/test_install.py` 도 돌립니다(api_test2.sh 안에서도 돈다). 설치 파일은 서명 확인을 통과한 것만 실행하고, 확인을 빼거나 느슨하게 하지 마세요.
 - 확인하지 못한 것을 확인했다고 쓰지 마세요.
 - 다른 서비스의 이름·로고·문구·화면을 베끼지 마세요. 외부로 자료를 보내는 코드를 넣지 마세요.

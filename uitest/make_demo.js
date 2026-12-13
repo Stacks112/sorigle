@@ -1,6 +1,6 @@
 // 화면을 눈으로 확인하기 위한 데모 페이지를 만든다.
 // 쓰는 법: node uitest/make_demo.js  ->  demo/index.html (서버 없이 열리는 한 파일)
-// 시작 화면은 주소 끝의 #으로 고른다: #home #records #record #record-tasks #new #vocab #recorder #settings (+ &light)
+// 시작 화면은 주소 끝의 #으로 고른다: #home #records #record #record-tasks #new #vocab #recorder #settings (+ &dark, 예전 주소의 &light 도 됨)
 const fs = require("fs");
 const path = require("path");
 
@@ -127,7 +127,7 @@ const MOCK = `
   var D = ${JSON.stringify(DATA)};
   var SILENT = ${JSON.stringify(silentWav(2))};
   var hash = (location.hash || "#home").slice(1).split("&");
-  var start = hash[0] || "home", light = hash.indexOf("light") >= 0;
+  var start = hash[0] || "home", light = hash.indexOf("dark") < 0;
   document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
   try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
   var now = Date.now() / 1000;
@@ -154,14 +154,14 @@ const MOCK = `
   function find(id) { return recs.filter(function (r) { return r.id === id; })[0]; }
   function json(obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } })); }
   function text(t) { return Promise.resolve(new Response(t, { status: 200, headers: { "Content-Type": "text/plain" } })); }
-  var AI = { running: true, installed: true, version: "0.0.0", known: true, ram_gb: 16, chosen: "gemma3:4b",
+  var AI = { running: true, installed: true, version: "0.0.0", known: true, ram_gb: 16, chosen: "gemma3:4b", install: null, can_install: false,
              choices: [{ tag: "gemma3:4b", name: "Gemma 3 4B", gb: 3.3, ram: 8, note: "대부분의 PC에 알맞아요", ready: true, recommended: true },
                        { tag: "gemma3:12b", name: "Gemma 3 12B", gb: 8.1, ram: 24, note: "더 꼼꼼하지만 느려요", ready: false, recommended: true }] };
   window.fetch = function (url, o) {
     o = o || {};
     var u = new URL(url, "http://demo.local"), p = u.pathname, q = u.searchParams, m = (o.method || "GET").toUpperCase();
     var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
-    if (p === "/api/state") return json({ app: "sorigul", version: "1.3.0", job: null, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
+    if (p === "/api/state") return json({ app: "sorigul", version: "1.3.1", job: null, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
     if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }) });
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
     if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }

@@ -1,4 +1,4 @@
-# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0"
+# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0" and the 1.3.1 additions marked "1.3.1"
 
 Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 120 passed, 0 failed; old checks via
 `bash t/run_api_test.sh` behave as in 1.1.0).
@@ -10,7 +10,7 @@ General
 - Unknown record id or id not matching `^\d{8}-\d{6}-[0-9a-f]{6}$` -> 404 `{"error":"기록을 찾지 못했어요."}`.
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
-- `VERSION` = `"1.3.0"` (in `/api/ping` and `/api/state`).
+- `VERSION` = `"1.3.1"` (in `/api/ping` and `/api/state`).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -43,8 +43,13 @@ Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.
  "docs": {"summary": {"text": "...", "made"?, "model"?, "edited"?}, "minutes": {...}, "tasks": {...}},
  "has_segments": bool,
  "folder": "", "star": false, "memo": "", "has_audio": bool,
- "engine": "" | "whisper" | "cohere", "quality": "" | "accurate" | "fast" | "cohere"}
+ "engine": "" | "whisper" | "cohere", "quality": "" | "accurate" | "fast" | "cohere",
+ "times": [[start, end, nchars], ...]}
 ```
+1.3.1: `times` has one entry per stored segment that has text, in order: start and end in seconds (2 decimals) and
+the number of characters of the segment text without white space. The page uses it to estimate when each sentence
+of a paragraph is spoken (sentence highlight while playing). `[]` when the record has no segments; the page then
+spreads the sentences evenly between the paragraph's stamp and the next one.
 1.3.0: `engine` / `quality` say how the record was transcribed. New records store `engine` on disk;
 records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may still give `quality`).
 (docs entries always present; `{"text": ""}` when not made.)
@@ -148,17 +153,32 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
   NEW `"folder","vocab" (bool),"auto" ("none"|"summary"|"all"),"auto_started" (bool)}`;
   only when the server runs with SORIGUL_FAKE=1 also `"hotwords"` (string, "" when none).
 - ai: `{"running","installed","version","choices":[{"tag","name","gb","ram","note","ready","recommended"}],
-  "chosen","ram_gb","known"}` (unchanged).
+  "chosen","ram_gb","known", "install": <install job|null>, "can_install": bool}`
+  1.3.1: `can_install` is true on Windows (or when `SORIGUL_FAKE_INSTALL` is set). `install` is the one-button
+  install job: `{"id","status" (downloading|checking|installing|starting|pulling|done|error|cancelled),
+  "done","total" (bytes of the installer download, then of the model pull),"error","manual" (true: show the
+  manual way),"model","model_ready","can_cancel" (only while downloading/pulling),"elapsed"}`.
 - ai_job: `{"id","rid","kinds","kind","model","status" (starting|pulling|notes|writing|done|error|cancelled),
   "step","steps","text","done_kinds","error","pull_done","pull_total","elapsed"}` (unchanged).
 
-## AI endpoints (unchanged)
+## AI endpoints (1.3.1 adds the install ones)
+- 1.3.1 POST `/api/ai/install` -> `{"ok":true,"id"}`; 409 `{"error":"이미 AI 프로그램을 설치하는 중이에요."}` while one is
+  active. Steps: download the official Ollama installer (`OLLAMA_SETUP_URLS`, in order) -> size and `MZ` check ->
+  Authenticode check with PowerShell (status `Valid`, signer contains `OLLAMA_SIGNER`) -> run it silently
+  (`OLLAMA_SETUP_ARGS`) -> wait for the Ollama API (starts it if needed) -> pull the default model. Any failure
+  ends in `status: "error"` with a Korean `error`, and `manual: true` when the user should install by hand.
+  If only the model pull fails the job still ends `done` with `model_ready: false`.
+- 1.3.1 POST `/api/ai/install/cancel` (stops a download or pull; the installer itself is not interrupted),
+  `/api/ai/install/reset` (forgets a finished job) -> `{"ok":true}`.
+- Test hooks: `SORIGUL_FAKE_INSTALL=ok|fail` skips the real download/installer (`fail` = the signature check
+  refuses); `SORIGUL_FAKE_INSTALL_STEP=<seconds>` is how long each fake step takes (default 0.15).
+  NOT VERIFIED on Windows: the download address, the signer name and the silent flags.
 - POST `/api/ai/start?id=&kinds=summary,minutes,tasks&model=<tag>` -> `{"ok":true,"id"}`; 400/404/409.
 - POST `/api/ai/cancel`, `/api/ai/reset`, `/api/ai/launch`, `/api/ai/open-download` -> `{"ok":true}`.
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false}` (defaults dark / true)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false}` (defaults light / true; 1.3.1 changed the default theme from dark to light)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys

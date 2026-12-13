@@ -1,6 +1,7 @@
-// 소리글 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용) 검사를 더했다.
+// 소리글 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용) 검사를, 1.3.1 에서 AI 프로그램 설치 단추 검사를 더했다.
 // 쓰는 법: node uitest/run3.js
-// 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732. 시험용 복사본: tmp-ui/run3, tmp-ui/run3c
+// 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732, 설치 단추 시험 서버 47733 과 그 가짜 Ollama 11482.
+// 시험용 복사본: tmp-ui/run3, tmp-ui/run3c, tmp-ui/run3i
 const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs");
 const path = require("path");
@@ -28,7 +29,8 @@ process.on("exit", stopAll);
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK + "/Sorigul/app", { recursive: true });
   for (const f of ["sorigul.py", "index.html", "icon.ico"]) fs.copyFileSync(ROOT + "/pkg/Sorigul/app/" + f, WORK + "/Sorigul/app/" + f);
-  const env = Object.assign({}, process.env, { SORIGUL_FAKE: "1", SORIGUL_OLLAMA: "http://127.0.0.1:" + OPORT });
+  // 첫 서버의 설치 단추는 "설치 파일을 믿을 수 없어 멈춤"을 흉내 낸다 (SORIGUL_FAKE_INSTALL=fail)
+  const env = Object.assign({}, process.env, { SORIGUL_FAKE: "1", SORIGUL_OLLAMA: "http://127.0.0.1:" + OPORT, SORIGUL_FAKE_INSTALL: "fail", SORIGUL_FAKE_INSTALL_STEP: "0.4" });
   const srv = spawn(PY, [WORK + "/Sorigul/app/sorigul.py", "--no-browser", "--port", String(PORT)],
     { env, stdio: ["ignore", fs.openSync(WORK + "/server.out", "w"), fs.openSync(WORK + "/server.err", "w")] });
   procs.push(srv);
@@ -85,11 +87,22 @@ process.on("exit", stopAll);
   await until(() => vis("recent-empty"), 4000);
   check("home first, nav highlighted", vis("view-home") && !vis("view-rec") && $("nav-home").getAttribute("aria-current") === "page");
   check("home empty state + date", vis("recent-empty") && /^\d{4}년 \d{1,2}월 \d{1,2}일 .요일$/.test($("today").textContent), $("today").textContent);
-  check("dark theme by default", d.documentElement.getAttribute("data-theme") === "dark");
+  check("light theme by default", d.documentElement.getAttribute("data-theme") === "light");
   check("quiet privacy line", d.querySelector("footer.quiet").textContent.includes("이 컴퓨터 밖으로 나가지 않아요"));
   check("AI hint on home when AI missing", await until(() => vis("home-ai"), 9000) && $("home-ai-text").textContent.includes("설치"));
   $("btn-home-ai").click();
   check("AI guide dialog from home", vis("dlg-ai") && vis("home-ai-install"));
+  // 설치 단추: 누르면 진행 상자가 뜨고, 설치 파일을 믿을 수 없으면 멈추고 '직접 설치하기'를 권한다
+  const hq = sel => $("home-ai-install").querySelector(sel);
+  check("install button + manual link in guide", vis(hq(".js-ai-install")) && hq(".js-ai-install").textContent === "AI 프로그램 설치하기" && vis(hq(".js-ai-page")) && !vis(hq(".js-inst-run")) && !vis(hq(".js-inst-error")));
+  hq(".js-ai-install").click();
+  check("install: progress box replaces the button", await until(() => vis(hq(".js-inst-run")) && !vis(hq(".js-inst-idle")), 4000));
+  check("install: download status + size", await until(() => hq(".js-inst-status").textContent.includes("내려받는 중") && /MB \/ .*(MB|GB)/.test(hq(".js-inst-sub").textContent), 3000), [hq(".js-inst-status").textContent, hq(".js-inst-sub").textContent]);
+  check("install: bar shows a share while downloading", !hq(".js-inst-bar").classList.contains("busy") && /%$/.test(hq(".js-inst-fill").style.width), hq(".js-inst-fill").style.width);
+  check("install: second start refused while running", (await fetch(base + "/api/ai/install", { method: "POST" })).status === 409);
+  check("install: refused installer -> error + manual way", await until(() => vis(hq(".js-inst-error")) && vis(hq(".js-inst-idle")), 8000) && hq(".js-inst-error").textContent.includes("확인하지 못해 설치하지 않았어요") && hq(".js-inst-error").textContent.includes("직접 설치하기") && !hq(".js-ai-install").disabled, hq(".js-inst-error").textContent);
+  check("install: error also in the record pane guide", $("ai-install").querySelector(".js-inst-error").textContent.includes("설치하지 않았어요"));
+  check("install: server keeps the failed state", ((await server("/api/state?ai=1")).ai.install || {}).status === "error" && (await server("/api/state?ai=1")).ai.install.manual === true);
   key(d.body, "Escape");
   check("Esc closes dialog", !vis("dlg-ai"));
 
@@ -132,15 +145,15 @@ process.on("exit", stopAll);
 
   // ================================================================ 설정
   $("nav-settings").click();
-  check("settings dialog", vis("dlg-settings") && $("theme-dark").checked && $("set-keep-audio").checked && /1\.3\.0/.test($("ver").textContent), $("ver").textContent);
-  $("theme-light").checked = true; $("theme-light").dispatchEvent(new w.Event("change", { bubbles: true }));
-  check("light theme applied", d.documentElement.getAttribute("data-theme") === "light");
-  check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "light", 3000));
+  check("settings dialog", vis("dlg-settings") && $("theme-light").checked && $("set-keep-audio").checked && /1\.3\.1/.test($("ver").textContent), $("ver").textContent);
+  $("theme-dark").checked = true; $("theme-dark").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("dark theme applied", d.documentElement.getAttribute("data-theme") === "dark");
+  check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "dark", 3000));
   $("set-keep-audio").checked = false; $("set-keep-audio").dispatchEvent(new w.Event("change", { bubbles: true }));
   check("keep_audio off saved", await until(async () => (await server("/api/settings")).keep_audio === false, 3000));
   $("set-keep-audio").checked = true; $("set-keep-audio").dispatchEvent(new w.Event("change", { bubbles: true }));
-  $("theme-dark").checked = true; $("theme-dark").dispatchEvent(new w.Event("change", { bubbles: true }));
-  check("settings restored", await until(async () => { const s = await server("/api/settings"); return s.keep_audio === true && s.theme === "dark"; }, 3000) && d.documentElement.getAttribute("data-theme") === "dark");
+  $("theme-light").checked = true; $("theme-light").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("settings restored", await until(async () => { const s = await server("/api/settings"); return s.keep_audio === true && s.theme === "light"; }, 3000) && d.documentElement.getAttribute("data-theme") === "light");
   $("set-done").click();
 
   // ================================================================ 새 받아쓰기 창
@@ -216,6 +229,8 @@ process.on("exit", stopAll);
   const played0 = w.__played;
   st2.click();
   check("stamp click seeks + plays", $("audio").currentTime === t2 && w.__played === played0 + 1 && st2.parentNode.classList.contains("now"), { t: $("audio").currentTime, t2 });
+  check("stamp click marks the row's first sentence", st2.parentNode.querySelectorAll(".sent.now").length === 1 && st2.parentNode.querySelector(".sent") === st2.parentNode.querySelector(".sent.now") && d.querySelectorAll("#script-rows .sent.now").length === 1);
+  check("every row is made of sentence spans", Array.from(d.querySelectorAll("#script-rows .stext")).every(x => x.children.length >= 1 && Array.from(x.children).every(c => c.classList.contains("sent"))));
   $("speed").value = "1.5"; $("speed").dispatchEvent(new w.Event("change"));
   check("speed select", $("audio").playbackRate === 1.5);
 
@@ -227,6 +242,31 @@ process.on("exit", stopAll);
   $("btn-edit-script").click();
   const last = Array.from(d.querySelectorAll("#script-rows .srow")).pop();
   check("back to read mode re-parsed", vis("script-rows") && last.querySelector(".stamp").textContent === "00:30" && last.querySelector(".stext").textContent === "직접 덧붙인 문장.");
+
+  // 읽고 있는 문장에 배경색: 문장 나누기, 문장 누르기, 찾기와 함께 쓰기
+  const ss = t => w.sorigul.splitSentences(t).map(r => t.slice(r[0], r[1]));
+  check("splitSentences on marks", JSON.stringify(ss("첫째예요. 둘째죠? 셋째!")) === '["첫째예요. ","둘째죠? ","셋째!"]', ss("첫째예요. 둘째죠? 셋째!"));
+  check("splitSentences keeps 3.5 and covers all", ss("값은 3.5 정도예요. 끝").join("") === "값은 3.5 정도예요. 끝" && ss("값은 3.5 정도예요. 끝").length === 2);
+  const longT = Array(40).fill("문장부호 없이 길게 이어지는 말").join(" ");
+  check("splitSentences cuts long unpunctuated text at spaces", ss(longT).length > 5 && ss(longT).every(x => x.length <= 90) && ss(longT).join("") === longT, ss(longT).map(x => x.length));
+  $("btn-edit-script").click();
+  type("text", $("text").value + "\n\n[00:40] 첫째 문장이에요. 둘째 문장이에요? 셋째 문장.");
+  await savedOk();
+  $("btn-edit-script").click();
+  const lastRow = Array.from(d.querySelectorAll("#script-rows .srow")).pop();
+  const sp = () => Array.from(lastRow.querySelectorAll(".sent"));
+  check("three sentence spans in the new paragraph", sp().length === 3 && sp()[1].textContent === "둘째 문장이에요? " && lastRow.querySelector(".stext").textContent === "첫째 문장이에요. 둘째 문장이에요? 셋째 문장.", sp().map(x => x.textContent));
+  const playedS = w.__played;
+  sp()[1].click();
+  const tS = $("audio").currentTime;
+  check("sentence click plays from inside the paragraph", tS > 40 && w.__played === playedS + 1 && sp()[1].classList.contains("now") && !sp()[0].classList.contains("now") && lastRow.classList.contains("now") && d.querySelectorAll("#script-rows .sent.now").length === 1, tS);
+  sp()[2].click();
+  check("later sentence is later", $("audio").currentTime > tS && sp()[2].classList.contains("now") && !sp()[1].classList.contains("now"), $("audio").currentTime);
+  type("script-q", "문장");
+  check("search marks live inside sentence spans, highlight kept", sp().length === 3 && sp().every(x => x.querySelectorAll("mark").length === 1) && sp()[2].classList.contains("now") && lastRow.querySelector(".stext").textContent === "첫째 문장이에요. 둘째 문장이에요? 셋째 문장.");
+  type("script-q", "");
+  lastRow.querySelector(".stamp").click();
+  check("stamp click goes back to the first sentence", $("audio").currentTime === 40 && sp()[0].classList.contains("now") && !sp()[2].classList.contains("now"));
 
   // 자주 나온 낱말: topWords 함수
   const tw = (t, n) => w.sorigul.topWords(t, n || 10);
@@ -486,7 +526,7 @@ process.on("exit", stopAll);
     }
   });
   const w2 = dom2.window, d2 = w2.document, $2 = id => d2.getElementById(id);
-  await until(() => /1\.3\.0/.test($2("ver").textContent), 5000);
+  await until(() => /1\.3\.1/.test($2("ver").textContent), 5000);
   w2.sorigul.openNew(new w2.File([new Uint8Array(10)], "시험 회의.m4a"));
   const coh2 = d2.querySelector('input[name="quality"][value="cohere"]');
   coh2.checked = true; coh2.dispatchEvent(new w2.Event("change", { bubbles: true }));
@@ -505,6 +545,61 @@ process.on("exit", stopAll);
   check("cohere choice restored next time", d2.querySelector('input[name="quality"][value="cohere"]').checked);
   check("no script errors (cohere page)", errors2.length === 0, errors2.slice(0, 3));
   w2.close();
+
+  // ================================================================ AI 프로그램 설치 단추가 끝까지 가는 길 (세 번째 서버)
+  const WORK3 = ROOT + "/tmp-ui/run3i", PORT3 = 47733, OPORT3 = 11482, base3 = "http://127.0.0.1:" + PORT3;
+  fs.rmSync(WORK3, { recursive: true, force: true });
+  fs.mkdirSync(WORK3 + "/Sorigul/app", { recursive: true });
+  for (const f of ["sorigul.py", "index.html", "icon.ico"]) fs.copyFileSync(ROOT + "/pkg/Sorigul/app/" + f, WORK3 + "/Sorigul/app/" + f);
+  const srv3 = spawn(PY, [WORK3 + "/Sorigul/app/sorigul.py", "--no-browser", "--port", String(PORT3)],
+    { env: Object.assign({}, env, { SORIGUL_OLLAMA: "http://127.0.0.1:" + OPORT3, SORIGUL_FAKE_INSTALL: "ok", SORIGUL_FAKE_INSTALL_STEP: "0.5" }),
+      stdio: ["ignore", fs.openSync(WORK3 + "/server.out", "w"), fs.openSync(WORK3 + "/server.err", "w")] });
+  procs.push(srv3);
+  let up3 = false;
+  for (let i = 0; i < 60 && !up3; i++) { try { up3 = (await fetch(base3 + "/api/ping")).ok; } catch (e) {} if (!up3) await sleep(250); }
+  check("third server (install button) up", up3);
+  const errors3 = [];
+  const vc3 = new VirtualConsole();
+  vc3.on("jsdomError", e => errors3.push(String(e.stack || e)));
+  vc3.on("error", e => errors3.push(String(e)));
+  const dom3 = new JSDOM(await (await fetch(base3 + "/")).text(), {
+    url: base3 + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc3,
+    beforeParse(w3) {
+      w3.fetch = (u, o = {}) => fetch(new URL(u, base3), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined });
+      w3.confirm = () => true;
+    }
+  });
+  const w3 = dom3.window, d3 = w3.document, $3 = id => d3.getElementById(id);
+  const vis3 = e => { if (typeof e === "string") e = $3(e); while (e && e !== d3) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  const st3 = async () => (await (await fetch(base3 + "/api/state?ai=1")).json()).ai || {};
+  await until(() => vis3("home-ai"), 9000);
+  $3("btn-home-ai").click();
+  const h3 = sel => $3("home-ai-install").querySelector(sel);
+  check("install(ok): guide with button", vis3("home-ai-install") && vis3(h3(".js-ai-install")));
+  // 먼저 멈추기
+  h3(".js-ai-install").click();
+  check("install(ok): running, can stop", await until(() => vis3(h3(".js-inst-run")) && vis3(h3(".js-inst-cancel")), 4000));
+  h3(".js-inst-cancel").click();
+  check("install(ok): stop -> back to the button", await until(() => vis3(h3(".js-inst-idle")) && !vis3(h3(".js-inst-run")), 6000) && (await st3()).install.status === "cancelled" && !vis3(h3(".js-inst-error")));
+  check("install(ok): stop toast", $3("toast-text").textContent === "설치를 멈췄어요.", $3("toast-text").textContent);
+  // 다시 눌러 끝까지: 설치가 끝날 즈음 AI 프로그램(가짜)이 켜진다
+  h3(".js-ai-install").click();
+  check("install(ok): running again", await until(() => vis3(h3(".js-inst-run")), 4000));
+  const seen3 = new Set();
+  const watch3 = setInterval(() => { seen3.add(h3(".js-inst-status").textContent); }, 100);
+  await until(async () => ["installing", "starting"].includes(((await st3()).install || {}).status), 8000);
+  const stub3 = spawn(PY, [ROOT + "/stub/fake_ollama.py", String(OPORT3), "--slow"], { stdio: "ignore" });
+  procs.push(stub3);
+  const done3 = await until(async () => ((await st3()).install || {}).status === "done", 60000);
+  clearInterval(watch3);
+  const fin3 = (await st3());
+  check("install(ok): finishes with the model ready", done3 && fin3.install.model_ready === true && fin3.running === true, fin3.install);
+  const said3 = Array.from(seen3).join(" | ");
+  check("install(ok): stages shown in order of work", /설치 파일을 내려받는 중/.test(said3) && /설치하는 중/.test(said3) && /AI 모델을 내려받는 중/.test(said3), said3);
+  check("install(ok): guide goes away, done toast", await until(() => !vis3("home-ai-install") && /AI 프로그램을 설치했어요/.test($3("toast-text").textContent), 6000), $3("toast-text").textContent);
+  check("install(ok): default model is on the AI server", (fin3.choices || []).some(c => c.tag === fin3.install.model && c.ready), fin3.choices);
+  check("no script errors (install page)", errors3.length === 0, errors3.slice(0, 3));
+  w3.close();
 
   // ================================================================ 마무리
   const html2 = d.documentElement.outerHTML;

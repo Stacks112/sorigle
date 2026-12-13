@@ -30,7 +30,7 @@ from pathlib import Path
 
 APP_NAME = "소리글"
 APP_ID = "sorigul"
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = APP_DIR.parent
@@ -1210,6 +1210,10 @@ def record_view(rec):
     v = {k: rec.get(k) for k in ("id", "title", "filename", "created", "date", "people", "duration", "script")}
     v["docs"] = {k: (rec.get("docs") or {}).get(k) or {"text": ""} for k in DOC_KINDS}
     v["has_segments"] = bool(rec.get("segments"))
+    # 문장 단위로 따라 읽기: 조각마다 [시작, 끝, 띄어쓰기를 뺀 글자 수] 만 보낸다 (글은 script 에 있다)
+    v["times"] = [[round(float(s.get("start") or 0), 2), round(float(s.get("end") or 0), 2),
+                   len(re.sub(r"\s", "", s.get("text") or ""))]
+                  for s in rec.get("segments") or [] if (s.get("text") or "").strip()]
     v["folder"] = rec["folder"]
     v["star"] = rec["star"]
     v["memo"] = rec["memo"]
@@ -1390,7 +1394,7 @@ THEMES = ("dark", "light")
 def get_settings():
     """화면 설정. 저장된 값이 없거나 이상하면 기본값."""
     d = load_settings()
-    theme = d.get("theme") if d.get("theme") in THEMES else "dark"
+    theme = d.get("theme") if d.get("theme") in THEMES else "light"  # 1.3.1 부터 밝은 화면이 기본
     keep = d.get("keep_audio") if isinstance(d.get("keep_audio"), bool) else True
     return {"theme": theme, "keep_audio": keep}
 
@@ -1553,7 +1557,9 @@ def ai_status_view():
     if not any(c["tag"] == chosen for c in choices):
         chosen = default_ai_model(have)
     return {"running": st["running"], "installed": st["installed"], "version": st["version"],
-            "choices": choices, "chosen": chosen, "ram_gb": _ram_gb, "known": st["checked"] > 0}
+            "choices": choices, "chosen": chosen, "ram_gb": _ram_gb, "known": st["checked"] > 0,
+            "install": _ai_install.snapshot() if _ai_install else None,
+            "can_install": IS_WINDOWS or bool(FAKE_INSTALL)}
 
 
 def same_model(a, b):
@@ -1595,6 +1601,267 @@ def start_ollama():
         if refresh_ai_status()["running"]:
             return True
     return False
+
+
+# ----------------------------------------------------------------------------
+# AI 프로그램(Ollama) 단추 하나로 설치하기
+#   공식 설치 파일을 내려받고 → 서명을 확인하고 → 창 없이 설치하고 → 켜고 → 기본 AI 모델까지 받아 둔다.
+#   사용자가 화면에서 '설치하기' 단추를 눌렀을 때만 돈다. 안 되면 화면이 설치 페이지를 여는 길을 안내한다.
+# ----------------------------------------------------------------------------
+OLLAMA_SETUP_URLS = [u for u in (os.environ.get("SORIGUL_OLLAMA_SETUP_URL") or "").split("|") if u] or [
+    "https://ollama.com/download/OllamaSetup.exe",
+    "https://github.com/ollama/ollama/releases/latest/download/OllamaSetup.exe",
+]
+OLLAMA_SETUP_ARGS = ["/SP-", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]  # 설치 창과 물음 없이
+OLLAMA_SETUP_MIN_BYTES = int(os.environ.get("SORIGUL_OLLAMA_SETUP_MIN", str(50 * 1024 * 1024)))
+OLLAMA_SETUP_FREE_GB = 8      # 설치 파일 + 프로그램 + 기본 AI 모델이 들어갈 자리
+OLLAMA_SIGNER = "ollama"      # 설치 파일 서명에 들어 있어야 하는 이름
+FAKE_INSTALL = os.environ.get("SORIGUL_FAKE_INSTALL", "")  # 시험용: ok / fail
+FAKE_INSTALL_STEP = float(os.environ.get("SORIGUL_FAKE_INSTALL_STEP", "0.15"))  # 시험용: 흉내 낸 한 걸음(초)
+IS_WINDOWS = os.name == "nt"
+
+
+class AiInstall:
+    """status: downloading, checking, installing, starting, pulling, done, error, cancelled"""
+
+    def __init__(self, model):
+        self.id = uuid.uuid4().hex
+        self.model = model
+        self.status = "downloading"
+        self.done = 0
+        self.total = 0
+        self.error = ""
+        self.manual = False       # True 면 화면이 '직접 설치' 길을 권한다
+        self.model_ready = False
+        self.t_start = time.time()
+        self.t_end = None
+        self.cancel = threading.Event()
+        self.lock = threading.Lock()
+        self.conn = None
+
+    def set(self, **kw):
+        with self.lock:
+            for k, v in kw.items():
+                if k == "pull_done":
+                    k = "done"
+                elif k == "pull_total":
+                    k = "total"
+                elif k == "status" and v == "pulling":
+                    self.done = 0
+                    self.total = 0
+                setattr(self, k, v)
+
+    @property
+    def active(self):
+        return self.status not in ("done", "error", "cancelled")
+
+    def stop(self):
+        self.cancel.set()
+        conn = self.conn
+        sock = getattr(conn, "sock", None) if conn is not None else None
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def snapshot(self):
+        with self.lock:
+            return {"id": self.id, "status": self.status, "done": self.done, "total": self.total,
+                    "error": self.error, "manual": self.manual, "model": self.model,
+                    "model_ready": self.model_ready,
+                    "can_cancel": self.status in ("downloading", "pulling"),
+                    "elapsed": round((self.t_end or time.time()) - self.t_start, 1)}
+
+
+_ai_install = None
+
+
+def setup_dir():
+    import tempfile
+    d = Path(tempfile.gettempdir()) / "sorigul-setup"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def free_gb(path):
+    try:
+        return shutil.disk_usage(str(path)).free / 1024 ** 3
+    except Exception:
+        return None
+
+
+def download_setup(job, urls, dest):
+    """설치 파일을 dest 에 받는다. 주소를 차례로 써 보고, 다 안 되면 UserError."""
+    part = Path(str(dest) + ".part")
+    last = ""
+    for url in urls:
+        if job.cancel.is_set():
+            raise Cancelled()
+        job.set(done=0, total=0)
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "Sorigul/" + VERSION})
+            with urllib.request.urlopen(req, timeout=30) as resp, open(part, "wb") as f:
+                total = int(resp.headers.get("Content-Length") or 0)
+                job.set(total=total)
+                got = 0
+                while True:
+                    if job.cancel.is_set():
+                        raise Cancelled()
+                    buf = resp.read(1024 * 256)
+                    if not buf:
+                        break
+                    f.write(buf)
+                    got += len(buf)
+                    job.set(done=got)
+            if total and got != total:
+                raise RuntimeError("short download %d/%d" % (got, total))
+            with open(part, "rb") as f:
+                head = f.read(2)
+            if got < OLLAMA_SETUP_MIN_BYTES or head != b"MZ":
+                raise RuntimeError("not an installer: %d bytes, head %r" % (got, head))
+            os.replace(str(part), str(dest))
+            log("setup downloaded:", url, got)
+            return got
+        except Cancelled:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+            raise
+        except Exception:
+            last = traceback.format_exc()
+            log("setup download failed:", url, last)
+            try:
+                part.unlink()
+            except OSError:
+                pass
+    raise UserError("AI 프로그램 설치 파일을 내려받지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.")
+
+
+def verify_setup(path):
+    """윈도우가 설치 파일의 서명을 믿는지, 서명한 곳이 Ollama 인지 확인한다. (ok, 까닭)"""
+    env = dict(os.environ, SORIGUL_CHECK_FILE=str(path))
+    cmd = ("$s = Get-AuthenticodeSignature -LiteralPath $env:SORIGUL_CHECK_FILE; "
+           "Write-Output ([string]$s.Status); Write-Output ([string]$s.SignerCertificate.Subject)")
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", cmd], env=env,
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
+                             creationflags=0x08000000 if os.name == "nt" else 0)
+    except Exception:
+        log("setup verify failed to run:", traceback.format_exc())
+        return False, "check failed to run"
+    lines = [x.strip() for x in out.stdout.decode("utf-8", "replace").splitlines() if x.strip()]
+    status = lines[0] if lines else ""
+    subject = lines[1] if len(lines) > 1 else ""
+    log("setup signature:", status, "|", subject)
+    if status != "Valid":
+        return False, "signature " + (status or "unknown")
+    if OLLAMA_SIGNER not in subject.lower():
+        return False, "signer " + subject
+    return True, subject
+
+
+def run_setup(path):
+    """설치 파일을 창 없이 돌리고 끝날 때까지 기다린다. 끝난 값(0 이면 성공)을 돌려준다."""
+    proc = subprocess.Popen([str(path)] + OLLAMA_SETUP_ARGS, stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return proc.wait(timeout=30 * 60)
+
+
+def wait_ollama(job, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        if job.cancel.is_set():
+            raise Cancelled()
+        if refresh_ai_status()["running"]:
+            return True
+        time.sleep(1)
+    return False
+
+
+MANUAL_HINT = " 아래 ‘직접 설치하기’로 설치 페이지를 열어 설치할 수도 있어요."
+
+
+def ai_install_run(job):
+    dest = None
+    try:
+        if FAKE_INSTALL:
+            for i in range(1, 6):
+                if job.cancel.is_set():
+                    raise Cancelled()
+                job.set(done=i * 200 * 1024 * 1024, total=1000 * 1024 * 1024)
+                time.sleep(FAKE_INSTALL_STEP)
+            if FAKE_INSTALL == "fail":
+                job.set(manual=True)
+                raise UserError("내려받은 설치 파일이 Ollama 에서 만든 것인지 확인하지 못해 설치하지 않았어요." + MANUAL_HINT)
+            job.set(status="checking")
+            time.sleep(FAKE_INSTALL_STEP)
+            job.set(status="installing")
+            time.sleep(FAKE_INSTALL_STEP * 2)
+        else:
+            if not IS_WINDOWS:
+                job.set(manual=True)
+                raise UserError("자동 설치는 윈도우에서만 돼요." + MANUAL_HINT)
+            if find_ollama_exe() is None:
+                base = os.environ.get("LocalAppData") or str(Path.home())
+                free = free_gb(base)
+                if free is not None and free < OLLAMA_SETUP_FREE_GB:
+                    raise UserError("디스크에 남은 공간이 %.0fGB 예요. AI 프로그램과 AI 모델을 넣으려면 %dGB 쯤 있어야 해요. "
+                                    "공간을 비운 뒤 다시 눌러 주세요." % (free, OLLAMA_SETUP_FREE_GB))
+                dest = setup_dir() / "OllamaSetup.exe"
+                download_setup(job, OLLAMA_SETUP_URLS, dest)
+                job.set(status="checking")
+                ok, why = verify_setup(dest)
+                if not ok:
+                    log("setup refused:", why)
+                    job.set(manual=True)
+                    raise UserError("내려받은 설치 파일이 Ollama 에서 만든 것인지 확인하지 못해 설치하지 않았어요." + MANUAL_HINT)
+                if job.cancel.is_set():
+                    raise Cancelled()
+                job.set(status="installing")
+                try:
+                    code = run_setup(dest)
+                except Exception:
+                    log("setup run failed:", traceback.format_exc())
+                    code = -1
+                log("setup exit code:", code)
+                if code != 0 and find_ollama_exe() is None:
+                    job.set(manual=True)
+                    raise UserError("AI 프로그램을 설치하지 못했어요." + MANUAL_HINT)
+        job.set(status="starting")
+        if not wait_ollama(job, 3 if FAKE_INSTALL else 20):
+            if not start_ollama() and not wait_ollama(job, 3 if FAKE_INSTALL else 40):
+                raise UserError("AI 프로그램은 설치했는데 아직 켜지지 않았어요. 잠시 뒤 ‘AI 켜기’를 눌러 주세요.")
+        # 기본 AI 모델도 미리 받아 둔다. 여기서 실패해도 설치는 된 것이고, 처음 만들 때 다시 받는다.
+        if not model_present(job.model, set(refresh_ai_status()["models"])):
+            try:
+                ai_pull(job)
+            except Cancelled:
+                raise
+            except UserError:
+                job.set(status="done", t_end=time.time(), model_ready=False)
+                log("install done, model pull failed:", job.model)
+                return
+        refresh_ai_status()
+        job.set(status="done", t_end=time.time(), model_ready=True)
+        log("install done:", job.model)
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("install cancelled")
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except Exception:
+        log("install failed:", traceback.format_exc())
+        job.set(status="error", manual=True, t_end=time.time(),
+                error="AI 프로그램을 설치하다가 문제가 생겼어요." + MANUAL_HINT)
+    finally:
+        if dest is not None:
+            for p in (dest, Path(str(dest) + ".part")):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
 
 
 class AiJob:
@@ -1982,6 +2249,9 @@ def monitor():
         ai = _ai_job
         if ai is not None and ai.active:
             continue
+        inst = _ai_install
+        if inst is not None and inst.active:  # 창을 닫아도 설치는 끝까지 한다
+            continue
         now = time.time()
         if _bye_at is not None and now - _bye_at > 6:
             log("window closed -> exit")
@@ -2145,7 +2415,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        global _current, _bye_at, _ai_job
+        global _current, _bye_at, _ai_job, _ai_install
         try:
             if not self._allowed(post=True):
                 self._drain()
@@ -2177,6 +2447,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True})
             if path == "/api/ai/launch":
                 threading.Thread(target=start_ollama, daemon=True).start()
+                return self._send(200, {"ok": True})
+            if path == "/api/ai/install":
+                return self._ai_install()
+            if path == "/api/ai/install/cancel":
+                inst = _ai_install
+                if inst is not None and inst.active:
+                    inst.stop()
+                return self._send(200, {"ok": True})
+            if path == "/api/ai/install/reset":
+                with _state_lock:
+                    if _ai_install is not None and not _ai_install.active:
+                        _ai_install = None
                 return self._send(200, {"ok": True})
             if path == "/api/ai/open-download":
                 try:
@@ -2388,6 +2670,18 @@ class Handler(BaseHTTPRequestHandler):
                 pass
         log("record deleted:", p.name)
         return self._send(200, {"ok": True})
+
+    def _ai_install(self):
+        global _ai_install
+        with _state_lock:
+            if _ai_install is not None and _ai_install.active:
+                return self._send(409, {"error": "이미 AI 프로그램을 설치하는 중이에요."})
+            st = refresh_ai_status()
+            job = AiInstall(default_ai_model(set(st["models"])))
+            _ai_install = job
+        log("install start, model", job.model)
+        threading.Thread(target=ai_install_run, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
 
     def _ai_reset(self):
         global _ai_job

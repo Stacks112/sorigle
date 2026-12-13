@@ -1,5 +1,5 @@
 #!/bin/bash
-# 소리글 1.3.0 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용) 검사를 더했다.
+# 소리글 1.3.1 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용), 1.3.1 에서 AI 프로그램 설치 검사를 더했다.
 # 패키지를 임시 폴더에 복사해서 돌리므로 pkg/Sorigul/기록 에는 아무것도 남지 않는다.
 # 쓰는 법: bash t/api_test2.sh            (포트 47721, 가짜 Ollama 11471)
 #          PORT=47722 OPORT=11472 CPORT=47725 bash t/api_test2.sh   (CPORT: Cohere 가 설치된 것처럼 띄우는 두 번째 서버)
@@ -46,19 +46,19 @@ trap cleanup EXIT
 for i in $(seq 1 50); do C "$B/api/ping" >/dev/null && break; sleep 0.2; done
 
 echo "== basics"
-check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.3.0"
-check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.3.0"
+check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.3.1"
+check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.3.1"
 check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folders")" "403"
 check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
 
 echo "== settings"
-check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "dark", "keep_audio": true}'
-check "settings partial theme" "$(post_json /api/settings '{"theme":"light"}' | J 'd')" '{"theme": "light", "keep_audio": true}'
+check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true}'
+check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true}'
 check "settings bad theme 400" "$(post_code /api/settings '{"theme":"blue"}')" "400"
 check "settings bad theme text" "$(body | J 'd["error"]')" "설정이 올바르지 않아요."
 check "settings bad keep_audio 400" "$(post_code /api/settings '{"keep_audio":"yes"}')" "400"
 check "settings not json 400" "$(post_code /api/settings 'xx')" "400"
-check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "light", "keep_audio": true}'
+check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true}'
 
 echo "== folders"
 check "folders empty" "$(C "$B/api/folders" | J 'd')" '{"folders": []}'
@@ -132,7 +132,7 @@ check "brief new keys" "$(J 'sorted(d["records"][0].keys())' < "$TMPF/recs.json"
 check "brief values" "$(J '[d["records"][0]["folder"], d["records"][0]["star"], d["records"][0]["has_audio"], d["records"][0]["filename"]]' < "$TMPF/recs.json")" '["회사", false, true, "주간회의.M4A"]'
 check "brief preview clean" "$(J '(lambda p: "[" not in p and "\n" not in p and 0 < len(p) <= 90)(d["records"][0]["preview"])' < "$TMPF/recs.json")" "true"
 check "brief has docs" "$(J 'd["records"][0]["has"]' < "$TMPF/recs.json")" '{"summary": true, "minutes": true, "tasks": true}'
-check "settings kept with ai_model" "$($PY -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("theme"), d.get("ai_model"))' "$WORK/Sorigul/runtime/settings.json")" "light gemma3:4b"
+check "settings kept with ai_model" "$($PY -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("theme"), d.get("ai_model"))' "$WORK/Sorigul/runtime/settings.json")" "dark gemma3:4b"
 
 echo "== audio streaming"
 SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
@@ -270,6 +270,11 @@ echo "== Cohere engine unit + plumbing (t/test_cohere.py, stub torch/transformer
 CT=$($PY -I "$ROOT/t/test_cohere.py" 2>&1)
 echo "$CT" | grep -E '(FAIL|ERROR)' | head -5
 check "test_cohere.py all passed" "$(echo "$CT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== one-button AI program install (t/test_install.py)"
+IT=$($PY -I "$ROOT/t/test_install.py" 2>&1)
+echo "$IT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_install.py all passed" "$(echo "$IT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '
