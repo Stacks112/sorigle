@@ -832,13 +832,19 @@ function finishJob(t, wk, stepMs) {
   {
     // 그래픽 가속이 없어도 고를 수 있고, 스스로 고르지는 않음
     {
-      // 스위치를 켜지 않으면 숨김
+      // 2026-12-13 부터는 스위치 없이도 보임 (실제 브라우저에서 CPU 로 돌아가는 것을 확인함). 스스로 고르지는 않음
       const h = makeDom({ gpu: { ok: true, f16: true } });
       await flush();
       const hc = h.d.querySelector('input[name="level"][value="cohere"]');
-      check("cohere: hidden and off unless switched on", h.$("lv-cohere-opt").hidden === true && hc.disabled === true && hc.checked === false && h.d.querySelector('input[name="lang"][value="auto"]').disabled === true);
-      check("cohere hidden: the other three levels unchanged", h.d.querySelector('input[name="level"][value="accurate"]').checked && !h.d.querySelector('input[name="level"][value="fast"]').disabled);
+      check("cohere: shown without a switch, selectable, not picked", h.$("lv-cohere-opt").hidden === false && hc.disabled === false && hc.checked === false && h.d.querySelector('input[name="lang"][value="auto"]').disabled === true);
+      check("cohere shown: the other three levels unchanged", h.d.querySelector('input[name="level"][value="accurate"]').checked && !h.d.querySelector('input[name="level"][value="fast"]').disabled);
       h.dom.window.close();
+      // 시험 고리로 끄면 숨김
+      const off = makeDom({ gpu: { ok: true, f16: true }, cohere: false });
+      await flush();
+      const oc = off.d.querySelector('input[name="level"][value="cohere"]');
+      check("cohere: hidden and off when switched off", off.$("lv-cohere-opt").hidden === true && oc.disabled === true && oc.checked === false);
+      off.dom.window.close();
     }
     const u = makeDom({ gpu: { ok: false, reason: "no-api" }, cohere: true });
     await flush();
