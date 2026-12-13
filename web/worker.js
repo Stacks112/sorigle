@@ -1,6 +1,6 @@
 // 소리글 웹 시험판 — 받아쓰기 일꾼 (module Web Worker)
 // 화면에서 16kHz 한 채널 소리(Float32Array)와 자를 자리 목록을 받아,
-// 조각마다 Whisper 로 받아쓰고 결과를 바로바로 화면에 돌려줍니다.
+// 조각마다 Whisper 로(또는 시험용 Cohere 모델로) 받아쓰고 결과를 바로바로 화면에 돌려줍니다.
 // 받아쓰기 도구(Transformers.js)는 jsDelivr 에서, 모델 파일은 그 도구가 Hugging Face 에서 받아 옵니다.
 // 녹음 자체는 어디로도 보내지 않습니다.
 // 받아쓰기 전에 말소리 찾기 모델(Silero VAD)로 창마다 말소리가 있는지 봅니다. 이 모델을 불러오거나 돌리다
@@ -8,7 +8,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261212d";
+import "./lib.js?v=20261212e";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -17,6 +17,7 @@ const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_
 let tjs = null;
 let transcriber = null;
 let usedDevice = null;
+let usedDtype = null;
 
 function post(msg, transfer) { self.postMessage(msg, transfer || []); }
 
@@ -67,6 +68,7 @@ async function createTranscriber(model, device, dtype) {
     progress_callback: makeProgress(),
   });
   usedDevice = device;
+  usedDtype = dtype;
   return p;
 }
 
@@ -148,8 +150,17 @@ function chunksOf(out) {
   return chunks;
 }
 
+// Cohere 모델의 결과({text, chunks:[낱말]})를 다른 곳이 쓰는 문장 조각 모양으로 바꿉니다.
+function cohereChunks(out, durSec) {
+  const o = Array.isArray(out) ? out[0] : out;
+  const text = o && o.text != null ? String(o.text) : "";
+  const words = o && Array.isArray(o.chunks) ? o.chunks : [];
+  return L.wordsToChunks(text, words, durSec);
+}
+
 async function run(job) {
   let stage = "library";
+  const cohere = job.engine === "cohere";
   try {
     await loadLibrary();
     stage = "download";
@@ -163,31 +174,50 @@ async function run(job) {
     }
     // 말소리 찾기 모델은 작아서(몇 MB) 진행 막대에 넣지 않습니다. 실패해도 받아쓰기는 그대로 합니다.
     await loadVad();
-    post({ type: "ready", device: usedDevice, version: (tjs.env && tjs.env.version) || TJS_VERSION, vad: !!vad });
+    const version = () => (tjs.env && tjs.env.version) || TJS_VERSION;
+    post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad });
 
     stage = "transcribe";
     const audio = job.audio;
     const sr = job.sampleRate || 16000;
-    const options = { task: "transcribe", return_timestamps: true };
+    // Whisper 에만 있는 설정(task)은 Cohere 모델에 넘기지 않습니다. 언어를 비우면 Cohere 모델이 스스로 알아냅니다.
+    const options = cohere ? {} : { task: "transcribe", return_timestamps: true };
     if (job.language) options.language = job.language;
+    let wordTimes = true; // Cohere: 낱말 시각을 달라고 하는지. 첫 창에서 실패하면 시각 없이 계속합니다.
 
     let transcribedOnce = false;
+    // 한 번 받아쓰기. Cohere 는 낱말 시각으로 부르고, 첫 창에서 그게 실패하면 시각 없이 한 번 더 부르고 그 뒤로도 그렇게 합니다.
+    async function attempt(piece) {
+      if (!cohere) return chunksOf(await transcriber(piece, options));
+      const durSec = piece.length / sr;
+      if (wordTimes) {
+        try {
+          return cohereChunks(await transcriber(piece, Object.assign({}, options, { return_timestamps: "word" })), durSec);
+        } catch (e) {
+          if (transcribedOnce) throw e;
+          wordTimes = false;
+          post({ type: "wordtimes", ok: false, detail: errDetail(e) });
+        }
+      }
+      return cohereChunks(await transcriber(piece, options), durSec);
+    }
     async function transcribe(piece) {
-      let out;
+      let chunks;
       try {
-        out = await transcriber(piece, options);
+        chunks = await attempt(piece);
       } catch (e) {
         // 그래픽 가속으로 처음 받아쓰다 실패하면 한 번만 CPU 로 바꿔 다시 해 봅니다.
         if (usedDevice !== "webgpu" || fellBack || transcribedOnce) throw e;
         fellBack = true;
         stage = "download";
         await fallbackToWasm(job, e);
-        post({ type: "ready", device: usedDevice, version: (tjs.env && tjs.env.version) || TJS_VERSION, vad: !!vad });
+        post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad });
         stage = "transcribe";
-        out = await transcriber(piece, options);
+        if (cohere && !wordTimes) { wordTimes = true; post({ type: "wordtimes", ok: true }); }
+        chunks = await attempt(piece);
       }
       transcribedOnce = true;
-      return chunksOf(out);
+      return chunks;
     }
 
     for (let i = 0; i < job.windows.length; i++) {
@@ -200,11 +230,12 @@ async function run(job) {
         startSec: w.start / sr, durSec: (w.end - w.start) / sr,
         chunks: res.chunks, ms: Math.round(performance.now() - t0),
         speechSec: res.speechSec, vad: res.vad, noSpeech: res.noSpeech, retried: res.retried, retryUsed: res.retryUsed,
+        wordTimes: cohere ? wordTimes : undefined,
       });
     }
     post({ type: "done" });
   } catch (e) {
-    post({ type: "error", stage, detail: errDetail(e) });
+    post({ type: "error", stage, detail: errDetail(e), engine: cohere ? "cohere" : "whisper", device: usedDevice, dtype: usedDtype });
   }
 }
 

@@ -35,17 +35,36 @@
       desc: "가장 정확해요. 회의 녹음에 권해요. 무겁고, 그래픽 가속이 있어야 해요.",
       gpu: { device: "webgpu", dtype: { encoder_model: "fp16", decoder_model_merged: "q4" }, sizeMB: 1600, needsF16: true },
       cpu: null
+    },
+    // 시험용: Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 의 브라우저용 변환, Apache 2.0).
+    // 모델 페이지는 Node CPU 에서만 확인했다고 하고, 4.3.2 가 이 모델 종류(cohere_asr_v2)를 아는지는 모릅니다.
+    // 그래서 기본으로 고르지 않고, 불러오지 못하면 알아듣기 쉬운 안내로 끝냅니다 (worker.js, index.html).
+    cohere: {
+      key: "cohere", label: "Cohere (시험용)", model: "onnx-community/cohere-transcribe-2.0-nano-ONNX", engine: "cohere", trial: true,
+      desc: "다른 공개 모델을 시험해 보는 거예요. 처음 쓸 때 약 0.4~0.5GB를 내려받고, 휴대폰에서는 느리거나 안 될 수 있어요.",
+      gpu: { device: "webgpu", dtype: "q4f16", sizeMB: 370, needsF16: true },
+      gpuNoF16: { device: "webgpu", dtype: "q4", sizeMB: 540 },
+      cpu: { device: "wasm", dtype: "q4", sizeMB: 540 },
+      wasmDtype: "q4"
     }
   };
+  var LEVEL_KEYS = ["fast", "normal", "accurate", "cohere"];
 
-  /** 이 PC 에서 그 정확도를 어떻게 돌릴지. gpu = {ok, f16} */
+  /**
+   * 이 PC 에서 그 정확도를 어떻게 돌릴지. gpu = {ok, f16}
+   * 돌려주는 값: { level, model, engine("whisper"|"cohere"), device, dtype, sizeMB, wasmDtype } 또는 쓸 수 없으면 null.
+   * wasmDtype 은 그래픽 가속이 실패해서 CPU 로 바꿀 때 쓰는 형식입니다.
+   */
   function levelPlan(levelKey, gpu) {
-    var lv = LEVELS[levelKey];
+    var lv = Object.prototype.hasOwnProperty.call(LEVELS, levelKey) ? LEVELS[levelKey] : null;
     if (!lv) return null;
-    var gpuOk = !!(gpu && gpu.ok) && (!lv.gpu.needsF16 || !!gpu.f16);
-    if (gpuOk) return { level: lv.key, model: lv.model, device: lv.gpu.device, dtype: lv.gpu.dtype, sizeMB: lv.gpu.sizeMB, wasmDtype: "q8" };
-    if (!lv.cpu) return null;
-    return { level: lv.key, model: lv.model, device: lv.cpu.device, dtype: lv.cpu.dtype, sizeMB: lv.cpu.sizeMB, wasmDtype: "q8" };
+    var hasGpu = !!(gpu && gpu.ok), f16 = hasGpu && !!gpu.f16;
+    var pick = null;
+    if (hasGpu && (!lv.gpu.needsF16 || f16)) pick = lv.gpu;
+    else if (hasGpu && lv.gpuNoF16) pick = lv.gpuNoF16;
+    else pick = lv.cpu;
+    if (!pick) return null;
+    return { level: lv.key, model: lv.model, engine: lv.engine || "whisper", device: pick.device, dtype: pick.dtype, sizeMB: pick.sizeMB, wasmDtype: lv.wasmDtype || "q8" };
   }
 
   function sizeText(mb) {
@@ -154,6 +173,105 @@
       out.push({ start: r2(offsetSec + s), end: r2(offsetSec + e), text: String(c.text == null ? "" : c.text) });
     });
     return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 낱말 시각 → 문장 조각 (Cohere 시험용 모델처럼 낱말마다 시각을 주는 모델에 씀)
+  // ---------------------------------------------------------------------------
+  var WORD_GAP_SEC = 1.2;      // 다음 낱말까지 이보다 오래 비면 조각을 끊음
+  var CHUNK_MAX_SEC = 15;      // 조각이 이보다 길어지면 끊음
+  // 문장 끝 (닫는 따옴표·괄호가 뒤에 붙어도 됨). 전각 마침표·물음표·느낌표도.
+  var SENT_END = /[.?!…。？！．｡][\s"'”’)\]」』）]*$/;
+  var SENT_SPLIT = /[^.?!…。？！．｡]+(?:[.?!…。？！．｡]+[\s"'”’)\]」』）]*)?|[.?!…。？！．｡]+[\s"'”’)\]」』）]*/g;
+
+  /** 글을 문장으로 나눕니다 (빈 문장 없음, 앞뒤 빈칸 없음). */
+  function splitSentences(text) {
+    return (String(text || "").match(SENT_SPLIT) || [])
+      .map(function (x) { return x.trim(); })
+      .filter(function (x) { return x; });
+  }
+
+  /**
+   * 모델이 준 낱말들 [{text, timestamp:[s,e]}] 을 문장 조각 [{text, timestamp:[s,e]}] 로 묶습니다 (시각은 넘겨준 소리 안의 초).
+   * - 낱말이 . ? ! … (전각 포함) 로 끝나거나, 다음 낱말까지 1.2초 넘게 비거나, 조각이 15초를 넘게 되면 끊습니다.
+   * - 조각 글은 낱말을 빈칸 하나로 잇습니다. 낱말 앞뒤에 빈칸이 없고 전체 글(text)에도 빈칸이 없으면(일본어·중국어 같은 글) 그냥 붙입니다.
+   * - 시각은 조각 안에서 시각이 있는 첫 낱말과 끝 낱말에서 가져오고, 앞으로만 가게 하며 [0, durSec] 안으로 맞춥니다.
+   *   시각이 null 이거나 없는 낱말도 글은 그대로 씁니다.
+   * - 쓸 만한 시각이 하나도 없으면 text(없으면 낱말을 이은 글)를 문장으로 나눠 글자 수에 비례해 [0, durSec] 에 나눠 놓습니다.
+   */
+  function wordsToChunks(text, words, durSec) {
+    var dur = num(durSec);
+    var hasDur = !isNaN(dur) && dur >= 0;
+    function clamp(v) { v = Math.max(0, v); return hasDur ? Math.min(v, dur) : v; }
+    var list = [];
+    (Array.isArray(words) ? words : []).forEach(function (w) {
+      if (!w) return;
+      var raw = String(w.text == null ? "" : w.text);
+      if (!raw.trim()) return;
+      var ts = Array.isArray(w.timestamp) ? w.timestamp : [];
+      var s = num(ts[0]), e = num(ts[1]);
+      if (!isNaN(s) && !isNaN(e) && e < s) e = s;
+      list.push({ raw: raw, t: raw.trim(), s: s, e: e });
+    });
+    var full = String(text == null ? "" : text);
+    var glue = list.length && full.trim() && !/\s/.test(full.trim()) && list.every(function (w) { return w.raw === w.t; }) ? "" : " ";
+    var anyTime = list.some(function (w) { return !isNaN(w.s) || !isNaN(w.e); });
+
+    if (!anyTime) {
+      var src = full.trim() ? full : list.map(function (w) { return w.t; }).join(glue);
+      var sents = splitSentences(src);
+      if (!sents.length) return [];
+      if (!hasDur) return sents.map(function (t) { return { text: t, timestamp: [0, null] }; });
+      var lens = sents.map(function (t) { return Math.max(1, t.replace(/\s+/g, "").length); });
+      var total = lens.reduce(function (a, b) { return a + b; }, 0), acc = 0;
+      return sents.map(function (t, i) {
+        var a = dur * acc / total; acc += lens[i];
+        var b = i === sents.length - 1 ? dur : dur * acc / total;
+        return { text: t, timestamp: [r2(a), r2(b)] };
+      });
+    }
+
+    // 낱말 하나의 처음/끝 (없으면 다른 쪽으로 채움)
+    function ws(w) { return !isNaN(w.s) ? w.s : w.e; }
+    function we(w) { return !isNaN(w.e) ? w.e : w.s; }
+    var groups = [], cur = [];
+    function firstTime(g) { for (var i = 0; i < g.length; i++) if (!isNaN(ws(g[i]))) return ws(g[i]); return NaN; }
+    function lastTime(g) { for (var i = g.length - 1; i >= 0; i--) if (!isNaN(we(g[i]))) return we(g[i]); return NaN; }
+    list.forEach(function (w, i) {
+      if (cur.length) {
+        var cs = firstTime(cur), wEnd = we(w);
+        if (!isNaN(cs) && !isNaN(wEnd) && wEnd - cs > CHUNK_MAX_SEC) { groups.push(cur); cur = []; }
+      }
+      cur.push(w);
+      var next = list[i + 1];
+      var close = SENT_END.test(w.t);
+      if (!close && next) {
+        var end = lastTime(cur), ns = ws(next);
+        if (!isNaN(end) && !isNaN(ns) && ns - end > WORD_GAP_SEC) close = true;
+      }
+      if (close) { groups.push(cur); cur = []; }
+    });
+    if (cur.length) groups.push(cur);
+
+    var out = groups.map(function (g) {
+      return { text: g.map(function (w) { return w.t; }).join(glue), s: firstTime(g), e: lastTime(g) };
+    });
+    // 시각이 없는 조각은 앞 조각의 끝과 다음 조각의 처음 사이에 둡니다. 앞으로만 가게 하고 [0, dur] 안으로.
+    var prevEnd = 0;
+    return out.map(function (c, i) {
+      var s = c.s;
+      if (isNaN(s)) s = prevEnd;
+      s = clamp(Math.max(s, prevEnd));
+      var e = c.e;
+      if (isNaN(e)) {
+        var nx = NaN;
+        for (var j = i + 1; j < out.length && isNaN(nx); j++) nx = out[j].s;
+        e = !isNaN(nx) ? nx : (hasDur ? dur : s);
+      }
+      e = clamp(Math.max(e, s));
+      prevEnd = e;
+      return { text: c.text, timestamp: [r2(s), r2(e)] };
+    });
   }
 
   var ONLY_PUNCT = /^[\s　.,!?;:'"`~\-–—…·()[\]{}<>«»“”‘’。、！？「」『』♪♫*#_/\\|]*$/;
@@ -655,6 +773,12 @@
     return "unsupported";
   }
 
+  /** 받아쓰기 도구가 그 모델 종류를 모른다는 오류인지 (예: "Unsupported model type: cohere_asr_v2") */
+  function isUnsupportedModelError(detail) {
+    var m = String(detail || "");
+    return /unsupported model|model type .*not supported|not supported.*model type|unknown model|unrecognized model|cohere_asr/i.test(m);
+  }
+
   // ---------------------------------------------------------------------------
   // 자주 나온 낱말 (설치판 index.html 의 topWords 와 같은 동작)
   // ---------------------------------------------------------------------------
@@ -694,8 +818,9 @@
   }
 
   return {
-    TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS,
+    TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS, LEVEL_KEYS: LEVEL_KEYS,
     levelPlan: levelPlan, sizeText: sizeText,
+    wordsToChunks: wordsToChunks, splitSentences: splitSentences, isUnsupportedModelError: isUnsupportedModelError,
     mixDown: mixDown, rms: rms, planWindows: planWindows,
     offsetSegments: offsetSegments, collapseLoops: collapseLoops, guardSegments: guardSegments,
     HALLUCINATIONS: HALLUCINATIONS, isHallucination: isHallucination, isFillerOnly: isFillerOnly, isStockOnly: isStockOnly,
