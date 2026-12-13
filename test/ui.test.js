@@ -116,6 +116,7 @@ function makeDom(opts) {
         now: () => env.clock,
       };
       if (opts.cohere != null) hooks.cohere = opts.cohere;
+      if (opts.cohereGpu != null) hooks.cohereGpu = opts.cohereGpu;
       if (opts.noMic) { hooks.getUserMedia = null; hooks.MediaRecorder = null; }
       else {
         hooks.getUserMedia = c => {
@@ -179,14 +180,16 @@ function finishJob(t, wk, stepMs) {
 }
 
 (async () => {
-  // ================================================================ 소스 규칙 (HTML 문자열로 DOM 을 만들지 않음, 바깥 주소는 jsDelivr 하나)
+  // ================================================================ 소스 규칙 (HTML 문자열로 DOM 을 만들지 않음, 바깥 주소는 jsDelivr 와 Hugging Face 뿐)
   {
     const files = ["index.html", "lib.js", "worker.js"].map(f => fs.readFileSync(path.join(ROOT, "web", f), "utf8"));
     // 금지된 이름은 이 시험 파일에도 그대로 적지 않으려고 조각을 이어 붙입니다.
     const banned = ["inner" + "HTML", "outer" + "HTML", "insertAdjacent" + "HTML", "document" + ".write"];
     check("no HTML-string DOM building in web/ (builds DOM with createElement/textContent)", files.every(s => banned.every(b => s.indexOf(b) < 0)));
     const urls = [].concat(...files.map(s => s.match(/https?:\/\/[^\s"'`)<>]+/g) || []));
-    check("only external URL is jsDelivr", urls.length > 0 && urls.every(u => u.startsWith("https://cdn.jsdelivr.net/npm/@huggingface/transformers@")), urls);
+    // 모델 파일은 받아쓰기 도구가 Hugging Face 에서 받아 옵니다. 시험용 Cohere 의 토큰 표만 일꾼이 같은 곳에서 직접 받습니다.
+    check("only external URLs are jsDelivr (the tool) and Hugging Face (the Cohere token table, worker only)", urls.length > 0 && urls.every(u => u.startsWith("https://cdn.jsdelivr.net/npm/@huggingface/transformers@") || u === "https://huggingface.co/") &&
+      !/huggingface\.co/.test(files[0]) && !/huggingface\.co/.test(files[1]) && (files[2].match(/https:\/\/huggingface\.co\//g) || []).length === 1, urls);
   }
 
   // ================================================================ 그래픽 가속이 없는 PC
@@ -829,7 +832,7 @@ function finishJob(t, wk, stepMs) {
   {
     // 그래픽 가속이 없어도 고를 수 있고, 스스로 고르지는 않음
     {
-      // 평소에는 숨김: 지금 쓰는 받아쓰기 도구가 이 모델을 몰라서
+      // 스위치를 켜지 않으면 숨김
       const h = makeDom({ gpu: { ok: true, f16: true } });
       await flush();
       const hc = h.d.querySelector('input[name="level"][value="cohere"]');
@@ -843,7 +846,7 @@ function finishJob(t, wk, stepMs) {
     check("cohere switched on: shown", u.$("lv-cohere-opt").hidden === false);
     check("cohere: fourth choice, labelled as a trial", u.d.querySelectorAll('input[name="level"]').length === 4 && /Cohere \(시험용\)/.test(co.closest("label").textContent));
     check("cohere: selectable without WebGPU, not the default", co.disabled === false && co.checked === false && u.d.querySelector('input[name="level"][value="normal"]').checked);
-    check("cohere: note says trial, download size and phones", /시험/.test(u.$("lv-cohere-d").textContent) && /휴대폰/.test(u.$("lv-cohere-d").textContent) && /약 540MB/.test(u.$("lv-cohere-sz").textContent), [u.$("lv-cohere-d").textContent, u.$("lv-cohere-sz").textContent]);
+    check("cohere: note says trial, slow and rough sentence times, with the download size", /시험/.test(u.$("lv-cohere-d").textContent) && /느리/.test(u.$("lv-cohere-d").textContent) && /어림/.test(u.$("lv-cohere-d").textContent) && /약 350MB/.test(u.$("lv-cohere-sz").textContent), [u.$("lv-cohere-d").textContent, u.$("lv-cohere-sz").textContent]);
     u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
     co.checked = true; co.dispatchEvent(new u.w.Event("change", { bubbles: true }));
     const auto = u.d.querySelector('input[name="lang"][value="auto"]');
@@ -852,19 +855,19 @@ function finishJob(t, wk, stepMs) {
     u.$("btn-start").click();
     await flush();
     const wk = u.env.workers[0], job = wk.posted[0].m;
-    check("cohere: worker asked for the trial model on wasm q4, language left to the model", job.engine === "cohere" && job.model === "onnx-community/cohere-transcribe-2.0-nano-ONNX" && job.device === "wasm" && job.dtype === "q4" && job.wasmDtype === "q4" && job.language == null, job && { engine: job.engine, device: job.device, dtype: job.dtype, language: job.language });
-    wk.emit({ type: "ready", device: "wasm", dtype: "q4", version: "4.3.2" });
-    wk.emit({ type: "wordtimes", ok: false, detail: "Error: alignment not available" });
+    check("cohere: worker asked for the trial model on wasm q4, language left to the model", job.engine === "cohere" && job.model === "kaptionai/cohere-transcribe-2-nano-web" && job.device === "wasm" && job.dtype === "q4" && job.wasmDtype === "q4" && job.language == null, job && { engine: job.engine, device: job.device, dtype: job.dtype, language: job.language });
+    check("cohere: diagnostics say it is loading before the worker is ready", /Cohere 시험용\(직접 돌림\): 불러오는 중/.test(u.$("diag-text").textContent));
+    wk.emit({ type: "ready", device: "wasm", dtype: "q4", version: "4.3.2", info: "tokens=16384 kind=Unigram decoder=Metaspace" });
     const W = job.windows;
     W.forEach((x, i) => {
       u.env.clock += 20000;
-      wk.emit({ type: "window", index: i, start: x.start, end: x.end, startSec: x.start / SR, durSec: (x.end - x.start) / SR, chunks: WIN[i % WIN.length], wordTimes: false });
+      wk.emit({ type: "window", index: i, start: x.start, end: x.end, startSec: x.start / SR, durSec: (x.end - x.start) / SR, chunks: WIN[i % WIN.length], wordTimes: false, cohere: { text: "", tokens: 41, stopped: "eos", encMs: 5200, decMs: 3100 } });
     });
     wk.emit({ type: "done" });
     await flush();
     const stored = Array.from(u.env.idb._stores.records.map.values());
     check("cohere: job completes and the record keeps the level", u.view() === "view-result" && stored.length === 1 && stored[0].level === "cohere" && stored[0].paragraphs.length > 0, stored.map(x => x.level));
-    check("cohere: diagnostics show level, dtype and word times", /고른 정확도: Cohere \(시험용\)/.test(u.$("diag-text").textContent) && /모델 형식\(dtype\): q4/.test(u.$("diag-text").textContent) && /낱말 시각\(Cohere 시험용\): 안 씀/.test(u.$("diag-text").textContent) && /alignment not available/.test(u.$("diag-text").textContent), u.$("diag-text").textContent);
+    check("cohere: diagnostics show level, model, variant, token table and the last window's timing", /고른 정확도: Cohere \(시험용\)/.test(u.$("diag-text").textContent) && /고른 모델: kaptionai\/cohere-transcribe-2-nano-web \(wasm\)/.test(u.$("diag-text").textContent) && /모델 형식\(dtype\): q4/.test(u.$("diag-text").textContent) && /Cohere 시험용\(직접 돌림\): tokens=16384 kind=Unigram decoder=Metaspace/.test(u.$("diag-text").textContent) && /Cohere 마지막 조각: \d+초 조각, 특징\+encoder 5200ms, decoder 3100ms, 토큰 41개, 끝난 까닭 eos/.test(u.$("diag-text").textContent), u.$("diag-text").textContent);
     u.$("nav-records").click();
     check("cohere: record list shows the level name", /Cohere \(시험용\)/.test(u.d.querySelector("#rec-list li").textContent), u.d.querySelector("#rec-list li").textContent);
     // 다른 정확도로 바꾸면 ‘자동’은 다시 막히고 한국어로 돌아감
@@ -878,24 +881,38 @@ function finishJob(t, wk, stepMs) {
   }
   {
     // 불러오지 못하면 알아듣기 쉬운 안내 + 진단에 도구의 오류
-    const u = makeDom({ gpu: { ok: true, f16: true }, cohere: true });
+    const u = makeDom({ gpu: { ok: true, f16: true }, cohere: true, cohereGpu: true });
     await flush();
-    check("cohere: with WebGPU 정확하게 stays the automatic choice", u.d.querySelector('input[name="level"][value="accurate"]').checked && /약 370MB/.test(u.$("lv-cohere-sz").textContent), u.$("lv-cohere-sz").textContent);
+    check("cohere: with WebGPU 정확하게 stays the automatic choice", u.d.querySelector('input[name="level"][value="accurate"]').checked && /약 350MB/.test(u.$("lv-cohere-sz").textContent), u.$("lv-cohere-sz").textContent);
     u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
     const co = u.d.querySelector('input[name="level"][value="cohere"]');
     co.checked = true; co.dispatchEvent(new u.w.Event("change", { bubbles: true }));
     u.$("btn-start").click();
     await flush();
     const wk = u.env.workers[0], job = wk.posted[0].m;
-    check("cohere with f16: worker asked for webgpu q4f16, Korean kept", job.device === "webgpu" && job.dtype === "q4f16" && job.wasmDtype === "q4" && job.language === "ko", { device: job.device, dtype: job.dtype, language: job.language });
+    check("cohere with the GPU trial switch: worker asked for webgpu q4, Korean kept", job.device === "webgpu" && job.dtype === "q4" && job.wasmDtype === "q4" && job.language === "ko", { device: job.device, dtype: job.dtype, language: job.language });
     wk.emit({ type: "stage", stage: "download" });
-    wk.emit({ type: "error", stage: "download", detail: "Error: Unsupported model type: cohere_asr_v2", engine: "cohere", device: "webgpu", dtype: "q4f16" });
+    wk.emit({ type: "error", stage: "download", detail: "Error: cohere tokenizer download failed: HTTP 503", engine: "cohere", device: "webgpu", dtype: "q4" });
     await flush();
     const msg = u.$("start-error-text").textContent;
-    check("cohere load failure: plain message that suggests the other levels", u.view() === "view-home" && !u.$("start-error").hidden && /시험용 Cohere 모델을 이 브라우저에서 시작하지 못했어요/.test(msg) && /아직 이 모델을 모르는/.test(msg) && /‘정확하게’나 ‘빠르게’/.test(msg), msg);
-    check("cohere load failure: technical text in details and diagnostics", /Unsupported model type: cohere_asr_v2/.test(u.$("start-error-detail").textContent) && /받아쓰기 도구가 알려 준 오류: Error: Unsupported model type: cohere_asr_v2/.test(u.$("diag-text").textContent) && /모델 형식\(dtype\): q4f16/.test(u.$("diag-text").textContent) && /4\.3\.2/.test(u.$("diag-text").textContent));
+    check("cohere load failure: plain message that suggests the other levels", u.view() === "view-home" && !u.$("start-error").hidden && /시험용 Cohere 모델을 이 브라우저에서 시작하지 못했어요/.test(msg) && /인터넷 연결과 남은 저장 공간/.test(msg) && /‘정확하게’나 ‘빠르게’/.test(msg), msg);
+    check("cohere load failure: technical text in details and diagnostics", /tokenizer download failed: HTTP 503/.test(u.$("start-error-detail").textContent) && /받아쓰기 도구가 알려 준 오류: Error: cohere tokenizer download failed: HTTP 503/.test(u.$("diag-text").textContent) && /모델 형식\(dtype\): q4/.test(u.$("diag-text").textContent) && /4\.3\.2/.test(u.$("diag-text").textContent));
     check("cohere load failure: worker stopped", wk.terminated);
     check("no JS errors (cohere load failure)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+  {
+    // 그래픽 가속이 있어도 스위치 없이는 CPU 로 돌림 (실제 브라우저에서 확인한 길)
+    const u = makeDom({ gpu: { ok: true, f16: true }, cohere: true });
+    await flush();
+    u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
+    const co = u.d.querySelector('input[name="level"][value="cohere"]');
+    co.checked = true; co.dispatchEvent(new u.w.Event("change", { bubbles: true }));
+    u.$("btn-start").click();
+    await flush();
+    const job = u.env.workers[0].posted[0].m;
+    check("cohere with WebGPU but no switch: worker asked for wasm q4", job.engine === "cohere" && job.device === "wasm" && job.dtype === "q4", { device: job.device, dtype: job.dtype });
+    check("cohere on CPU: the run screen says so", /CPU로 받아써요/.test(u.$("run-device").textContent), u.$("run-device").textContent);
     u.dom.window.close();
   }
   {
