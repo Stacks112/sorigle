@@ -47,6 +47,11 @@
 
 ## 시험용 Cohere 모델
 
+**지금은 숨겨져 있습니다.** 2026-12-13 에 실제 브라우저(공개 주소, CPU)에서 돌려 보니 받아쓰기 도구 4.3.2 가
+`Unsupported model type "cohere_asr_v2" for task "automatic-speech-recognition"` 로 모델을 불러오지 못했습니다.
+도구의 새 버전이 이 모델 종류를 알게 되면 `lib.js` 와 `worker.js` 의 `TJS_VERSION` 을 올리고 다시 시험하면 됩니다.
+그때까지는 주소 끝에 `?cohere=1` 을 붙였을 때만 (시험에서는 `sorigulHooks.cohere = true`) 아래 선택지가 보입니다.
+
 새 받아쓰기 창의 정확도에 네 번째로 **Cohere (시험용)** 이 있습니다. Whisper 가 아닌 다른 공개 모델
 (`onnx-community/cohere-transcribe-2.0-nano-ONNX`, Apache 2.0)을 같은 받아쓰기 도구로 돌려 보는 것입니다.
 

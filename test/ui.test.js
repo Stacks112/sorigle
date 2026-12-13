@@ -115,6 +115,7 @@ function makeDom(opts) {
         detectGpu: () => opts.gpu,
         now: () => env.clock,
       };
+      if (opts.cohere != null) hooks.cohere = opts.cohere;
       if (opts.noMic) { hooks.getUserMedia = null; hooks.MediaRecorder = null; }
       else {
         hooks.getUserMedia = c => {
@@ -827,9 +828,19 @@ function finishJob(t, wk, stepMs) {
   // ================================================================ 시험용 Cohere
   {
     // 그래픽 가속이 없어도 고를 수 있고, 스스로 고르지는 않음
-    const u = makeDom({ gpu: { ok: false, reason: "no-api" } });
+    {
+      // 평소에는 숨김: 지금 쓰는 받아쓰기 도구가 이 모델을 몰라서
+      const h = makeDom({ gpu: { ok: true, f16: true } });
+      await flush();
+      const hc = h.d.querySelector('input[name="level"][value="cohere"]');
+      check("cohere: hidden and off unless switched on", h.$("lv-cohere-opt").hidden === true && hc.disabled === true && hc.checked === false && h.d.querySelector('input[name="lang"][value="auto"]').disabled === true);
+      check("cohere hidden: the other three levels unchanged", h.d.querySelector('input[name="level"][value="accurate"]').checked && !h.d.querySelector('input[name="level"][value="fast"]').disabled);
+      h.dom.window.close();
+    }
+    const u = makeDom({ gpu: { ok: false, reason: "no-api" }, cohere: true });
     await flush();
     const co = u.d.querySelector('input[name="level"][value="cohere"]');
+    check("cohere switched on: shown", u.$("lv-cohere-opt").hidden === false);
     check("cohere: fourth choice, labelled as a trial", u.d.querySelectorAll('input[name="level"]').length === 4 && /Cohere \(시험용\)/.test(co.closest("label").textContent));
     check("cohere: selectable without WebGPU, not the default", co.disabled === false && co.checked === false && u.d.querySelector('input[name="level"][value="normal"]').checked);
     check("cohere: note says trial, download size and phones", /시험/.test(u.$("lv-cohere-d").textContent) && /휴대폰/.test(u.$("lv-cohere-d").textContent) && /약 540MB/.test(u.$("lv-cohere-sz").textContent), [u.$("lv-cohere-d").textContent, u.$("lv-cohere-sz").textContent]);
@@ -867,7 +878,7 @@ function finishJob(t, wk, stepMs) {
   }
   {
     // 불러오지 못하면 알아듣기 쉬운 안내 + 진단에 도구의 오류
-    const u = makeDom({ gpu: { ok: true, f16: true } });
+    const u = makeDom({ gpu: { ok: true, f16: true }, cohere: true });
     await flush();
     check("cohere: with WebGPU 정확하게 stays the automatic choice", u.d.querySelector('input[name="level"][value="accurate"]').checked && /약 370MB/.test(u.$("lv-cohere-sz").textContent), u.$("lv-cohere-sz").textContent);
     u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
@@ -889,7 +900,7 @@ function finishJob(t, wk, stepMs) {
   }
   {
     // 받아쓰는 중 오류: 그래픽 가속이 없는 PC에는 ‘빠르게’나 ‘보통’을 권함
-    const u = makeDom({ gpu: { ok: false } });
+    const u = makeDom({ gpu: { ok: false }, cohere: true });
     await flush();
     u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
     const co = u.d.querySelector('input[name="level"][value="cohere"]');
