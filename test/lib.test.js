@@ -186,6 +186,42 @@ function covers(ws, total) {
   check("worker pins the same library version as lib.js", workerSrc.includes('const TJS_VERSION = "' + L.TJS_VERSION + '"') && L.TJS_URL === "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + L.TJS_VERSION);
 }
 
+// ---------------------------------------------------------------- 시험용 Cohere: 정확도 계획과 낱말 시각 → 문장 조각
+{
+  const c0 = L.levelPlan("cohere", { ok: false }), c1 = L.levelPlan("cohere", { ok: true, f16: false }), c2 = L.levelPlan("cohere", { ok: true, f16: true });
+  check("cohere: usable without WebGPU (wasm q4)", c0 && c0.device === "wasm" && c0.dtype === "q4" && c0.engine === "cohere" && c0.model === "onnx-community/cohere-transcribe-2.0-nano-ONNX", c0);
+  check("cohere: WebGPU without f16 → q4", c1 && c1.device === "webgpu" && c1.dtype === "q4" && c1.wasmDtype === "q4", c1);
+  check("cohere: WebGPU with f16 → q4f16, CPU fallback q4", c2 && c2.device === "webgpu" && c2.dtype === "q4f16" && c2.wasmDtype === "q4" && c2.sizeMB < c1.sizeMB, c2);
+  check("whisper plans carry engine whisper and q8 fallback", L.levelPlan("normal", { ok: false }).engine === "whisper" && L.levelPlan("accurate", { ok: true, f16: true }).wasmDtype === "q8");
+  check("unknown level names give no plan", L.levelPlan("toString", { ok: true }) === null && L.levelPlan("", { ok: true }) === null);
+  check("level order ends with the trial", L.LEVEL_KEYS.join(",") === "fast,normal,accurate,cohere" && L.LEVELS.cohere.label === "Cohere (시험용)" && L.LEVELS.cohere.trial === true);
+
+  const W = (text, s, e) => ({ text, timestamp: [s, e] });
+  const a = L.wordsToChunks("오늘 회의를 시작할게요. 예산부터 볼까요? 네", [W("오늘", 0.2, 0.6), W("회의를", 0.6, 1.1), W("시작할게요.", 1.1, 2.0), W("예산부터", 2.3, 2.9), W("볼까요?", 2.9, 3.4), W("네", 3.6, 3.8)], 5);
+  check("words: split at sentence ends, joined with spaces", a.map(x => x.text).join("|") === "오늘 회의를 시작할게요.|예산부터 볼까요?|네", a);
+  check("words: times from first and last word", a[0].timestamp[0] === 0.2 && a[0].timestamp[1] === 2 && a[1].timestamp[0] === 2.3 && a[2].timestamp[1] === 3.8, a.map(x => x.timestamp));
+  const g = L.wordsToChunks("", [W("하나", 0, 0.5), W("둘", 0.6, 1), W("셋", 2.5, 3)], 10);
+  check("words: a gap over 1.2s starts a new piece", g.length === 2 && g[0].text === "하나 둘" && g[1].text === "셋" && g[1].timestamp[0] === 2.5, g);
+  const long = []; for (let i = 0; i < 40; i++) long.push(W("말" + i, i, i + 0.9));
+  const lg = L.wordsToChunks("", long, 40);
+  check("words: no piece longer than 15s", lg.length >= 3 && lg.every(x => x.timestamp[1] - x.timestamp[0] <= 15.01) && lg.map(x => x.text).join(" ") === long.map(x => x.text).join(" "), lg.map(x => x.timestamp));
+  const m = L.wordsToChunks("", [W("가.", 3, 4), W("나.", 2, 2.5), W("다.", 9, 99), W("라.", -1, 0.5)], 10);
+  check("words: times only move forward and stay inside the clip", m.every((x, i) => x.timestamp[0] <= x.timestamp[1] && x.timestamp[1] <= 10 && x.timestamp[0] >= 0 && (i === 0 || x.timestamp[0] >= m[i - 1].timestamp[1])), m.map(x => x.timestamp));
+  const n = L.wordsToChunks("", [W("앞.", 1, 2), { text: "가운데." }, W("뒤.", 5, 6)], 8);
+  check("words: a word without times keeps its text and sits between its neighbours", n.length === 3 && n[1].text === "가운데." && n[1].timestamp[0] === 2 && n[1].timestamp[1] === 5, n);
+  const z = L.wordsToChunks("첫 문장이에요. 둘째 문장은 조금 더 길어요! 끝", [], 12);
+  check("no times: sentences spread over the clip by length", z.length === 3 && z[0].timestamp[0] === 0 && z[2].timestamp[1] === 12 && z[0].timestamp[1] === z[1].timestamp[0] && z[1].timestamp[1] - z[1].timestamp[0] > z[0].timestamp[1] - z[0].timestamp[0], z);
+  const z2 = L.wordsToChunks("", [{ text: "낱말만", timestamp: [null, null] }, { text: "있어요." }], 4);
+  check("no times and no text: words are joined", z2.length === 1 && z2[0].text === "낱말만 있어요." && z2[0].timestamp[1] === 4, z2);
+  const j = L.wordsToChunks("今日は会議です。", [W("今日", 0, 0.4), W("は", 0.4, 0.5), W("会議", 0.5, 1), W("です。", 1, 1.4)], 2);
+  check("text without spaces is joined without spaces", j.length === 1 && j[0].text === "今日は会議です。", j);
+  check("empty input gives no pieces", L.wordsToChunks("", [], 5).length === 0 && L.wordsToChunks(null, null, 5).length === 0 && L.wordsToChunks("  ", [{ text: " " }], 5).length === 0);
+  check("full-width sentence marks split too", L.splitSentences("好的。真的吗？是！").length === 3 && L.splitSentences("그래요... \"정말?\" 네").length === 3, L.splitSentences("그래요... \"정말?\" 네"));
+  check("unsupported-model errors are recognised", L.isUnsupportedModelError("Error: Unsupported model type: cohere_asr_v2") && !L.isUnsupportedModelError("TypeError: Failed to fetch") && !L.isUnsupportedModelError(""));
+  const workerSrc = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
+  check("worker: no Whisper-only options for the trial model", /const options = cohere \? \{\} : \{ task: "transcribe", return_timestamps: true \};/.test(workerSrc) && /return_timestamps: "word"/.test(workerSrc));
+}
+
 // ---------------------------------------------------------------- 자주 나온 낱말 (uitest/run3.js 와 같은 경우)
 {
   const tw = (t, n) => L.topWords(t, n || 10);

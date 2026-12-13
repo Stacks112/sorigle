@@ -599,7 +599,7 @@ function finishJob(t, wk, stepMs) {
   check("focus ring style present", /:focus-visible\s*\{\s*outline/.test(html));
   check("reduced motion respected", /prefers-reduced-motion: reduce/.test(html));
   const narrow = (html.match(/@media \(max-width: 720px\) \{[\s\S]*?\n  \}/) || [""])[0];
-  check("narrow screens: rail becomes a bottom bar, cards stack, dialog options stack", /\.rail \{ grid-row: 2; flex-direction: row/.test(narrow) && /start-card \{ flex-basis: 100%/.test(narrow) && /\.opts\.three \{ grid-template-columns: 1fr; \}/.test(narrow) && html.indexOf(narrow) > html.indexOf(".opts.three { grid-template-columns: repeat(3"), narrow.slice(0, 80));
+  check("narrow screens: rail becomes a bottom bar, cards stack, dialog options stack", /\.rail \{ grid-row: 2; flex-direction: row/.test(narrow) && /start-card \{ flex-basis: 100%/.test(narrow) && /\.opts\.four \{ grid-template-columns: 1fr; \}/.test(narrow) && html.indexOf(narrow) > html.indexOf(".opts.four { grid-template-columns: repeat(2"), narrow.slice(0, 80));
 
   $("diag-copy").click(); await flush();
   check("diagnostics copy", env.clip && /받아쓰기 도구: @huggingface\/transformers 4\.3\.2/.test(env.clip) && /whisper-(small|base)/.test(env.clip) && /녹음하기\(MediaRecorder\): 있음/.test(env.clip));
@@ -824,6 +824,90 @@ function finishJob(t, wk, stepMs) {
     check("no JS errors (old record)", u.errors.length === 0, u.errors);
     u.dom.window.close();
   }
+  // ================================================================ 시험용 Cohere
+  {
+    // 그래픽 가속이 없어도 고를 수 있고, 스스로 고르지는 않음
+    const u = makeDom({ gpu: { ok: false, reason: "no-api" } });
+    await flush();
+    const co = u.d.querySelector('input[name="level"][value="cohere"]');
+    check("cohere: fourth choice, labelled as a trial", u.d.querySelectorAll('input[name="level"]').length === 4 && /Cohere \(시험용\)/.test(co.closest("label").textContent));
+    check("cohere: selectable without WebGPU, not the default", co.disabled === false && co.checked === false && u.d.querySelector('input[name="level"][value="normal"]').checked);
+    check("cohere: note says trial, download size and phones", /시험/.test(u.$("lv-cohere-d").textContent) && /휴대폰/.test(u.$("lv-cohere-d").textContent) && /약 540MB/.test(u.$("lv-cohere-sz").textContent), [u.$("lv-cohere-d").textContent, u.$("lv-cohere-sz").textContent]);
+    u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
+    co.checked = true; co.dispatchEvent(new u.w.Event("change", { bubbles: true }));
+    const auto = u.d.querySelector('input[name="lang"][value="auto"]');
+    check("cohere: 자동 language becomes available with a note", auto.disabled === false && /Cohere/.test(u.$("lang-auto-note").textContent));
+    auto.checked = true;
+    u.$("btn-start").click();
+    await flush();
+    const wk = u.env.workers[0], job = wk.posted[0].m;
+    check("cohere: worker asked for the trial model on wasm q4, language left to the model", job.engine === "cohere" && job.model === "onnx-community/cohere-transcribe-2.0-nano-ONNX" && job.device === "wasm" && job.dtype === "q4" && job.wasmDtype === "q4" && job.language == null, job && { engine: job.engine, device: job.device, dtype: job.dtype, language: job.language });
+    wk.emit({ type: "ready", device: "wasm", dtype: "q4", version: "4.3.2" });
+    wk.emit({ type: "wordtimes", ok: false, detail: "Error: alignment not available" });
+    const W = job.windows;
+    W.forEach((x, i) => {
+      u.env.clock += 20000;
+      wk.emit({ type: "window", index: i, start: x.start, end: x.end, startSec: x.start / SR, durSec: (x.end - x.start) / SR, chunks: WIN[i % WIN.length], wordTimes: false });
+    });
+    wk.emit({ type: "done" });
+    await flush();
+    const stored = Array.from(u.env.idb._stores.records.map.values());
+    check("cohere: job completes and the record keeps the level", u.view() === "view-result" && stored.length === 1 && stored[0].level === "cohere" && stored[0].paragraphs.length > 0, stored.map(x => x.level));
+    check("cohere: diagnostics show level, dtype and word times", /고른 정확도: Cohere \(시험용\)/.test(u.$("diag-text").textContent) && /모델 형식\(dtype\): q4/.test(u.$("diag-text").textContent) && /낱말 시각\(Cohere 시험용\): 안 씀/.test(u.$("diag-text").textContent) && /alignment not available/.test(u.$("diag-text").textContent), u.$("diag-text").textContent);
+    u.$("nav-records").click();
+    check("cohere: record list shows the level name", /Cohere \(시험용\)/.test(u.d.querySelector("#rec-list li").textContent), u.d.querySelector("#rec-list li").textContent);
+    // 다른 정확도로 바꾸면 ‘자동’은 다시 막히고 한국어로 돌아감
+    u.$("nav-new").click();
+    const co2 = u.d.querySelector('input[name="level"][value="cohere"]'), auto2 = u.d.querySelector('input[name="lang"][value="auto"]');
+    const fast = u.d.querySelector('input[name="level"][value="fast"]');
+    fast.checked = true; fast.dispatchEvent(new u.w.Event("change", { bubbles: true }));
+    check("leaving cohere: 자동 disabled again, 한국어 chosen", auto2.disabled === true && auto2.checked === false && u.d.querySelector('input[name="lang"][value="ko"]').checked && !co2.checked);
+    check("no JS errors (cohere, no GPU)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+  {
+    // 불러오지 못하면 알아듣기 쉬운 안내 + 진단에 도구의 오류
+    const u = makeDom({ gpu: { ok: true, f16: true } });
+    await flush();
+    check("cohere: with WebGPU 정확하게 stays the automatic choice", u.d.querySelector('input[name="level"][value="accurate"]').checked && /약 370MB/.test(u.$("lv-cohere-sz").textContent), u.$("lv-cohere-sz").textContent);
+    u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
+    const co = u.d.querySelector('input[name="level"][value="cohere"]');
+    co.checked = true; co.dispatchEvent(new u.w.Event("change", { bubbles: true }));
+    u.$("btn-start").click();
+    await flush();
+    const wk = u.env.workers[0], job = wk.posted[0].m;
+    check("cohere with f16: worker asked for webgpu q4f16, Korean kept", job.device === "webgpu" && job.dtype === "q4f16" && job.wasmDtype === "q4" && job.language === "ko", { device: job.device, dtype: job.dtype, language: job.language });
+    wk.emit({ type: "stage", stage: "download" });
+    wk.emit({ type: "error", stage: "download", detail: "Error: Unsupported model type: cohere_asr_v2", engine: "cohere", device: "webgpu", dtype: "q4f16" });
+    await flush();
+    const msg = u.$("start-error-text").textContent;
+    check("cohere load failure: plain message that suggests the other levels", u.view() === "view-home" && !u.$("start-error").hidden && /시험용 Cohere 모델을 이 브라우저에서 시작하지 못했어요/.test(msg) && /아직 이 모델을 모르는/.test(msg) && /‘정확하게’나 ‘빠르게’/.test(msg), msg);
+    check("cohere load failure: technical text in details and diagnostics", /Unsupported model type: cohere_asr_v2/.test(u.$("start-error-detail").textContent) && /받아쓰기 도구가 알려 준 오류: Error: Unsupported model type: cohere_asr_v2/.test(u.$("diag-text").textContent) && /모델 형식\(dtype\): q4f16/.test(u.$("diag-text").textContent) && /4\.3\.2/.test(u.$("diag-text").textContent));
+    check("cohere load failure: worker stopped", wk.terminated);
+    check("no JS errors (cohere load failure)", u.errors.length === 0, u.errors);
+    u.dom.window.close();
+  }
+  {
+    // 받아쓰는 중 오류: 그래픽 가속이 없는 PC에는 ‘빠르게’나 ‘보통’을 권함
+    const u = makeDom({ gpu: { ok: false } });
+    await flush();
+    u.$("card-file").click(); u.pick(u.$("file"), "시험 회의.m4a");
+    const co = u.d.querySelector('input[name="level"][value="cohere"]');
+    co.checked = true; co.dispatchEvent(new u.w.Event("change", { bubbles: true }));
+    u.$("btn-start").click();
+    await flush();
+    const wk = u.env.workers[0];
+    wk.emit({ type: "ready", device: "wasm", dtype: "q4", version: "4.3.2" });
+    wk.emit({ type: "error", stage: "transcribe", detail: "RangeError: Out of memory", engine: "cohere", device: "wasm", dtype: "q4" });
+    await flush();
+    check("cohere run failure without GPU: suggests 빠르게 or 보통", /받아쓰는 중에 문제가 생겼어요/.test(u.$("start-error-text").textContent) && /‘빠르게’나 ‘보통’/.test(u.$("start-error-text").textContent), u.$("start-error-text").textContent);
+    u.dom.window.close();
+  }
+  check("version tags match in the page and the worker", (() => {
+    const tags = (html.match(/(?:lib|worker)\.js\?v=(\w+)/g) || []).concat(fs.readFileSync(path.join(ROOT, "web", "worker.js"), "utf8").match(/lib\.js\?v=(\w+)/g) || []).map(x => x.split("=")[1]);
+    return tags.length === 3 && tags.every(x => x === tags[0]);
+  })());
+
   check("highlight colour: --now variable for light and dark, rounded, clone", /--now: #d4d4d4; --now-ink: #111111;/.test(html) && /\[data-theme="dark"\][^}]*--now: #4a4a4a; --now-ink: #ffffff;/.test(html) &&
     /\.piece\.now \{[^}]*background: var\(--now\);[^}]*color: var\(--now-ink\);[^}]*box-decoration-break: clone;/.test(html) && /\.ptext \.piece \{[^}]*border-radius: 4px;/.test(html));
 

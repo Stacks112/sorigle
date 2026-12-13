@@ -190,7 +190,7 @@
   fieldset { border: 0; margin: 18px 0 0; padding: 0; min-width: 0; }
   legend { font-weight: 700; font-size: 15px; margin-bottom: 8px; padding: 0; }
   .opts { display: grid; gap: 8px; }
-  .opts.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .opts.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line-strong); border-radius: 12px; padding: 10px 12px; background: var(--surface-2); cursor: pointer; }
   .opt:has(input:checked) { border-color: var(--leaf); background: var(--leaf-pale); }
   .opt:has(input:disabled) { opacity: .55; cursor: not-allowed; }
@@ -276,7 +276,7 @@
     .dlg-head { padding-left: 16px; }
     .dlg-body { padding: 14px 16px 18px; }
     .dlg-foot { padding: 12px 16px; }
-    .opts.three { grid-template-columns: 1fr; }
+    .opts.four { grid-template-columns: 1fr; }
     .prow { grid-template-columns: 1fr; gap: 4px; }
   }
   @media (prefers-reduced-motion: reduce) {
@@ -490,10 +490,11 @@
 
       <fieldset>
         <legend>정확도</legend>
-        <div class="opts three" id="levels">
+        <div class="opts four" id="levels">
           <label class="opt"><input type="radio" name="level" value="fast"><span><b>빠르게</b><span class="d" id="lv-fast-d"></span><span class="sz" id="lv-fast-sz"></span></span></label>
           <label class="opt"><input type="radio" name="level" value="normal" checked><span><b>보통</b><span class="d" id="lv-normal-d"></span><span class="sz" id="lv-normal-sz"></span></span></label>
           <label class="opt"><input type="radio" name="level" value="accurate"><span><b>정확하게</b><span class="d" id="lv-accurate-d"></span><span class="sz" id="lv-accurate-sz"></span></span></label>
+          <label class="opt"><input type="radio" name="level" value="cohere"><span><b>Cohere (시험용)</b><span class="d" id="lv-cohere-d"></span><span class="sz" id="lv-cohere-sz"></span></span></label>
         </div>
       </fieldset>
 
@@ -508,14 +509,14 @@
   </div>
 </div>
 
-<script src="lib.js?v=20261212d"></script>
+<script src="lib.js?v=20261212e"></script>
 <script>
 (function () {
   "use strict";
   var L = window.SorigulLib;
   // 시험에서 가짜 일꾼·가짜 소리 장치·가짜 저장소·가짜 마이크를 넣을 수 있게 한 곳에 모았습니다.
   var hooks = window.sorigulHooks || {};
-  var createWorker = hooks.createWorker || function () { return new Worker("worker.js?v=20261212d", { type: "module" }); };
+  var createWorker = hooks.createWorker || function () { return new Worker("worker.js?v=20261212e", { type: "module" }); };
   var createAudioContext = hooks.createAudioContext || function (opts) {
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) throw new Error("AudioContext is not available");
@@ -621,7 +622,12 @@
   syncThemeBtn();
 
   // ------------------------------------------------------------------ 진단 정보
-  var diag = { gpu: "알아보는 중", adapter: "", model: "", device: "", version: L.TJS_VERSION, vad: "" };
+  var diag = { gpu: "알아보는 중", adapter: "", level: "", model: "", device: "", dtype: "", version: L.TJS_VERSION, vad: "", wordTimes: "", modelError: "" };
+  function dtypeText(dt) {
+    if (!dt) return "";
+    if (typeof dt === "string") return dt;
+    return Object.keys(dt).map(function (k) { return k + "=" + dt[k]; }).join(", ");
+  }
   function renderDiag() {
     var nav = window.navigator || {};
     var lines = [
@@ -633,9 +639,13 @@
       "교차 출처 격리(crossOriginIsolated): " + (window.crossOriginIsolated ? "예" : "아니오"),
       "녹음하기(MediaRecorder): " + (getUserMedia && MediaRec ? "있음" : "없음"),
       "받아쓰기 도구: @huggingface/transformers " + diag.version,
+      "고른 정확도: " + (diag.level || "아직 없음"),
       "고른 모델: " + (diag.model || "아직 없음") + (diag.device ? " (" + diag.device + ")" : ""),
+      "모델 형식(dtype): " + (diag.dtype || "아직 없음"),
       "말소리 찾기(" + L.VAD.model + "): " + (diag.vad || "아직 안 씀")
     ];
+    if (diag.wordTimes) lines.push("낱말 시각(Cohere 시험용): " + diag.wordTimes);
+    if (diag.modelError) lines.push("받아쓰기 도구가 알려 준 오류: " + diag.modelError);
     $("diag-text").textContent = lines.join("\n");
   }
   $("diag-copy").addEventListener("click", function () {
@@ -676,7 +686,7 @@
   }
 
   function renderLevels() {
-    ["fast", "normal", "accurate"].forEach(function (k) {
+    L.LEVEL_KEYS.forEach(function (k) {
       var lv = L.LEVELS[k], plan = L.levelPlan(k, gpu);
       $("lv-" + k + "-d").textContent = lv.desc;
       $("lv-" + k + "-sz").textContent = plan ? "처음 한 번 내려받기 " + L.sizeText(plan.sizeMB) : "이 PC에서는 쓸 수 없어요";
@@ -684,12 +694,24 @@
       input.disabled = !plan;
       if (!plan && input.checked) document.querySelector('input[name="level"][value="normal"]').checked = true;
     });
+    syncLangAuto();
+  }
+
+  // ‘자동’ 언어는 스스로 언어를 알아내는 Cohere (시험용)에서만 쓸 수 있습니다. 다른 정확도로 바꾸면 한국어로 돌아갑니다.
+  var LANG_AUTO_NOTE_OFF = "‘자동’은 아직 쓸 수 없어요. 지금 쓰는 받아쓰기 도구는 언어를 스스로 알아내지 못하고 영어로 정해 버려요. 녹음의 언어를 골라 주세요.";
+  var LANG_AUTO_NOTE_COHERE = "‘자동’은 Cohere (시험용)에서만 쓸 수 있어요. 모델이 녹음의 언어를 스스로 알아내요.";
+  function syncLangAuto() {
+    var cohere = selectedValue("level") === "cohere";
+    var auto = document.querySelector('input[name="lang"][value="auto"]');
+    auto.disabled = !cohere;
+    if (!cohere && auto.checked) document.querySelector('input[name="lang"][value="ko"]').checked = true;
+    $("lang-auto-note").textContent = cohere ? LANG_AUTO_NOTE_COHERE : LANG_AUTO_NOTE_OFF;
   }
 
   // 사람이 정확도를 직접 고르기 전에는, 이 PC가 감당하면 가장 정확한 것을 골라 둡니다.
   var levelTouched = false;
   Array.prototype.forEach.call(document.querySelectorAll('input[name="level"]'), function (i) {
-    i.addEventListener("change", function () { levelTouched = true; });
+    i.addEventListener("change", function () { levelTouched = true; syncLangAuto(); });
   });
 
   function applyGpu(g) {
@@ -1208,7 +1230,10 @@
       worker: null, cancelled: false, device: plan.device, liveText: "", noSpeechCount: 0, retriedCount: 0
     };
     setWorking(true);
-    diag.model = plan.model; diag.device = plan.device; renderDiag();
+    diag.level = (L.LEVELS[level] || {}).label || level;
+    diag.model = plan.model; diag.device = plan.device; diag.dtype = dtypeText(plan.dtype);
+    diag.wordTimes = plan.engine === "cohere" ? "아직 모름" : ""; diag.modelError = "";
+    renderDiag();
     clear($("live"));
     $("run-notice").hidden = true;
     $("run-device").textContent = plan.device === "webgpu" ? "그래픽 가속으로 받아써요." : "그래픽 가속 없이 CPU로 받아써요. 시간이 꽤 걸려요.";
@@ -1261,7 +1286,7 @@
     w.postMessage({
       type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
       windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
-      model: r.plan.model, device: r.plan.device, dtype: r.plan.dtype, wasmDtype: r.plan.wasmDtype,
+      model: r.plan.model, engine: r.plan.engine, device: r.plan.device, dtype: r.plan.dtype, wasmDtype: r.plan.wasmDtype,
       language: r.language
     }, [audio.buffer]);
   }
@@ -1287,6 +1312,12 @@
         $("run-notice").hidden = false;
         $("run-device").textContent = "그래픽 가속 없이 CPU로 받아써요.";
         r.fallbackDetail = m.detail || "";
+        diag.dtype = dtypeText(r.plan.wasmDtype); diag.modelError = String(m.detail || "").slice(0, 600); renderDiag();
+        break;
+      case "wordtimes":
+        diag.wordTimes = m.ok ? "씀" : "안 씀 (낱말 시각 없이 받아씀)";
+        if (!m.ok && m.detail) diag.modelError = String(m.detail).slice(0, 600);
+        renderDiag();
         break;
       case "vad":
         diag.vad = m.ok ? "켜짐" : "꺼짐" + (m.detail ? " — " + String(m.detail).slice(0, 200) : "");
@@ -1295,6 +1326,7 @@
       case "ready":
         r.device = m.device || r.device;
         if (m.version) { diag.version = m.version; }
+        if (m.dtype) diag.dtype = dtypeText(m.dtype);
         diag.device = r.device + (r.fallbackDetail ? " (그래픽 가속 실패로 바꿈)" : ""); renderDiag();
         if (r.workStart == null) r.workStart = now();
         setStage("받아쓰는 중 … " + Math.round(100 * r.doneSamples / r.total) + "%");
@@ -1303,6 +1335,10 @@
       case "window":
         if (m.noSpeech) r.noSpeechCount++;
         if (m.retried) r.retriedCount++;
+        if (typeof m.wordTimes === "boolean") {
+          var wt = m.wordTimes ? "씀" : "안 씀 (낱말 시각 없이 받아씀)";
+          if (diag.wordTimes !== wt) { diag.wordTimes = wt; renderDiag(); }
+        }
         var segs = L.dropWindowNoise(L.offsetSegments(m.chunks, m.startSec, m.durSec), m.durSec);
         var kept = L.guardSegments(r.segments, segs);
         Array.prototype.push.apply(r.segments, kept);
@@ -1318,6 +1354,11 @@
         finishRun(false);
         break;
       case "error":
+        if (r.plan.engine === "cohere" && m.stage !== "library") {
+          diag.modelError = String(m.detail || "").slice(0, 600); renderDiag();
+          failRun(cohereErrorText(m.stage, m.detail), (m.stage || "?") + ": " + (m.detail || ""));
+          break;
+        }
         var msg = m.stage === "library"
           ? "받아쓰기 도구를 불러오지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요."
           : m.stage === "download"
@@ -1326,6 +1367,14 @@
         failRun(msg, (m.stage || "?") + ": " + (m.detail || ""));
         break;
     }
+  }
+
+  // 시험용 Cohere 가 안 될 때의 안내. 이 PC에서 쓸 수 있는 다른 정확도를 권합니다.
+  function cohereErrorText(stage, detail) {
+    var other = L.levelPlan("accurate", gpu) ? "‘정확하게’나 ‘빠르게’를" : "‘빠르게’나 ‘보통’을";
+    if (stage === "transcribe") return "시험용 Cohere 모델로 받아쓰는 중에 문제가 생겼어요. " + other + " 골라 다시 해 주세요.";
+    var why = L.isUnsupportedModelError(detail) ? " 지금 쓰는 받아쓰기 도구가 아직 이 모델을 모르는 것 같아요." : "";
+    return "시험용 Cohere 모델을 이 브라우저에서 시작하지 못했어요." + why + " " + other + " 골라 다시 해 주세요.";
   }
 
   function appendLive(segs) {
