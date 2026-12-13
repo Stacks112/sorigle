@@ -1,6 +1,6 @@
-# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0" and the 1.3.1 additions marked "1.3.1"
+# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0", the 1.3.1 additions marked "1.3.1" and the 1.4.0 additions marked "1.4.0"
 
-Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 120 passed, 0 failed; old checks via
+Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 140 passed, 0 failed; old checks via
 `bash t/run_api_test.sh` behave as in 1.1.0).
 
 General
@@ -10,7 +10,7 @@ General
 - Unknown record id or id not matching `^\d{8}-\d{6}-[0-9a-f]{6}$` -> 404 `{"error":"기록을 찾지 못했어요."}`.
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
-- `VERSION` = `"1.3.1"` (in `/api/ping` and `/api/state`).
+- `VERSION` = `"1.4.0"` (in `/api/ping` and `/api/state`).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -44,8 +44,14 @@ Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.
  "has_segments": bool,
  "folder": "", "star": false, "memo": "", "has_audio": bool,
  "engine": "" | "whisper" | "cohere", "quality": "" | "accurate" | "fast" | "cohere",
- "times": [[start, end, nchars], ...]}
+ "times": [[start, end, nchars], ...],
+ "speakers": 0, "speaker_names": [{"n": 1, "name": "참석자 1"}, ...]}
 ```
+1.4.0: `speakers` is the number of different speakers in the stored segments (0 = the record was never split),
+`speaker_names` lists them in order of first appearance with the name to show (the user's name, else `참석자 N`).
+When a record has speakers, each paragraph of `script` (and of the text/srt exports) starts with `<name>: ` right
+after the time stamp: `[00:04] 참석자 2: 네, 시작할게요.` A paragraph also ends where the speaker changes. The page
+turns that prefix into a tag only when it equals one of `speaker_names` exactly; the user may edit it away.
 1.3.1: `times` has one entry per stored segment that has text, in order: start and end in seconds (2 decimals) and
 the number of characters of the segment text without white space. The page uses it to estimate when each sentence
 of a paragraph is spoken (sentence highlight while playing). `[]` when the record has no segments; the page then
@@ -116,6 +122,32 @@ Setting off -> nothing kept, `has_audio` false.
   - `"'X' — 이미 단어장에 있는 단어예요."`
   - `"단어장에는 50개까지 넣을 수 있어요."`
 
+### 1.4.0 POST /api/record/speaker-name?id=&n=<speaker number>&name=<URL-encoded name>
+Renames one speaker. `name`: 1-20 chars after white space is collapsed, no `:` `[` `]`; else 400
+`"이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요."`. Unknown `n` -> 400 `"그 참석자를 찾지 못했어요."`; a name another
+speaker already shows -> 400 `"이미 다른 참석자가 쓰는 이름이에요."`; unknown record -> 404. 200 -> the full record (as GET).
+Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
+`script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
+
+### 1.4.0 POST /api/record/speakers?id=&n=auto|2..8
+Splits an existing record by speaker (needs the kept audio and stored segments). 200 `{"ok": true, "id"}` and the
+work shows up as `speakers.job` in `/api/state`. 400: bad `n` (`"설정이 올바르지 않아요."`), parts not installed (`SPK_MISSING`
+text), no kept audio (`"보관한 녹음 파일이 없어서 말한 사람을 나눌 수 없어요."`), no segments; 404 unknown record; 409 while a
+transcription, an AI job or another split is running. When it finishes the record's segments get `spk`, the
+`script` is rebuilt from the segments (user edits to the script are lost), `spk_names` is emptied and the text file
+in 받아쓴 글 is rewritten. On error or cancel the record is not touched.
+POST `/api/speakers/cancel` stops it, POST `/api/speakers/reset` forgets a finished job -> `{"ok": true}`.
+
+### 1.4.0 Speaker parts (optional add-on, installed from the page)
+POST `/api/speakers/install` -> `{"ok": true, "id"}`; 409 `"이미 말한 사람 나누기를 준비하는 중이에요."`. It runs
+`<runtime python> -m pip install sherpa-onnx==2.0.4` and then downloads the two model files in `SPK_FILES` from the
+sherpa-onnx GitHub releases into `<model folder>/speakers/` (size and SHA-256 are pinned in the source; a file that
+does not match is deleted and the job ends in `error`). POST `/api/speakers/install/cancel`, `/install/reset`.
+Diarization itself runs in a separate process (`sorigul.py --diarize <npy> <out.json> <n|-1> <model dir> <threads>`),
+so a crash there cannot take the server down. Test hooks: `SORIGUL_FAKE_SPEAKERS=ready|fail|install-fail` (with
+`SORIGUL_FAKE=1`; unset = parts missing until the fake install is run), step time `SORIGUL_FAKE_INSTALL_STEP`.
+NOT VERIFIED on Windows: pip inside the embedded Python, the wheel, the download, the sub-process.
+
 ## POST /api/start  (raw file bytes as body, as 1.1.0)
 Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|auto, default ko),
 `quality` (accurate|fast|cohere, default accurate; 1.3.0 adds `cohere`), NEW optional:
@@ -125,6 +157,10 @@ Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|aut
 - `memo`: URL-encoded UTF-8 text, max 5000 chars, else 400 `"메모가 너무 길어요. 5000자까지 쓸 수 있어요."`
   (`encodeURIComponent` it; the whole URL must stay under ~60 KB).
 `folder` and `memo` are copied into the new record.
+- 1.4.0 `speakers`: `""`/`0`/`off` (default, no split) | `auto` | `2`..`8`. Other values -> 400 `"설정이 올바르지 않아요."`.
+  When asked for and the speaker parts are not installed -> 400 with the `SPK_MISSING` text (check
+  `speakers.ready` in `/api/state` first). The split runs after the transcription (job status `speakers`); if it
+  fails the transcript is still saved and the job ends `done` with `spk_error` set.
 1.3.0 `quality=cohere` (trial engine): when the Cohere engine is not installed -> 400
 `{"error": "Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요."}`
 (check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
@@ -144,7 +180,14 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
 ## GET /api/state?since=N[&ai=1]
 `{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
   "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>,
-  "engines": {"cohere": {"installed": bool}}}`  (1.3.0: `cohere` in models/model_mb, and `engines`)
+  "engines": {"cohere": {"installed": bool}},
+  "speakers": {"ready": bool, "mb": 55, "install": <install job|null>, "job": <split job|null>}}`
+  (1.3.0: `cohere` in models/model_mb, and `engines`; 1.4.0: `speakers`)
+- 1.4.0 `speakers.install`: `{"id","status" (installing|downloading|done|error|cancelled),"done","total" (bytes),
+  "error","elapsed"}`. `speakers.job` (split of an existing record): `{"id","rid","status"
+  (decoding|speakers|done|error|cancelled),"progress" 0..1,"count","error","elapsed"}`.
+- 1.4.0 job: status may also be `speakers` (after `transcribing`), plus `"speakers"` (the request value, `""`
+  when off), `"spk_progress"` 0..1, `"spk_count"` (0 when off or failed), `"spk_error"` (Korean text or `""`).
 - `engines.cohere.installed`: torch and transformers are importable (checked once with `importlib.util.find_spec`,
   nothing is imported at start). With `SORIGUL_FAKE=1` it is `SORIGUL_FAKE_COHERE == "1"` instead.
 - job: `{"id","filename","status" (preparing|downloading|loading|decoding|transcribing|done|error|cancelled),
@@ -178,11 +221,16 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false}` (defaults light / true; 1.3.1 changed the default theme from dark to light)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "..."}` (defaults light / true / ""; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys
   (e.g. `ai_model`) are kept.
+- 1.4.0 `minutes_style`: an old meeting record of the user's, used as a style sample when the AI writes 회의록.
+  Must be a string (else 400 as above), CRLF is normalised and it is trimmed; longer than 6000 chars -> 400
+  `"예전 회의록은 6000자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요."`. `""` switches it off. The prompt gets only a
+  skeleton of it (`style_skeleton`: first ~1000 chars, long lines cut to their first and last words) between
+  `[예전 회의록 보기]` and `[예전 회의록 보기 끝]`, with rules to copy the structure and tone but none of its content.
 
 ## AI document formats
 - 요약: `## 소제목` sections (first is `## 한눈에 보기`), `- ` bullets ending with ` [stamp]`.

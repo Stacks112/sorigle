@@ -23,6 +23,12 @@ async function open(hash) {
   check("#records table + folders, dark", vis(o.d, "view-records") && o.d.querySelectorAll("#rec-rows tr").length === 6 && o.d.querySelectorAll("#folder-list .fitem").length === 2 && o.d.documentElement.dataset.theme === "dark");
   o = await open("#record");
   check("#record rows + summary rendered", vis(o.d, "view-rec") && o.d.querySelectorAll("#script-rows .srow").length === 24 && o.d.querySelector("#doc-view h4").textContent === "한눈에 보기" && vis(o.d, "ai-ready") && vis(o.d, "player"), o.d.querySelectorAll("#script-rows .srow").length);
+  const tags = () => Array.from(o.d.querySelectorAll("#script-rows button.spk")).map(b => b.textContent);
+  check("#record speaker tags on every paragraph", tags().length === 24 && tags()[0] === "참석자 1" && tags()[2] === "박준호" && new Set(tags()).size === 4, tags().slice(0, 4));
+  o.d.querySelector('#script-rows button.spk[data-spk="1"]').click();
+  o.d.getElementById("name-input").value = "최 팀장"; o.d.getElementById("name-ok").click();
+  await sleep(300);
+  check("#record rename a speaker", !vis(o.d, "dlg-name") && tags()[0] === "최 팀장" && !tags().includes("참석자 1") && tags()[2] === "박준호", tags().slice(0, 4));
   o = await open("#record-tasks");
   check("#record-tasks cards", o.d.querySelectorAll("#people .person").length === 3 && o.d.getElementById("tab-tasks").getAttribute("aria-selected") === "true");
   o = await open("#new");

@@ -30,7 +30,7 @@ from pathlib import Path
 
 APP_NAME = "소리글"
 APP_ID = "sorigul"
-VERSION = "1.3.1"
+VERSION = "1.4.0"
 
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = APP_DIR.parent
@@ -115,22 +115,24 @@ def fmt_srt_time(t):
 
 
 def build_paragraphs(segments, gap=2.0, soft_len=300, hard_len=600):
-    """짧은 조각들을 문단으로 묶는다. 말이 2초 이상 끊기거나 문단이 길어지면 새 문단."""
+    """짧은 조각들을 문단으로 묶는다. 말이 2초 이상 끊기거나, 문단이 길어지거나, 말한 사람이 바뀌면 새 문단."""
     paras = []
     cur = None
     for s in segments:
         text = (s.get("text") or "").strip()
         if not text:
             continue
+        spk = s.get("spk") if isinstance(s.get("spk"), int) else None
         if cur is None:
-            cur = {"start": s["start"], "end": s["end"], "texts": [text]}
+            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk}
             continue
         length = sum(len(t) for t in cur["texts"])
         last = cur["texts"][-1]
         ends_sentence = last[-1] in ".?!。？！…"
-        if (s["start"] - cur["end"] >= gap) or (length >= soft_len and ends_sentence) or length >= hard_len:
+        if (spk != cur["spk"]) or (s["start"] - cur["end"] >= gap) or (length >= soft_len and ends_sentence) \
+                or length >= hard_len:
             paras.append(cur)
-            cur = {"start": s["start"], "end": s["end"], "texts": [text]}
+            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk}
         else:
             cur["texts"].append(text)
             cur["end"] = s["end"]
@@ -150,15 +152,23 @@ def fmt_stamp(t):
 STAMP_RE = re.compile(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]")
 
 
-def to_text(segments, timestamps=False):
+def spk_name(n, names=None):
+    """말한 사람 n 의 이름. 사용자가 바꾼 이름이 있으면 그것, 없으면 '참석자 n'."""
+    name = (names or {}).get(str(n))
+    return name if isinstance(name, str) and name else SPK_LABEL % n
+
+
+def to_text(segments, timestamps=False, names=None):
     out = []
     for p in build_paragraphs(segments):
         body = " ".join(p["texts"])
+        if p.get("spk"):
+            body = spk_name(p["spk"], names) + ": " + body   # 말한 사람 (1.4.0)
         out.append(("[%s] %s" % (fmt_stamp(p["start"]), body)) if timestamps else body)
     return "\n\n".join(out) + ("\n" if out else "")
 
 
-def to_srt(segments):
+def to_srt(segments, names=None):
     out = []
     n = 0
     for s in segments:
@@ -166,6 +176,8 @@ def to_srt(segments):
         if not text:
             continue
         n += 1
+        if isinstance(s.get("spk"), int):
+            text = spk_name(s["spk"], names) + ": " + text
         out.append("%d\n%s --> %s\n%s\n" % (n, fmt_srt_time(s["start"]), fmt_srt_time(s["end"]), text))
     return "\n".join(out)
 
@@ -878,8 +890,12 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords=""):
+                 hotwords="", speakers=""):
         self.id = uuid.uuid4().hex
+        self.speakers = speakers  # 말한 사람 나누기: "" (안 함), "auto", "2".."8"
+        self.spk_progress = 0.0
+        self.spk_count = 0
+        self.spk_error = ""
         self.filename = filename
         self.path = path
         self.lang = lang
@@ -890,7 +906,7 @@ class Job:
         self.auto = auto          # 받아쓴 뒤 자동으로: none, summary, all
         self.hotwords = hotwords  # 단어장 낱말을 띄어 쓴 줄 (Whisper hotwords)
         self.auto_started = False
-        self.status = "preparing"  # preparing, downloading, loading, decoding, transcribing, done, error, cancelled
+        self.status = "preparing"  # preparing, downloading, loading, decoding, transcribing, speakers, done, error, cancelled
         self.progress = 0.0
         self.segments = []
         self.duration = 0.0
@@ -931,6 +947,8 @@ class Job:
                 "quality": self.quality, "lang": self.lang,
                 "folder": self.folder, "vocab": bool(self.vocab), "auto": self.auto,
                 "auto_started": self.auto_started,
+                "speakers": self.speakers, "spk_progress": round(self.spk_progress, 3),
+                "spk_count": self.spk_count, "spk_error": self.spk_error,
             }
             if FAKE:
                 view["hotwords"] = self.hotwords
@@ -995,6 +1013,24 @@ def run_job(job):
             with job.lock:
                 job.segments.append(item)
                 job.progress = max(job.progress, min(0.999, float(seg.end) / duration))
+
+        if job.speakers and job.segments:
+            # 말한 사람 나누기: 안 되더라도 받아쓴 글은 그대로 남긴다
+            job.set(status="speakers")
+            try:
+                def on_spk(x):
+                    with job.lock:
+                        job.spk_progress = max(job.spk_progress, min(0.999, float(x)))
+                turns = diarize(audio, job.speakers, job.cancel, on_spk)
+                with job.lock:
+                    job.spk_count = assign_speakers(job.segments, turns, merge_small=job.speakers == "auto")
+                    job.spk_progress = 1.0
+            except Cancelled:
+                raise
+            except Exception:
+                log("speakers failed, keeping the plain transcript:", traceback.format_exc())
+                job.set(spk_error="말한 사람은 나누지 못했어요. 글은 그대로 받아썼어요.")
+        del audio
 
         RESULT_DIR.mkdir(parents=True, exist_ok=True)
         out = unique_path(RESULT_DIR, safe_stem(job.filename) + "_받아쓰기", ".txt")
@@ -1210,6 +1246,8 @@ def record_view(rec):
     v = {k: rec.get(k) for k in ("id", "title", "filename", "created", "date", "people", "duration", "script")}
     v["docs"] = {k: (rec.get("docs") or {}).get(k) or {"text": ""} for k in DOC_KINDS}
     v["has_segments"] = bool(rec.get("segments"))
+    v["speakers"] = speaker_count(rec.get("segments"))   # 말한 사람 수 (0 = 나누지 않은 기록)
+    v["speaker_names"] = speaker_names(rec)                # 번호 순서대로의 이름 (바꾼 이름이 있으면 그것)
     # 문장 단위로 따라 읽기: 조각마다 [시작, 끝, 띄어쓰기를 뺀 글자 수] 만 보낸다 (글은 script 에 있다)
     v["times"] = [[round(float(s.get("start") or 0), 2), round(float(s.get("end") or 0), 2),
                    len(re.sub(r"\s", "", s.get("text") or ""))]
@@ -1389,6 +1427,30 @@ def save_vocab(items):
 
 _settings_lock = threading.RLock()
 THEMES = ("dark", "light")
+MINUTES_STYLE_MAX = 6000    # 예전 회의록 보기로 넣어 둘 수 있는 글자 수
+MINUTES_STYLE_USE = 1000    # 그 가운데 AI에게 보여 주는 뼈대의 글자 수
+
+
+def style_skeleton(text, limit=MINUTES_STYLE_USE):
+    """예전 회의록에서 짜임새와 말투만 남긴 뼈대를 만든다.
+    짧은 줄(제목, 소제목, 짧은 항목)은 그대로 두고, 긴 줄은 앞머리와 끝맺음만 남긴다.
+    내용이 덜 들어가므로 AI가 예전 회의의 내용을 옮겨 쓸 일도 줄고, AI가 한 번에 읽을 수 있는 양도 아낀다."""
+    out, total, blank = [], 0, True
+    for raw in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = CTRL_RE.sub("", raw).rstrip()
+        if not line.strip():
+            if not blank:
+                out.append("")
+            blank = True
+            continue
+        blank = False
+        if len(line) > 40:
+            line = line[:18].rstrip() + " … " + line[-14:].lstrip()
+        if total + len(line) > limit:
+            break
+        out.append(line)
+        total += len(line) + 1
+    return "\n".join(out).strip()
 
 
 def get_settings():
@@ -1396,7 +1458,8 @@ def get_settings():
     d = load_settings()
     theme = d.get("theme") if d.get("theme") in THEMES else "light"  # 1.3.1 부터 밝은 화면이 기본
     keep = d.get("keep_audio") if isinstance(d.get("keep_audio"), bool) else True
-    return {"theme": theme, "keep_audio": keep}
+    style = d.get("minutes_style") if isinstance(d.get("minutes_style"), str) else ""
+    return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX]}
 
 
 def update_settings(change):
@@ -2062,6 +2125,16 @@ STAMP_RULE = (
 )
 
 
+SPK_RULE = (
+    "문단 앞의 '참석자 1:' 같은 표시는 그 문단을 말한 사람입니다. 목소리로 자동으로 나눈 것이라 틀릴 수도 있습니다. "
+    "누가 한 말인지 적을 때는 그 표시를 쓰되, 글 안에서 이름이 분명히 드러나면 이름을 쓰세요.\n"
+)
+
+
+def spk_rule(rec):
+    return SPK_RULE if speaker_count(rec.get("segments")) else ""
+
+
 def prompt_notes(rec, chunk, i, n):
     return (
         "아래는 녹음을 받아쓴 글의 일부(%d/%d)입니다.\n%s\n\n"
@@ -2069,8 +2142,8 @@ def prompt_notes(rec, chunk, i, n):
         "- 이야기한 주제와 핵심 내용\n- 결정된 것\n"
         "- 누가 무엇을 언제까지 하기로 했는지 (이름이 나오면 이름을 그대로)\n"
         "- 숫자, 날짜, 고유한 이름\n"
-        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.\n%s\n"
-        "[받아쓴 글]\n%s" % (i, n, meeting_header(rec), STAMP_RULE, chunk)
+        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.\n%s%s\n"
+        "[받아쓴 글]\n%s" % (i, n, meeting_header(rec), STAMP_RULE, spk_rule(rec), chunk)
     )
 
 
@@ -2082,9 +2155,11 @@ def prompt_shrink(notes):
     )
 
 
-def prompt_doc(kind, rec, source, label):
+def prompt_doc(kind, rec, source, label, style=""):
     head = "아래는 녹음을 %s입니다.\n%s\n\n" % (
         "받아쓴 글" if label == "받아쓴 글" else "받아쓴 글에서 차례대로 뽑은 메모", meeting_header(rec))
+    if label == "받아쓴 글":
+        head += spk_rule(rec)
     tail = "\n\n[%s]\n%s" % (label, source)
     stamps = STAMP_RULE.replace("받아쓴 글의 문단 앞에는", "%s에는" % ("받아쓴 글의 문단 앞" if label == "받아쓴 글"
                                                               else "메모의 줄 끝"))
@@ -2098,6 +2173,17 @@ def prompt_doc(kind, rec, source, label):
             "(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 8개까지)\n\n"
             "## 결정된 것\n- (결정 내용) [시각] (없으면 '- 없음')\n\n"
             "## 다음에 할 일\n- (누가 무엇을) (기한: 글에 나온 날짜나 때. 나오지 않았으면 미정) [시각] (없으면 '- 없음')"
+        )
+    elif kind == "minutes" and style:
+        # 예전 회의록의 짜임새와 말투를 따라 쓴다 (1.4.0). 보기에는 뼈대만 들어 있다.
+        ask = (
+            "이 내용으로 회의록을 쓰세요.\n"
+            "아래 [예전 회의록 보기]는 이 사람이 전에 쓴 다른 회의의 회의록에서 뼈대만 남긴 것입니다('…'는 줄인 자리). "
+            "제목과 소제목, 항목의 순서, 번호와 기호를 쓰는 방식, 문장을 끝맺는 말투를 그 보기와 똑같이 따라 쓰세요.\n"
+            "보기에 나오는 이름, 날짜, 숫자, 안건, 결정은 다른 회의의 것이니 절대 옮겨 쓰지 마세요. "
+            "내용은 아래 [%s]에 있는 것만 쓰고, 보기에 있는 칸인데 글에 내용이 없으면 '확인 필요'라고 쓰세요. '…'는 쓰지 마세요.\n"
+            "보기에 시각 표시가 없더라도 안건, 논의, 결정, 할 일의 항목 끝에는 시각 표시를 붙이세요.\n"
+            % label + stamps + "\n[예전 회의록 보기]\n" + style + "\n[예전 회의록 보기 끝]"
         )
     elif kind == "minutes":
         ask = (
@@ -2174,7 +2260,8 @@ def run_ai_job(job):
                 raise Cancelled()
             job.set(status="writing", kind=kind, text="", step=0, steps=0)
             rec = load_record(job.rid)  # 제목이나 참석자를 그사이 고쳤을 수 있다
-            text = ai_chat(job, prompt_doc(kind, rec, source, label), max_tokens=1800)
+            style = style_skeleton(get_settings()["minutes_style"]) if kind == "minutes" else ""
+            text = ai_chat(job, prompt_doc(kind, rec, source, label, style), max_tokens=1800)
             doc = {"text": text, "made": time.time(), "model": job.model}
             update_record(job.rid, lambda r, k=kind, d=doc: r.setdefault("docs", {}).__setitem__(k, d))
             with job.lock:
@@ -2252,6 +2339,8 @@ def monitor():
         inst = _ai_install
         if inst is not None and inst.active:  # 창을 닫아도 설치는 끝까지 한다
             continue
+        if (_spk_install is not None and _spk_install.active) or (_spk_job is not None and _spk_job.active):
+            continue
         now = time.time()
         if _bye_at is not None and now - _bye_at > 6:
             log("window closed -> exit")
@@ -2259,6 +2348,563 @@ def monitor():
         if now - _last_seen > 30 * 60:
             log("no window for 30 min -> exit")
             os._exit(0)
+
+
+# ----------------------------------------------------------------------------
+# 말한 사람 나누기 (1.4.0)
+# 공개 도구 sherpa-onnx (Apache 2.0) 의 화자 분리를 쓴다. 이 부품은 자기 onnxruntime 을 함께 들고 있어서
+# 받아쓰기 쪽 onnxruntime 과 한 프로세스에 같이 올리지 않고, 파이썬을 따로 띄워서 돌린다 (--diarize).
+# 부품과 모델(약 55MB)은 화면의 단추를 눌렀을 때에만 내려받는다. 모델 파일은 SHA-256 을 확인한다.
+# ----------------------------------------------------------------------------
+SPK_PIP = "sherpa-onnx==2.0.4"
+_SPK_BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+SPK_FILES = [
+    # 말이 누구 것인지 가르는 모델 (pyannote segmentation 3.0 을 ONNX 로 바꾼 것, MIT)
+    {"url": _SPK_BASE + "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+     "sha256": "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488", "bytes": 6958444,
+     "member": "sherpa-onnx-pyannote-segmentation-3-0/model.onnx", "out": "segmentation.onnx",
+     "out_sha256": "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079", "out_bytes": 5992913},
+    # 목소리의 특징을 뽑는 모델 (WeSpeaker ResNet34, VoxCeleb 로 학습, CC BY 4.0)
+    {"url": _SPK_BASE + "speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+     "sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b", "bytes": 26530589,
+     "member": "", "out": "embedding.onnx",
+     "out_sha256": "ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b", "out_bytes": 26530589},
+]
+SPK_THRESHOLD = 0.8     # 사람 수를 스스로 정할 때의 기준 (작을수록 사람을 더 많이 나눈다)
+SPK_MAX = 8             # 사람 수를 직접 정할 때의 최대
+SPK_LABEL = "참석자 %d"
+SPK_MISSING = "말한 사람 나누기 부품이 아직 없어요. [말한 사람 나누기 준비하기]를 먼저 눌러 주세요."
+FAKE_SPK = os.environ.get("SORIGUL_FAKE_SPEAKERS", "")   # 시험용: "" (없음), "ready", "fail", "install-fail"
+_spk_avail = None
+_spk_fake_ready = FAKE_SPK in ("ready", "fail")
+
+
+def spk_dir():
+    return model_root() / "speakers"
+
+
+def spk_module_installed():
+    global _spk_avail
+    if _spk_avail is None:
+        try:
+            importlib.invalidate_caches()
+            _spk_avail = importlib.util.find_spec("sherpa_onnx") is not None
+        except Exception:
+            log("speakers check failed:", traceback.format_exc())
+            _spk_avail = False
+        log("speakers module installed:", _spk_avail)
+    return _spk_avail
+
+
+def spk_models_ready():
+    d = spk_dir()
+    for f in SPK_FILES:
+        p = d / f["out"]
+        try:
+            if p.stat().st_size != f["out_bytes"]:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def speakers_ready():
+    if FAKE:
+        return _spk_fake_ready
+    return spk_module_installed() and spk_models_ready()
+
+
+def runtime_python():
+    """창 없이 도는 pythonw 가 아니라, 출력을 읽을 수 있는 python 을 고른다."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
+        return str(exe.parent / "python.exe")
+    return str(exe)
+
+
+def _no_window():
+    return {"creationflags": 0x08000000} if os.name == "nt" else {}
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for buf in iter(lambda: f.read(1 << 20), b""):
+            h.update(buf)
+    return h.hexdigest()
+
+
+class SpkInstall:
+    """status: installing (부품), downloading (모델), done, error, cancelled"""
+
+    def __init__(self):
+        self.id = uuid.uuid4().hex
+        self.status = "installing"
+        self.done = 0
+        self.total = 0
+        self.error = ""
+        self.t_start = time.time()
+        self.t_end = None
+        self.cancel = threading.Event()
+        self.lock = threading.Lock()
+        self.proc = None
+
+    def set(self, **kw):
+        with self.lock:
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    @property
+    def active(self):
+        return self.status not in ("done", "error", "cancelled")
+
+    def stop(self):
+        self.cancel.set()
+        proc = self.proc
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+
+    def snapshot(self):
+        with self.lock:
+            return {"id": self.id, "status": self.status, "done": self.done, "total": self.total,
+                    "error": self.error, "elapsed": round((self.t_end or time.time()) - self.t_start, 1)}
+
+
+_spk_install = None
+
+
+def spk_download(job, f, base_done):
+    """모델 파일 하나를 받아 SHA-256 을 확인하고 제자리에 둔다."""
+    d = spk_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    out = d / f["out"]
+    try:
+        if out.stat().st_size == f["out_bytes"] and file_sha256(out) == f["out_sha256"]:
+            job.set(done=base_done + f["bytes"])
+            return
+    except OSError:
+        pass
+    part = d / (f["out"] + ".part")
+    req = urllib.request.Request(f["url"], headers={"User-Agent": "Sorigul/" + VERSION})
+    h = hashlib.sha256()
+    got = 0
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp, open(part, "wb") as w:
+            while True:
+                if job.cancel.is_set():
+                    raise Cancelled()
+                buf = resp.read(1024 * 256)
+                if not buf:
+                    break
+                got += len(buf)
+                if got > f["bytes"]:
+                    raise RuntimeError("download is bigger than expected")
+                w.write(buf)
+                h.update(buf)
+                job.set(done=base_done + got)
+        if got != f["bytes"] or h.hexdigest() != f["sha256"]:
+            raise RuntimeError("checksum mismatch: %d bytes %s" % (got, h.hexdigest()))
+        if f["member"]:
+            import tarfile
+            tmp = d / (f["out"] + ".tmp")
+            with tarfile.open(str(part), "r:bz2") as tar:
+                src = tar.extractfile(tar.getmember(f["member"]))
+                if src is None:
+                    raise RuntimeError("member is not a file")
+                with src, open(tmp, "wb") as w:
+                    shutil.copyfileobj(src, w)
+            if file_sha256(tmp) != f["out_sha256"]:
+                raise RuntimeError("unpacked checksum mismatch")
+            os.replace(str(tmp), str(out))
+        else:
+            os.replace(str(part), str(out))
+    finally:
+        for p in (part, d / (f["out"] + ".tmp")):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+def spk_install_run(job):
+    global _spk_avail, _spk_fake_ready
+    try:
+        if FAKE:
+            step = FAKE_INSTALL_STEP
+            time.sleep(step)
+            if job.cancel.is_set():
+                raise Cancelled()
+            total = sum(f["bytes"] for f in SPK_FILES)
+            job.set(status="downloading", total=total, done=total // 3)
+            time.sleep(step)
+            if job.cancel.is_set():
+                raise Cancelled()
+            if FAKE_SPK == "install-fail":
+                raise UserError("말한 사람 나누기 부품을 내려받지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.")
+            job.set(done=total)
+            _spk_fake_ready = True
+            job.set(status="done", t_end=time.time())
+            return
+        if not spk_module_installed():
+            cmd = [runtime_python(), "-m", "pip", "install", "--no-warn-script-location",
+                   "--disable-pip-version-check", SPK_PIP]
+            log("speakers: pip install", SPK_PIP)
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **_no_window())
+            job.proc = proc
+            out, _ = proc.communicate()
+            job.proc = None
+            if job.cancel.is_set():
+                raise Cancelled()
+            if proc.returncode != 0:
+                log("speakers: pip failed:", (out or b"").decode("utf-8", "replace")[-2000:])
+                raise UserError("말한 사람 나누기 부품을 설치하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.")
+            _spk_avail = None
+            if not spk_module_installed():
+                raise UserError("말한 사람 나누기 부품을 설치했지만 찾지 못했어요. 소리글을 껐다 켠 뒤 다시 눌러 주세요.")
+        job.set(status="downloading", total=sum(f["bytes"] for f in SPK_FILES), done=0)
+        base = 0
+        for f in SPK_FILES:
+            try:
+                spk_download(job, f, base)
+            except Cancelled:
+                raise
+            except Exception:
+                log("speakers: model download failed:", f["url"], traceback.format_exc())
+                raise UserError("말한 사람 나누기 모델을 내려받지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.")
+            base += f["bytes"]
+        job.set(status="done", t_end=time.time())
+        log("speakers: ready")
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("speakers: install cancelled")
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except Exception:
+        log("speakers: install failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="말한 사람 나누기를 준비하지 못했어요. 다시 눌러 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+def parse_speakers(value):
+    """'' 또는 '0' = 끔, 'auto' = 사람 수를 스스로, '2'..'8' = 정한 수. 잘못된 값은 None."""
+    v = (value or "").strip().lower()
+    if v in ("", "0", "off"):
+        return ""
+    if v == "auto":
+        return "auto"
+    if v.isdigit() and 2 <= int(v) <= SPK_MAX:
+        return str(int(v))
+    return None
+
+
+def diarize(audio, speakers, cancel, on_progress=None):
+    """소리(16kHz, float32)를 받아 [(시작, 끝, 화자 번호)] 를 돌려준다. 파이썬을 따로 띄워서 돌린다."""
+    n = -1 if speakers == "auto" else int(speakers)
+    if FAKE:
+        if FAKE_SPK == "fail":
+            raise RuntimeError("fake diarization failure")
+        dur = len(audio) / 16000.0
+        k = 2 if n < 0 else n
+        turns, t, i = [], 0.0, 0
+        while t < dur:
+            if cancel.is_set():
+                raise Cancelled()
+            turns.append((round(t, 2), round(min(dur, t + 4.0), 2), i % k))
+            t += 4.0
+            i += 1
+        if on_progress:
+            on_progress(0.5)
+        time.sleep(FAKE_INSTALL_STEP)
+        if cancel.is_set():
+            raise Cancelled()
+        if on_progress:
+            on_progress(1.0)
+        return turns
+    import numpy as np
+    WORK_DIR.mkdir(parents=True, exist_ok=True)
+    stem = WORK_DIR / ("spk-" + uuid.uuid4().hex)
+    wav, out = Path(str(stem) + ".npy"), Path(str(stem) + ".json")
+    proc = None
+    try:
+        np.save(str(wav), np.asarray(audio, dtype=np.float32))
+        cmd = [runtime_python(), str(Path(__file__).resolve()), "--diarize", str(wav), str(out), str(n),
+               str(spk_dir()), str(cpu_threads())]
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, **_no_window())
+        err_tail = []
+
+        def eat_err():
+            for line in proc.stderr:
+                err_tail.append(line)
+                del err_tail[:-30]
+        threading.Thread(target=eat_err, daemon=True).start()
+
+        def watch():
+            while proc.poll() is None:
+                if cancel.is_set():
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                    return
+                time.sleep(0.3)
+        threading.Thread(target=watch, daemon=True).start()
+        for line in proc.stdout:
+            parts = line.split()
+            if len(parts) == 3 and parts[0] == b"P" and on_progress:
+                try:
+                    a, b = int(parts[1]), int(parts[2])
+                    on_progress(a / b if b > 0 else 0.0)
+                except ValueError:
+                    pass
+        code = proc.wait()
+        if cancel.is_set():
+            raise Cancelled()
+        if code != 0:
+            raise RuntimeError("diarize exit %s: %s" % (code, b"".join(err_tail).decode("utf-8", "replace")[-1500:]))
+        data = json.loads(out.read_text(encoding="utf-8"))
+        return [(float(a), float(b), int(c)) for a, b, c in data]
+    finally:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        for p in (wav, out):
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+def diarize_main(argv):
+    """따로 띄운 파이썬이 하는 일: sorigul.py --diarize <소리.npy> <결과.json> <사람 수|-1> <모델 폴더> <스레드 수>"""
+    i = argv.index("--diarize")
+    wav, out, n, mdir, threads = argv[i + 1], argv[i + 2], int(argv[i + 3]), Path(argv[i + 4]), int(argv[i + 5])
+    import numpy as np
+    import sherpa_onnx
+    audio = np.load(wav)
+    cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+            pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=str(mdir / "segmentation.onnx")),
+            num_threads=threads),
+        embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(mdir / "embedding.onnx"), num_threads=threads),
+        clustering=sherpa_onnx.FastClusteringConfig(num_clusters=n, threshold=SPK_THRESHOLD),
+        min_duration_on=0.3, min_duration_off=0.5)
+    if not cfg.validate():
+        sys.stderr.write("bad diarization config\n")
+        return 2
+    sd = sherpa_onnx.OfflineSpeakerDiarization(cfg)
+    stdout = sys.stdout.buffer
+
+    def progress(done, total):
+        stdout.write(("P %d %d\n" % (done, total)).encode("ascii"))
+        stdout.flush()
+        return 0
+    result = sd.process(audio, callback=progress).sort_by_start_time()
+    turns = [[round(float(r.start), 2), round(float(r.end), 2), int(r.speaker)] for r in result]
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(turns, f)
+    return 0
+
+
+def assign_speakers(segments, turns, merge_small=True):
+    """받아쓴 조각마다 가장 많이 겹치는 화자를 붙인다 (seg['spk'] = 1, 2, ...). 사람 수를 돌려준다.
+    번호는 처음 말한 차례대로 다시 매긴다. merge_small: 아주 잠깐만 나온 화자는 앞사람에게 합친다."""
+    turns = sorted(turns)
+    segs = [s for s in segments if (s.get("text") or "").strip()]
+    for s in segments:
+        s.pop("spk", None)
+    if not segs or not turns:
+        return 0
+    raw = []
+    j = 0
+    for s in segs:
+        a, b = float(s["start"]), float(s["end"])
+        while j < len(turns) and turns[j][1] <= a:
+            j += 1
+        best = {}
+        k = j
+        while k < len(turns) and turns[k][0] < b:
+            ov = min(b, turns[k][1]) - max(a, turns[k][0])
+            if ov > 0:
+                best[turns[k][2]] = best.get(turns[k][2], 0.0) + ov
+            k += 1
+        if best:
+            raw.append(max(best.items(), key=lambda kv: kv[1])[0])
+            continue
+        # 겹치는 구간이 없으면 2초 안에서 가장 가까운 구간의 화자, 그것도 없으면 앞 조각의 화자
+        near, dist = None, 2.0
+        for t in turns[max(0, j - 1):j + 1]:
+            d = max(t[0] - b, a - t[1], 0.0)
+            if d <= dist:
+                near, dist = t[2], d
+        raw.append(near if near is not None else (raw[-1] if raw else None))
+    first = next((x for x in raw if x is not None), None)
+    if first is None:
+        return 0
+    raw = [first if x is None else x for x in raw]
+    if merge_small:
+        total = {}
+        for s, x in zip(segs, raw):
+            total[x] = total.get(x, 0.0) + max(0.0, float(s["end"]) - float(s["start"]))
+        speech = sum(total.values())
+        small = {x for x, t in total.items() if t < max(3.0, speech * 0.005)}
+        if small and len(small) < len(total):
+            for i, x in enumerate(raw):
+                if x in small:
+                    prev = next((raw[m] for m in range(i - 1, -1, -1) if raw[m] not in small), None)
+                    nxt = next((raw[m] for m in range(i + 1, len(raw)) if raw[m] not in small), None)
+                    raw[i] = prev if prev is not None else nxt
+    order = {}
+    for s, x in zip(segs, raw):
+        if x not in order:
+            order[x] = len(order) + 1
+        s["spk"] = order[x]
+    return len(order)
+
+
+def speaker_count(segments):
+    return len({s.get("spk") for s in segments or [] if isinstance(s.get("spk"), int)})
+
+
+def speaker_ids(segments):
+    return sorted({s.get("spk") for s in segments or [] if isinstance(s.get("spk"), int)})
+
+
+def speaker_names(rec):
+    """화면에 보낼 이름 목록: [{"n": 1, "name": "참석자 1"}, ...]"""
+    names = rec.get("spk_names") if isinstance(rec.get("spk_names"), dict) else {}
+    return [{"n": n, "name": spk_name(n, names)} for n in speaker_ids(rec.get("segments"))]
+
+
+SPK_NAME_BAD = re.compile(r"[:\[\]\r\n\t]")
+
+
+def clean_spk_name(name):
+    """참석자 이름: 1~20자, 줄바꿈·쌍점·대괄호는 못 쓴다 (스크립트의 '이름: ' 표시와 시각 표시를 깨뜨리므로)."""
+    name = " ".join(str(name or "").split())
+    if not name or len(name) > 20 or SPK_NAME_BAD.search(name):
+        return None
+    return name
+
+
+def rename_speaker(rid, n, name):
+    """말한 사람 n 의 이름을 바꾼다. 스크립트에서는 문단 앞의 '예전 이름: ' 만 바꾸고, 사용자가 고친 글은 건드리지 않는다."""
+    def change(rec):
+        ids = speaker_ids(rec.get("segments"))
+        if n not in ids:
+            raise UserError("그 참석자를 찾지 못했어요.")
+        names = dict(rec.get("spk_names")) if isinstance(rec.get("spk_names"), dict) else {}
+        for other in ids:
+            if other != n and spk_name(other, names) == name:
+                raise UserError("이미 다른 참석자가 쓰는 이름이에요.")
+        old = spk_name(n, names)
+        if name == SPK_LABEL % n:
+            names.pop(str(n), None)
+        else:
+            names[str(n)] = name
+        rec["spk_names"] = names
+        if old != name:
+            pat = re.compile(r"(?m)^(\s*(?:%s\s?)?)%s: " % (STAMP_RE.pattern, re.escape(old)))
+            rec["script"] = pat.sub(lambda m: m.group(1) + name + ": ", rec.get("script") or "")
+    return update_record(rid, change)
+
+
+class SpkJob:
+    """이미 받아쓴 기록에 말한 사람 나누기. status: decoding, speakers, done, error, cancelled"""
+
+    def __init__(self, rid, speakers):
+        self.id = uuid.uuid4().hex
+        self.rid = rid
+        self.speakers = speakers
+        self.status = "decoding"
+        self.progress = 0.0
+        self.count = 0
+        self.error = ""
+        self.t_start = time.time()
+        self.t_end = None
+        self.cancel = threading.Event()
+        self.lock = threading.Lock()
+
+    def set(self, **kw):
+        with self.lock:
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    @property
+    def active(self):
+        return self.status not in ("done", "error", "cancelled")
+
+    def snapshot(self):
+        with self.lock:
+            return {"id": self.id, "rid": self.rid, "status": self.status, "progress": round(self.progress, 3),
+                    "count": self.count, "error": self.error,
+                    "elapsed": round((self.t_end or time.time()) - self.t_start, 1)}
+
+
+_spk_job = None
+
+
+def run_spk_job(job):
+    try:
+        try:
+            rec = load_record(job.rid)
+        except KeyError:
+            raise UserError("기록을 찾지 못했어요.")
+        p = audio_path(rec)
+        if not (p and p.is_file()):
+            raise UserError("보관한 녹음 파일이 없어서 말한 사람을 나눌 수 없어요.")
+        if FAKE:
+            import array
+            audio = array.array("f", bytes(4 * int(16000 * max(1.0, float(rec.get("duration") or 1.0)))))
+        else:
+            try:
+                audio = decode(p)
+            except Exception:
+                log("speakers: decode failed:", traceback.format_exc())
+                raise UserError("보관한 녹음 파일에서 소리를 읽지 못했어요.")
+        if job.cancel.is_set():
+            raise Cancelled()
+        job.set(status="speakers")
+        turns = diarize(audio, job.speakers, job.cancel, lambda x: job.set(progress=max(job.progress, min(0.999, x))))
+        del audio
+
+        def change(rec):
+            segs = rec.get("segments") or []
+            n = assign_speakers(segs, turns, merge_small=job.speakers == "auto")
+            if n:
+                rec["segments"] = segs
+                rec["spk_names"] = {}      # 번호가 새로 매겨지므로 예전에 바꾼 이름은 지운다
+                rec["script"] = to_text(segs, timestamps=True)
+            job.count = n
+        try:
+            update_record(job.rid, change)
+        except KeyError:
+            raise UserError("기록을 찾지 못했어요.")
+        if not job.count:
+            raise UserError("말한 사람을 찾지 못했어요. 말소리가 너무 짧거나 작을 수 있어요.")
+        job.set(progress=1.0, status="done", t_end=time.time())
+        log("speakers done:", job.rid, job.count, "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except MemoryError:
+        job.set(status="error", t_end=time.time(), error="컴퓨터 메모리가 모자라요. 다른 프로그램을 닫고 다시 해 보세요.")
+    except Exception:
+        log("speakers failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="말한 사람을 나누는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+def speakers_view():
+    inst, job = _spk_install, _spk_job
+    return {"ready": speakers_ready(), "mb": round(sum(f["bytes"] for f in SPK_FILES) / 1e6 + 21),
+            "install": inst.snapshot() if inst else None, "job": job.snapshot() if job else None}
 
 
 # ----------------------------------------------------------------------------
@@ -2373,6 +3019,7 @@ class Handler(BaseHTTPRequestHandler):
                     "ai": ai_status_view() if q.get("ai") == "1" else None,
                     "ai_job": _ai_job.snapshot() if _ai_job else None,
                     "engines": engines_view(),
+                    "speakers": speakers_view(),
                 })
             if path == "/api/records":
                 touch()
@@ -2398,9 +3045,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path == "/api/record":
                     return self._send(200, record_view(rec))
                 if path == "/api/record/srt":
-                    return self._send(200, to_srt(rec["segments"]), "text/plain; charset=utf-8")
-                return self._send(200, to_text(rec["segments"], timestamps=q.get("ts") == "1"),
-                                  "text/plain; charset=utf-8")
+                    return self._send(200, to_srt(rec["segments"], rec.get("spk_names")), "text/plain; charset=utf-8")
+                return self._send(200, to_text(rec["segments"], timestamps=q.get("ts") == "1",
+                                               names=rec.get("spk_names")), "text/plain; charset=utf-8")
             return self._send(404, {"error": "not found"})
         except (BrokenPipeError, ConnectionError):
             pass
@@ -2415,7 +3062,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        global _current, _bye_at, _ai_job, _ai_install
+        global _current, _bye_at, _ai_job, _ai_install, _spk_install, _spk_job
         try:
             if not self._allowed(post=True):
                 self._drain()
@@ -2459,6 +3106,51 @@ class Handler(BaseHTTPRequestHandler):
                 with _state_lock:
                     if _ai_install is not None and not _ai_install.active:
                         _ai_install = None
+                return self._send(200, {"ok": True})
+            if path == "/api/speakers/install":
+                with _state_lock:
+                    if _spk_install is not None and _spk_install.active:
+                        return self._send(409, {"error": "이미 말한 사람 나누기를 준비하는 중이에요."})
+                    inst = SpkInstall()
+                    _spk_install = inst
+                threading.Thread(target=spk_install_run, args=(inst,), daemon=True).start()
+                return self._send(200, {"ok": True, "id": inst.id})
+            if path == "/api/speakers/install/cancel":
+                inst = _spk_install
+                if inst is not None and inst.active:
+                    inst.stop()
+                return self._send(200, {"ok": True})
+            if path == "/api/speakers/install/reset":
+                with _state_lock:
+                    if _spk_install is not None and not _spk_install.active:
+                        _spk_install = None
+                return self._send(200, {"ok": True})
+            if path == "/api/record/speakers":
+                return self._spk_start(q)
+            if path == "/api/record/speaker-name":
+                name = clean_spk_name(q.get("name", ""))
+                if name is None:
+                    return self._send(400, {"error": "이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요."})
+                try:
+                    n = int(q.get("n", ""))
+                except ValueError:
+                    return self._send(400, {"error": "그 참석자를 찾지 못했어요."})
+                try:
+                    rec = rename_speaker(q.get("id", ""), n, name)
+                except KeyError:
+                    return self._send(404, {"error": "기록을 찾지 못했어요."})
+                except UserError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, record_view(rec))
+            if path == "/api/speakers/cancel":
+                sj = _spk_job
+                if sj is not None and sj.active:
+                    sj.cancel.set()
+                return self._send(200, {"ok": True})
+            if path == "/api/speakers/reset":
+                with _state_lock:
+                    if _spk_job is not None and not _spk_job.active:
+                        _spk_job = None
                 return self._send(200, {"ok": True})
             if path == "/api/ai/open-download":
                 try:
@@ -2525,6 +3217,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(data["keep_audio"], bool):
                     return self._send(400, {"error": "설정이 올바르지 않아요."})
                 change["keep_audio"] = data["keep_audio"]
+            if "minutes_style" in data:
+                style = data["minutes_style"]
+                if not isinstance(style, str):
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                style = style.replace("\r\n", "\n").replace("\r", "\n").strip()
+                if len(style) > MINUTES_STYLE_MAX:
+                    return self._send(400, {"error": "예전 회의록은 %d자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요." % MINUTES_STYLE_MAX})
+                change["minutes_style"] = style
             if change:
                 update_settings(change)
             return self._send(200, get_settings())
@@ -2683,6 +3383,36 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=ai_install_run, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 
+    def _spk_start(self, q):
+        global _spk_job
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        speakers = parse_speakers(q.get("n", "auto"))
+        if not speakers:
+            return self._send(400, {"error": "설정이 올바르지 않아요."})
+        if not speakers_ready():
+            return self._send(400, {"error": SPK_MISSING})
+        p = audio_path(rec)
+        if not (p and p.is_file()):
+            return self._send(400, {"error": "보관한 녹음 파일이 없어서 말한 사람을 나눌 수 없어요."})
+        if not rec.get("segments"):
+            return self._send(400, {"error": "이 기록에는 받아쓴 시각이 없어서 말한 사람을 나눌 수 없어요."})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 글을 만드는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "이미 말한 사람을 나누는 중이에요."})
+            job = SpkJob(rid, speakers)
+            _spk_job = job
+        log("speakers start:", rid, speakers)
+        threading.Thread(target=run_spk_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
     def _ai_reset(self):
         global _ai_job
         with _state_lock:
@@ -2708,6 +3438,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             if _ai_job is not None and _ai_job.active:
                 return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = AiJob(rid, kinds, model)
             _ai_job = job
         update_settings({"ai_model": model})
@@ -2736,9 +3468,13 @@ class Handler(BaseHTTPRequestHandler):
         vocab = q.get("vocab", "0")
         auto = q.get("auto", "none")
         memo = q.get("memo") or ""
-        if vocab not in ("0", "1") or auto not in ("none", "summary", "all"):
+        speakers = parse_speakers(q.get("speakers", ""))
+        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None:
             self._drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
+        if speakers and not speakers_ready():
+            self._drain()
+            return self._send(400, {"error": SPK_MISSING})
         if len(memo) > 5000:
             self._drain()
             return self._send(400, {"error": "메모가 너무 길어요. 5000자까지 쓸 수 있어요."})
@@ -2756,18 +3492,22 @@ class Handler(BaseHTTPRequestHandler):
                 busy = True
             elif _ai_job is not None and _ai_job.active:
                 busy = True
+            elif _spk_job is not None and _spk_job.active:
+                busy = True
             else:
                 busy = False
                 ext = re.sub(r"[^A-Za-z0-9]", "", Path(name).suffix)[:8]
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords)
+                          auto=auto, hotwords=hotwords, speakers=speakers)
                 _current = job
         if busy:
             self._drain()
             if _ai_job is not None and _ai_job.active:
                 return self._send(409, {"error": "AI가 글을 만드는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."})
             return self._send(409, {"error": "지금 다른 파일을 받아쓰는 중이에요."})
         try:
             remaining = length
@@ -2862,6 +3602,12 @@ def selfcheck():
 
 
 def main(argv):
+    if "--diarize" in argv:
+        try:
+            return diarize_main(argv)
+        except Exception:
+            sys.stderr.write(traceback.format_exc())
+            return 1
     if "--selfcheck-cohere" in argv:
         try:
             return selfcheck_cohere()

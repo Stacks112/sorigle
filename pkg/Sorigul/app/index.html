@@ -244,6 +244,17 @@
   .sent { border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color .15s; }
   .sent.now { background: var(--sent-now); color: var(--sent-now-ink); padding: 1px 0; }
   .srows.playable .sent { cursor: pointer; }
+  .srow .sbody { min-width: 0; }
+  button.spk { display: inline-flex; align-items: center; gap: 7px; min-height: 0; padding: 1px 6px 1px 0; margin-bottom: 2px; border: 0; border-radius: 6px;
+    background: none; color: var(--ink); font-size: 13px; font-weight: 700; }
+  button.spk::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--spk, var(--muted)); flex: none; }
+  button.spk:hover:not(:disabled) { background: none; text-decoration: underline; text-underline-offset: 3px; }
+  .spk-setup { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); font-size: 13.5px; }
+  .spk-setup p { color: var(--soft); margin-bottom: 8px; }
+  .spk-setup .bar { background: var(--surface); }
+  .inline-field { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13.5px; font-weight: 600; }
+  .inline-field select { width: auto; min-width: 150px; }
+  #set-style { width: 100%; min-height: 120px; font-size: 13.5px; line-height: 1.55; }
   .srow.flash { animation: flash 1.6s ease-out; }
   @keyframes flash { 0%, 30% { background: var(--mark); } 100% { background: transparent; } }
   .stamp {
@@ -560,6 +571,7 @@
             <label class="check"><input type="checkbox" id="ts" checked> 문단마다 시간 표시</label>
             <span class="note" id="saved-note"></span>
             <span class="spacer"></span>
+            <button type="button" id="btn-spk" class="hidden"><i data-icon="users"></i><span>말한 사람 나누기</span></button>
             <button type="button" id="btn-copy"><i data-icon="copy"></i>전체 복사</button>
           </div>
         </section>
@@ -738,6 +750,34 @@
             </div>
             <span class="optnote"><span id="vocab-note"></span> <button type="button" class="link" id="btn-go-vocab">단어장 열기</button></span>
           </div>
+          <div class="field" id="spk-field">
+            <div class="toggle-row">
+              <label for="use-spk">말한 사람 나누기</label>
+              <span class="switch"><input type="checkbox" id="use-spk" role="switch"><span></span></span>
+            </div>
+            <span class="optnote" id="spk-note"></span>
+            <label class="inline-field hidden" id="spk-count-row">사람 수
+              <select id="spk-count">
+                <option value="auto" selected>자동으로 세기</option><option value="2">2명</option><option value="3">3명</option><option value="4">4명</option>
+                <option value="5">5명</option><option value="6">6명</option><option value="7">7명</option><option value="8">8명</option>
+              </select>
+            </label>
+            <div class="spk-setup js-spk-setup hidden">
+              <div class="js-spk-idle">
+                <p>처음 한 번만 목소리를 가려내는 부품(약 <span class="js-spk-mb">55</span>MB)을 이 PC에 내려받아요. 인터넷이 연결돼 있어야 해요.</p>
+                <p class="notice hidden js-spk-error" role="alert"></p>
+                <button type="button" class="js-spk-install">말한 사람 나누기 준비하기</button>
+              </div>
+              <div class="js-spk-run hidden">
+                <p class="js-spk-status" role="status" style="font-weight:600; margin-bottom:6px; color:var(--ink)"></p>
+                <div class="bar busy js-spk-bar"><div class="js-spk-fill"></div></div>
+                <div class="row" style="margin-top:10px; justify-content:space-between">
+                  <span class="note">끝날 때까지 소리글 창을 닫지 말아 주세요.</span>
+                  <button type="button" class="js-spk-inst-cancel">그만하기</button>
+                </div>
+              </div>
+            </div>
+          </div>
           <label class="field">메모 <span class="optnote">(선택) 기록에 함께 남겨 둘 내용</span><textarea id="new-memo" maxlength="5000" rows="2" style="min-height:64px"></textarea></label>
         </div>
       </div>
@@ -770,6 +810,19 @@
         <p class="notice hidden" id="set-error" style="margin-top:10px"></p>
       </div>
       <div class="set-sec">
+        <h3 id="style-label">회의록 말투 따라 쓰기</h3>
+        <p class="optnote" style="margin-bottom:10px">예전에 쓴 회의록 하나를 넣어 두면, 새 회의록을 그 짜임새와 말투에 맞춰 써요. 예전 회의의 내용은 가져오지 않아요. 넣은 글은 이 PC 안에만 저장돼요.</p>
+        <textarea id="set-style" maxlength="6000" rows="6" spellcheck="false" aria-labelledby="style-label" placeholder="예전에 쓴 회의록을 여기에 붙여 넣으세요"></textarea>
+        <div class="row" style="margin-top:10px; flex-wrap:wrap">
+          <button type="button" id="btn-style-file"><i data-icon="upload"></i>글 파일에서 불러오기</button>
+          <input id="style-file" type="file" class="hidden" accept=".txt,.md,text/plain">
+          <button type="button" id="btn-style-clear">지우기</button>
+          <span class="spacer"></span>
+          <button type="button" class="primary" id="btn-style-save">저장</button>
+        </div>
+        <p class="optnote" id="style-state" style="margin-top:8px" aria-live="polite"></p>
+      </div>
+      <div class="set-sec">
         <h3>저장 위치</h3>
         <p class="optnote" style="margin-bottom:10px">받아쓴 글은 ‘받아쓴 글’ 폴더에도 글 파일로 저장돼요.</p>
         <button type="button" id="btn-open-folder"><i data-icon="folder"></i>저장 폴더 열기</button>
@@ -779,12 +832,59 @@
   </div>
 </div>
 
+<!-- 말한 사람 나누기 (이미 받아쓴 기록) -->
+<div id="dlg-spk" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="spk-dlg-title">
+  <div class="dialog md">
+    <div class="dlg-head"><h2 id="spk-dlg-title">말한 사람 나누기</h2><button type="button" class="icon-btn ghost" id="spk-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body">
+      <p class="optnote" style="font-size:14px; margin-bottom:10px">녹음의 목소리를 듣고 누가 말했는지 가려내서, 문단마다 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 이름은 표시를 눌러 바꿀 수 있어요. 목소리가 비슷하거나 여럿이 한꺼번에 말한 곳은 틀릴 수 있어요.</p>
+      <p class="notice hidden" id="spk-noaudio">이 기록은 녹음 파일을 보관하지 않아서 말한 사람을 나눌 수 없어요. 설정에서 ‘녹음 파일도 함께 보관하기’를 켠 뒤 다시 받아쓰면 돼요.</p>
+      <div id="spk-form">
+        <label class="inline-field" id="spk-rec-count-row">사람 수
+          <select id="spk-rec-count">
+            <option value="auto" selected>자동으로 세기</option><option value="2">2명</option><option value="3">3명</option><option value="4">4명</option>
+            <option value="5">5명</option><option value="6">6명</option><option value="7">7명</option><option value="8">8명</option>
+          </select>
+        </label>
+        <p class="optnote" style="margin-top:8px">몇 명인지 알면 골라 주세요. 더 정확하게 나눠요.</p>
+        <p class="optnote" id="spk-warn" style="margin-top:8px"></p>
+        <div class="spk-setup js-spk-setup hidden">
+          <div class="js-spk-idle">
+            <p>처음 한 번만 목소리를 가려내는 부품(약 <span class="js-spk-mb">55</span>MB)을 이 PC에 내려받아요. 인터넷이 연결돼 있어야 해요.</p>
+            <p class="notice hidden js-spk-error" role="alert"></p>
+            <button type="button" class="js-spk-install">말한 사람 나누기 준비하기</button>
+          </div>
+          <div class="js-spk-run hidden">
+            <p class="js-spk-status" role="status" style="font-weight:600; margin-bottom:6px; color:var(--ink)"></p>
+            <div class="bar busy js-spk-bar"><div class="js-spk-fill"></div></div>
+            <div class="row" style="margin-top:10px; justify-content:space-between">
+              <span class="note">끝날 때까지 소리글 창을 닫지 말아 주세요.</span>
+              <button type="button" class="js-spk-inst-cancel">그만하기</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div id="spk-run" class="hidden">
+        <p class="status" id="spk-run-status" role="status" style="font-weight:600; margin-bottom:6px"></p>
+        <div class="bar busy" id="spk-run-bar"><div id="spk-run-fill"></div></div>
+        <p class="optnote" style="margin-top:8px">한 시간 녹음에 10분쯤 걸릴 수 있어요. 창을 닫아도 계속해요.</p>
+      </div>
+      <p class="notice hidden" id="spk-error" role="alert" style="margin-top:12px"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="spk-cancel">닫기</button>
+      <button type="button" id="spk-stop" class="hidden">그만하기</button>
+      <button type="button" class="primary" id="spk-go">나누기 시작</button>
+    </div>
+  </div>
+</div>
+
 <!-- 이름 적기 (폴더) -->
 <div id="dlg-name" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="name-title">
   <div class="dialog sm">
     <div class="dlg-head"><h2 id="name-title">새 폴더</h2><button type="button" class="icon-btn ghost" id="name-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <label class="field">폴더 이름<input id="name-input" maxlength="30" data-autofocus></label>
+      <label class="field"><span id="name-label">폴더 이름</span><input id="name-input" maxlength="30" data-autofocus></label>
       <p class="notice hidden" id="name-error" style="margin-top:12px" role="alert"></p>
     </div>
     <div class="dlg-foot"><button type="button" id="name-cancel">취소</button><button type="button" class="primary" id="name-ok">확인</button></div>
@@ -869,7 +969,8 @@
     spark: "M12 4l1.8 4.6L18.5 10l-4.7 1.6L12 16l-1.8-4.4L5.5 10l4.7-1.4zM18 16l.7 1.6 1.6.7-1.6.7L18 20.6l-.7-1.6-1.6-.7 1.6-.7z",
     pause: "M9 6v12M15 6v12", stop: "M7 7h10v10H7z",
     lock: "M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",
-    trash: "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"
+    trash: "M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13",
+    users: "M9 11a3 3 0 1 0 0-6a3 3 0 0 0 0 6M3.5 19a5.5 5.5 0 0 1 11 0M16 5.3a3 3 0 0 1 0 5.4M17.5 14a5.5 5.5 0 0 1 3 5"
   };
   var SVGNS = "http://www.w3.org/2000/svg";
   function icon(name) {
@@ -1325,14 +1426,18 @@
 
   // ---------------------------------------------------------------- 폴더
   var nameSubmit = null;
-  function askName(title, initial, submit) {
+  var nameEmpty = "";
+  function askName(title, initial, submit, o) {
+    o = o || {};
     $("name-title").textContent = title; $("name-input").value = initial || "";
+    $("name-label").textContent = o.label || "폴더 이름"; $("name-input").maxLength = o.max || 30;
+    nameEmpty = o.empty || "폴더 이름을 적어 주세요.";
     $("name-error").classList.add("hidden"); $("name-ok").disabled = false;
     nameSubmit = submit; openDialog("dlg-name");
   }
   function nameOk() {
     var v = $("name-input").value.trim();
-    if (!v) { showNameErr("폴더 이름을 적어 주세요."); return; }
+    if (!v) { showNameErr(nameEmpty); return; }
     $("name-ok").disabled = true;
     nameSubmit(v).then(function (err) {
       $("name-ok").disabled = false;
@@ -1437,15 +1542,31 @@
     $("auto").value = o.auto || (aiReady() ? "summary" : "none"); if (!$("auto").value) $("auto").value = "none";
     fillFolderSelect($("new-folder"), o.folder || "");
     $("use-vocab").checked = !!o.vocab;
+    wantSpk = !!o.speakers; $("spk-count").value = parseSpk(o.speakers) || "auto";
     $("new-memo").value = "";
-    renderVocabOption(); renderAutoNote();
+    renderVocabOption(); renderAutoNote(); renderSpkOption();
     setFile(f || null);
     openDialog("dlg-new");
     loadVocab(); schedule(0);
   }
   function currentOpts() {
-    return { lang: $("lang").value, quality: quality(), auto: $("auto").value, folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled };
+    return { lang: $("lang").value, quality: quality(), auto: $("auto").value, folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled,
+             speakers: $("use-spk").checked && !$("use-spk").disabled ? (parseSpk($("spk-count").value) || "auto") : "" };
   }
+  // 말한 사람 나누기 선택지: 부품이 준비돼 있어야 켤 수 있다. 준비가 끝나면 켜려던 스위치를 켜 준다.
+  var spk = null, wantSpk = false;
+  function parseSpk(v) { return v === "auto" || /^[2-8]$/.test(String(v || "")) ? String(v) : ""; }
+  function spkReady() { return !!(spk && spk.ready); }
+  function renderSpkOption() {
+    var box = $("use-spk"), ready = spkReady();
+    box.disabled = !ready;
+    box.checked = ready && wantSpk;
+    $("spk-count-row").classList.toggle("hidden", !box.checked);
+    $("spk-note").textContent = ready
+      ? "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 받아쓴 뒤에 시간이 조금 더 걸려요."
+      : "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 쓰려면 먼저 아래 단추로 준비해 주세요.";
+  }
+  $("use-spk").addEventListener("change", function () { wantSpk = $("use-spk").checked; renderSpkOption(); });
   var drop = $("drop"), input = $("file");
   drop.addEventListener("click", function () { input.click(); });
   activateOnKey(drop, function () { input.click(); });
@@ -1494,7 +1615,7 @@
     show("run"); renderRun({ status: "opening", filename: name });
     var url = "/api/start?name=" + enc(name) + "&lang=" + enc(o.lang || "ko") + "&quality=" + enc(o.quality || "accurate") +
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
-              (o.memo ? "&memo=" + enc(o.memo) : "");
+              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.memo ? "&memo=" + enc(o.memo) : "");
     api("POST", url, blob).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
@@ -1528,12 +1649,18 @@
       d = (job.filename || "") + (job.duration ? " · 녹음 길이 " + fmtDur(job.duration) : "") +
           (job.eta != null ? " · 약 " + fmtDur(Math.max(60, job.eta)) + " 남음" : "");
     }
+    else if (job.status === "speakers") {
+      busy = !(job.spk_progress > 0); pct = (job.spk_progress || 0) * 100;
+      s = "말한 사람을 나누는 중…" + (busy ? "" : " " + Math.floor(pct) + "%");
+      d = (job.filename || "") + " · 받아쓰기는 끝났어요. 목소리를 듣고 누가 말했는지 가려내고 있어요";
+    }
     if ($("btn-cancel").disabled && job.status !== "opening") s = "멈추는 중…";
     $("run-status").textContent = s; $("run-sub").textContent = d;
     bar.classList.toggle("busy", busy); fill.style.width = busy ? "" : pct.toFixed(1) + "%";
-    if (view === "run") document.title = job.status === "transcribing" ? Math.floor(pct) + "% · 소리글" : "소리글";
+    var showPct = (job.status === "transcribing" || job.status === "speakers") && !busy;
+    if (view === "run") document.title = showPct ? Math.floor(pct) + "% · 소리글" : "소리글";
     $("nav-run").classList.remove("hidden");
-    $("nav-run-pct").textContent = job.status === "transcribing" ? Math.floor(pct) + "%" : "";
+    $("nav-run-pct").textContent = showPct ? Math.floor(pct) + "%" : "";
   }
   function hideRunNav() { $("nav-run").classList.add("hidden"); if (view === "run") $("nav-run").removeAttribute("aria-current"); }
   function appendSegments(segs) {
@@ -1555,10 +1682,12 @@
       models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) engines = st.engines; updateHint();
       if (st.ai) { var was = aiReady(); ai = st.ai; if (was !== aiReady()) renderAutoNote(); renderHomeAi(); renderInstall(); }
       aiJob = st.ai_job || null;
+      if (st.speakers) { spk = st.speakers; renderSpk(); }
       if (uploading) { schedule(1000); return; }
       var next = handleJob(st.job);
       handleAi();
-      if (next == null) next = instActive() ? 1000 : view === "rec" ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
+      handleSpkJob();
+      if (next == null) next = instActive() || spkInstActive() || spkJobActive() ? 1000 : view === "rec" ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
       schedule(next);
     }).catch(function () {
       fails += 1;
@@ -1579,7 +1708,8 @@
         handledJob = job.id; $("btn-cancel").disabled = false; hideRunNav();
         api("POST", "/api/reset").catch(function () {});
         jobId = null; nSeg = 0; setFile(null);
-        var note = "다 받아썼어요 · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "");
+        var note = "다 받아썼어요 · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "") +
+                   (job.spk_count ? " · 참석자 " + job.spk_count + "명으로 나눴어요" : "") + (job.spk_error ? " · " + job.spk_error : "");
         if (job.record_id && view === "run") openRecord(job.record_id, { note: note });
         else {
           loadRecords();
@@ -1628,6 +1758,7 @@
       $("save-state").textContent = "";
       $("ai-error").classList.add("hidden");
       $("script-q").value = "";
+      renderSpkButton();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
       setupAudio();
@@ -1660,11 +1791,11 @@
   }
   function flushSave(beacon) {
     clearTimeout(saveTimer);
-    if (!rec || !Object.keys(dirty).length) return;
+    if (!rec || !Object.keys(dirty).length) return Promise.resolve();
     var body = JSON.stringify(dirty), url = "/api/record/save?id=" + enc(rec.id), sentFolder = "folder" in dirty || "star" in dirty || "title" in dirty;
     dirty = {};
-    if (beacon) { try { navigator.sendBeacon(url, body); } catch (e) {} return; }
-    api("POST", url, body).then(function (r) {
+    if (beacon) { try { navigator.sendBeacon(url, body); } catch (e) {} return Promise.resolve(); }
+    return api("POST", url, body).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.ok) {
           $("save-state").textContent = "저장됨";
@@ -1707,15 +1838,52 @@
     b.addEventListener("click", function (e) { e.stopPropagation(); seekTo(t, true); });
     return b;
   }
+  // 말한 사람 표시 (누르면 이름을 바꾼다)
+  var SPK_COLORS = ["#3b6fd4", "#d1543b", "#2f9e77", "#b7791f", "#8b5fc7", "#c2478f", "#3a9bb5", "#6b7280"];
+  function makeSpk(who) {
+    var b = el("button", "spk", who.name); b.type = "button";
+    b.style.setProperty("--spk", SPK_COLORS[(who.n - 1) % SPK_COLORS.length]);
+    b.title = "이름 바꾸기"; b.setAttribute("aria-label", who.name + " · 이름 바꾸기");
+    b.setAttribute("data-spk", String(who.n));
+    b.addEventListener("click", function (e) { e.stopPropagation(); renameSpk(who); });
+    return b;
+  }
+  function renameSpk(who) {
+    if (!rec || scriptEditing) return;
+    var id = rec.id;
+    askName("참석자 이름 바꾸기", who.name, function (name) {
+      return flushSave().then(function () {
+        return api("POST", "/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name));
+      }).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          if (!r.ok) return j.error || "이름을 바꾸지 못했어요.";
+          if (rec && rec.id === id) {
+            rec.script = j.script || ""; rec.speaker_names = j.speaker_names || []; rec.speakers = j.speakers || 0;
+            $("text").value = rec.script; renderRows();
+          }
+          toast("‘" + who.name + "’을(를) ‘" + name + "’(으)로 바꿨어요.");
+          return "";
+        });
+      }).catch(function () { return "이름을 바꾸지 못했어요."; });
+    }, { label: "이름", empty: "이름을 적어 주세요.", max: 20 });
+  }
   function renderRows() {
     var box = $("script-rows"); clear(box); rows = [];
+    var names = ((rec && rec.speaker_names) || []).slice().sort(function (a, b) { return b.name.length - a.name.length; });
     (rec && rec.script || "").split(/\r?\n/).forEach(function (line) {
       if (!line.trim()) return;
       var m = STAMP_LINE.exec(line), row = el("div", "srow"), t = null;
       if (m) { t = parseClock(m[1]); row.appendChild(makeStamp(t)); }
       else row.appendChild(el("span"));
-      var tx = el("div", "stext", m ? m[2] : line);
-      row.appendChild(tx); box.appendChild(row);
+      // 말한 사람 표시: 문단 앞의 "이름: " 이 이 기록의 참석자 이름과 똑같을 때만 표시로 바꾼다
+      var body = m ? m[2] : line, who = null;
+      for (var i = 0; i < names.length; i++) {
+        if (body.indexOf(names[i].name + ": ") === 0) { who = names[i]; body = body.slice(names[i].name.length + 2); break; }
+      }
+      var wrap = el("div", "sbody");
+      if (who) wrap.appendChild(makeSpk(who));
+      var tx = el("div", "stext", body);
+      wrap.appendChild(tx); row.appendChild(wrap); box.appendChild(row);
       rows.push({ t: t, el: row, textEl: tx, text: tx.textContent, sents: [] });
     });
     timeSentences();
@@ -2407,6 +2575,127 @@
   $("vocab-input").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addWord(); } });
 
   // ---------------------------------------------------------------- 설정
+  // ---------------------------------------------------------------- 말한 사람 나누기
+  function spkInstActive() { var i = spk && spk.install; return !!i && (i.status === "installing" || i.status === "downloading"); }
+  function spkJobActive() { var j = spk && spk.job; return !!j && (j.status === "decoding" || j.status === "speakers"); }
+  var seenSpkInst = null, spkAsked = false, handledSpk = null;
+  // 준비(부품 내려받기) 묶음을 그린다. 새 받아쓰기 창과 기록 화면의 창에 같은 묶음이 하나씩 있다.
+  function renderSpk() {
+    var i = spk && spk.install, act = spkInstActive(), ready = spkReady();
+    eachEl(".js-spk-setup", function (e) { e.classList.toggle("hidden", ready); });
+    eachEl(".js-spk-idle", function (e) { e.classList.toggle("hidden", act); });
+    eachEl(".js-spk-run", function (e) { e.classList.toggle("hidden", !act); });
+    eachEl(".js-spk-mb", function (e) { if (spk && spk.mb) e.textContent = String(spk.mb); });
+    eachEl(".js-spk-install", function (e) { if (!spkAsked) e.disabled = false; });
+    var err = !act && i && i.status === "error" ? (i.error || "준비하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.") : "";
+    eachEl(".js-spk-error", function (e) { e.textContent = err; e.classList.toggle("hidden", !err); });
+    if (act) {
+      seenSpkInst = i.id; spkAsked = false;
+      var busy = true, pct = 0, s = "부품을 설치하는 중…";
+      if (i.status === "downloading") {
+        s = "목소리를 가려내는 모델을 내려받는 중…";
+        if (i.total > 0) { busy = false; pct = Math.min(99, i.done / i.total * 100); s += " " + fmtSize(i.done) + " / " + fmtSize(i.total); }
+      }
+      eachEl(".js-spk-status", function (e) { e.textContent = s; });
+      eachEl(".js-spk-bar", function (e) { e.classList.toggle("busy", busy); });
+      eachEl(".js-spk-fill", function (e) { e.style.width = busy ? "" : pct.toFixed(1) + "%"; });
+      eachEl(".js-spk-inst-cancel", function (e) { e.disabled = false; });
+    } else if (i && seenSpkInst === i.id) {
+      seenSpkInst = null;
+      if (i.status === "done") { wantSpk = true; toast("말한 사람 나누기를 쓸 준비가 됐어요."); api("POST", "/api/speakers/install/reset").catch(function () {}); }
+      else if (i.status === "cancelled") { toast("준비를 멈췄어요."); api("POST", "/api/speakers/install/reset").catch(function () {}); }
+    }
+    renderSpkOption(); renderSpkDialog();
+  }
+  eachEl(".js-spk-install", function (b) {
+    b.addEventListener("click", function () {
+      spkAsked = true; eachEl(".js-spk-install", function (e) { e.disabled = true; });
+      postJSON("/api/speakers/install").then(function (res) {
+        spkAsked = false;
+        if (!res.ok) toast(res.j.error || "준비를 시작하지 못했어요.");
+        schedule(0);
+      }).catch(function () { spkAsked = false; toast("준비를 시작하지 못했어요."); schedule(0); });
+    });
+  });
+  eachEl(".js-spk-inst-cancel", function (b) {
+    b.addEventListener("click", function () {
+      b.disabled = true;
+      api("POST", "/api/speakers/install/cancel").then(function () { schedule(300); }).catch(function () {});
+    });
+  });
+  // 기록 화면의 단추와 창
+  function renderSpkButton() {
+    var b = $("btn-spk"), on = !!(rec && rec.has_segments);
+    b.classList.toggle("hidden", !on);
+    b.lastChild.textContent = rec && rec.speakers > 0 ? "말한 사람 다시 나누기" : "말한 사람 나누기";
+  }
+  function spkJobHere() { return !!(rec && spk && spk.job && spk.job.rid === rec.id && spkJobActive()); }
+  function renderSpkDialog() {
+    if (dlgStack.indexOf("dlg-spk") < 0 || !rec) return;
+    var running = spkJobHere(), noAudio = !rec.has_audio, ready = spkReady();
+    $("spk-noaudio").classList.toggle("hidden", !noAudio || running);
+    $("spk-form").classList.toggle("hidden", noAudio || running);
+    $("spk-rec-count-row").classList.toggle("hidden", !ready);
+    $("spk-run").classList.toggle("hidden", !running);
+    $("spk-go").classList.toggle("hidden", noAudio || running || !ready);
+    $("spk-stop").classList.toggle("hidden", !running);
+    $("spk-warn").textContent = rec.speakers > 0
+      ? "다시 나누면 참석자 번호가 새로 매겨지고, 바꿔 둔 이름과 직접 고친 스크립트는 처음 받아쓴 글로 돌아가요."
+      : "나누고 나면 스크립트가 처음 받아쓴 글로 다시 만들어져요. 직접 고친 내용이 있으면 사라져요.";
+    if (running) {
+      var j = spk.job, busy = !(j.status === "speakers" && j.progress > 0), pct = (j.progress || 0) * 100;
+      $("spk-run-status").textContent = $("spk-stop").disabled ? "멈추는 중…" :
+        j.status === "decoding" ? "녹음을 읽는 중…" : "말한 사람을 나누는 중…" + (busy ? "" : " " + Math.floor(pct) + "%");
+      $("spk-run-bar").classList.toggle("busy", busy); $("spk-run-fill").style.width = busy ? "" : pct.toFixed(1) + "%";
+    }
+  }
+  $("btn-spk").addEventListener("click", function () {
+    if (!rec) return;
+    $("spk-error").classList.add("hidden"); $("spk-go").disabled = false; $("spk-stop").disabled = false;
+    openDialog("dlg-spk"); renderSpkDialog(); schedule(0);
+  });
+  $("spk-close").addEventListener("click", function () { closeDialog("dlg-spk"); });
+  $("spk-cancel").addEventListener("click", function () { closeDialog("dlg-spk"); });
+  $("spk-go").addEventListener("click", function () {
+    if (!rec) return;
+    var id = rec.id, n = parseSpk($("spk-rec-count").value) || "auto";
+    $("spk-go").disabled = true; $("spk-error").classList.add("hidden");
+    flushSave().then(function () {
+      return postJSON("/api/record/speakers?id=" + enc(id) + "&n=" + enc(n));
+    }).then(function (res) {
+      $("spk-go").disabled = false;
+      if (!res.ok) { var e = $("spk-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
+      $("spk-stop").disabled = false;
+      schedule(0);
+    }).catch(function () {
+      $("spk-go").disabled = false;
+      var e = $("spk-error"); e.textContent = "시작하지 못했어요. 다시 눌러 주세요."; e.classList.remove("hidden");
+    });
+  });
+  $("spk-stop").addEventListener("click", function () {
+    $("spk-stop").disabled = true; renderSpkDialog();
+    api("POST", "/api/speakers/cancel").then(function () { schedule(300); }).catch(function () {});
+  });
+  // 이미 받아쓴 기록의 말한 사람 나누기가 끝났을 때
+  function handleSpkJob() {
+    var j = spk && spk.job;
+    if (!j || spkJobActive() || handledSpk === j.id) return;
+    handledSpk = j.id;
+    api("POST", "/api/speakers/reset").catch(function () {});
+    var here = !!(rec && rec.id === j.rid);
+    if (j.status === "done") {
+      if (dlgStack.indexOf("dlg-spk") >= 0) closeDialog("dlg-spk");
+      toast("참석자 " + j.count + "명으로 나눴어요. 이름은 표시를 눌러 바꿀 수 있어요.");
+      if (here) { dirty = {}; openRecord(j.rid, { tab: docTab, note: "참석자 " + j.count + "명으로 나눴어요" }); }
+      else loadRecords();
+    } else if (j.status === "cancelled") { toast("말한 사람 나누기를 멈췄어요. 스크립트는 그대로예요."); renderSpkDialog(); }
+    else {
+      var msg = j.error || "말한 사람을 나누지 못했어요.";
+      if (here && dlgStack.indexOf("dlg-spk") >= 0) { var e = $("spk-error"); e.textContent = msg; e.classList.remove("hidden"); renderSpkDialog(); }
+      else toast(msg);
+    }
+  }
+
   function applyTheme(t) {
     t = t === "dark" ? "dark" : "light";
     document.documentElement.setAttribute("data-theme", t);
@@ -2416,7 +2705,48 @@
     $("theme-dark").checked = settings.theme === "dark"; $("theme-light").checked = settings.theme !== "dark";
     syncSeg("theme");
     $("set-keep-audio").checked = settings.keep_audio !== false;
+    if (!styleDirty) { $("set-style").value = settings.minutes_style || ""; renderStyleState(""); }
   }
+  // 회의록 말투 따라 쓰기: 예전 회의록 하나를 넣어 둔다
+  var styleDirty = false;
+  function renderStyleState(msg) {
+    var saved = (settings.minutes_style || "").trim();
+    $("style-state").textContent = msg || (styleDirty ? "아직 저장하지 않았어요." :
+      saved ? "넣어 둔 회의록이 있어요(" + saved.length + "자). 회의록을 만들 때 이 짜임새와 말투를 따라 써요." : "넣어 둔 회의록이 없어요. 기본 형식으로 회의록을 써요.");
+    $("btn-style-save").disabled = !styleDirty;
+    $("btn-style-clear").disabled = !saved && !$("set-style").value;
+  }
+  function saveStyle(text) {
+    $("btn-style-save").disabled = true;
+    postJSON("/api/settings", { minutes_style: text }).then(function (res) {
+      if (!res.ok) { renderStyleState(res.j.error || "저장하지 못했어요."); $("btn-style-save").disabled = false; return; }
+      settings = res.j; styleDirty = false; $("set-style").value = settings.minutes_style || "";
+      renderStyleState(text.trim() ? "저장했어요. 다음에 만드는 회의록부터 이 짜임새와 말투를 따라 써요." : "지웠어요. 기본 형식으로 회의록을 써요.");
+    }).catch(function () { renderStyleState("저장하지 못했어요."); $("btn-style-save").disabled = false; });
+  }
+  $("set-style").addEventListener("input", function () { styleDirty = true; renderStyleState(""); });
+  $("btn-style-save").addEventListener("click", function () { saveStyle($("set-style").value); });
+  $("btn-style-clear").addEventListener("click", function () { $("set-style").value = ""; saveStyle(""); });
+  $("btn-style-file").addEventListener("click", function () { $("style-file").click(); });
+  // 메모장으로 저장한 글 파일은 UTF-8 이 아닐 수 있어서(예전 한글 윈도우 방식), 깨지면 그 방식으로 다시 읽는다
+  function decodeText(buf) {
+    try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+    catch (e) { try { return new TextDecoder("euc-kr").decode(buf); } catch (e2) { return new TextDecoder("utf-8").decode(buf); } }
+  }
+  $("style-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (!f) return;
+    if (f.size > 200000) { renderStyleState("파일이 너무 커요. 회의록 하나만 든 글 파일(.txt)을 골라 주세요."); return; }
+    var fr = new FileReader();
+    fr.onload = function () {
+      var t = decodeText(fr.result).replace(/^\uFEFF/, "").trim();
+      if (t.length > 6000) t = t.slice(0, 6000);
+      $("set-style").value = t; styleDirty = true;
+      renderStyleState("불러왔어요. [저장]을 누르면 넣어 둬요.");
+    };
+    fr.onerror = function () { renderStyleState("파일을 읽지 못했어요."); };
+    fr.readAsArrayBuffer(f);
+  });
   function loadSettings() {
     return getJSON("/api/settings").then(function (j) { settings = j; applyTheme(j.theme); renderSettings(); }).catch(function () {});
   }
@@ -2427,7 +2757,7 @@
       settings = res.j; renderSettings();
     }).catch(function () { var e = $("set-error"); e.textContent = "설정을 저장하지 못했어요."; e.classList.remove("hidden"); });
   }
-  function openSettings() { renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); }
+  function openSettings() { styleDirty = false; renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); }
   Array.prototype.forEach.call(document.querySelectorAll('input[name="theme"]'), function (r) {
     r.addEventListener("change", function () { syncSeg("theme"); settings.theme = r.value; applyTheme(r.value); saveSetting({ theme: r.value }); });
   });

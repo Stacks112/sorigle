@@ -1,7 +1,7 @@
 # 소리글 (Sorigul)
 
 녹음 파일을 **PC 안에서** 글로 받아쓰고, 그 글로 요약·회의록·담당자별 할 일까지 만드는 윈도우용 무료 프로그램입니다.
-녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.3.1** 입니다.
+녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.4.0** 입니다.
 
 쓰는 사람은 개발 지식이 없는 일반 사용자입니다. 그래서 화면 글은 모두 쉬운 한국어이고, 설치는 압축을 풀고 `소리글 시작`을 두 번 누르는 것이 전부입니다.
 
@@ -14,9 +14,11 @@
 - (1.3.1) **AI 프로그램 설치하기** 단추: Ollama 공식 설치 파일을 내려받아 서명을 확인하고 조용히 설치한 뒤 기본 모델까지 받음. 안 되면 "직접 설치하기"로 안내. **윈도우에서 한 번도 돌려 보지 못했음** (`t/test_install.py` 와 화면 시험은 가짜 설치로 흐름만 확인)
 - 내 기록 표(검색, 별표, 폴더), 단어장(이름·전문 용어를 더 잘 알아듣게), 밝은/어두운 화면 (1.3.1 부터 흑백 테마, 밝은 화면이 기본)
 - 내보내기: `.txt`, `.srt`
+- (1.4.0) **말한 사람 나누기**: 목소리로 화자를 가려 스크립트 문단 앞에 `참석자 1:` 처럼 표시. 표시를 누르면 이름 바꾸기, 이미 받아쓴 기록(녹음을 보관한 것)에도 실행 가능. sherpa-onnx + 공개 모델 2개(약 33MB)를 화면의 **준비하기** 단추로 한 번 설치. 화자 분리는 따로 띄운 파이썬 프로세스에서 돎. 아래 "말한 사람 나누기" 참고.
+- (1.4.0) **회의록 말투 따라 쓰기**: 설정에 예전 회의록을 넣어 두면 그 짜임새(뼈대만 추림)와 말투를 따라 회의록을 씀
 - (1.3.0, 시험용) 두 번째 받아쓰기 엔진 **Cohere Transcribe 2 Nano** (transformers + torch, CPU). 따로 설치(`Cohere 엔진 설치.bat`)해야 쓸 수 있으며, 단어장은 쓰지 않습니다. 아래 "Cohere(시험용) 엔진" 참고.
 
-아직 없는 것: 말한 사람 자동 구분, 유튜브 링크 받아쓰기, 받아쓴 글을 두고 묻는 AI 채팅.
+아직 없는 것: 유튜브 링크 받아쓰기, 받아쓴 글을 두고 묻는 AI 채팅, 기획서에서 낱말 뽑아 쓰기(다음 작업).
 
 ## 폴더 구성
 
@@ -29,7 +31,7 @@
 | `pkg/Sorigul/Cohere 엔진 설치.bat`, `app/setup-cohere.ps1`, `app/requirements-cohere.txt` | (1.3.0) 시험용 Cohere 엔진을 원할 때만 따로 설치 (torch, torchaudio, transformers) |
 | `docs/SPEC-1.2.md` | 1.2.0 을 만들 때 쓴 명세 |
 | `docs/BACKEND_CONTRACT.md` | 서버 API 의 정확한 모양 (화면을 고칠 때 먼저 읽기) |
-| `t/` | API 시험, 묶음(zip) 만들기, 시험용 소리 파일. `t/test_cohere.py` + `t/cohere_stub/`(가짜 torch·transformers·torchaudio) 는 Cohere 엔진 시험 |
+| `t/` | API 시험, 묶음(zip) 만들기, 시험용 소리 파일. `t/test_cohere.py` + `t/cohere_stub/`(가짜 torch·transformers·torchaudio) 는 Cohere 엔진 시험, `t/test_speakers.py` 는 말한 사람 나누기와 회의록 말투 시험 |
 | `stub/fake_ollama.py` | 시험용 가짜 Ollama |
 | `uitest/` | 화면 시험(jsdom), 서버 없이 보는 미리보기 만들기 |
 | `web/` | 설치 없는 **웹 시험판** (브라우저 안에서 받아쓰기만). 아래 "웹 시험판" 참고 |
@@ -49,11 +51,12 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 139개 통과가 기준 (아래 test_cohere.py, test_install.py 도 안에서 돌림)
-node uitest/run3.js                                   # 화면 흐름: 182개 통과가 기준
+bash t/api_test2.sh                                   # 서버 API: 140개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py 도 안에서 돌림)
+node uitest/run3.js                                   # 화면 흐름: 226개 통과가 기준
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
-node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 9개
+venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (25개)
+node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 11개
 bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(출력을 읽어서 확인)
 ```
 
@@ -91,6 +94,13 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 - 시험은 진짜 모델 없이 합니다: `t/test_cohere.py` 가 `t/cohere_stub/` 의 가짜 모듈로 진짜 `CohereModel` 코드를 돌립니다.
   FAKE 서버에서는 `SORIGUL_FAKE_COHERE=1` 이면 설치된 것으로 칩니다.
 
+## 말한 사람 나누기 (1.4.0)
+
+- 부품: `sherpa-onnx==2.0.4` (pip, Apache 2.0) + pyannote segmentation 3.0 (MIT) + WeSpeaker ResNet34 화자 임베딩 (CC BY 4.0). 모델은 sherpa-onnx 의 GitHub 릴리스에서 받고, 크기와 SHA-256 을 소스(`SPK_FILES`)에 박아 두었습니다. 기본 설치에는 넣지 않고 화면의 준비 단추(`/api/speakers/install`)로만 설치합니다.
+- 흐름: 받아쓰기 뒤(또는 기록 화면에서) 16kHz 소리를 임시 `.npy` 로 저장 → `sorigul.py --diarize …` 를 다른 프로세스로 실행 → 화자 구간을 받아 조각마다 가장 많이 겹치는 화자를 붙임(`assign_speakers`) → 처음 말한 순서대로 번호를 다시 매김. 사람 수 "자동"은 묶음 문턱값 0.8, 아주 조금만 말한 묶음은 이웃에 합칩니다.
+- 리눅스에서 진짜 모델로 확인한 것: 네 사람 영어 시험 소리 → 4명, 두 사람 → 2명. 약 30분 소리(4 스레드)에 3분 34초. **한국어 회의 녹음, 겹쳐 말하는 실제 회의, 윈도우에서는 확인하지 못했습니다.**
+- 이름: 기록의 `spk_names` 에 저장. 스크립트에서는 문단 앞의 `이름: ` 만 바꿉니다.
+
 ## 지금 상태: 확인한 것과 못 한 것
 
 확인한 것: 위 자동 시험 전부 통과(리눅스, 가짜 모델).
@@ -113,6 +123,11 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
     조용히 설치하는 옵션, 설치 뒤 Ollama 가 스스로 켜지는지 모두 확인하지 못했습니다. 어느 단계든 실패하면 "직접 설치하기"로 안내합니다.
 12. (1.3.1) 설치판의 흑백 테마와 문장 배경색은 jsdom 시험만 통과했고 실제 브라우저에서 본 적이 없습니다. 문장 시각은 조각 시각으로 어림한 값입니다.
 
+13. (1.4.0) 말한 사람 나누기는 윈도우에서 한 번도 돌려 보지 못했습니다: 임베더블 파이썬에서 `pip install sherpa-onnx`, 모델 내려받기(tar.bz2 풀기 포함),
+    따로 띄우는 프로세스, 걸리는 시간. 한국어 회의 녹음에서의 정확도(사람 수, 겹쳐 말한 곳)도 모릅니다. 화면은 jsdom 시험만 통과했습니다.
+14. (1.4.0) 회의록 말투 따라 쓰기는 가짜 Ollama 로 프롬프트가 바뀌는 것만 확인했습니다. 진짜 모델(gemma3:4b)이 보기의 짜임새를 얼마나 따르는지,
+    보기의 내용을 옮겨 쓰지 않는지는 확인하지 못했습니다.
+
 ## 지켜야 할 것
 
 - **우리 제품입니다.** 다른 서비스의 이름, 로고, 문구, 화면을 그대로 베끼지 않습니다. 이름은 소리글, 색은 잎 초록(`--leaf`)과 점토색(`--clay`).
@@ -126,4 +141,5 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 ## 만든 재료
 
 음성 인식: OpenAI Whisper 공개 모델, faster-whisper (MIT), CTranslate2 (MIT), PyAV (BSD)
+말한 사람 나누기(준비했을 때만): sherpa-onnx (Apache 2.0), pyannote segmentation 3.0 공개 모델 (MIT), WeSpeaker ResNet34 공개 모델 (CC BY 4.0)
 요약·회의록·할 일: Ollama (MIT), Google Gemma 3 공개 모델 (Gemma 이용 약관)
