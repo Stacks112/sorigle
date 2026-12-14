@@ -10,7 +10,8 @@ const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_
 
 const MODELS = {
   "gemma-4-e2b": { kind: "gemma4", repo: "onnx-community/gemma-4-E2B-it-ONNX", dtype: "q4f16" },
-  "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4" },
+  // q4 는 WebGPU 에서만 돕니다 (CPU 에는 그 계산이 없음). CPU 로는 8비트 파일을 씁니다.
+  "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4", cpuDtype: "q8" },
   // 시험용(?ai_test=1): 같은 길로 도는 아주 작은 모델. 글의 질은 보지 않고 흐름만 확인합니다.
   "test": { kind: "pipeline", repo: "onnx-community/gemma-3-270m-it-ONNX", dtype: "fp32" },
 };
@@ -67,8 +68,9 @@ async function load(key, device) {
     const model = await tjs.Gemma4ForConditionalGeneration.from_pretrained(spec.repo, { dtype: spec.dtype, device, progress_callback: progress });
     loaded = { key, device, kind: spec.kind, processor, model, tokenizer: processor.tokenizer, dtype: spec.dtype };
   } else {
-    const generator = await tjs.pipeline("text-generation", spec.repo, { dtype: spec.dtype, device, progress_callback: progress });
-    loaded = { key, device, kind: spec.kind, generator, tokenizer: generator.tokenizer, dtype: spec.dtype };
+    const dtype = device === "webgpu" ? spec.dtype : (spec.cpuDtype || spec.dtype);
+    const generator = await tjs.pipeline("text-generation", spec.repo, { dtype, device, progress_callback: progress });
+    loaded = { key, device, kind: spec.kind, generator, tokenizer: generator.tokenizer, dtype };
   }
   return loaded;
 }

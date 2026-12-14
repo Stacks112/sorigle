@@ -1043,8 +1043,8 @@
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261214a"></script>
-<script src="backend.js?v=20261214a"></script>
+<script src="lib.js?v=20261214b"></script>
+<script src="backend.js?v=20261214b"></script>
 <script>
 (function () {
   "use strict";
@@ -2112,7 +2112,7 @@
   }
   function renderKeywords() {
     var box = $("script-kw-chips"); clear(box);
-    var words = scriptEditing ? [] : topWords(rec && rec.script || "", 10);
+    var words = scriptEditing ? [] : topWords((rec && rec.script || "").split("\n").map(function (ln) { var ns = (rec.speaker_names || []); for (var i = 0; i < ns.length; i++) { var m = ln.indexOf(ns[i].name + ": "); if (m >= 0 && m < 12) return ln.slice(0, m) + ln.slice(m + ns[i].name.length + 2); } return ln; }).join("\n"), 10);
     words.forEach(function (w) {
       var b = el("button", "kw", w.word); b.type = "button";
       b.setAttribute("data-word", w.word);
