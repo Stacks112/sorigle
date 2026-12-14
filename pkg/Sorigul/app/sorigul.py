@@ -9,6 +9,7 @@
 import hashlib
 import importlib.util
 import inspect
+import io
 import http.client
 import json
 import os
@@ -30,7 +31,7 @@ from pathlib import Path
 
 APP_NAME = "소리글"
 APP_ID = "sorigul"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = APP_DIR.parent
@@ -890,8 +891,9 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords="", speakers=""):
+                 hotwords="", speakers="", terms=None):
         self.id = uuid.uuid4().hex
+        self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
         self.speakers = speakers  # 말한 사람 나누기: "" (안 함), "auto", "2".."8"
         self.spk_progress = 0.0
         self.spk_count = 0
@@ -949,6 +951,7 @@ class Job:
                 "auto_started": self.auto_started,
                 "speakers": self.speakers, "spk_progress": round(self.spk_progress, 3),
                 "spk_count": self.spk_count, "spk_error": self.spk_error,
+                "terms": len(self.terms),
             }
             if FAKE:
                 view["hotwords"] = self.hotwords
@@ -1193,6 +1196,7 @@ def new_record(job):
         "segments": list(job.segments), "script": to_text(job.segments, timestamps=True),
         "docs": {}, "folder": folder, "star": False, "memo": job.memo or "",
         "audio": keep_audio(job, rid),
+        "terms": list(job.terms),
     }
     save_record(rec)
     return rec
@@ -1260,6 +1264,8 @@ def record_view(rec):
     # 어느 엔진으로 받아썼는지 (1.3.0 부터 적는다. 예전 기록은 "")
     v["engine"] = rec.get("engine") if isinstance(rec.get("engine"), str) else ""
     v["quality"] = rec.get("quality") if isinstance(rec.get("quality"), str) else ""
+    v["terms"] = record_terms(rec)                         # 자료 낱말 (1.4.1 부터)
+    v["can_undo_fix"] = isinstance(rec.get("fix_undo"), dict)
     return v
 
 
@@ -1425,8 +1431,598 @@ def save_vocab(items):
         return words
 
 
+# ----------------------------------------------------------------------------
+# 자료 낱말 (1.4.1)
+#   - 기획서 같은 자료에서 이번 녹음에 쓸 낱말을 골라낸다 (규칙으로 고른다. AI를 쓰지 않는다)
+#   - 받아쓴 글에서 그 낱말과 비슷하게 잘못 적힌 말을 찾아, 사용자가 고른 것만 바꾼다
+# ----------------------------------------------------------------------------
+MAX_TERMS = 30                      # 한 녹음에 쓸 자료 낱말 수
+DOC_MAX_BYTES = 20 * 1024 * 1024    # 올릴 수 있는 자료 파일 크기
+DOC_MAX_CHARS = 300000              # 자료에서 읽는 글자 수
+DOC_UNZIP_MAX = 60 * 1024 * 1024    # 압축을 푼 글의 최대 크기
+MAX_FIXES = 60                      # 한 번에 보여 주는 바꿀 만한 말 수
+
+# 압축 파일로 된 문서: 글이 든 조각, 문단이 끝나는 표시, 글이 든 표시
+_DOC_ZIP = {
+    "docx": (re.compile(r"^word/(?:document|footnotes|endnotes)\.xml$"), "w:p", "w:t"),
+    "pptx": (re.compile(r"^ppt/(?:slides/slide|notesSlides/notesSlide)\d+\.xml$"), "a:p", "a:t"),
+    "xlsx": (re.compile(r"^xl/sharedStrings\.xml$"), "si", "t"),
+    "hwpx": (re.compile(r"^Contents/section\d+\.xml$"), "hp:p", "hp:t"),
+}
+DOC_BAD_KIND = {
+    "pdf": "PDF 파일은 아직 읽지 못해요. 글을 복사해서 붙여 넣어 주세요.",
+    "hwp": "예전 한글 파일(.hwp)은 읽지 못해요. 한글에서 .hwpx 로 저장하거나, 글을 복사해서 붙여 넣어 주세요.",
+    "doc": "예전 워드 파일(.doc)은 읽지 못해요. .docx 로 저장하거나, 글을 복사해서 붙여 넣어 주세요.",
+    "ppt": "예전 파워포인트 파일(.ppt)은 읽지 못해요. .pptx 로 저장하거나, 글을 복사해서 붙여 넣어 주세요.",
+    "xls": "예전 엑셀 파일(.xls)은 읽지 못해요. .xlsx 로 저장하거나, 글을 복사해서 붙여 넣어 주세요.",
+}
+DOC_UNREADABLE = "이 파일은 읽지 못했어요. 글 파일(.txt), 워드(.docx), 파워포인트(.pptx), 엑셀(.xlsx), 한글(.hwpx) 파일을 넣거나 글을 복사해서 붙여 넣어 주세요."
+
+
+def _doc_zip_text(data, kind):
+    import zipfile
+    import html as _html
+    member_re, para, tag = _DOC_ZIP[kind]
+    piece_re = re.compile(r"(</%s>)|<%s(?:\s[^>]*)?>(.*?)</%s>" % (re.escape(para), re.escape(tag), re.escape(tag)), re.S)
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except Exception:
+        raise UserError(DOC_UNREADABLE)
+    out, total, chars = [], 0, 0
+    with zf:
+        infos = [i for i in zf.infolist() if member_re.match(i.filename)]
+        # slide2 가 slide10 보다 먼저 오게
+        infos.sort(key=lambda i: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", i.filename)])
+        if not infos:
+            raise UserError(DOC_UNREADABLE)
+        for info in infos:
+            total += info.file_size
+            if total > DOC_UNZIP_MAX:
+                break
+            try:
+                with zf.open(info) as f:
+                    xml = f.read(DOC_UNZIP_MAX + 1).decode("utf-8", "replace")
+            except Exception:
+                raise UserError(DOC_UNREADABLE)
+            for m in piece_re.finditer(xml):
+                if m.group(1):
+                    out.append("\n")
+                    continue
+                t = _html.unescape(re.sub(r"<[^>]*>", "", m.group(2)))
+                out.append(t)
+                chars += len(t)
+            out.append("\n")
+            if chars > DOC_MAX_CHARS:
+                break
+    return "".join(out)
+
+
+def doc_text(name, data):
+    """자료 파일(또는 붙여 넣은 글)에서 글만 꺼낸다. 읽지 못하는 형식이면 UserError."""
+    if not data:
+        raise UserError("자료가 비어 있어요.")
+    if len(data) > DOC_MAX_BYTES:
+        raise UserError("자료 파일이 너무 커요. 20MB까지 넣을 수 있어요.")
+    ext = Path(name or "").suffix.lower().lstrip(".")
+    head = data[:8]
+    if head.startswith(b"%PDF") or ext == "pdf":
+        raise UserError(DOC_BAD_KIND["pdf"])
+    if head.startswith(b"\xd0\xcf\x11\xe0"):
+        raise UserError(DOC_BAD_KIND.get(ext) or DOC_UNREADABLE)
+    if head.startswith(b"PK\x03\x04"):
+        if ext not in _DOC_ZIP:
+            raise UserError(DOC_UNREADABLE)
+        text = _doc_zip_text(data, ext)
+    else:
+        if ext in _DOC_ZIP or ext in DOC_BAD_KIND:
+            raise UserError(DOC_BAD_KIND.get(ext) or DOC_UNREADABLE)
+        if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+            text = data.decode("utf-16", "replace")
+        else:
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                try:
+                    text = data.decode("cp949")   # 메모장으로 저장한 예전 방식의 한글 글 파일
+                except UnicodeDecodeError:
+                    raise UserError(DOC_UNREADABLE)
+        if "\x00" in text[:4000]:
+            raise UserError(DOC_UNREADABLE)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]", " ", text)
+    return text[:DOC_MAX_CHARS]
+
+
+# 낱말 끝에 붙는 조사와 '~이다' 꼴. 긴 것부터 본다.
+_JOSA_LONG = sorted((
+    "으로부터 에서부터 이라든지 로부터 에서는 에서도 에서의 으로는 으로도 으로써 으로서 에게서 한테서 이라고 이라는 이라도 이라면 "
+    "입니다 이지만 이므로 이면서 까지는 까지도 부터는 에서 에게 한테 께서 으로 로써 로서 로는 로도 처럼 보다 까지 부터 마다 조차 "
+    "마저 밖에 이나 이며 이고 이란 이라 라고 라는 라도 라면 와의 과의 에는 에도 에의 만의 만을 만이 들이 들은 들을 들의 들과 들도 "
+    "이다 인데 이면 이랑 하고는"
+).split(), key=len, reverse=True)
+_JOSA_SAFE = ("을", "를", "은", "는")                       # 낱말이 이 글자로 끝나는 일이 드물어서 그냥 떼어도 된다
+_JOSA_SHORT = ("이", "가", "의", "에", "와", "과", "도", "만", "로", "나", "며", "고", "란", "들", "랑")   # 다른 꼴로도 나왔을 때만 뗀다
+# 풀이말(동사·형용사)로 보이는 끝
+_PRED_END = (
+    "니다 어요 아요 해요 세요 예요 에요 까요 나요 군요 네요 지요 한다 했다 된다 됐다 있다 없다 하다 되다 같다 "
+    "하는 하며 하고 하여 해서 하면 하지 하기 하게 하도록 되는 되어 되고 되며 되면 되지 되기 되게 있는 없는 있고 없고 있어 없어 "
+    "있음 없음 적인 적으로 적이다 스러운 스럽게 시키는 시키고 시켜 드리는 드리고 "
+    "않는 않고 않은 않을 않아 못한 못하는 같은 같이 위한 위해 대한 대해 통한 통해 따라 따른 관한 관해 의한 의해 인한 인해 "
+    "했던 했을 했는 하던 한다는 된다는 려고 려면 므로 면서 지만 는데 은데 "
+    "해야 돼야 되어야 하여야 "
+).split()
+# 자료에 흔히 나오지만 받아쓰기에 도움이 되지 않는 흔한 말
+_COMMON_KO = frozenset((
+    "회의 진행 사용자 기능 내용 관련 경우 필요 가능 확인 예정 현재 이후 이전 기준 방법 문제 결과 부분 정도 우리 저희 그리고 "
+    "하지만 또한 그러나 따라서 그래서 때문 위해 대한 통해 대해 관한 있는 없는 하는 되는 같은 다른 모든 여러 각각 각 해당 "
+    "사항 계획 일정 목표 목적 배경 개요 요약 결론 제안 검토 논의 공유 보고 작업 업무 담당 담당자 책임 역할 팀 팀원 부서 "
+    "회사 고객 제품 서비스 시스템 프로젝트 과제 단계 과정 절차 방안 방향 전략 정책 기획 기획서 문서 자료 파일 버전 수정 "
+    "변경 추가 삭제 개선 개발 설계 구현 테스트 시험 배포 운영 관리 지원 제공 사용 이용 적용 활용 처리 실행 완료 시작 종료 "
+    "오늘 내일 어제 이번 다음 지난 올해 내년 작년 주간 월간 분기 상반기 하반기 월요일 화요일 수요일 목요일 금요일 토요일 일요일 "
+    "오전 오후 시간 기간 날짜 일자 시점 최근 향후 우선 먼저 나중 마지막 처음 이상 이하 미만 초과 최대 최소 평균 전체 일부 "
+    "대상 범위 조건 상황 상태 원인 이유 영향 효과 성과 비용 예산 금액 가격 매출 수익 수량 개수 건수 비율 수준 규모 "
+    "의견 생각 질문 답변 요청 응답 설명 안내 참고 참조 예시 사례 종류 유형 형태 방식 구조 구성 항목 목록 요소 특징 장점 단점 "
+    "중요 주요 핵심 기본 일반 특별 추가적 구체적 전반적 기타 이것 그것 저것 여기 거기 무엇 누구 어디 언제 어떻게 왜 "
+    "하나 둘 셋 번째 첫째 둘째 셋째 가지 개월 주일 사람 분들 여러분 모두 서로 함께 같이 다시 계속 바로 아직 이미 매우 "
+    "아주 가장 조금 많이 거의 약간 대략 별도 관련하여 대하여 위하여 통하여 의하여 따르면 있음 없음 있습니다 없습니다 합니다 "
+    "됩니다 입니다 않습니다 했습니다 것입니다 것이다 그리고는 그런데 그러면 그럼 만약 혹은 또는 및 등 등등 즉 단 예를 들어 "
+    "그대로 새로 따로 직접 각자 정리 화면 이야기 매니저 팀장 대리 과장 차장 부장 사원 대표 이사 선임 책임자 실장 본부장"
+).split())
+_COMMON_EN = frozenset((
+    "the a an and or of to in on for with by at from as is are was were be been being this that these those it its "
+    "we our you your they their he she his her not no yes can will would should could may might must do does did "
+    "have has had if then else than so but about into over under up down out off per via etc vs eg ie new old all any "
+    "each more most other some such only own same too very just also how what when where which who why "
+    "page pages slide slides file files doc docs ver version http https www com org net kr co html htm jpg png pdf"
+).split())
+_TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣]+(?:[-.&+][0-9A-Za-z가-힣]+)*")
+_HANGUL_RE = re.compile(r"[가-힣]")
+_LATIN_RE = re.compile(r"[A-Za-z]")
+_QUOTED_RE = re.compile(r"[‘'“\"「『《〈<\[]([^‘’'“”\"「」『』《》〈〉<>\[\]\n]{2,24})[’'”\"」』》〉>\]]")
+_JOSA_ALL = frozenset(_JOSA_LONG) | frozenset(_JOSA_SAFE) | frozenset(_JOSA_SHORT)
+_VERB_TAIL = ("한", "된", "할", "될", "함", "됨", "해", "돼", "했", "됐")   # 개발한, 개발된 … (개발 이 따로 나왔을 때만 뺀다)
+_CAP_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
+# 사람 이름: 뒤에 님·씨·직함이 붙은 두세 글자 말 (한지우 매니저, 오세라 님)
+_NAME_RE = re.compile(r"(?<![가-힣])([가-힣]{2,4})(?:\s?님|\s씨|\s?(?:매니저|팀장|파트장|실장|본부장|센터장|그룹장|대리|과장|차장|부장|주임|상무|전무|수석))"
+                      r"(?=(?:%s)?(?![가-힣]))" % "|".join(sorted(_JOSA_ALL, key=len, reverse=True)))
+_NOT_NAME = frozenset("선생 고객 손님 사장 회장 부모 어머 아버 할머 할아버 형 누 따 하느 임금 기사 아저 아가 담당 해당 다른 모든 여러 우리 저희 신임 전임 후임 영업 개발 기획 마케팅 디자인 운영 인사 재무 총무 구매 생산 품질 연구".split())
+_TERM_BAD = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def _josa_stems(word):
+    """낱말에서 조사를 뗀 후보들. (줄기, 그냥 떼어도 되는가) 를 돌려준다."""
+    out = []
+    for j in _JOSA_LONG:
+        if word.endswith(j) and len(word) - len(j) >= 2:
+            out.append((word[:-len(j)], True))
+            break
+    last = word[-1]
+    if len(word) >= 3:
+        if last in _JOSA_SAFE:
+            out.append((word[:-1], True))
+        elif last in _JOSA_SHORT:
+            out.append((word[:-1], False))
+    return out
+
+
+def _looks_predicate(word):
+    if word.endswith("다") and len(word) >= 3:
+        return True
+    return any(word.endswith(e) and len(word) > len(e) for e in _PRED_END) or word in _PRED_END
+
+
+def extract_terms(text, limit=MAX_TERMS):
+    """자료 글에서 받아쓰기에 도움이 될 만한 낱말을 고른다: 영문·숫자가 섞인 이름, 따옴표로 묶인 말, 여러 번 나온 말."""
+    text = (text or "")[:DOC_MAX_CHARS]
+    score, shown, first = {}, {}, {}
+    order = [0]
+
+    def add(key, surface, pts):
+        if key not in score:
+            score[key] = 0.0
+            shown[key] = {}
+            order[0] += 1
+            first[key] = order[0]
+        score[key] += pts
+        shown[key][surface] = shown[key].get(surface, 0) + 1
+
+    # 1) 한글 낱말의 줄기를 정한다: 같은 줄기가 여러 꼴로 나왔으면 조사를 뗀다
+    lines = text.split("\n")
+    hangul_tokens = []
+    for line in lines:
+        for m in _TOKEN_RE.finditer(line):
+            tok = m.group(0)
+            if _HANGUL_RE.search(tok) and not _LATIN_RE.search(tok) and not tok[0].isdigit():
+                hangul_tokens.append(tok)
+    forms = {}
+    for tok in set(hangul_tokens):
+        forms.setdefault(tok, set()).add(tok)
+        for stem, _ in _josa_stems(tok):
+            forms.setdefault(stem, set()).add(tok)
+
+    def stem_of(tok):
+        best = tok
+        for stem, safe in _josa_stems(tok):
+            if safe or len(forms.get(stem, ())) >= 2:
+                if len(stem) < len(best):
+                    best = stem
+        return best
+
+    for line in lines:
+        s = line.strip()
+        if not s:
+            continue
+        heading = len(s) <= 30 and not s.endswith((".", "다", "요", "?", "!"))
+        w = 1.5 if heading else 1.0
+        cap = None      # 바로 앞의, 대문자로 시작한 영문 낱말 (낱말, 끝난 자리)
+        for m in _TOKEN_RE.finditer(s):
+            raw = m.group(0)
+            tok = raw.strip(".-&+")
+            prev_cap, cap = cap, None
+            if len(tok) < 2 or tok.isdigit():
+                continue
+            if _LATIN_RE.search(tok):
+                # 영문이 든 말: 뒤에 붙은 한글 조사는 뗀다 (API를 → API). LG전자 같은 이름은 그대로 둔다
+                tail = re.search(r"[가-힣]+$", tok)
+                core = tok[:tail.start()] if tail and tail.group(0) in _JOSA_ALL else tok
+                core = core.strip(".-&+")
+                low = core.lower()
+                if len(core) < 2 or len(core) > WORD_MAX_LEN or low in _COMMON_EN or not _LATIN_RE.search(core):
+                    continue
+                if re.match(r"^[a-z]{1,3}$", core):
+                    continue
+                strong = bool(re.search(r"[A-Z0-9가-힣]", core))
+                add(low, core, w * (3.0 if strong else 1.0))
+                if core == raw and _CAP_RE.match(core):
+                    # 대문자로 시작하는 영문 낱말이 한 칸 띄어 이어지면 한 이름으로도 본다 (Google Analytics)
+                    if prev_cap and m.start() == prev_cap[1] + 1 and s[prev_cap[1]] == " ":
+                        pair = prev_cap[0] + " " + core
+                        if len(pair) <= WORD_MAX_LEN:
+                            add(pair.lower(), pair, w * 3.0)
+                    cap = (core, m.end())
+                continue
+            if tok[0].isdigit():
+                continue
+            stem = stem_of(tok)
+            if _looks_predicate(stem):
+                continue
+            if stem == tok and tok[-1] in _VERB_TAIL and len(tok) >= 3 and tok[:-1] in forms:
+                continue
+            if len(stem) < 2 or len(stem) > WORD_MAX_LEN or stem in _COMMON_KO:
+                continue
+            if any(alt in _COMMON_KO for alt, _ in _josa_stems(tok)):
+                continue        # 일정과, 계획의 처럼 흔한 말에 조사가 붙은 꼴
+            if stem.endswith("적") and len(stem) >= 3:
+                continue
+            add(stem, stem, w * (1.5 if len(stem) >= 3 else 1.0))
+        for m in _NAME_RE.finditer(s):
+            nm = m.group(1)
+            if nm in _COMMON_KO or nm in _NOT_NAME or _looks_predicate(nm) or nm.endswith(("팀", "실", "부", "과", "님")):
+                continue
+            add(nm, nm, 3.0)
+        # 따옴표나 괄호로 묶은 말은 이름일 때가 많다
+        for m in _QUOTED_RE.finditer(s):
+            q = re.sub(r"\s+", " ", m.group(1)).strip()
+            if not (WORD_MIN_LEN <= len(q) <= WORD_MAX_LEN) or len(q.split(" ")) > 3 or not re.search(r"[A-Za-z가-힣]", q):
+                continue
+            if q in _COMMON_KO or q.lower() in _COMMON_EN or re.search(r"[^0-9A-Za-z가-힣 .&+\-]", q):
+                continue
+            if " " not in q and _HANGUL_RE.search(q) and not _LATIN_RE.search(q) and _looks_predicate(stem_of(q)):
+                continue
+            add(q.lower(), q, 3.0)
+
+    picked = []
+    for key, pts in score.items():
+        if pts < 3.0:      # 한 번 나온 평범한 한글 낱말은 뺀다 (영문 이름·따옴표·제목 줄은 한 번으로도 넘는다)
+            continue
+        surface = max(shown[key].items(), key=lambda kv: (kv[1], kv[0]))[0]
+        picked.append((pts, first[key], key, surface))
+    # 여러 낱말로 된 이름을 골랐으면, 그 안에서만 나온 토막은 뺀다 (Google Analytics 가 있으면 Google 은 뺀다)
+    inside = {}
+    for pts, _, key, _ in picked:
+        if " " in key:
+            for part in key.split(" "):
+                inside[part] = max(inside.get(part, 0.0), pts)
+    picked.sort(key=lambda x: (-x[0], x[1]))
+    out, seen = [], set()
+    for pts, _, key, word in picked:
+        if key in seen:
+            continue
+        if " " not in key and key in inside and pts <= inside[key] * 2 + 0.01:
+            continue
+        seen.add(key)
+        out.append(word)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def clean_terms(items, limit=MAX_TERMS):
+    """화면에서 온 자료 낱말 목록을 다듬는다. 겹치는 말은 조용히 하나로 줄인다."""
+    if not isinstance(items, list):
+        raise UserError("낱말 목록이 올바르지 않아요.")
+    out, seen = [], set()
+    for item in items:
+        if not isinstance(item, str):
+            raise UserError("낱말 목록이 올바르지 않아요.")
+        word = re.sub(r"\s+", " ", item).strip()
+        if not word:
+            continue
+        shown = word[:30]
+        if _TERM_BAD.search(word):
+            raise UserError("'%s' — 낱말에 쓸 수 없는 글자가 있어요." % _TERM_BAD.sub("", shown))
+        if not (WORD_MIN_LEN <= len(word) <= WORD_MAX_LEN):
+            raise UserError("'%s' — 낱말은 2자에서 24자 사이로 적어 주세요." % shown)
+        if word.casefold() in seen:
+            continue
+        seen.add(word.casefold())
+        out.append(word)
+    if len(out) > limit:
+        raise UserError("자료 낱말은 %d개까지 쓸 수 있어요." % limit)
+    return out
+
+
+def record_terms(rec):
+    t = rec.get("terms")
+    return [w for w in t if isinstance(w, str)][:MAX_TERMS] if isinstance(t, list) else []
+
+
+def merge_hotwords(terms, vocab_words):
+    """받아쓰기 힌트로 넘길 낱말 줄. 이번 녹음의 자료 낱말을 앞에 둔다 (뒤쪽은 길면 잘릴 수 있다)."""
+    out, seen = [], set()
+    for w in list(terms or []) + list(vocab_words or []):
+        if w.casefold() not in seen:
+            seen.add(w.casefold())
+            out.append(w)
+    return " ".join(out)
+
+
+# ---- 비슷하게 잘못 적힌 말 찾기 ----
+def _jamo(s):
+    """한글은 첫소리·가운뎃소리·끝소리로 풀고, 나머지는 소문자로. 띄어쓰기는 뺀다."""
+    out = []
+    for ch in s:
+        code = ord(ch) - 0xAC00
+        if 0 <= code < 11172:
+            out.append(chr(0x1100 + code // 588))
+            out.append(chr(0x1161 + (code % 588) // 28))
+            if code % 28:
+                out.append(chr(0x11A7 + code % 28))
+        elif not ch.isspace():
+            out.append(ch.lower())
+    return "".join(out)
+
+
+def _edit_distance(a, b, limit):
+    """글자 바꾸기·넣기·빼기 횟수. limit 을 넘으면 limit + 1."""
+    la, lb = len(a), len(b)
+    if abs(la - lb) > limit:
+        return limit + 1
+    prev = list(range(lb + 1))
+    for i in range(1, la + 1):
+        cur = [i] + [0] * lb
+        ca = a[i - 1]
+        low = i
+        for j in range(1, lb + 1):
+            v = prev[j - 1] + (ca != b[j - 1])
+            if prev[j] + 1 < v:
+                v = prev[j] + 1
+            if cur[j - 1] + 1 < v:
+                v = cur[j - 1] + 1
+            cur[j] = v
+            if v < low:
+                low = v
+        if low > limit:
+            return limit + 1
+        prev = cur
+    return prev[lb]
+
+
+def _fix_limit(n):
+    """풀어 쓴 글자 수 n 인 낱말에서 봐줄 차이."""
+    return 1 if n <= 9 else 2 if n <= 14 else 3
+
+
+_FIX_TOKEN_RE = re.compile(r"[0-9A-Za-z가-힣]+")
+_EN_TOKEN_RE = re.compile(r"(?<![0-9A-Za-z])[A-Za-z][A-Za-z0-9]*")
+_BOUND = r"(?<![0-9A-Za-z가-힣])"
+_JOSA_TAIL = r"(?=(?:%s)?요?(?![0-9A-Za-z가-힣]))" % "|".join(sorted(_JOSA_ALL, key=len, reverse=True))
+
+
+def _fix_pattern(src):
+    """바꿀 말을 찾는 식. 낱말의 앞머리에서만 찾는다. 띄어 쓴 두 토막은 뒤에 조사만 올 수 있다."""
+    if " " in src:
+        return re.compile(_BOUND + re.escape(src) + _JOSA_TAIL)
+    if not _HANGUL_RE.search(src):
+        return re.compile(_BOUND + re.escape(src) + r"(?![0-9A-Za-z])")   # 영문은 낱말 전체가 같을 때만
+    return re.compile(_BOUND + re.escape(src))
+
+
+def script_body_lines(rec):
+    """스크립트에서 시간 표시와 문단 앞의 참석자 이름을 뺀 줄들 (비슷한 말 찾기에 쓴다)."""
+    names = [x["name"] for x in speaker_names(rec)] if speaker_count(rec.get("segments")) else []
+    out = []
+    for line in (rec.get("script") or "").split("\n"):
+        s = STAMP_RE.sub(" ", line).strip()
+        for n in names:
+            if s.startswith(n + ": "):
+                s = s[len(n) + 2:]
+                break
+        if s:
+            out.append(s)
+    return out
+
+
+def suggest_fixes(lines, words, skip=(), limit=MAX_FIXES):
+    """lines 에서 words 의 낱말과 비슷하지만 다르게 적힌 말을 찾는다.
+    [{"from", "to", "count", "sample"}] 를 많이 나온 순서로 돌려준다. 바꾸는 것은 사용자가 고른다."""
+    exact = set(words) | set(skip)
+    folded = set(w.casefold() for w in exact)
+    ko_terms, en_terms = [], []
+    for w in words:
+        flat = re.sub(r"\s+", "", w)
+        if _HANGUL_RE.search(w):
+            if len(flat) >= 3:
+                tj = _jamo(flat)
+                ko_terms.append((w, flat, tj, frozenset(tj)))
+        elif _LATIN_RE.search(w) and len(flat) >= 3 and " " not in w:
+            en_terms.append((w, flat.lower()))
+    if not ko_terms and not en_terms:
+        return []
+    # 줄마다 토막(한글·영문·숫자가 이어진 것)을 모은다. 한 칸 띄어 이어진 두 토막도 한 후보로 본다 (소리 글 → 소리글)
+    singles, pairs = set(), set()
+    for line in lines:
+        prev = None
+        for m in _FIX_TOKEN_RE.finditer(line):
+            tok = m.group(0)
+            singles.add(tok)
+            if prev is not None and m.start() == prev.end() + 1 and line[prev.end()] == " ":
+                pairs.add((prev.group(0), tok))
+            prev = m
+    found = []
+    seen = set()
+
+    def offer(src, dst):
+        if src == dst or src in exact or (src, dst) in seen:
+            return
+        if src.casefold() in folded and src.casefold() != dst.casefold():
+            return          # 다른 낱말로 이미 알고 있는 말
+        seen.add((src, dst))
+        found.append((src, dst))
+
+    cache = {}
+
+    def jm(s):
+        v = cache.get(s)
+        if v is None:
+            j = _jamo(s)
+            v = cache[s] = (j, frozenset(j))
+        return v
+
+    ko_singles = [t for t in singles if _HANGUL_RE.search(t)]
+    ko_pairs = [(a, b) for a, b in pairs if _HANGUL_RE.search(a) and _HANGUL_RE.search(b)]
+    for term, flat, tj, tset in ko_terms:
+        L, lim = len(flat), _fix_limit(len(tj))
+        for tok in ko_singles:
+            n = len(tok)
+            if n < L - 1 or tok[:L] == flat:
+                continue            # 너무 짧거나, 맞게 적힌 말 (+ 조사)
+            best = None
+            for p in (L, L - 1, L + 1):
+                if p < 2 or n < p or n - p > 4:
+                    continue        # 뒤에 조사보다 긴 말이 더 붙어 있으면 다른 낱말로 본다
+                cj, cset = jm(tok[:p])
+                if abs(len(cj) - len(tj)) > lim or len(tset - cset) > lim:
+                    continue
+                d = _edit_distance(cj, tj, lim)
+                if 0 < d <= lim and (best is None or d < best[0]):
+                    best = (d, tok[:p])
+            if best is not None:
+                offer(best[1], term)
+        for a, b in ko_pairs:
+            need = L - len(a)
+            if need < 1 or len(b) < need:
+                continue
+            rest = b[need:]
+            if rest and rest not in _JOSA_ALL and not (rest[-1] == "요" and (rest[:-1] in _JOSA_ALL or len(rest) == 1)):
+                continue            # 소리 글로벌 처럼 뒤 토막이 다른 낱말이면 건드리지 않는다 (조사와 '요' 만 봐준다)
+            cj, _ = jm(a + b[:need])
+            if abs(len(cj) - len(tj)) > lim:
+                continue
+            if _edit_distance(cj, tj, lim) <= lim:
+                offer(a + " " + b[:need], term)
+    en_singles = set()
+    if en_terms:
+        for line in lines:
+            en_singles.update(_EN_TOKEN_RE.findall(line))
+    for term, low in en_terms:
+        lim = 0 if len(low) < 5 else 1 if len(low) < 9 else 2
+        for tok in en_singles:
+            if abs(len(tok) - len(low)) > lim:
+                continue
+            tl = tok.lower()
+            if tl == low:
+                offer(tok, term)         # 대소문자만 다른 말
+            elif lim and tl[0] == low[0] and _edit_distance(tl, low, lim) <= lim:
+                offer(tok, term)
+    out = []
+    text = "\n".join(lines)
+    for (src, dst) in found:
+        pat = _fix_pattern(src)
+        hits = list(pat.finditer(text))
+        if not hits:
+            continue
+        m = hits[0]
+        a = max(text.rfind("\n", 0, m.start()) + 1, m.start() - 18)
+        e = text.find("\n", m.end())
+        b = min(len(text) if e < 0 else e, m.end() + 18)
+        out.append({"from": src, "to": dst, "count": len(hits), "sample": text[a:b].strip()})
+    out.sort(key=lambda x: (-x["count"], x["from"]))
+    return out[:limit]
+
+
+def clean_fixes(items):
+    if not isinstance(items, list) or not items or len(items) > MAX_FIXES:
+        raise UserError("바꿀 말을 하나 이상 골라 주세요.")
+    out = []
+    for it in items:
+        src = it.get("from") if isinstance(it, dict) else None
+        dst = it.get("to") if isinstance(it, dict) else None
+        if not isinstance(src, str) or not isinstance(dst, str):
+            raise UserError("바꿀 말이 올바르지 않아요.")
+        src, dst = src.strip(), re.sub(r"\s+", " ", dst).strip()
+        if not (1 <= len(src) <= 40) or not (1 <= len(dst) <= 40) or src == dst:
+            raise UserError("바꿀 말이 올바르지 않아요.")
+        if _TERM_BAD.search(src) or _TERM_BAD.search(dst) or re.search(r"[\[\]:]", src + dst):
+            raise UserError("바꿀 말이 올바르지 않아요.")
+        out.append((src, dst))
+    return out
+
+
+def apply_fixes(rid, fixes):
+    """고른 말을 스크립트와 처음 받아쓴 조각 양쪽에서 바꾼다. 바로 앞 상태는 한 번 되돌릴 수 있게 남겨 둔다.
+    (기록, 바뀐 곳 수) 를 돌려준다."""
+    counted = [0]
+
+    def change(rec):
+        script = rec.get("script") or ""
+        segs = rec.get("segments") or []
+        backup = {"script": script, "seg": [s.get("text") or "" for s in segs], "time": time.time()}
+        for src, dst in fixes:
+            pat = _fix_pattern(src)
+            script, n = pat.subn(lambda m: dst, script)
+            counted[0] += n
+            for s in segs:
+                t = s.get("text") or ""
+                if src in t:
+                    s["text"] = pat.sub(lambda m: dst, t)
+        if not counted[0]:
+            raise UserError("바꿀 곳을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요.")
+        rec["script"] = script
+        rec["fix_undo"] = backup
+    rec = update_record(rid, change)
+    return rec, counted[0]
+
+
+def undo_fixes(rid):
+    def change(rec):
+        b = rec.get("fix_undo")
+        segs = rec.get("segments") or []
+        if not isinstance(b, dict) or not isinstance(b.get("script"), str):
+            raise UserError("되돌릴 것이 없어요.")
+        rec["script"] = b["script"]
+        texts = b.get("seg")
+        if isinstance(texts, list) and len(texts) == len(segs):
+            for s, t in zip(segs, texts):
+                if isinstance(t, str):
+                    s["text"] = t
+        rec.pop("fix_undo", None)
+    return update_record(rid, change)
+
+
 _settings_lock = threading.RLock()
 THEMES = ("dark", "light")
+AI_SPEEDS = ("fast", "full")  # 긴 글을 AI에게 읽히는 방식 (1.4.1): 빠르게(기본) / 꼼꼼하게
 MINUTES_STYLE_MAX = 6000    # 예전 회의록 보기로 넣어 둘 수 있는 글자 수
 MINUTES_STYLE_USE = 1000    # 그 가운데 AI에게 보여 주는 뼈대의 글자 수
 
@@ -1459,7 +2055,8 @@ def get_settings():
     theme = d.get("theme") if d.get("theme") in THEMES else "light"  # 1.3.1 부터 밝은 화면이 기본
     keep = d.get("keep_audio") if isinstance(d.get("keep_audio"), bool) else True
     style = d.get("minutes_style") if isinstance(d.get("minutes_style"), str) else ""
-    return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX]}
+    speed = d.get("ai_speed") if d.get("ai_speed") in AI_SPEEDS else AI_SPEEDS[0]
+    return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX], "ai_speed": speed}
 
 
 def update_settings(change):
@@ -1499,12 +2096,16 @@ AI_MODELS = [
     {"tag": "gemma3:4b", "name": "기본", "gb": 3.4, "ram": 8,
      "note": "메모리 8GB 이상인 PC에 맞아요"},
     {"tag": "gemma3:12b", "name": "더 꼼꼼하게", "gb": 8.2, "ram": 16,
-     "note": "메모리 16GB 이상인 PC에 맞아요. 더 느리지만 더 잘 정리해요"},
+     "note": "메모리 16GB 이상인 PC에 맞아요. 더 잘 정리하지만, 그래픽 카드가 없는 PC에서는 몇 배 더 오래 걸려요"},
 ]
 AI_NUM_CTX = 8192       # AI가 한 번에 읽을 수 있는 양(토큰)
 AI_DIRECT_MAX = 4000    # 이 글자 수까지는 받아쓴 글을 통째로 읽힌다
 AI_CHUNK = 3500         # 더 길면 이만큼씩 잘라 메모를 뽑은 뒤, 메모로 문서를 만든다
 AI_NOTES_MAX = 4500     # 메모가 이보다 길면 한 번 더 줄인다
+AI_NOTE_TOKENS = 700    # 조각마다 뽑는 메모의 길이(토큰)
+# '빠르게' (1.4.1): 군말을 덜어낸 글을 더 크게 잘라 읽히고 메모를 짧게 받는다. AI가 쓰는 글자가 가장 느리기 때문이다.
+AI_FAST_CHUNK = 4500
+AI_FAST_NOTE_TOKENS = 380
 
 AI_SYSTEM = (
     "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. "
@@ -1637,11 +2238,11 @@ def model_present(tag, have):
 
 
 def default_ai_model(have):
-    for m in reversed(AI_MODELS):  # 좋은 모델이 이미 있으면 그걸 쓴다
+    """따로 고른 적이 없을 때 쓸 모델. 1.4.1 부터는 빠른 '기본' 모델이 먼저다: 큰 모델은 그래픽 카드 없이
+    돌리면 몇 배 느려서, 메모리가 많다는 것만으로 고르지 않는다. 큰 모델만 받아 둔 PC에서는 그걸 쓴다."""
+    for m in AI_MODELS:
         if model_present(m["tag"], have):
             return m["tag"]
-    if _ram_gb is not None and _ram_gb >= 30:
-        return AI_MODELS[1]["tag"]
     return AI_MODELS[0]["tag"]
 
 
@@ -1939,6 +2540,9 @@ class AiJob:
         self.steps = 0
         self.text = ""            # 지금 쓰고 있는 글 (쓰는 대로 늘어난다)
         self.done_kinds = []
+        self.speed = get_settings()["ai_speed"]   # 시작할 때의 설정으로 끝까지 간다
+        self.proc = ""            # 모델이 도는 곳: "gpu", "cpu", "mixed", 모르면 ""
+        self.eta_at = None        # 다 끝날 것으로 어림한 시각
         self.error = ""
         self.pull_done = 0
         self.pull_total = 0
@@ -1975,6 +2579,8 @@ class AiJob:
                 "done_kinds": list(self.done_kinds), "error": self.error,
                 "pull_done": self.pull_done, "pull_total": self.pull_total,
                 "elapsed": round((self.t_end or time.time()) - self.t_start, 1),
+                "speed": self.speed, "proc": self.proc,
+                "eta": None if (self.eta_at is None or self.t_end) else max(0, int(self.eta_at - time.time())),
             }
 
 
@@ -2066,7 +2672,7 @@ def ai_chat(job, prompt, max_tokens, live=True):
                 job.set(text="".join(buf))
 
     payload = {
-        "model": job.model, "stream": True, "keep_alive": "10m",
+        "model": job.model, "stream": True, "keep_alive": "30m",
         "messages": [{"role": "system", "content": AI_SYSTEM}, {"role": "user", "content": prompt}],
         "options": {"num_ctx": AI_NUM_CTX, "temperature": 0.2, "num_predict": max_tokens},
     }
@@ -2135,16 +2741,58 @@ def spk_rule(rec):
     return SPK_RULE if speaker_count(rec.get("segments")) else ""
 
 
-def prompt_notes(rec, chunk, i, n):
+def prompt_notes(rec, chunk, i, n, fast=False):
+    # 조각마다 똑같은 말을 앞에 두고 달라지는 것(몇 번째인지, 글)은 뒤에 둔다: AI가 앞부분을 다시 읽지 않아도 된다.
     return (
-        "아래는 녹음을 받아쓴 글의 일부(%d/%d)입니다.\n%s\n\n"
-        "이 부분에서 다음을 빠짐없이 뽑아 짧은 메모로 적으세요.\n"
+        "녹음을 받아쓴 글의 일부를 드립니다.\n%s\n\n"
+        "이 부분에서 다음을 %s 메모로 적으세요.\n"
         "- 이야기한 주제와 핵심 내용\n- 결정된 것\n"
         "- 누가 무엇을 언제까지 하기로 했는지 (이름이 나오면 이름을 그대로)\n"
         "- 숫자, 날짜, 고유한 이름\n"
-        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.\n%s%s\n"
-        "[받아쓴 글]\n%s" % (i, n, meeting_header(rec), STAMP_RULE, spk_rule(rec), chunk)
+        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s\n"
+        "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
+            meeting_header(rec), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
+            " 가장 중요한 것만 8줄 안쪽으로, 줄마다 한 문장으로 짧게 쓰세요." if fast else "",
+            STAMP_RULE, spk_rule(rec), i, n, chunk)
     )
+
+
+# 말하다가 끼어드는 군말. 낱말 하나로 따로 떨어져 있을 때만 뺀다.
+_FILLERS = ("어", "음", "으음", "아", "에", "이제", "인제", "약간", "그냥", "막", "그니까", "그러니까")
+_FILLER_RE = re.compile(r"(?<![0-9A-Za-z가-힣])(?:%s)[,.]?(?=\s)" % "|".join(sorted(_FILLERS, key=len, reverse=True)))
+_SENT_SPLIT = re.compile(r"(?<=[.?!。？！…])\s+")
+_PARA_HEAD = re.compile(r"^\s*(?:%s\s?)?(?:[^:\[\]\n]{1,20}: )?" % STAMP_RE.pattern)
+_NOD_RE = re.compile(r"^(?:네|예|응|아|어|음|맞아요|맞습니다|그렇죠|그쵸|그래요|알겠습니다|넵|오케이|\s|[,.?!…~])+$")
+
+
+def condense_script(script):
+    """AI가 읽을 글에서 군말을 덜어낸다 ('빠르게'일 때만). 문단 앞의 시각 표시와 말한 사람은 그대로 둔다.
+    빼는 것: 따로 떨어진 군말(어, 음, 이제 …), 맞장구뿐인 문장(네. 맞아요.), 바로 앞 문장과 똑같은 문장.
+    숫자가 든 문장은 건드리지 않고 남긴다."""
+    out = []
+    for para in re.split(r"\n\s*\n", script or ""):
+        para = para.strip()
+        if not para:
+            continue
+        head = _PARA_HEAD.match(para).group(0)
+        kept, last = [], None
+        for sent in _SENT_SPLIT.split(para[len(head):].replace("\n", " ")):
+            sent = sent.strip()
+            if not sent:
+                continue
+            if not re.search(r"\d", sent):
+                if _NOD_RE.match(sent):
+                    continue
+                sent = re.sub(r"\s{2,}", " ", _FILLER_RE.sub("", " " + sent)).strip()
+                if len(re.sub(r"[^0-9A-Za-z가-힣]", "", sent)) < 3:
+                    continue
+            if sent == last:
+                continue
+            kept.append(sent)
+            last = sent
+        if kept:
+            out.append(head + " ".join(kept))
+    return "\n\n".join(out)
 
 
 def prompt_shrink(notes):
@@ -2160,7 +2808,8 @@ def prompt_doc(kind, rec, source, label, style=""):
         "받아쓴 글" if label == "받아쓴 글" else "받아쓴 글에서 차례대로 뽑은 메모", meeting_header(rec))
     if label == "받아쓴 글":
         head += spk_rule(rec)
-    tail = "\n\n[%s]\n%s" % (label, source)
+    # 글을 먼저, 부탁을 뒤에 둔다 (1.4.1): 요약·회의록·할 일을 잇달아 만들 때 앞부분이 같아서 AI가 글을 다시 읽지 않아도 된다.
+    head += "[%s]\n%s\n[%s 끝]\n\n" % (label, source, label)
     stamps = STAMP_RULE.replace("받아쓴 글의 문단 앞에는", "%s에는" % ("받아쓴 글의 문단 앞" if label == "받아쓴 글"
                                                               else "메모의 줄 끝"))
     if kind == "summary":
@@ -2203,23 +2852,56 @@ def prompt_doc(kind, rec, source, label, style=""):
             "- 근거: 그렇게 판단한 말을 짧게\n"
             "표 머리글, 번호, 다른 설명은 쓰지 말고 위 형식의 줄만 쓰세요. 할 일이 하나도 없으면 '없음'이라고만 쓰세요."
         )
-    return head + ask + tail
+    return head + "위 [%s]을 읽고 다음 일을 하세요.\n" % label + ask
 
 
 def script_hash(script, model):
     return hashlib.sha1((model + "\n" + script).encode("utf-8")).hexdigest()
 
 
+def ai_proc(model):
+    """모델이 그래픽 카드에서 도는지 CPU에서 도는지 Ollama에 물어본다. 모르면 ""."""
+    try:
+        for m in ollama_get("/api/ps", timeout=2.0).get("models", []):
+            if same_model(str(m.get("name") or m.get("model") or ""), model):
+                size, vram = float(m.get("size") or 0), float(m.get("size_vram") or 0)
+                if size <= 0:
+                    return ""
+                return "gpu" if vram >= size * 0.95 else ("cpu" if vram <= 0 else "mixed")
+    except Exception:
+        pass
+    return ""
+
+
+def watch_ai_proc(job):
+    """AI가 글을 만들기 시작하면 어디서 도는지 한 번 알아낸다. 모델을 올리는 데 시간이 걸리므로 알 때까지 가끔 물어본다."""
+    tries = 0
+    while job.active and not job.proc:
+        if job.status in ("notes", "writing"):
+            p = ai_proc(job.model)
+            if p:
+                job.set(proc=p)
+                log("ai runs on:", p, job.model)
+                return
+            tries += 1
+        time.sleep(0.3 if tries < 10 else 3)
+
+
 def make_notes(job, rec, script):
-    chunks = split_chunks(script, AI_CHUNK)
+    fast = job.speed == "fast"
+    chunks = split_chunks(script, AI_FAST_CHUNK if fast else AI_CHUNK)
     n = len(chunks)
     job.set(status="notes", step=0, steps=n, text="")
     notes = []
+    t0 = time.time()
     for i, chunk in enumerate(chunks, 1):
         job.set(step=i)
-        part = ai_chat(job, prompt_notes(rec, chunk, i, n), max_tokens=700, live=False)
+        part = ai_chat(job, prompt_notes(rec, chunk, i, n, fast),
+                       max_tokens=AI_FAST_NOTE_TOKENS if fast else AI_NOTE_TOKENS, live=False)
         notes.append("(%d/%d)\n%s" % (i, n, part))
-        job.set(text="\n\n".join(notes))
+        # 남은 시간 어림: 남은 조각 + 문서 하나에 조각 한 개 반쯤
+        avg = (time.time() - t0) / i
+        job.set(text="\n\n".join(notes), eta_at=time.time() + avg * ((n - i) + 1.5 * len(job.kinds)))
     text = "\n\n".join(notes)
     rounds = 0
     while len(text) > AI_NOTES_MAX and rounds < 2:
@@ -2227,6 +2909,7 @@ def make_notes(job, rec, script):
         parts = split_chunks(text, AI_CHUNK)
         job.set(step=0, steps=len(parts))
         shrunk = []
+        job.set(eta_at=None)
         for i, part in enumerate(parts, 1):
             job.set(step=i)
             shrunk.append(ai_chat(job, prompt_shrink(part), max_tokens=900, live=False))
@@ -2245,9 +2928,14 @@ def run_ai_job(job):
             raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
         if not model_present(job.model, set(refresh_ai_status()["models"])):
             ai_pull(job)
+        threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
         source, label = script, "받아쓴 글"
         if len(script) > AI_DIRECT_MAX:
-            h = script_hash(script, job.model)
+            h = script_hash(script, job.model if job.speed == "full" else job.model + "\nfast")
+            if job.speed == "fast":
+                short = condense_script(script)
+                log("ai fast: script %d -> %d chars" % (len(script), len(short)))
+                script = short or script
             cached = rec.get("notes") or {}
             if cached.get("hash") == h and cached.get("text"):
                 notes = cached["text"]
@@ -2255,9 +2943,14 @@ def run_ai_job(job):
                 notes = make_notes(job, rec, script)
                 update_record(job.rid, lambda r: r.__setitem__("notes", {"hash": h, "text": notes}))
             source, label = notes, "메모"
+        t_doc = None
         for kind in job.kinds:
             if job.cancel.is_set():
                 raise Cancelled()
+            left = len(job.kinds) - len(job.done_kinds)
+            if t_doc is not None:     # 앞 문서에 걸린 시간으로 남은 시간을 다시 어림한다
+                job.set(eta_at=time.time() + (time.time() - t_doc) * left)
+            t_doc = time.time()
             job.set(status="writing", kind=kind, text="", step=0, steps=0)
             rec = load_record(job.rid)  # 제목이나 참석자를 그사이 고쳤을 수 있다
             style = style_skeleton(get_settings()["minutes_style"]) if kind == "minutes" else ""
@@ -2711,13 +3404,109 @@ def diarize_main(argv):
     return 0
 
 
+_SENT_END = ".?!。？！…"
+
+
+def _turn_share(turns, a, b):
+    """[a, b) 사이에 화자마다 말한 시간(초)."""
+    share = {}
+    for t0, t1, who in turns:
+        if t0 >= b:
+            break
+        ov = min(b, t1) - max(a, t0)
+        if ov > 0:
+            share[who] = share.get(who, 0.0) + ov
+    return share
+
+
+def split_mixed_segments(segments, turns):
+    """한 조각 안에서 말하는 사람이 바뀌면 문장 사이에서 조각을 나눈다 (1.4.1). 묻고 답하는 말이 한 조각에 들어가
+    한 사람 말로 붙는 것을 줄인다. 문장마다의 시각은 글자 수 비율로 어림한다 (낱말 시각은 따로 두지 않으므로).
+    turns 는 시작 시각 차례여야 한다. segments 를 그 자리에서 고친다."""
+    out, lo = [], 0
+    for s in segments:
+        text = (s.get("text") or "").strip()
+        try:
+            a, b = float(s["start"]), float(s["end"])
+        except (KeyError, TypeError, ValueError):
+            out.append(s)
+            continue
+        parts = [p for p in _SENT_SPLIT.split(text) if p.strip()]
+        if len(parts) < 2 or b - a < 1.5:
+            out.append(s)
+            continue
+        while lo < len(turns) and turns[lo][1] <= a - 30:   # 한참 앞에서 끝난 구간은 다시 보지 않는다
+            lo += 1
+        near = turns[lo:]
+        ranked = sorted(_turn_share(near, a, b).values(), reverse=True)
+        if len(ranked) < 2 or ranked[1] < 0.7 or ranked[1] < 0.2 * sum(ranked):
+            out.append(s)
+            continue
+        total = float(sum(len(p) for p in parts))
+        t, who, spans = a, [], []
+        for p in parts:
+            d = (b - a) * len(p) / total
+            share = _turn_share(near, t, t + d)
+            who.append(max(share.items(), key=lambda kv: kv[1])[0] if share else None)
+            spans.append((t, t + d))
+            t += d
+        for i in range(len(who)):          # 겹치는 구간이 없는 문장은 앞(없으면 뒤) 문장을 따른다
+            if who[i] is None:
+                who[i] = who[i - 1] if i and who[i - 1] is not None else next((w for w in who[i:] if w is not None), None)
+        if len(set(who)) < 2:
+            out.append(s)
+            continue
+        i = 0
+        while i < len(parts):
+            j = i
+            while j + 1 < len(parts) and who[j + 1] == who[i]:
+                j += 1
+            out.append(dict(s, start=round(spans[i][0], 2), end=round(spans[j][1], 2), text=" ".join(parts[i:j + 1])))
+            i = j + 1
+    segments[:] = out
+
+
+def smooth_speakers(segs, raw):
+    """문장 도중에 잠깐 다른 사람으로 갈린 짧은 조각을 앞뒤와 같은 사람으로 돌려놓는다 (1.4.1).
+    앞뒤가 같은 사람이고(샌드위치), 3초·30자 안쪽이고, 문장이 끊긴 자리(앞 조각이 문장 부호 없이 끝났거나
+    이 조각이 문장 부호 없이 끝나 뒤로 이어짐)일 때만 고친다. 문장 부호가 거의 없는 글에서는 판단할 수 없어 건드리지 않는다."""
+    n = len(raw)
+    ended = sum(1 for s in segs if (s.get("text") or "").strip()[-1:] in _SENT_END)
+    if n < 3 or ended < n * 0.5:
+        return raw
+    i = 1
+    while i < n:
+        if raw[i] == raw[i - 1]:
+            i += 1
+            continue
+        j = i
+        while j < n and raw[j] == raw[i]:
+            j += 1
+        prev = raw[i - 1]
+        if j == n or raw[j] == prev:
+            dur = float(segs[j - 1]["end"]) - float(segs[i]["start"])
+            chars = sum(len("".join((segs[k].get("text") or "").split())) for k in range(i, j))
+            cut_before = (segs[i - 1].get("text") or "").strip()[-1:] not in _SENT_END \
+                and float(segs[i]["start"]) - float(segs[i - 1]["end"]) < 1.0
+            cut_after = j < n and (segs[j - 1].get("text") or "").strip()[-1:] not in _SENT_END \
+                and float(segs[j]["start"]) - float(segs[j - 1]["end"]) < 1.0
+            if dur <= 3.0 and chars <= 30 and (cut_before or cut_after):
+                for k in range(i, j):
+                    raw[k] = prev
+        i = j
+    return raw
+
+
 def assign_speakers(segments, turns, merge_small=True):
     """받아쓴 조각마다 가장 많이 겹치는 화자를 붙인다 (seg['spk'] = 1, 2, ...). 사람 수를 돌려준다.
-    번호는 처음 말한 차례대로 다시 매긴다. merge_small: 아주 잠깐만 나온 화자는 앞사람에게 합친다."""
+    번호는 처음 말한 차례대로 다시 매긴다. merge_small: 아주 잠깐만 나온 화자는 앞사람에게 합친다.
+    1.4.1: 한 조각에 두 사람 말이 들어 있으면 문장 사이에서 나누고, 문장 도중에 잠깐 갈린 조각은 다듬는다."""
     turns = sorted(turns)
-    segs = [s for s in segments if (s.get("text") or "").strip()]
     for s in segments:
         s.pop("spk", None)
+    if turns:
+        split_mixed_segments(segments, turns)
+    segs = [s for s in segments if (s.get("text") or "").strip()]
     if not segs or not turns:
         return 0
     raw = []
@@ -2746,7 +3535,7 @@ def assign_speakers(segments, turns, merge_small=True):
     first = next((x for x in raw if x is not None), None)
     if first is None:
         return 0
-    raw = [first if x is None else x for x in raw]
+    raw = smooth_speakers(segs, [first if x is None else x for x in raw])
     if merge_small:
         total = {}
         for s, x in zip(segs, raw):
@@ -2792,17 +3581,32 @@ def clean_spk_name(name):
     return name
 
 
-def rename_speaker(rid, n, name):
-    """말한 사람 n 의 이름을 바꾼다. 스크립트에서는 문단 앞의 '예전 이름: ' 만 바꾸고, 사용자가 고친 글은 건드리지 않는다."""
+class SameSpeakerName(UserError):
+    """다른 참석자가 이미 쓰는 이름. 화면은 두 사람을 합칠지 물어본다."""
+
+
+def rename_speaker(rid, n, name, merge=False):
+    """말한 사람 n 의 이름을 바꾼다. 스크립트에서는 문단 앞의 '예전 이름: ' 만 바꾸고, 사용자가 고친 글은 건드리지 않는다.
+    1.4.1: 다른 참석자가 쓰는 이름이면 merge=True 일 때 그 참석자와 한 사람으로 합친다 (같은 목소리가 둘로 갈렸을 때)."""
     def change(rec):
         ids = speaker_ids(rec.get("segments"))
         if n not in ids:
             raise UserError("그 참석자를 찾지 못했어요.")
         names = dict(rec.get("spk_names")) if isinstance(rec.get("spk_names"), dict) else {}
-        for other in ids:
-            if other != n and spk_name(other, names) == name:
-                raise UserError("이미 다른 참석자가 쓰는 이름이에요.")
         old = spk_name(n, names)
+        same = next((other for other in ids if other != n and spk_name(other, names) == name), None)
+        if same is not None:
+            if not merge:
+                raise SameSpeakerName("‘%s’은(는) 이미 다른 참석자의 이름이에요." % name)
+            for s in rec.get("segments") or []:
+                if s.get("spk") == n:
+                    s["spk"] = same
+            names.pop(str(n), None)
+            rec["spk_names"] = names
+            pat = re.compile(r"(?m)^(\s*(?:%s\s?)?)%s: " % (STAMP_RE.pattern, re.escape(old)))
+            rec["script"] = pat.sub(lambda m: m.group(1) + name + ": ", rec.get("script") or "")
+            rec.pop("fix_undo", None)
+            return
         if name == SPK_LABEL % n:
             names.pop(str(n), None)
         else:
@@ -2811,6 +3615,7 @@ def rename_speaker(rid, n, name):
         if old != name:
             pat = re.compile(r"(?m)^(\s*(?:%s\s?)?)%s: " % (STAMP_RE.pattern, re.escape(old)))
             rec["script"] = pat.sub(lambda m: m.group(1) + name + ": ", rec.get("script") or "")
+            rec.pop("fix_undo", None)
     return update_record(rid, change)
 
 
@@ -2880,6 +3685,7 @@ def run_spk_job(job):
                 rec["segments"] = segs
                 rec["spk_names"] = {}      # 번호가 새로 매겨지므로 예전에 바꾼 이름은 지운다
                 rec["script"] = to_text(segs, timestamps=True)
+                rec.pop("fix_undo", None)
             job.count = n
         try:
             update_record(job.rid, change)
@@ -3079,6 +3885,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._save_record(q)
             if path in ("/api/folders", "/api/folders/rename", "/api/vocab", "/api/settings"):
                 return self._meta_post(path)
+            if path == "/api/doc/text":
+                return self._doc_text(q)
+            if path == "/api/terms/extract":
+                return self._terms_extract(q)
+            if path in ("/api/record/fix-suggest", "/api/record/fix-apply", "/api/record/fix-undo"):
+                return self._fix_post(path)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
@@ -3136,9 +3948,11 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self._send(400, {"error": "그 참석자를 찾지 못했어요."})
                 try:
-                    rec = rename_speaker(q.get("id", ""), n, name)
+                    rec = rename_speaker(q.get("id", ""), n, name, merge=q.get("merge") == "1")
                 except KeyError:
                     return self._send(404, {"error": "기록을 찾지 못했어요."})
+                except SameSpeakerName as e:
+                    return self._send(409, {"error": str(e), "same_name": name})
                 except UserError as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, record_view(rec))
@@ -3225,6 +4039,10 @@ class Handler(BaseHTTPRequestHandler):
                 if len(style) > MINUTES_STYLE_MAX:
                     return self._send(400, {"error": "예전 회의록은 %d자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요." % MINUTES_STYLE_MAX})
                 change["minutes_style"] = style
+            if "ai_speed" in data:
+                if data["ai_speed"] not in AI_SPEEDS:
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                change["ai_speed"] = data["ai_speed"]
             if change:
                 update_settings(change)
             return self._send(200, get_settings())
@@ -3314,10 +4132,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "메모가 너무 길어요. 20000자까지 쓸 수 있어요."})
         if "folder" in data and not isinstance(data["folder"], str):
             return self._send(400, {"error": "그런 폴더가 없어요."})
+        terms = None
+        if "terms" in data:
+            try:
+                terms = clean_terms(data["terms"])
+            except UserError as e:
+                return self._send(400, {"error": str(e)})
         ai = _ai_job
         writing = set(ai.kinds) if (ai is not None and ai.active and ai.rid == q.get("id")) else set()
 
         def change(rec):
+            if terms is not None:
+                rec["terms"] = terms
             if isinstance(data.get("folder"), str):
                 folder = data["folder"].strip()
                 if folder and folder not in load_folders():
@@ -3331,6 +4157,8 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
             if isinstance(data.get("script"), str):
+                if data["script"] != rec.get("script"):
+                    rec.pop("fix_undo", None)   # 글을 손으로 고친 뒤에는 낱말 바로잡기를 되돌리지 않는다
                 rec["script"] = data["script"]
             docs = data.get("docs")
             if isinstance(docs, dict):
@@ -3348,6 +4176,84 @@ class Handler(BaseHTTPRequestHandler):
         except UserError as e:
             return self._send(400, {"error": str(e)})
         return self._send(200, {"ok": True, "brief": record_brief(rec)})
+
+    def _terms_extract(self, q):
+        """자료 파일(또는 붙여 넣은 글)을 받아 낱말을 골라 준다. 자료는 저장하지 않는다."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._drain()
+            return self._send(400, {"error": "자료가 비어 있어요."})
+        if length > DOC_MAX_BYTES:
+            self._drain()
+            return self._send(413, {"error": "자료 파일이 너무 커요. 20MB까지 넣을 수 있어요."})
+        data = self.rfile.read(length)
+        try:
+            text = doc_text((q.get("name") or "")[:200], data)
+            words = extract_terms(text)
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        except Exception:
+            log("terms extract failed:", traceback.format_exc())
+            return self._send(400, {"error": DOC_UNREADABLE})
+        log("terms extract: %d chars, %d words" % (len(text), len(words)))
+        return self._send(200, {"words": words, "chars": len(text), "max": MAX_TERMS})
+
+    def _doc_text(self, q):
+        """자료 파일에서 글만 읽어 돌려준다 (새 받아쓰기 창에서 예전 회의록을 파일로 불러올 때). 저장하지 않는다."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._drain()
+            return self._send(400, {"error": "자료가 비어 있어요."})
+        if length > DOC_MAX_BYTES:
+            self._drain()
+            return self._send(413, {"error": "자료 파일이 너무 커요. 20MB까지 넣을 수 있어요."})
+        data = self.rfile.read(length)
+        try:
+            text = doc_text((q.get("name") or "")[:200], data).replace("\r\n", "\n").replace("\r", "\n").strip()
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        except Exception:
+            log("doc text failed:", traceback.format_exc())
+            return self._send(400, {"error": DOC_UNREADABLE})
+        return self._send(200, {"text": text[:MINUTES_STYLE_MAX], "chars": len(text), "cut": len(text) > MINUTES_STYLE_MAX})
+
+    def _fix_post(self, path):
+        """낱말 바로잡기: 비슷하게 잘못 적힌 말 찾기, 고른 것 바꾸기, 되돌리기."""
+        data = self._read_json(256 * 1024, "요청이 올바르지 않아요.")
+        if data is None:
+            return None
+        rid = data.get("id") if isinstance(data.get("id"), str) else ""
+        try:
+            if path == "/api/record/fix-suggest":
+                rec = load_record(rid)
+                if "words" in data:
+                    words = clean_terms(data["words"], MAX_TERMS + MAX_WORDS)
+                else:
+                    words = clean_terms(record_terms(rec) + load_vocab(), MAX_TERMS + MAX_WORDS)
+                can_undo = isinstance(rec.get("fix_undo"), dict)
+                if not words:
+                    return self._send(200, {"suggestions": [], "words": [], "can_undo_fix": can_undo})
+                found = suggest_fixes(script_body_lines(rec), words, skip=load_vocab())
+                return self._send(200, {"suggestions": found, "words": words, "can_undo_fix": can_undo})
+            sj = _spk_job
+            if sj is not None and sj.active and sj.rid == rid:
+                return self._send(409, {"error": "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 해 주세요."})
+            if path == "/api/record/fix-apply":
+                rec, n = apply_fixes(rid, clean_fixes(data.get("fixes")))
+                view = record_view(rec)
+                view["changed"] = n
+                return self._send(200, view)
+            return self._send(200, record_view(undo_fixes(rid)))
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
 
     def _delete_record(self, q):
         ai = _ai_job
@@ -3469,6 +4375,11 @@ class Handler(BaseHTTPRequestHandler):
         auto = q.get("auto", "none")
         memo = q.get("memo") or ""
         speakers = parse_speakers(q.get("speakers", ""))
+        try:
+            terms = clean_terms(q["terms"].split("\n")) if q.get("terms") else []
+        except UserError as e:
+            self._drain()
+            return self._send(400, {"error": str(e)})
         if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None:
             self._drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
@@ -3486,7 +4397,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._drain()
                 return self._send(400, {"error": COHERE_MISSING})
             vocab = "0"  # 이 엔진은 단어장을 쓰지 못한다
-        hotwords = " ".join(load_vocab()) if vocab == "1" else ""
+        # 자료 낱말을 앞에, 단어장을 뒤에 둔다. Cohere 는 낱말을 듣는 데 쓰지 못하고, 받아쓴 뒤 '낱말 바로잡기'에만 쓴다
+        if MODELS[quality]["engine"] == "cohere":
+            hotwords = ""
+        else:
+            hotwords = merge_hotwords(terms, load_vocab() if vocab == "1" else [])
         with _state_lock:
             if _current is not None and _current.active:
                 busy = True
@@ -3500,7 +4415,7 @@ class Handler(BaseHTTPRequestHandler):
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords, speakers=speakers)
+                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms)
                 _current = job
         if busy:
             self._drain()
@@ -3527,7 +4442,7 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return self._send(500, {"error": job.error})
         log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto,
-            "vocab=%d" % len(hotwords.split()) if hotwords else "")
+            "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms))
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 

@@ -315,6 +315,14 @@
   .chip button { min-height: 30px; width: 30px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
   .chip button svg.ic { width: 16px; height: 16px; }
   .chip button:hover:not(:disabled) { color: var(--clay-ink); }
+  .fixlist { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+  .fixrow { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font-weight: 400; }
+  .fixrow:hover { border-color: var(--line-strong); }
+  .fixrow input { margin-top: 4px; flex: none; }
+  .fixrow .fixmain { min-width: 0; font-size: 14.5px; color: var(--ink); }
+  .fixrow .arrow { color: var(--muted); margin: 0 6px; }
+  .fixrow .fixcount { color: var(--muted); font-size: 12.5px; margin-left: 8px; }
+  .fixrow .fixsample { display: block; color: var(--muted); font-size: 12.5px; margin-top: 2px; overflow-wrap: anywhere; }
   #vocab-error { margin-top: 12px; }
   .recbox { padding: 24px; margin-top: 24px; display: grid; gap: 16px; }
   .field { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; font-weight: 600; color: var(--soft); }
@@ -571,6 +579,7 @@
             <label class="check"><input type="checkbox" id="ts" checked> 문단마다 시간 표시</label>
             <span class="note" id="saved-note"></span>
             <span class="spacer"></span>
+            <button type="button" id="btn-fix" class="hidden"><i data-icon="pencil"></i><span>낱말 바로잡기</span></button>
             <button type="button" id="btn-spk" class="hidden"><i data-icon="users"></i><span>말한 사람 나누기</span></button>
             <button type="button" id="btn-copy"><i data-icon="copy"></i>전체 복사</button>
           </div>
@@ -619,7 +628,7 @@
               <p class="sub" id="ai-sub"></p>
               <div class="bar busy" id="ai-bar"><div id="ai-bar-fill"></div></div>
               <div class="row" style="margin-top:12px; justify-content:space-between">
-                <span class="note">녹음 길이와 PC 성능에 따라 몇 분에서 수십 분까지 걸려요.</span>
+                <span class="note" id="ai-run-note">녹음 길이와 PC 성능에 따라 몇 분에서 수십 분까지 걸려요.</span>
                 <button type="button" id="btn-ai-cancel">그만하기</button>
               </div>
             </div>
@@ -750,6 +759,20 @@
             </div>
             <span class="optnote"><span id="vocab-note"></span> <button type="button" class="link" id="btn-go-vocab">단어장 열기</button></span>
           </div>
+          <div class="field" id="terms-field">
+            <div class="toggle-row">
+              <span>기획서·자료 넣기</span>
+              <button type="button" id="btn-terms"><i data-icon="book"></i><span>자료 넣기</span></button>
+            </div>
+            <span class="optnote" id="terms-note"></span>
+          </div>
+          <div class="field" id="style-field">
+            <div class="toggle-row">
+              <span>예전 회의록 넣기</span>
+              <button type="button" id="btn-new-style"><i data-icon="pencil"></i><span>회의록 넣기</span></button>
+            </div>
+            <span class="optnote" id="new-style-note"></span>
+          </div>
           <div class="field" id="spk-field">
             <div class="toggle-row">
               <label for="use-spk">말한 사람 나누기</label>
@@ -808,6 +831,14 @@
         </div>
         <p class="optnote" style="margin-top:6px">켜 두면 기록 화면에서 녹음을 다시 들을 수 있어요. 녹음 파일 크기만큼 이 컴퓨터의 저장 공간을 써요. 끄면 앞으로 받아쓰는 녹음은 보관하지 않아요.</p>
         <p class="notice hidden" id="set-error" style="margin-top:10px"></p>
+      </div>
+      <div class="set-sec">
+        <h3 id="speed-label">긴 녹음을 요약하는 방식</h3>
+        <div class="seg" id="ai-speed" role="radiogroup" aria-labelledby="speed-label">
+          <label><input type="radio" name="ai-speed" value="fast" id="speed-fast"><b>빠르게</b><span>권장 · 군말을 덜어내고 중요한 것만 골라 읽혀요</span></label>
+          <label><input type="radio" name="ai-speed" value="full" id="speed-full"><b>꼼꼼하게</b><span>글을 빠짐없이 읽혀요 · 시간이 훨씬 더 걸려요</span></label>
+        </div>
+        <p class="optnote" style="margin-top:6px">요약·회의록·할 일을 만들 때 써요. 몇 분짜리 짧은 녹음은 어느 쪽이든 글을 통째로 읽혀서 차이가 없어요.</p>
       </div>
       <div class="set-sec">
         <h3 id="style-label">회의록 말투 따라 쓰기</h3>
@@ -879,12 +910,91 @@
   </div>
 </div>
 
+<!-- 낱말 바로잡기 (1.4.1) -->
+<div id="dlg-fix" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fix-title">
+  <div class="dialog md">
+    <div class="dlg-head"><h2 id="fix-title">낱말 바로잡기</h2><button type="button" class="icon-btn ghost" id="fix-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body">
+      <p class="optnote" style="font-size:14px; margin-bottom:10px">자료 낱말과 단어장의 말을 받아쓴 글과 견주어, 비슷하게 잘못 적힌 곳을 찾아요. 고칠 것만 골라 주세요. 고르지 않은 것은 그대로 둬요.</p>
+      <p class="optnote" id="fix-words" style="margin-bottom:6px"></p>
+      <p style="margin-bottom:10px"><button type="button" class="link" id="fix-edit-terms">이 기록의 자료 낱말 넣기·고치기</button></p>
+      <p class="note hidden" id="fix-busy" role="status">찾는 중…</p>
+      <p class="empty hidden" id="fix-empty"></p>
+      <label class="check hidden" id="fix-all-row"><input type="checkbox" id="fix-all"> 모두 고르기</label>
+      <div class="fixlist" id="fix-list"></div>
+      <p class="notice hidden" id="fix-error" role="alert" style="margin-top:12px"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="fix-undo" class="hidden">방금 바꾼 것 되돌리기</button>
+      <button type="button" id="fix-cancel">닫기</button>
+      <button type="button" class="primary" id="fix-go" disabled>고른 것 바꾸기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 예전 회의록: 새 받아쓰기 창에서 넣기 (1.4.1) -->
+<div id="dlg-style" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nstyle-title">
+  <div class="dialog md">
+    <div class="dlg-head"><h2 id="nstyle-title">예전 회의록</h2><button type="button" class="icon-btn ghost" id="nstyle-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body">
+      <p class="optnote" style="font-size:14px; margin-bottom:10px">예전에 쓴 회의록 하나를 넣어 두면, 이 녹음의 회의록을 그 짜임새와 말투에 맞춰 써요. 예전 회의의 내용은 가져오지 않아요. 넣어 둔 회의록은 지우거나 바꿀 때까지 다음 녹음에도 계속 쓰고, 이 PC 안에만 저장돼요.</p>
+      <textarea id="nstyle-text" maxlength="6000" rows="7" spellcheck="false" aria-labelledby="nstyle-title" placeholder="예전에 쓴 회의록을 여기에 붙여 넣으세요" data-autofocus></textarea>
+      <div class="row" style="margin-top:8px">
+        <button type="button" id="btn-nstyle-file"><i data-icon="upload"></i>파일에서 불러오기</button>
+        <span class="note" id="nstyle-state" role="status"></span>
+      </div>
+      <input type="file" id="nstyle-file" class="hidden" accept=".txt,.md,.docx,.pptx,.xlsx,.hwpx,text/plain">
+      <p class="optnote" style="margin-top:6px">글 파일(.txt), 워드(.docx), 한글(.hwpx) 파일을 읽어요. PDF와 예전 한글(.hwp) 파일은 글을 복사해서 붙여 넣어 주세요.</p>
+      <label class="check" style="margin-top:12px"><input type="checkbox" id="nstyle-terms" checked> 이 회의록에 나오는 이름과 낱말도 이번 녹음의 자료 낱말에 더하기</label>
+      <div id="nstyle-error" class="notice hidden" role="alert" style="margin-top:10px"></div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="nstyle-clear">넣어 둔 것 지우기</button>
+      <button type="button" id="nstyle-cancel">취소</button>
+      <button type="button" class="primary" id="nstyle-save">넣어 두기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 자료 낱말 (1.4.1) -->
+<div id="dlg-terms" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="terms-title">
+  <div class="dialog md">
+    <div class="dlg-head"><h2 id="terms-title">자료 낱말</h2><button type="button" class="icon-btn ghost" id="terms-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body">
+      <p class="optnote" style="font-size:14px; margin-bottom:10px">기획서나 안건, 지난 회의록 같은 자료를 넣으면 제품 이름·사람 이름·줄임말 같은 낱말을 골라 드려요. 낱말은 이 녹음에만 써요. 자료는 이 PC 밖으로 나가지 않고, 낱말만 뽑은 뒤 버려요.</p>
+      <textarea id="terms-text" rows="4" placeholder="자료의 글을 여기에 붙여 넣으세요" aria-label="자료의 글" style="min-height:96px" data-autofocus></textarea>
+      <div class="row" style="margin-top:8px">
+        <button type="button" id="btn-terms-extract">붙여 넣은 글에서 뽑기</button>
+        <button type="button" id="btn-terms-file"><i data-icon="upload"></i>파일에서 뽑기</button>
+        <span class="note" id="terms-state" role="status"></span>
+      </div>
+      <input type="file" id="terms-file" class="hidden" accept=".txt,.md,.docx,.pptx,.xlsx,.hwpx,text/plain">
+      <p class="optnote" style="margin-top:6px">글 파일(.txt), 워드(.docx), 파워포인트(.pptx), 엑셀(.xlsx), 한글(.hwpx) 파일을 읽어요. PDF와 예전 한글(.hwp) 파일은 글을 복사해서 붙여 넣어 주세요.</p>
+      <div id="terms-error" class="notice hidden" role="alert" style="margin-top:10px"></div>
+      <div class="vmeta"><span>쓸 낱말 · 필요 없는 것은 빼 주세요</span><span id="terms-count"></span></div>
+      <div class="chips" id="terms-list"></div>
+      <p class="empty hidden" id="terms-empty" style="padding:14px 16px">아직 고른 낱말이 없어요.</p>
+      <div class="vadd" style="margin-top:12px">
+        <label class="sr-only" for="terms-input">직접 넣을 낱말</label>
+        <input id="terms-input" maxlength="24" placeholder="직접 넣기 (2자에서 24자)">
+        <button type="button" id="btn-terms-add"><i data-icon="plus"></i>넣기</button>
+      </div>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="terms-clear">모두 빼기</button>
+      <button type="button" id="terms-cancel">취소</button>
+      <button type="button" class="primary" id="terms-ok">이 낱말 쓰기</button>
+    </div>
+  </div>
+</div>
+
 <!-- 이름 적기 (폴더) -->
 <div id="dlg-name" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="name-title">
   <div class="dialog sm">
     <div class="dlg-head"><h2 id="name-title">새 폴더</h2><button type="button" class="icon-btn ghost" id="name-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <label class="field"><span id="name-label">폴더 이름</span><input id="name-input" maxlength="30" data-autofocus></label>
+      <p class="optnote hidden" id="name-hint" style="margin-top:8px"></p>
       <p class="notice hidden" id="name-error" style="margin-top:12px" role="alert"></p>
     </div>
     <div class="dlg-foot"><button type="button" id="name-cancel">취소</button><button type="button" class="primary" id="name-ok">확인</button></div>
@@ -1432,6 +1542,7 @@
     $("name-title").textContent = title; $("name-input").value = initial || "";
     $("name-label").textContent = o.label || "폴더 이름"; $("name-input").maxLength = o.max || 30;
     nameEmpty = o.empty || "폴더 이름을 적어 주세요.";
+    $("name-hint").textContent = o.hint || ""; $("name-hint").classList.toggle("hidden", !o.hint);
     $("name-error").classList.add("hidden"); $("name-ok").disabled = false;
     nameSubmit = submit; openDialog("dlg-name");
   }
@@ -1534,8 +1645,9 @@
     $("auto-note").textContent = aiReady() ? "" :
       "이 PC 안의 AI가 아직 준비되지 않았어요. 준비되지 않았으면 받아쓰기만 하고, 요약은 나중에 기록 화면에서 만들 수 있어요.";
   }
-  function openNew(f) {
+  function openNew(f, keepTerms) {
     if (uploading) return;
+    if (!keepTerms) newTerms = [];
     var o = loadOpts();
     $("lang").value = o.lang || "ko"; if (!$("lang").value) $("lang").value = "ko";
     setQuality(qualityOf(o.quality));
@@ -1544,7 +1656,7 @@
     $("use-vocab").checked = !!o.vocab;
     wantSpk = !!o.speakers; $("spk-count").value = parseSpk(o.speakers) || "auto";
     $("new-memo").value = "";
-    renderVocabOption(); renderAutoNote(); renderSpkOption();
+    renderVocabOption(); renderAutoNote(); renderSpkOption(); renderTermsOption(); renderNewStyle();
     setFile(f || null);
     openDialog("dlg-new");
     loadVocab(); schedule(0);
@@ -1563,7 +1675,7 @@
     box.checked = ready && wantSpk;
     $("spk-count-row").classList.toggle("hidden", !box.checked);
     $("spk-note").textContent = ready
-      ? "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 받아쓴 뒤에 시간이 조금 더 걸려요."
+      ? "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 받아쓴 뒤에 시간이 조금 더 걸려요. 참석한 사람 수를 알면 골라 주세요. 자동으로 셀 때보다 대개 더 잘 나눠요."
       : "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 쓰려면 먼저 아래 단추로 준비해 주세요.";
   }
   $("use-spk").addEventListener("change", function () { wantSpk = $("use-spk").checked; renderSpkOption(); });
@@ -1588,7 +1700,7 @@
     if (many) toast("한 번에 한 파일씩 받아써요. 첫 번째 파일을 골랐어요.");
   });
   Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
-    r.addEventListener("change", function () { syncSeg("quality"); updateHint(); });
+    r.addEventListener("change", function () { syncSeg("quality"); updateHint(); renderTermsOption(); });
   });
   $("new-close").addEventListener("click", function () { closeDialog("dlg-new"); });
   $("new-cancel").addEventListener("click", function () { closeDialog("dlg-new"); });
@@ -1602,8 +1714,9 @@
     }
     saveOpts(o);
     o.memo = $("new-memo").value.trim();
+    o.terms = newTerms.slice();
     var f = file;
-    startUpload(f, f.name, o, function (msg) { openNew(f); showNewError(msg); });
+    startUpload(f, f.name, o, function (msg) { openNew(f, true); showNewError(msg); });
   });
   function showNewError(m) { var e = $("new-error"); e.textContent = m; e.classList.remove("hidden"); }
 
@@ -1615,12 +1728,14 @@
     show("run"); renderRun({ status: "opening", filename: name });
     var url = "/api/start?name=" + enc(name) + "&lang=" + enc(o.lang || "ko") + "&quality=" + enc(o.quality || "accurate") +
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
-              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.memo ? "&memo=" + enc(o.memo) : "");
+              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
+              (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "");
     api("POST", url, blob).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
     }).then(function (res) {
       uploading = false;
       if (!res.ok) { show("home"); onFail(res.j.error || "시작하지 못했어요. 다시 시도해 주세요."); return; }
+      newTerms = [];
       jobId = res.j.id; seenJob = jobId; poll();
     }).catch(function () {
       uploading = false; show("home"); onFail("파일을 열지 못했어요. 다시 시도해 주세요.");
@@ -1709,8 +1824,9 @@
         api("POST", "/api/reset").catch(function () {});
         jobId = null; nSeg = 0; setFile(null);
         var note = "다 받아썼어요 · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "") +
-                   (job.spk_count ? " · 참석자 " + job.spk_count + "명으로 나눴어요" : "") + (job.spk_error ? " · " + job.spk_error : "");
-        if (job.record_id && view === "run") openRecord(job.record_id, { note: note });
+                   (job.spk_count ? " · 참석자 " + job.spk_count + "명으로 나눴어요" : "") + (job.spk_error ? " · " + job.spk_error : "") +
+                   (job.terms && job.quality !== "cohere" ? " · 자료 낱말 " + job.terms + "개를 썼어요" : "");
+        if (job.record_id && view === "run") openRecord(job.record_id, { note: note }).then(function () { offerFix(job); });
         else {
           loadRecords();
           if (view === "run") goHome(null);
@@ -1758,7 +1874,7 @@
       $("save-state").textContent = "";
       $("ai-error").classList.add("hidden");
       $("script-q").value = "";
-      renderSpkButton();
+      renderSpkButton(); renderFixButton();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
       setupAudio();
@@ -1851,21 +1967,36 @@
   function renameSpk(who) {
     if (!rec || scriptEditing) return;
     var id = rec.id;
+    function send(name, merge) {
+      return api("POST", "/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name) + (merge ? "&merge=1" : "")).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j || {} }; });
+      });
+    }
+    function done(res, name, merged) {
+      if (!res.ok) return res.j.error || "이름을 바꾸지 못했어요.";
+      var j = res.j;
+      if (rec && rec.id === id) {
+        rec.script = j.script || ""; rec.speaker_names = j.speaker_names || []; rec.speakers = j.speakers || 0;
+        if ("can_undo_fix" in j) rec.can_undo_fix = j.can_undo_fix;
+        $("text").value = rec.script; renderRows();
+      }
+      toast(merged ? "‘" + who.name + "’이(가) 한 말을 ‘" + name + "’에게 합쳤어요." : "‘" + who.name + "’을(를) ‘" + name + "’(으)로 바꿨어요.");
+      return "";
+    }
+    var others = ((rec.speaker_names) || []).length > 1;
     askName("참석자 이름 바꾸기", who.name, function (name) {
-      return flushSave().then(function () {
-        return api("POST", "/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name));
-      }).then(function (r) {
-        return r.json().catch(function () { return {}; }).then(function (j) {
-          if (!r.ok) return j.error || "이름을 바꾸지 못했어요.";
-          if (rec && rec.id === id) {
-            rec.script = j.script || ""; rec.speaker_names = j.speaker_names || []; rec.speakers = j.speakers || 0;
-            $("text").value = rec.script; renderRows();
+      return flushSave().then(function () { return send(name, false); }).then(function (res) {
+        // 다른 참석자가 쓰는 이름: 같은 사람의 목소리가 둘로 갈린 것이면 한 사람으로 합친다
+        if (res.status === 409 && res.j.same_name) {
+          if (!confirm("‘" + name + "’은(는) 이미 다른 참석자의 이름이에요.\n\n‘" + who.name + "’이(가) 한 말을 모두 ‘" + name + "’이(가) 한 말로 합칠까요?\n같은 사람의 목소리가 둘로 나뉘었을 때 쓰는 기능이에요. 합친 뒤에는 되돌릴 수 없어요.")) {
+            return "합치지 않았어요. 다른 이름을 적어 주세요.";
           }
-          toast("‘" + who.name + "’을(를) ‘" + name + "’(으)로 바꿨어요.");
-          return "";
-        });
+          return send(name, true).then(function (res2) { return done(res2, name, true); });
+        }
+        return done(res, name, false);
       }).catch(function () { return "이름을 바꾸지 못했어요."; });
-    }, { label: "이름", empty: "이름을 적어 주세요.", max: 20 });
+    }, { label: "이름", empty: "이름을 적어 주세요.", max: 20,
+         hint: others ? "같은 사람이 두 참석자로 나뉘어 있으면, 다른 참석자와 똑같은 이름을 적어서 한 사람으로 합칠 수 있어요." : "" });
   }
   function renderRows() {
     var box = $("script-rows"); clear(box); rows = [];
@@ -2380,6 +2511,24 @@
     $("ai-hint").textContent = parts.join(" ");
   }
   $("ai-model").addEventListener("change", renderHint);
+  // 남은 시간은 어림이라 대강만 말한다
+  function fmtLeft(sec) {
+    if (sec < 60) return "1분 안쪽";
+    var m = Math.round(sec / 60);
+    if (m < 60) return m + "분";
+    return Math.floor(m / 60) + "시간" + (m % 60 >= 5 ? " " + Math.round((m % 60) / 5) * 5 + "분" : "");
+  }
+  // 요약이 느릴 때 왜 느린지, 무엇을 바꾸면 빨라지는지 알려 준다
+  function aiRunNote() {
+    var parts = [], first = ai && ai.choices && ai.choices[0];
+    if (aiJob.proc === "cpu" || aiJob.proc === "mixed") {
+      parts.push(aiJob.proc === "cpu" ? "이 PC는 그래픽 카드 없이 AI를 돌리고 있어서 시간이 걸려요." : "AI 모델이 그래픽 카드 메모리에 다 들어가지 않아서 시간이 걸려요.");
+      if (first && aiJob.model && aiJob.model !== first.tag) parts.push("다음에는 AI 모델을 ‘" + first.name + "’(으)로 고르면 훨씬 빨라요.");
+    } else if (aiJob.proc === "gpu") parts.push("그래픽 카드로 AI를 돌리고 있어요.");
+    else parts.push("녹음 길이와 PC 성능에 따라 몇 분에서 수십 분까지 걸려요.");
+    if (aiJob.speed === "full" && aiJob.status === "notes") parts.push("설정에서 요약하는 방식을 ‘빠르게’로 바꾸면 다음부터 더 빨리 끝나요.");
+    return parts.join(" ");
+  }
   function renderAi() {
     if (view !== "rec" || !rec || docTab === "memo") return;
     var active = aiActive(), here = active && aiJob.rid === rec.id;
@@ -2411,7 +2560,9 @@
       }
       if ($("btn-ai-cancel").disabled) s = "멈추는 중…";
       d = (d ? d + " · " : "") + "걸린 시간 " + fmtDur(aiJob.elapsed);
+      if (typeof aiJob.eta === "number" && aiJob.status !== "pulling") d += " · 남은 시간 약 " + fmtLeft(aiJob.eta);
       $("ai-status").textContent = s; $("ai-sub").textContent = d;
+      $("ai-run-note").textContent = aiRunNote();
       $("ai-bar").classList.toggle("busy", busy); $("ai-bar-fill").style.width = busy ? "" : pct.toFixed(1) + "%";
     }
     if (writingThis && docEditing) { docEditing = false; }
@@ -2574,6 +2725,282 @@
   $("btn-vocab-add").addEventListener("click", addWord);
   $("vocab-input").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addWord(); } });
 
+  // ---------------------------------------------------------------- 자료 낱말 (1.4.1)
+  // 새 받아쓰기 창: 이번 녹음에만 쓸 낱말(newTerms). 기록 화면: 그 기록의 낱말(rec.terms)을 고쳐 '낱말 바로잡기'에 쓴다.
+  var TERMS_MAX = 30, newTerms = [], termsDraft = [], termsMode = "new", termsBusy = false;
+  function renderTermsOption() {
+    var n = newTerms.length, note;
+    if (!n) note = "기획서나 안건 같은 자료를 넣으면 제품 이름·사람 이름 같은 낱말을 뽑아서, 이 녹음을 받아쓸 때 더 잘 알아듣게 해요.";
+    else note = "낱말 " + n + "개를 이 녹음에 써요: " + newTerms.slice(0, 6).join(", ") + (n > 6 ? " 외 " + (n - 6) + "개" : "") + ".";
+    if (quality() === "cohere") note += " Cohere(시험용)는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
+    $("terms-note").textContent = note;
+    $("btn-terms").lastChild.textContent = n ? "낱말 고치기" : "자료 넣기";
+  }
+  function termsError(m) { var e = $("terms-error"); e.textContent = m; e.classList.toggle("hidden", !m); }
+  function renderTermsDraft() {
+    var box = $("terms-list"); clear(box);
+    termsDraft.forEach(function (w) {
+      var c = el("span", "chip"); c.appendChild(el("span", null, w));
+      var x = el("button"); x.type = "button"; x.setAttribute("aria-label", "‘" + w + "’ 빼기"); x.appendChild(icon("close"));
+      x.addEventListener("click", function () { termsDraft = termsDraft.filter(function (v) { return v !== w; }); renderTermsDraft(); });
+      c.appendChild(x); box.appendChild(c);
+    });
+    $("terms-empty").classList.toggle("hidden", termsDraft.length > 0);
+    $("terms-count").textContent = termsDraft.length + " / " + TERMS_MAX;
+    $("btn-terms-add").disabled = termsDraft.length >= TERMS_MAX;
+    $("terms-clear").disabled = !termsDraft.length;
+  }
+  // 낱말을 더한다. 이미 있는 말은 건너뛰고, 자리가 없으면 멈춘다. 더한 개수를 돌려준다.
+  function addTerms(words) {
+    var added = 0;
+    words.forEach(function (w) {
+      w = String(w || "").replace(/\s+/g, " ").trim();
+      if (!w || termsDraft.length >= TERMS_MAX) return;
+      if (termsDraft.some(function (v) { return v.toLowerCase() === w.toLowerCase(); })) return;
+      termsDraft.push(w); added++;
+    });
+    return added;
+  }
+  function openTerms(mode) {
+    termsMode = mode;
+    termsDraft = (mode === "rec" ? (rec && rec.terms) || [] : newTerms).slice();
+    $("terms-text").value = ""; $("terms-input").value = ""; $("terms-state").textContent = ""; termsError("");
+    $("terms-ok").textContent = mode === "rec" ? "저장하고 다시 찾기" : "이 낱말 쓰기";
+    renderTermsDraft(); openDialog("dlg-terms");
+  }
+  function setTermsBusy(on) {
+    termsBusy = on;
+    ["btn-terms-extract", "btn-terms-file", "terms-ok"].forEach(function (id) { $(id).disabled = on; });
+  }
+  function extractTerms(body, name) {
+    if (termsBusy) return;
+    setTermsBusy(true); termsError(""); $("terms-state").textContent = "낱말을 뽑는 중…";
+    api("POST", "/api/terms/extract" + (name ? "?name=" + enc(name) : ""), body).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j || {} }; });
+    }).then(function (res) {
+      setTermsBusy(false); $("terms-state").textContent = "";
+      if (!res.ok) { termsError(res.j.error || "낱말을 뽑지 못했어요."); return; }
+      var words = res.j.words || [];
+      if (!words.length) { termsError("이 자료에서는 뽑을 만한 낱말을 찾지 못했어요. 아래에 직접 넣어 주세요."); return; }
+      var added = addTerms(words), full = termsDraft.length >= TERMS_MAX && added < words.length;
+      $("terms-state").textContent = added ? "낱말 " + added + "개를 더했어요." + (full ? " " + TERMS_MAX + "개가 다 찼어요." : "")
+                                           : full ? TERMS_MAX + "개가 다 차서 더하지 못했어요." : "이미 다 들어 있는 낱말이에요.";
+      renderTermsDraft();
+    }).catch(function () { setTermsBusy(false); $("terms-state").textContent = ""; termsError("낱말을 뽑지 못했어요. 다시 눌러 주세요."); });
+  }
+  function addTermTyped() {
+    var w = $("terms-input").value.replace(/\s+/g, " ").trim();
+    if (!w) return true;
+    if (w.length < 2 || w.length > 24) { termsError("낱말은 2자에서 24자 사이로 적어 주세요."); $("terms-input").focus(); return false; }
+    if (termsDraft.length >= TERMS_MAX && !termsDraft.some(function (v) { return v.toLowerCase() === w.toLowerCase(); })) {
+      termsError("자료 낱말은 " + TERMS_MAX + "개까지 쓸 수 있어요."); return false;
+    }
+    termsError(""); addTerms([w]); $("terms-input").value = ""; renderTermsDraft();
+    return true;
+  }
+  $("btn-terms").addEventListener("click", function () { openTerms("new"); });
+  $("terms-close").addEventListener("click", function () { closeDialog("dlg-terms"); });
+  $("terms-cancel").addEventListener("click", function () { closeDialog("dlg-terms"); });
+  $("terms-clear").addEventListener("click", function () { termsDraft = []; $("terms-state").textContent = ""; renderTermsDraft(); });
+  $("btn-terms-add").addEventListener("click", function () { if (addTermTyped()) $("terms-input").focus(); });
+  $("terms-input").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addTermTyped(); } });
+  $("btn-terms-extract").addEventListener("click", function () {
+    var t = $("terms-text").value.trim();
+    if (!t) { termsError("자료의 글을 위 칸에 붙여 넣은 뒤 눌러 주세요."); $("terms-text").focus(); return; }
+    extractTerms(t, "");
+  });
+  $("btn-terms-file").addEventListener("click", function () { $("terms-file").click(); });
+  $("terms-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (!f) return;
+    if (f.size > 20 * 1048576) { termsError("자료 파일이 너무 커요. 20MB까지 넣을 수 있어요."); return; }
+    extractTerms(f, f.name);
+  });
+  $("terms-ok").addEventListener("click", function () {
+    if (termsBusy || !addTermTyped()) return;
+    if (termsMode !== "rec") { newTerms = termsDraft.slice(); closeDialog("dlg-terms"); renderTermsOption(); return; }
+    if (!rec) { closeDialog("dlg-terms"); return; }
+    var id = rec.id, list = termsDraft.slice();
+    setTermsBusy(true);
+    flushSave().then(function () { return postJSON("/api/record/save?id=" + enc(id), { terms: list }); }).then(function (res) {
+      setTermsBusy(false);
+      if (!res.ok) { termsError(res.j.error || "낱말을 저장하지 못했어요."); return; }
+      if (rec && rec.id === id) rec.terms = list;
+      closeDialog("dlg-terms");
+      if (dlgStack.indexOf("dlg-fix") >= 0) loadFix();
+    }).catch(function () { setTermsBusy(false); termsError("낱말을 저장하지 못했어요."); });
+  });
+
+  // ---------------------------------------------------------------- 새 받아쓰기 창에서 예전 회의록 넣기 (1.4.1)
+  // 넣어 둔 회의록은 설정의 '회의록 말투 따라 쓰기'와 같은 것이다 (하나만 둔다). 낱말은 이번 녹음의 자료 낱말에 더할 수 있다.
+  var nstyleBusy = false;
+  function renderNewStyle() {
+    if (!$("new-style-note")) return;
+    var saved = ((settings && settings.minutes_style) || "").trim();
+    $("new-style-note").textContent = saved
+      ? "넣어 둔 회의록이 있어요(" + saved.length + "자). 회의록을 만들 때 그 짜임새와 말투를 따라 써요."
+      : "예전에 쓴 회의록을 넣어 두면, 회의록을 만들 때 그 짜임새와 말투를 따라 써요.";
+    $("btn-new-style").lastChild.textContent = saved ? "회의록 바꾸기" : "회의록 넣기";
+  }
+  function nstyleError(m) { var e = $("nstyle-error"); e.textContent = m; e.classList.toggle("hidden", !m); }
+  function setNstyleBusy(on) {
+    nstyleBusy = on;
+    ["btn-nstyle-file", "nstyle-save", "nstyle-clear"].forEach(function (id) { $(id).disabled = on; });
+    if (!on) $("nstyle-clear").disabled = !((settings.minutes_style || "").trim());
+  }
+  function openNewStyle() {
+    $("nstyle-text").value = settings.minutes_style || ""; $("nstyle-state").textContent = ""; nstyleError("");
+    $("nstyle-terms").checked = true;
+    setNstyleBusy(false); openDialog("dlg-style");
+  }
+  function saveNewStyle(text) {
+    if (nstyleBusy) return;
+    text = text.trim();
+    setNstyleBusy(true); nstyleError(""); $("nstyle-state").textContent = "저장하는 중…";
+    postJSON("/api/settings", { minutes_style: text }).then(function (res) {
+      if (!res.ok) { setNstyleBusy(false); $("nstyle-state").textContent = ""; nstyleError(res.j.error || "저장하지 못했어요."); return; }
+      settings = res.j; styleDirty = false; renderSettings();
+      if (!text) { setNstyleBusy(false); closeDialog("dlg-style"); toast("넣어 둔 회의록을 지웠어요. 기본 형식으로 회의록을 써요."); return; }
+      if (!$("nstyle-terms").checked) { setNstyleBusy(false); closeDialog("dlg-style"); toast("예전 회의록을 넣어 뒀어요."); return; }
+      // 회의록에 나오는 이름과 낱말을 이번 녹음의 자료 낱말에 더한다 (자리가 남는 만큼)
+      return api("POST", "/api/terms/extract", text).then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (j) { return r.ok ? j.words || [] : []; });
+      }).catch(function () { return []; }).then(function (words) {
+        var added = 0;
+        words.forEach(function (w) {
+          if (newTerms.length >= TERMS_MAX) return;
+          if (newTerms.some(function (v) { return v.toLowerCase() === String(w).toLowerCase(); })) return;
+          newTerms.push(w); added++;
+        });
+        setNstyleBusy(false); closeDialog("dlg-style"); renderTermsOption();
+        toast(added ? "예전 회의록을 넣어 뒀어요. 낱말 " + added + "개도 자료 낱말에 더했어요." : "예전 회의록을 넣어 뒀어요.");
+      });
+    }).catch(function () { setNstyleBusy(false); $("nstyle-state").textContent = ""; nstyleError("저장하지 못했어요. 다시 눌러 주세요."); });
+  }
+  $("btn-new-style").addEventListener("click", openNewStyle);
+  $("nstyle-close").addEventListener("click", function () { closeDialog("dlg-style"); });
+  $("nstyle-cancel").addEventListener("click", function () { closeDialog("dlg-style"); });
+  $("nstyle-save").addEventListener("click", function () {
+    if (!$("nstyle-text").value.trim()) { nstyleError("예전 회의록을 위 칸에 붙여 넣거나 파일에서 불러와 주세요."); $("nstyle-text").focus(); return; }
+    saveNewStyle($("nstyle-text").value);
+  });
+  $("nstyle-clear").addEventListener("click", function () { $("nstyle-text").value = ""; saveNewStyle(""); });
+  $("btn-nstyle-file").addEventListener("click", function () { $("nstyle-file").click(); });
+  $("nstyle-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (!f || nstyleBusy) return;
+    if (f.size > 20 * 1048576) { nstyleError("파일이 너무 커요. 20MB까지 넣을 수 있어요."); return; }
+    setNstyleBusy(true); nstyleError(""); $("nstyle-state").textContent = "파일을 읽는 중…";
+    api("POST", "/api/doc/text?name=" + enc(f.name), f).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j || {} }; });
+    }).then(function (res) {
+      setNstyleBusy(false); $("nstyle-state").textContent = "";
+      if (!res.ok) { nstyleError(res.j.error || "파일을 읽지 못했어요."); return; }
+      if (!(res.j.text || "").trim()) { nstyleError("이 파일에서 글을 찾지 못했어요. 글을 복사해서 붙여 넣어 주세요."); return; }
+      $("nstyle-text").value = res.j.text;
+      $("nstyle-state").textContent = res.j.cut ? "앞에서부터 6000자만 불러왔어요. [넣어 두기]를 눌러 주세요." : "불러왔어요. [넣어 두기]를 눌러 주세요.";
+    }).catch(function () { setNstyleBusy(false); $("nstyle-state").textContent = ""; nstyleError("파일을 읽지 못했어요. 다시 골라 주세요."); });
+  });
+
+  // ---------------------------------------------------------------- 낱말 바로잡기 (1.4.1)
+  // 자료 낱말·단어장과 비슷하게 잘못 적힌 말을 서버가 찾아 주면, 사용자가 고른 것만 바꾼다. 한 번은 되돌릴 수 있다.
+  var fixItems = [], fixWords = [], fixBusy = false, fixSending = false;
+  function renderFixButton() { $("btn-fix").classList.toggle("hidden", !rec); }
+  function fixError(m) { var e = $("fix-error"); e.textContent = m; e.classList.toggle("hidden", !m); }
+  function renderFix() {
+    var box = $("fix-list"); clear(box);
+    fixItems.forEach(function (it) {
+      var row = el("label", "fixrow"), cb = el("input"); cb.type = "checkbox"; cb.checked = it.on;
+      cb.addEventListener("change", function () { it.on = cb.checked; renderFixFoot(); });
+      var main = el("span", "fixmain");
+      main.appendChild(el("b", null, it.from)); main.appendChild(el("span", "arrow", "→")); main.appendChild(el("b", null, it.to));
+      main.appendChild(el("span", "fixcount", it.count + "곳"));
+      if (it.sample) main.appendChild(el("span", "fixsample", "… " + it.sample + " …"));
+      row.appendChild(cb); row.appendChild(main); box.appendChild(row);
+    });
+    var n = fixWords.length;
+    $("fix-words").textContent = n ? "견주는 낱말 " + n + "개: " + fixWords.slice(0, 8).join(", ") + (n > 8 ? " 외 " + (n - 8) + "개" : "") : "";
+    $("fix-busy").classList.toggle("hidden", !fixBusy);
+    var empty = "";
+    if (!fixBusy && !fixItems.length) {
+      empty = n ? "비슷하게 잘못 적힌 말을 찾지 못했어요." : "견줄 낱말이 없어요. 위의 ‘이 기록의 자료 낱말 넣기·고치기’로 자료를 넣거나, 단어장에 말을 적어 주세요.";
+    }
+    $("fix-empty").textContent = empty; $("fix-empty").classList.toggle("hidden", !empty);
+    $("fix-all-row").classList.toggle("hidden", fixItems.length < 2);
+    renderFixFoot();
+  }
+  function renderFixFoot() {
+    var n = fixItems.filter(function (it) { return it.on; }).length;
+    $("fix-go").disabled = !n || fixSending;
+    $("fix-go").textContent = n ? "고른 것 바꾸기 (" + n + ")" : "고른 것 바꾸기";
+    $("fix-all").checked = fixItems.length > 0 && n === fixItems.length;
+    $("fix-undo").classList.toggle("hidden", !(rec && rec.can_undo_fix));
+  }
+  function loadFix() {
+    if (!rec) return;
+    var id = rec.id;
+    fixItems = []; fixBusy = true; fixError(""); renderFix();
+    flushSave().then(function () { return postJSON("/api/record/fix-suggest", { id: id }); }).then(function (res) {
+      if (!rec || rec.id !== id) return;
+      fixBusy = false;
+      if (!res.ok) { fixWords = []; fixError(res.j.error || "찾지 못했어요. 다시 열어 주세요."); }
+      else {
+        fixWords = res.j.words || []; rec.can_undo_fix = !!res.j.can_undo_fix;
+        fixItems = (res.j.suggestions || []).map(function (s) { return { from: s.from, to: s.to, count: s.count, sample: s.sample || "", on: false }; });
+      }
+      renderFix();
+    }).catch(function () { fixBusy = false; fixError("찾지 못했어요. 다시 열어 주세요."); renderFix(); });
+  }
+  function openFix() {
+    if (!rec) return;
+    if (scriptEditing) setScriptEditing(false);
+    fixWords = []; fixSending = false;
+    openDialog("dlg-fix"); loadFix();
+  }
+  function applyFixView(j) {
+    if (!rec || rec.id !== j.id) return;
+    rec.script = j.script || ""; rec.times = j.times || rec.times; rec.can_undo_fix = !!j.can_undo_fix;
+    $("text").value = rec.script;
+    if (!scriptEditing) renderRows();
+  }
+  function undoFix() {
+    if (!rec) return;
+    var id = rec.id;
+    flushSave().then(function () { return postJSON("/api/record/fix-undo", { id: id }); }).then(function (res) {
+      if (!res.ok) { if (rec && rec.id === id) rec.can_undo_fix = false; renderFixFoot(); toast(res.j.error || "되돌리지 못했어요."); return; }
+      applyFixView(res.j); toast("바꾸기 전으로 되돌렸어요.");
+      if (dlgStack.indexOf("dlg-fix") >= 0) loadFix();
+    }).catch(function () { toast("되돌리지 못했어요."); });
+  }
+  // 자료 낱말을 써서 받아쓴 기록을 처음 열 때: 바꿀 만한 말이 있으면 알려 준다
+  function offerFix(job) {
+    if (!job || !job.terms || !rec || rec.id !== job.record_id) return;
+    var id = rec.id;
+    postJSON("/api/record/fix-suggest", { id: id }).then(function (res) {
+      var n = res.ok ? (res.j.suggestions || []).length : 0;
+      if (n && rec && rec.id === id && view === "rec" && !dlgStack.length) toast("자료 낱말과 비슷하게 잘못 적힌 말 " + n + "가지를 찾았어요.", "살펴보기", openFix);
+    }).catch(function () {});
+  }
+  $("btn-fix").addEventListener("click", openFix);
+  $("fix-close").addEventListener("click", function () { closeDialog("dlg-fix"); });
+  $("fix-cancel").addEventListener("click", function () { closeDialog("dlg-fix"); });
+  $("fix-edit-terms").addEventListener("click", function () { openTerms("rec"); });
+  $("fix-all").addEventListener("change", function () { var on = $("fix-all").checked; fixItems.forEach(function (it) { it.on = on; }); renderFix(); });
+  $("fix-undo").addEventListener("click", undoFix);
+  $("fix-go").addEventListener("click", function () {
+    if (!rec || fixSending) return;
+    var id = rec.id, picks = fixItems.filter(function (it) { return it.on; }).map(function (it) { return { from: it.from, to: it.to }; });
+    if (!picks.length) return;
+    fixSending = true; fixError(""); renderFixFoot();
+    flushSave().then(function () { return postJSON("/api/record/fix-apply", { id: id, fixes: picks }); }).then(function (res) {
+      fixSending = false;
+      if (!res.ok) { fixError(res.j.error || "바꾸지 못했어요."); renderFixFoot(); return; }
+      applyFixView(res.j);
+      closeDialog("dlg-fix");
+      toast((res.j.changed || 0) + "곳을 바꿨어요.", "되돌리기", undoFix);
+    }).catch(function () { fixSending = false; fixError("바꾸지 못했어요. 다시 눌러 주세요."); renderFixFoot(); });
+  });
+
   // ---------------------------------------------------------------- 설정
   // ---------------------------------------------------------------- 말한 사람 나누기
   function spkInstActive() { var i = spk && spk.install; return !!i && (i.status === "installing" || i.status === "downloading"); }
@@ -2705,6 +3132,9 @@
     $("theme-dark").checked = settings.theme === "dark"; $("theme-light").checked = settings.theme !== "dark";
     syncSeg("theme");
     $("set-keep-audio").checked = settings.keep_audio !== false;
+    $("speed-full").checked = settings.ai_speed === "full"; $("speed-fast").checked = settings.ai_speed !== "full";
+    syncSeg("ai-speed");
+    if (typeof renderNewStyle === "function") renderNewStyle();
     if (!styleDirty) { $("set-style").value = settings.minutes_style || ""; renderStyleState(""); }
   }
   // 회의록 말투 따라 쓰기: 예전 회의록 하나를 넣어 둔다
@@ -2762,6 +3192,9 @@
     r.addEventListener("change", function () { syncSeg("theme"); settings.theme = r.value; applyTheme(r.value); saveSetting({ theme: r.value }); });
   });
   $("set-keep-audio").addEventListener("change", function () { saveSetting({ keep_audio: $("set-keep-audio").checked }); });
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="ai-speed"]'), function (r) {
+    r.addEventListener("change", function () { syncSeg("ai-speed"); settings.ai_speed = r.value; saveSetting({ ai_speed: r.value }); });
+  });
   $("btn-open-folder").addEventListener("click", openResults);
   $("set-close").addEventListener("click", function () { closeDialog("dlg-settings"); });
   $("set-done").addEventListener("click", function () { closeDialog("dlg-settings"); });

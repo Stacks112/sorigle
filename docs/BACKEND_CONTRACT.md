@@ -1,4 +1,4 @@
-# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0", the 1.3.1 additions marked "1.3.1" and the 1.4.0 additions marked "1.4.0"
+# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0", the 1.3.1 additions marked "1.3.1", the 1.4.0 additions marked "1.4.0" and the 1.4.1 additions marked "1.4.1"
 
 Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 140 passed, 0 failed; old checks via
 `bash t/run_api_test.sh` behave as in 1.1.0).
@@ -10,7 +10,7 @@ General
 - Unknown record id or id not matching `^\d{8}-\d{6}-[0-9a-f]{6}$` -> 404 `{"error":"기록을 찾지 못했어요."}`.
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
-- `VERSION` = `"1.4.0"` (in `/api/ping` and `/api/state`).
+- `VERSION` = `"1.4.1"` (in `/api/ping` and `/api/state`).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -125,7 +125,10 @@ Setting off -> nothing kept, `has_audio` false.
 ### 1.4.0 POST /api/record/speaker-name?id=&n=<speaker number>&name=<URL-encoded name>
 Renames one speaker. `name`: 1-20 chars after white space is collapsed, no `:` `[` `]`; else 400
 `"이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요."`. Unknown `n` -> 400 `"그 참석자를 찾지 못했어요."`; a name another
-speaker already shows -> 400 `"이미 다른 참석자가 쓰는 이름이에요."`; unknown record -> 404. 200 -> the full record (as GET).
+speaker already shows -> 1.4.1: **409** `{"error": "‘<name>’은(는) 이미 다른 참석자의 이름이에요.", "same_name": "<name>"}`
+(the page then asks whether to merge); unknown record -> 404. 200 -> the full record (as GET).
+1.4.1 `&merge=1`: when the name belongs to another speaker, speaker `n` is merged into that speaker instead (segments
+re-labelled, `spk_names` entry of `n` dropped, paragraph prefixes in `script` rewritten). Cannot be undone.
 Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
 `script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
 
@@ -221,11 +224,13 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "..."}` (defaults light / true / ""; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full"}` (defaults light / true / "" / fast; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys
   (e.g. `ai_model`) are kept.
+- 1.4.1 `ai_speed`: how long scripts are read before writing. `fast` (default) or `full`; anything else -> 400 as above.
+  See "1.4.1 additions" at the end.
 - 1.4.0 `minutes_style`: an old meeting record of the user's, used as a style sample when the AI writes 회의록.
   Must be a string (else 400 as above), CRLF is normalised and it is trimmed; longer than 6000 chars -> 400
   `"예전 회의록은 6000자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요."`. `""` switches it off. The prompt gets only a
@@ -256,3 +261,57 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
   1 otherwise. Details go to `runtime/log.txt`. Used by `app/setup-cohere.ps1`.
 - Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-<VERSION>.zip`),
   `t/run_api_test.sh` (runs the old `t/api_test.sh` against a temp copy).
+
+## 1.4.1 additions
+
+### Materials words (자료 낱말) — per-record hint words taken from a planning document
+- Constants: `MAX_TERMS` = 30 words per record, `DOC_MAX_BYTES` = 20 MB per file. Words follow the 단어장 word rules
+  (2-24 chars, no control chars); duplicates (case-insensitive) are dropped.
+- `POST /api/terms/extract?name=<file name>` — body: the file bytes, or plain UTF-8 text when `name` is missing or ends
+  in `.txt`/`.md`. Reads `.txt .md .docx .pptx .xlsx .hwpx` with the standard library only (zip + XML). 200
+  `{"words": [...], "chars": <chars read>, "max": 30}`. 400 with a plain-Korean message for `.pdf`, `.hwp`, `.doc`,
+  `.ppt`, `.xls`, unknown types, broken files, empty text, files over the size limit. Nothing is stored.
+  Words are picked by rules (`extract_terms`), not by the AI: quoted words, Latin-letter words, names before
+  님/매니저/팀장… , and nouns that repeat; common words are filtered out.
+- `POST /api/start` takes `terms=<words joined by "\n">` (URL-encoded). Bad words -> 400. The words are merged with the
+  단어장 words into Whisper `hotwords` (`merge_hotwords`; terms first) — the Cohere engine ignores them while
+  transcribing. The job snapshot has `"terms": <count>`; the record stores `terms` (list).
+- `POST /api/record/save` accepts `"terms": [...]` (same rules; replaces the list).
+- Record view (`GET /api/record`): `terms` (list), `can_undo_fix` (bool).
+- `POST /api/record/fix-suggest {"id", "words"?}` -> `{"suggestions": [{"from", "to", "count", "sample"}], "words": [...],
+  "can_undo_fix"}`. Looks in the current `script` for near-misses of the record's terms (or of `words` when given):
+  the same word written with spaces, or within a small jamo edit distance (`suggest_fixes`). Hangul-vs-Latin
+  spellings of the same word are not matched.
+- `POST /api/record/fix-apply {"id", "fixes": [{"from", "to"}]}` -> the record view plus `"changed": <places>`. Each pair
+  is replaced in `script` and in the stored segment texts. Bad pairs -> 400 `"바꿀 말이 올바르지 않아요."`; nothing found
+  -> 400 `"바꿀 곳을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요."`. The state before the change is kept once in `fix_undo`.
+- `POST /api/record/fix-undo {"id"}` -> the record view, script and segment texts as before the last apply; 400
+  `"되돌릴 것이 없어요."` when there is nothing to undo. Editing the script by hand (or splitting speakers again) drops
+  `fix_undo`.
+
+### POST /api/doc/text?name=<file name>
+Body: file bytes. Returns the text of a document for the 예전 회의록 box: `{"text": <cut to 6000 chars>, "chars": <full
+length>, "cut": bool}`. Same file types and errors as `/api/terms/extract`. Nothing is stored (the page then saves it
+with `POST /api/settings {"minutes_style": ...}`).
+
+### Summary speed
+- Setting `ai_speed`: `fast` (default) | `full`.
+  - `fast`: the script is first condensed (`condense_script`: filler words and back-channel-only sentences removed,
+    time stamps and speaker names kept), read in chunks of `AI_FAST_CHUNK` = 4500 chars with notes of at most
+    `AI_FAST_NOTE_TOKENS` = 380 tokens ("the 8 most important lines").
+  - `full`: the 1.4.0 behaviour (`AI_CHUNK` = 3500, `AI_NOTE_TOKENS` = 700, nothing removed).
+  - Scripts up to `AI_DIRECT_MAX` = 4000 chars (after condensing in `fast`) skip the notes step.
+- Prompts are ordered for Ollama's prompt cache: the constant instructions (notes) or the source text (documents)
+  come first, the part that changes comes last. Making 요약 + 회의록 + 할 일 in one job reads the script once.
+- The notes cache key includes the mode, so `fast` and `full` notes are kept apart.
+- `default_ai_model` now always prefers the first entry of `AI_MODELS` (`gemma3:4b`); the larger model is used only
+  when the user picked it (stored `ai_model`) or when it is the only one installed. Requests send `keep_alive: "30m"`.
+- `ai_job` snapshot adds `"speed"` (`fast`|`full`), `"proc"` (`"gpu"`|`"cpu"`|`"mixed"`|`""` — read from Ollama
+  `GET /api/ps`: `size_vram` against `size`), and `"eta"` (seconds left, int, or null until the first step is done).
+
+### Speakers
+- `assign_speakers` now also runs `split_mixed_segments` (a transcript segment in which a second speaker has at least
+  0.7 s and 20 % of the time is split at a sentence boundary; needs two or more sentences and 1.5 s) and
+  `smooth_speakers` (a run of at most 3 s / 30 chars between two runs of the same speaker is given to that speaker
+  when the cut falls mid-sentence and the gap is under 1 s; skipped when fewer than half of the segments end with
+  sentence punctuation). Both are rules on text and times; they were tested on made-up text only.

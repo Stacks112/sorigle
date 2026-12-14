@@ -41,6 +41,8 @@ class H(BaseHTTPRequestHandler):
             return self._json({"version": "0.0.0-fake"})
         if self.path == "/api/tags":
             return self._json({"models": [{"name": m, "model": m} for m in sorted(MODELS)]})
+        if self.path == "/api/ps":   # 모델이 CPU에서 도는 것으로 흉내 낸다
+            return self._json({"models": [{"name": m, "model": m, "size": 1000, "size_vram": 0} for m in sorted(MODELS)]})
         if self.path == "/__log":
             return self._json(LOG)
         self._json({"error": "not found"}, 404)
@@ -68,7 +70,8 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/chat":
                 prompt = req["messages"][-1]["content"]
                 LOG.append({"chat": req.get("model"), "chars": len(prompt), "options": req.get("options"),
-                            "system": req["messages"][0]["role"] == "system", "head": prompt[:60]})
+                            "system": req["messages"][0]["role"] == "system", "head": prompt[:60],
+                            "keep_alive": req.get("keep_alive")})
                 if req.get("model") not in MODELS:
                     emit({"error": "model not found"})
                     return

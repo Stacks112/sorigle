@@ -1,5 +1,5 @@
 #!/bin/bash
-# 소리글 1.4.0 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용), 1.3.1 에서 AI 프로그램 설치, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를 더했다.
+# 소리글 1.4.1 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용), 1.3.1 에서 AI 프로그램 설치, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를, 1.4.1 에서 자료 낱말(t/test_terms.py)과 요약 속도(t/test_speed.py) 검사를 더했다.
 # 패키지를 임시 폴더에 복사해서 돌리므로 pkg/Sorigul/기록 에는 아무것도 남지 않는다.
 # 쓰는 법: bash t/api_test2.sh            (포트 47721, 가짜 Ollama 11471)
 #          PORT=47722 OPORT=11472 CPORT=47725 bash t/api_test2.sh   (CPORT: Cohere 가 설치된 것처럼 띄우는 두 번째 서버)
@@ -46,19 +46,20 @@ trap cleanup EXIT
 for i in $(seq 1 50); do C "$B/api/ping" >/dev/null && break; sleep 0.2; done
 
 echo "== basics"
-check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.4.0"
-check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.4.0"
+check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.4.1"
+check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.4.1"
 check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folders")" "403"
 check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
 
 echo "== settings"
-check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": ""}'
-check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": ""}'
+check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
+check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
 check "settings bad theme 400" "$(post_code /api/settings '{"theme":"blue"}')" "400"
 check "settings bad theme text" "$(body | J 'd["error"]')" "설정이 올바르지 않아요."
 check "settings bad keep_audio 400" "$(post_code /api/settings '{"keep_audio":"yes"}')" "400"
 check "settings not json 400" "$(post_code /api/settings 'xx')" "400"
-check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": ""}'
+check "settings bad ai_speed 400" "$(post_code /api/settings '{"ai_speed":"turbo"}')" "400"
+check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
 
 echo "== folders"
 check "folders empty" "$(C "$B/api/folders" | J 'd')" '{"folders": []}'
@@ -280,6 +281,16 @@ echo "== speakers + minutes style (t/test_speakers.py, fake diarizer)"
 ST=$($PY -I "$ROOT/t/test_speakers.py" 2>&1)
 echo "$ST" | grep -E '(FAIL|ERROR)' | head -5
 check "test_speakers.py all passed" "$(echo "$ST" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== materials words + fixing near-misses (t/test_terms.py)"
+TT=$($PY -I -B "$ROOT/t/test_terms.py" 2>&1)
+echo "$TT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_terms.py all passed" "$(echo "$TT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== summary speed (t/test_speed.py, fake AI)"
+TS=$($PY -I -B "$ROOT/t/test_speed.py" 2>&1)
+echo "$TS" | grep -E '(FAIL|ERROR)' | head -5
+check "test_speed.py all passed" "$(echo "$TS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '

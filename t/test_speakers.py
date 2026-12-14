@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""말한 사람 나누기(1.4.0)와 회의록 말투 따라 쓰기 시험.
+"""말한 사람 나누기(1.4.0, 1.4.1 에서 다듬기·나누기·합치기)와 회의록 말투 따라 쓰기 시험.
 
 진짜 화자 분리 부품과 모델은 받지도 돌리지도 않는다 (SORIGUL_FAKE=1, SORIGUL_FAKE_SPEAKERS).
 - 낱개 시험: 조각에 화자 붙이기, 문단·글·자막의 표시, 이름 바꾸기, 모델 내려받기(이 PC 안의 가짜 서버), 회의록 보기 뼈대와 프롬프트
@@ -90,6 +90,88 @@ class Assign(unittest.TestCase):
         self.assertEqual(s.speaker_count(segs), 0)
 
 
+class Split(unittest.TestCase):
+    """한 조각에 두 사람 말이 들어 있을 때 문장 사이에서 나누기 (1.4.1). 글은 지어낸 것."""
+
+    def test_question_and_answer_in_one_piece_are_split(self):
+        segs = [seg(0, 10, "이번 주 일정은 어떻게 되나요? 금요일까지 마무리하겠습니다.")]
+        n = s.assign_speakers(segs, [(0, 4.6, "a"), (4.8, 10, "b")])
+        self.assertEqual(n, 2)
+        self.assertEqual([(x["text"], x["spk"]) for x in segs],
+                         [("이번 주 일정은 어떻게 되나요?", 1), ("금요일까지 마무리하겠습니다.", 2)])
+        self.assertEqual((segs[0]["start"], segs[1]["end"]), (0, 10))
+        self.assertAlmostEqual(segs[0]["end"], segs[1]["start"])
+        self.assertTrue(4 < segs[0]["end"] < 6)
+
+    def test_three_sentences_keep_same_speaker_together(self):
+        segs = [seg(0, 12, "첫 문장입니다. 둘째 문장도 제가 합니다. 그건 제가 답하겠습니다.")]
+        s.assign_speakers(segs, [(0, 8, "a"), (8, 12, "b")], merge_small=False)
+        self.assertEqual([x["spk"] for x in segs], [1, 2])
+        self.assertEqual(segs[0]["text"], "첫 문장입니다. 둘째 문장도 제가 합니다.")
+
+    def test_left_alone_when_second_voice_is_brief_or_one_sentence(self):
+        for segs, turns in (
+            ([seg(0, 10, "첫 문장입니다. 둘째 문장입니다.")], [(0, 9.5, "a"), (9.5, 10, "b")]),      # 0.5초뿐
+            ([seg(0, 10, "문장 부호가 하나뿐인 긴 말입니다")], [(0, 5, "a"), (5, 10, "b")]),          # 나눌 자리가 없다
+            ([seg(0, 1.2, "네. 맞아요.")], [(0, 0.6, "a"), (0.6, 1.2, "b")]),                          # 너무 짧은 조각
+            ([seg(0, 10, "첫 문장입니다. 둘째 문장입니다.")], [(0, 10, "a")]),
+        ):
+            before = [dict(x) for x in segs]
+            s.split_mixed_segments(segs, sorted(turns))
+            self.assertEqual(segs, before)
+
+    def test_keeps_other_fields_and_bad_pieces(self):
+        segs = [dict(seg(0, 10, "묻는 말입니까? 답하는 말입니다."), words=[1]), {"text": "시각이 없는 조각"}]
+        s.split_mixed_segments(segs, [(0, 5, "a"), (5, 10, "b")])
+        self.assertEqual(len(segs), 3)
+        self.assertEqual(segs[0]["words"], [1])
+        self.assertEqual(segs[2], {"text": "시각이 없는 조각"})
+
+
+class Smooth(unittest.TestCase):
+    """문장 도중에 잠깐 다른 사람으로 갈린 조각 다듬기 (1.4.1). 글은 지어낸 것."""
+
+    def run_on(self, texts, raw, times=None):
+        if times is None:
+            times, at = [], 0.0
+            for text in texts:
+                d = 1.5 if len(text) < 15 else 3.8
+                times.append((at, at + d))
+                at += d + 0.2
+        segs = [seg(a, b, t) for (a, b), t in zip(times, texts)]
+        return s.smooth_speakers(segs, list(raw))
+
+    def test_tail_of_a_sentence_goes_back_to_the_same_speaker(self):
+        out = self.run_on(["먼저 말씀드리면 이 방식은.", "질문을 던져서 답을 끌어내는", "방식이고요.", "그래서 다음으로 넘어가겠습니다.",
+                           "네 알겠습니다."], ["a", "a", "b", "a", "a"])
+        self.assertEqual(out, ["a"] * 5)
+
+    def test_piece_that_runs_on_into_the_next_goes_back(self):
+        out = self.run_on(["첫 문장입니다.", "그래서 제가", "말씀드린 대로 진행하겠습니다.", "좋습니다.", "네."],
+                          ["a", "b", "a", "a", "a"])
+        self.assertEqual(out, ["a"] * 5)
+
+    def test_real_short_answers_stay(self):
+        # 앞 문장이 끝난 뒤의 짧은 대답, 긴 말, 서로 다른 두 사람 사이, 한참 뒤에 나온 말은 그대로 둔다
+        keep = ["a", "b", "a", "a"]
+        self.assertEqual(self.run_on(["질문이 있습니까?", "네 있습니다.", "말씀하세요.", "감사합니다."], keep), keep)
+        long_text = "이건 서른 자가 훌쩍 넘어가는 꽤 긴 말이라서 잠깐 갈린 조각으로 보지 않습니다"
+        self.assertEqual(self.run_on(["먼저 말씀드리면", long_text, "그렇습니다.", "네."], keep), keep)
+        self.assertEqual(self.run_on(["먼저 말씀드리면", "방식이고요.", "그렇군요.", "네."], ["a", "b", "c", "c"]), ["a", "b", "c", "c"])
+        far = [(0, 3.8), (9, 10), (15, 18), (19, 20)]
+        self.assertEqual(self.run_on(["먼저 말씀드리면", "방식이고요.", "그렇군요.", "네."], keep, far), keep)
+
+    def test_text_without_punctuation_is_left_alone(self):
+        raw = ["a", "a", "b", "a", "a"]
+        self.assertEqual(self.run_on(["가 나 다", "라 마 바", "사 아", "자 차 카", "타 파 하"], raw), raw)
+
+    def test_assign_uses_it(self):
+        segs = [seg(0, 4, "먼저 말씀드리면 이 방식은."), seg(4, 8, "질문을 던져서 답을 끌어내는"), seg(8.1, 9, "방식이고요."),
+                seg(9.2, 13, "그래서 다음으로 넘어가겠습니다."), seg(13.5, 20, "그 다음은 제가 이어서 설명하겠습니다.")]
+        n = s.assign_speakers(segs, [(0, 8, "a"), (8, 9.1, "x"), (9.1, 13, "a"), (13.4, 20, "b")], merge_small=False)
+        self.assertEqual((n, [x["spk"] for x in segs]), (2, [1, 1, 1, 1, 2]))
+
+
 class Text(unittest.TestCase):
     SEGS = [dict(seg(0, 2, "안녕하세요."), spk=1), dict(seg(2.2, 4, "반갑습니다."), spk=1),
             dict(seg(4.1, 6, "네, 시작할게요."), spk=2), dict(seg(70, 72, "다음 안건입니다."), spk=1)]
@@ -155,10 +237,28 @@ class Rename(unittest.TestCase):
         with self.assertRaises(s.UserError):
             s.rename_speaker(self.rid, 2, "참석자 1")
         s.rename_speaker(self.rid, 1, "김민지")
-        with self.assertRaises(s.UserError):
+        with self.assertRaises(s.SameSpeakerName):
             s.rename_speaker(self.rid, 2, "김민지")
         with self.assertRaises(s.UserError):
             s.rename_speaker(self.rid, 5, "누구")
+
+    def test_same_name_with_merge_makes_one_speaker(self):
+        s.rename_speaker(self.rid, 1, "김민지")
+        rec = s.rename_speaker(self.rid, 2, "김민지", merge=True)
+        self.assertEqual({x["spk"] for x in rec["segments"]}, {1})
+        self.assertEqual(rec["spk_names"], {"1": "김민지"})
+        lines = [x for x in rec["script"].split("\n") if x]
+        self.assertTrue(all("] 김민지: " in x for x in lines), lines)
+        self.assertIn("참석자 1: 이라고 적힌 말", lines[0])            # 문단 안의 글은 그대로
+        view = s.record_view(s.load_record(self.rid))
+        self.assertEqual((view["speakers"], view["speaker_names"]), (1, [{"n": 1, "name": "김민지"}]))
+
+    def test_merge_into_default_label_keeps_the_other_number(self):
+        rec = s.rename_speaker(self.rid, 1, "참석자 2", merge=True)
+        self.assertEqual({x["spk"] for x in rec["segments"]}, {2})
+        self.assertEqual(rec["spk_names"], {})
+        self.assertNotIn("참석자 1: 안녕", rec["script"])
+        self.assertTrue(rec["script"].startswith("[00:00] 참석자 2: 안녕하세요."))
         with self.assertRaises(KeyError):
             s.rename_speaker("20200101-000000-aaaaaa", 1, "누구")
 
@@ -280,7 +380,12 @@ class Style(unittest.TestCase):
         self.assertIn("[예전 회의록 보기]\n" + sk + "\n[예전 회의록 보기 끝]", with_style)
         self.assertNotIn("# 회의록", with_style)
         self.assertIn("절대 옮겨 쓰지 마세요", with_style)
-        self.assertTrue(with_style.endswith("[받아쓴 글]\n[00:00] 글"))
+        # 1.4.1: 글이 앞에, 부탁이 뒤에 온다 (문서를 잇달아 만들 때 앞부분이 같도록)
+        self.assertIn("[받아쓴 글]\n[00:00] 글\n[받아쓴 글 끝]", with_style)
+        self.assertLess(with_style.index("[받아쓴 글 끝]"), with_style.index("[예전 회의록 보기]"))
+        self.assertTrue(with_style.endswith("[예전 회의록 보기 끝]"))
+        heads = {k: s.prompt_doc(k, rec, "[00:00] 글", "받아쓴 글").split("[받아쓴 글 끝]")[0] for k in s.DOC_KINDS}
+        self.assertEqual(len(set(heads.values())), 1)        # 세 문서의 앞부분이 글자 하나까지 같다
         plain = s.prompt_doc("minutes", rec, "[00:00] 글", "받아쓴 글")
         self.assertIn("# 회의록", plain)
         self.assertNotIn("예전 회의록", plain)
@@ -391,7 +496,7 @@ class Api(unittest.TestCase):
     def test_flow(self):
         srv = self.srv
         st = srv.get("/api/state")
-        self.assertEqual(st["version"], "1.4.0")
+        self.assertEqual(st["version"], "1.4.1")
         self.assertEqual((st["speakers"]["ready"], st["speakers"]["install"], st["speakers"]["job"]), (False, None, None))
         self.assertTrue(40 <= st["speakers"]["mb"] <= 80)
 
@@ -457,10 +562,22 @@ class Api(unittest.TestCase):
         for bad, want in ((q("박:준호"), 400), ("", 400), (q("가" * 21), 400), (q("박준호"), 200)):
             self.assertEqual(srv.post("/api/record/speaker-name?id=%s&n=2&name=%s" % (rid, bad))[0], want, bad)
         code, j = srv.post("/api/record/speaker-name?id=%s&n=1&name=%s" % (rid, q("박준호")))
-        self.assertEqual((code, j["error"]), (400, "이미 다른 참석자가 쓰는 이름이에요."))
+        self.assertEqual((code, j.get("same_name")), (409, "박준호"))     # 1.4.1: 같은 이름이면 합칠지 물어보게 409
+        self.assertIn("이미 다른 참석자의 이름", j["error"])
+        self.assertEqual(srv.get("/api/record?id=" + rid)["speakers"], 2)
         self.assertEqual(srv.post("/api/record/speaker-name?id=%s&n=7&name=x" % rid)[0], 400)
         self.assertEqual(srv.post("/api/record/speaker-name?id=%s&n=x&name=x" % rid)[0], 400)
         self.assertEqual(srv.post("/api/record/speaker-name?id=20200101-000000-aaaaaa&n=1&name=x")[0], 404)
+
+        # 같은 이름으로 합치기 (1.4.1): 따로 기록을 하나 만들어 합쳐 본다
+        code, job2 = srv.transcribe("&speakers=auto")
+        mid = job2["record_id"]
+        code, j = srv.post("/api/record/speaker-name?id=%s&n=2&name=%s" % (mid, q("참석자 1")))
+        self.assertEqual((code, j.get("same_name")), (409, "참석자 1"))
+        code, j = srv.post("/api/record/speaker-name?id=%s&n=2&name=%s&merge=1" % (mid, q("참석자 1")))
+        self.assertEqual((code, j["speakers"], j["speaker_names"]), (200, 1, [{"n": 1, "name": "참석자 1"}]))
+        self.assertNotIn("참석자 2", j["script"])
+        self.assertNotIn("\n참석자 2: ", srv.get("/api/record/srt?id=" + mid, raw=True))
 
         # 이미 받아쓴 기록 나누기 (세 명으로 정해서). 도는 동안에는 새 받아쓰기와 AI 일을 받지 않는다.
         self.assertEqual(srv.post("/api/record/speakers?id=%s&n=1" % plain)[0], 400)

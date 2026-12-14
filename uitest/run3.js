@@ -1,4 +1,5 @@
-// 소리글 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용) 검사를, 1.3.1 에서 AI 프로그램 설치 단추 검사를, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를 더했다.
+// 소리글 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용) 검사를, 1.3.1 에서 AI 프로그램 설치 단추 검사를, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를,
+// 1.4.1 에서 자료 낱말·낱말 바로잡기·새 받아쓰기 창의 예전 회의록·요약하는 방식·참석자 합치기 검사를 더했다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run3.js
 // 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732, 설치 단추 시험 서버 47733 과 그 가짜 Ollama 11482, 말한 사람 나누기 시험 서버 47734.
 // 시험용 복사본: tmp-ui/run3, tmp-ui/run3c, tmp-ui/run3i, tmp-ui/run3s
@@ -145,7 +146,7 @@ process.on("exit", stopAll);
 
   // ================================================================ 설정
   $("nav-settings").click();
-  check("settings dialog", vis("dlg-settings") && $("theme-light").checked && $("set-keep-audio").checked && /1\.4\.0/.test($("ver").textContent), $("ver").textContent);
+  check("settings dialog", vis("dlg-settings") && $("theme-light").checked && $("set-keep-audio").checked && /1\.4\.1/.test($("ver").textContent), $("ver").textContent);
   $("theme-dark").checked = true; $("theme-dark").dispatchEvent(new w.Event("change", { bubbles: true }));
   check("dark theme applied", d.documentElement.getAttribute("data-theme") === "dark");
   check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "dark", 3000));
@@ -526,7 +527,7 @@ process.on("exit", stopAll);
     }
   });
   const w2 = dom2.window, d2 = w2.document, $2 = id => d2.getElementById(id);
-  await until(() => /1\.4\.0/.test($2("ver").textContent), 5000);
+  await until(() => /1\.4\.1/.test($2("ver").textContent), 5000);
   w2.sorigul.openNew(new w2.File([new Uint8Array(10)], "시험 회의.m4a"));
   const coh2 = d2.querySelector('input[name="quality"][value="cohere"]');
   coh2.checked = true; coh2.dispatchEvent(new w2.Event("change", { bubbles: true }));
@@ -622,12 +623,12 @@ process.on("exit", stopAll);
     beforeParse(w4) {
       w4.fetch = (u, o = {}) => {
         const opts = { method: o.method || "GET", headers: o.headers };
-        if (typeof o.body === "string") opts.body = o.body; else if (o.body) opts.body = AUDIO;
+        if (typeof o.body === "string") opts.body = o.body; else if (o.body && o.body.__bytes) opts.body = o.body.__bytes; else if (o.body) opts.body = AUDIO;
         if (String(u).startsWith("/api/start")) starts4.push(String(u));
         if (opts.method === "POST") posts4.push(String(u));
         return fetch(new URL(u, base4), opts);
       };
-      w4.confirm = () => true;
+      w4.confirm = m => { w4.__confirmMsg = m; return w4.__confirm !== false; };
       w4.URL.createObjectURL = () => "blob:x"; w4.URL.revokeObjectURL = () => {};
       w4.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w4.HTMLMediaElement.prototype.pause = function () {};
@@ -637,8 +638,8 @@ process.on("exit", stopAll);
   const vis4 = e => { if (typeof e === "string") e = $4(e); while (e && e !== d4) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
   const server4 = async p => (await fetch(base4 + p)).json();
   const type4 = (id, v) => { const e = $4(id); e.value = v; e.dispatchEvent(new w4.Event("input", { bubbles: true })); };
-  await until(() => /1\.4\.0/.test($4("ver").textContent), 5000);
-  check("settings dialog shows 1.4.0", /소리글 1\.4\.0/.test($4("ver").textContent), $4("ver").textContent);
+  await until(() => /1\.4\.1/.test($4("ver").textContent), 5000);
+  check("settings dialog shows 1.4.1", /소리글 1\.4\.1/.test($4("ver").textContent), $4("ver").textContent);
 
   // 준비가 안 된 PC: 스위치는 꺼져 있고 누를 수 없으며, 준비 단추가 보인다
   w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "주간 회의.m4a"));
@@ -682,13 +683,24 @@ process.on("exit", stopAll);
   check("rename: name dialog opens with the current name", vis4("dlg-name") && $4("name-title").textContent === "참석자 이름 바꾸기" && $4("name-label").textContent === "이름" && $4("name-input").value === "참석자 2" && $4("name-input").maxLength === 20);
   type4("name-input", "박:준호"); $4("name-ok").click();
   check("rename: bad name refused with the reason", await until(() => vis4("name-error") && $4("name-error").textContent.includes("쌍점"), 3000) && vis4("dlg-name"), $4("name-error").textContent);
+  check("rename: hint says the same name merges two speakers", vis4("name-hint") && $4("name-hint").textContent.includes("한 사람으로 합칠 수 있어요"), $4("name-hint").textContent);
+  // 다른 참석자의 이름을 적으면 합칠지 물어본다. '아니요'면 그대로 둔다.
+  w4.__confirm = false;
   type4("name-input", "참석자 1"); $4("name-ok").click();
-  check("rename: duplicate refused", await until(() => $4("name-error").textContent === "이미 다른 참석자가 쓰는 이름이에요.", 3000), $4("name-error").textContent);
+  check("rename: same name asks before merging; 'no' keeps both", await until(() => $4("name-error").textContent.includes("합치지 않았어요"), 3000) && /한 말로 합칠까요/.test(w4.__confirmMsg || "") && /되돌릴 수 없어요/.test(w4.__confirmMsg || "") && vis4("dlg-name") && (await server4("/api/record?id=" + rid4)).speakers === 2, [$4("name-error").textContent, w4.__confirmMsg]);
+  w4.__confirm = true;
   type4("name-input", "박준호"); $4("name-ok").click();
   check("rename: dialog closes, tags change", await until(() => !vis4("dlg-name") && tags4().some(b => b.textContent === "박준호") && !tags4().some(b => b.textContent === "참석자 2"), 4000), tags4().map(b => b.textContent));
   check("rename: script text box follows", $4("text").value.includes("] 박준호: ") && !$4("text").value.includes("참석자 2"));
   check("rename: saved on server, exports follow", (await server4("/api/record?id=" + rid4)).speaker_names[1].name === "박준호" && (await (await fetch(base4 + "/api/record/srt?id=" + rid4)).text()).includes("\n박준호: "));
   check("rename: toast", /‘참석자 2’을\(를\) ‘박준호’\(으\)로 바꿨어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
+
+  // 합치기 (1.4.1): 같은 사람이 둘로 나뉘었을 때, 다른 참석자와 같은 이름을 적고 '예'
+  tags4().find(b => b.textContent === "참석자 1").click();
+  type4("name-input", "박준호"); $4("name-ok").click();
+  check("merge: same name + yes -> every paragraph is one speaker", await until(() => !vis4("dlg-name") && tags4().length > 0 && tags4().every(b => b.textContent === "박준호"), 4000), tags4().map(b => b.textContent));
+  check("merge: toast, server has one speaker", /‘참석자 1’이\(가\) 한 말을 ‘박준호’에게 합쳤어요/.test($4("toast-text").textContent) && (await server4("/api/record?id=" + rid4)).speakers === 1 && !$4("text").value.includes("참석자 1"), $4("toast-text").textContent);
+  check("merge: one colour left", new Set(tags4().map(b => b.style.getPropertyValue("--spk"))).size === 1);
 
   // 다시 나누기 (세 명으로 정해서): 창 → 진행 → 끝나면 창이 닫히고 이름은 처음으로
   $4("btn-spk").click();
@@ -731,6 +743,146 @@ process.on("exit", stopAll);
   check("style: state says it is in use", await until(() => /따라/.test($4("style-state").textContent) && $4("btn-style-save").disabled, 3000), $4("style-state").textContent);
   $4("btn-style-clear").click();
   check("style: clear empties it on server", await until(async () => (await server4("/api/settings")).minutes_style === "", 3000) && $4("set-style").value === "");
+
+  // ---------------------------------------------------------------- 긴 녹음을 요약하는 방식 (1.4.1)
+  const on4 = id => $4(id).parentNode.classList.contains("on");
+  const pick4 = id => { $4(id).checked = true; $4(id).dispatchEvent(new w4.Event("change", { bubbles: true })); };
+  check("speed: 'fast' is the default", $4("speed-fast").checked && !$4("speed-full").checked && on4("speed-fast") && !on4("speed-full"));
+  pick4("speed-full");
+  check("speed: 'full' saved on server and shown", await until(async () => (await server4("/api/settings")).ai_speed === "full", 3000) && on4("speed-full") && !on4("speed-fast"));
+  pick4("speed-fast");
+  check("speed: back to 'fast'", await until(async () => (await server4("/api/settings")).ai_speed === "fast", 3000) && on4("speed-fast"));
+  $4("set-done").click();
+
+  // ---------------------------------------------------------------- 새 받아쓰기 창: 기획서·자료 낱말과 예전 회의록 (1.4.1)
+  const PLAN4 = "달빛마켓 2분기 개편 기획서\n\n달빛마켓은 동네 가게와 손님을 이어 주는 서비스입니다. 지난 분기 달빛마켓의 MAU는 늘었습니다.\n" +
+    "이번 개편에서는 '바로픽업' 기능을 새로 만들고, 단골쿠폰을 다시 설계합니다.\n바로픽업 화면은 한지우 매니저가 맡고, 단골쿠폰 정책은 오세라 님이 정리합니다.\n" +
+    "단골쿠폰과 바로픽업은 달빛마켓 앱에 먼저 넣습니다. MAU 를 지킵니다.\n";
+  const OLDMIN4 = "주간 회의 결과\n\n1. 참석: 한지우 매니저, 박도현 님\n2. 안건\n 가. 새벽배송 시범 운영 결과를 박도현 님이 보고함.\n 나. 새벽배송 지역을 넓히기로 함.\n3. 결정\n 가. 새벽배송 안내문을 고침.\n";
+  const chips4 = () => Array.from(d4.querySelectorAll("#terms-list .chip > span")).map(s => s.textContent);
+  const giveFile4 = (id, name, text) => {
+    const f = new w4.File([new Uint8Array(4)], name); f.__bytes = Buffer.from(text, "utf8");
+    Object.defineProperty($4(id), "files", { value: [f], configurable: true });
+    $4(id).dispatchEvent(new w4.Event("change", { bubbles: true }));
+  };
+  $4("btn-back").click();
+  w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "기획 회의.m4a"));
+  check("new dialog: materials and previous-minutes fields are there", vis4("terms-field") && vis4("style-field") && $4("btn-terms").textContent.trim() === "자료 넣기" && $4("btn-new-style").textContent.trim() === "회의록 넣기" && /기획서나 안건/.test($4("terms-note").textContent) && /넣어 두면/.test($4("new-style-note").textContent), [$4("terms-note").textContent, $4("new-style-note").textContent]);
+  $4("btn-terms").click();
+  check("terms: dialog opens empty", vis4("dlg-terms") && vis4("terms-empty") && $4("terms-count").textContent === "0 / 30" && $4("terms-ok").textContent === "이 낱말 쓰기");
+  $4("btn-terms-extract").click();
+  check("terms: nothing pasted -> says so", vis4("terms-error") && $4("terms-error").textContent.includes("붙여 넣은 뒤"), $4("terms-error").textContent);
+  type4("terms-text", PLAN4);
+  $4("btn-terms-extract").click();
+  check("terms: words picked from pasted text", await until(() => chips4().length >= 5, 4000) && ["달빛마켓", "바로픽업", "단골쿠폰", "MAU", "한지우", "오세라"].every(x => chips4().includes(x)) && !vis4("terms-empty") && !vis4("terms-error"), chips4());
+  check("terms: count + state line", $4("terms-count").textContent === chips4().length + " / 30" && /낱말 \d+개를 더했어요/.test($4("terms-state").textContent), [$4("terms-count").textContent, $4("terms-state").textContent]);
+  const n4a = chips4().length;
+  Array.from(d4.querySelectorAll("#terms-list .chip")).find(c => c.firstChild.textContent === "오세라").querySelector("button").click();
+  check("terms: a word can be taken out", chips4().length === n4a - 1 && !chips4().includes("오세라"));
+  type4("terms-input", "가"); $4("btn-terms-add").click();
+  check("terms: too-short word refused", vis4("terms-error") && $4("terms-error").textContent.includes("2자에서 24자"));
+  type4("terms-input", "토스페이먼츠"); $4("btn-terms-add").click();
+  check("terms: typed word added", chips4().includes("토스페이먼츠") && $4("terms-input").value === "" && !vis4("terms-error"));
+  giveFile4("terms-file", "안건.txt", "검색은 Elasticsearch 로 옮깁니다. Elasticsearch 색인은 박도현 님이 맡습니다. 달빛마켓 검색입니다.");
+  check("terms: words picked from a file, no repeats", await until(() => chips4().includes("Elasticsearch") && chips4().includes("박도현"), 4000) && chips4().filter(x => x === "달빛마켓").length === 1, chips4());
+  giveFile4("terms-file", "기획서.pdf", "%PDF-1.4");
+  check("terms: a PDF says to paste instead", await until(() => vis4("terms-error") && /PDF/.test($4("terms-error").textContent), 4000), $4("terms-error").textContent);
+  const want4 = chips4();
+  $4("terms-ok").click();
+  check("terms: dialog closes, new dialog shows the count", !vis4("dlg-terms") && vis4("dlg-new") && $4("terms-note").textContent.includes("낱말 " + want4.length + "개를 이 녹음에 써요") && $4("btn-terms").textContent.trim() === "낱말 고치기", $4("terms-note").textContent);
+  $4("btn-terms").click();
+  check("terms: reopening shows the same words", vis4("dlg-terms") && JSON.stringify(chips4()) === JSON.stringify(want4));
+  $4("terms-cancel").click();
+
+  // 예전 회의록: 파일에서 불러와 넣어 두면 설정에 저장되고, 거기 나온 이름도 자료 낱말에 더한다
+  $4("btn-new-style").click();
+  check("minutes sample: dialog opens empty, nothing to clear", vis4("dlg-style") && $4("nstyle-text").value === "" && $4("nstyle-terms").checked && $4("nstyle-clear").disabled);
+  $4("nstyle-save").click();
+  check("minutes sample: empty refused", vis4("nstyle-error") && vis4("dlg-style"), $4("nstyle-error").textContent);
+  giveFile4("nstyle-file", "지난 회의록.hwp", "x");
+  check("minutes sample: old .hwp says to paste instead", await until(() => vis4("nstyle-error") && /붙여 넣어/.test($4("nstyle-error").textContent), 4000), $4("nstyle-error").textContent);
+  giveFile4("nstyle-file", "지난 회의록.txt", OLDMIN4);
+  check("minutes sample: file loaded into the box", await until(() => $4("nstyle-text").value === OLDMIN4.trim(), 4000) && /불러왔어요/.test($4("nstyle-state").textContent) && !vis4("nstyle-error"), $4("nstyle-state").textContent);
+  $4("nstyle-save").click();
+  check("minutes sample: saved on server, dialog closes", await until(async () => !vis4("dlg-style") && (await server4("/api/settings")).minutes_style === OLDMIN4.trim(), 4000));
+  check("minutes sample: new dialog says one is kept", /넣어 둔 회의록이 있어요/.test($4("new-style-note").textContent) && $4("btn-new-style").textContent.trim() === "회의록 바꾸기", $4("new-style-note").textContent);
+  check("minutes sample: its words join the materials", /낱말 \d+개도 자료 낱말에 더했어요/.test($4("toast-text").textContent) && $4("terms-note").textContent.includes("낱말 " + (want4.length + 1) + "개"), [$4("toast-text").textContent, $4("terms-note").textContent]);
+  w4.sorigul.openSettings();
+  check("minutes sample: settings shows the same text", await until(() => $4("set-style").value === OLDMIN4.trim(), 3000));
+  $4("set-done").click();
+
+  // 받아쓰기 시작: 낱말이 요청에 실리고, 기록에 남는다
+  $4("btn-start").click();
+  await sleep(200);
+  const tq4 = (new URL(starts4[starts4.length - 1] || "/", base4).searchParams.get("terms") || "").split("\n");
+  check("terms: start request carries the words", want4.every(x => tq4.includes(x)) && tq4.includes("새벽배송") && tq4.length === want4.length + 1, tq4);
+  check("terms: job finishes into record view", await until(() => vis4("view-rec") && rows4().length > 0, 30000));
+  const rid4t = (await server4("/api/records")).records[0].id;
+  check("terms: kept on the record", JSON.stringify((await server4("/api/record?id=" + rid4t)).terms) === JSON.stringify(tq4));
+  check("terms: done note says they were used", await until(() => new RegExp("자료 낱말 " + tq4.length + "개를 썼어요").test(d4.body.textContent), 3000));
+
+  // 낱말 바로잡기: 지어낸 글에 비슷하게 틀린 말을 넣어 두고 찾아 바꾼다
+  check("fix: button on the record", vis4("btn-fix") && $4("btn-fix").textContent.trim() === "낱말 바로잡기");
+  $4("btn-fix").click();
+  check("fix: nothing to fix in a clean script", await until(() => vis4("dlg-fix") && vis4("fix-empty") && !vis4("fix-busy"), 4000) && $4("fix-go").disabled && !vis4("fix-undo") && $4("fix-words").textContent.includes("달빛마켓"), [$4("fix-empty").textContent, $4("fix-words").textContent]);
+  $4("fix-cancel").click();
+  await fetch(base4 + "/api/record/save?id=" + rid4t, { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ script: "[00:00] 이번에 달빛 마켓 개편에서는 바로피겁 기능이 제일 중요합니다.\n\n[00:05] 단골구폰은 다시 정하죠. 달빛 마켓 앱에 먼저 넣고요." }) });
+  $4("btn-back").click();
+  await w4.sorigul.openRecord(rid4t);
+  await until(() => vis4("view-rec") && $4("text").value.includes("바로피겁"), 4000);
+  $4("btn-fix").click();
+  const fixRows4 = () => Array.from(d4.querySelectorAll("#fix-list .fixrow"));
+  const fixPairs4 = () => fixRows4().map(r => Array.from(r.querySelectorAll(".fixmain b")).map(b => b.textContent).join(">"));
+  check("fix: near-misses listed, none ticked", await until(() => fixRows4().length >= 3, 4000) && ["달빛 마켓>달빛마켓", "바로피겁>바로픽업", "단골구폰>단골쿠폰"].every(x => fixPairs4().includes(x)) && fixRows4().every(r => !r.querySelector("input").checked) && $4("fix-go").disabled && vis4("fix-all-row"), fixPairs4());
+  const tick4 = pair => { const cb = fixRows4()[fixPairs4().indexOf(pair)].querySelector("input"); cb.checked = true; cb.dispatchEvent(new w4.Event("change", { bubbles: true })); };
+  tick4("달빛 마켓>달빛마켓"); tick4("바로피겁>바로픽업");
+  check("fix: ticking enables the button", !$4("fix-go").disabled);
+  $4("fix-go").click();
+  check("fix: only the ticked ones change", await until(() => !vis4("dlg-fix") && $4("text").value.includes("바로픽업 기능"), 4000) && !$4("text").value.includes("달빛 마켓") && $4("text").value.includes("단골구폰"), $4("text").value);
+  check("fix: toast counts the places + offers undo", /3곳을 바꿨어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
+  check("fix: rows on screen follow, saved on server", rows4().some(r => r.textContent.includes("바로픽업")) && (await server4("/api/record?id=" + rid4t)).script.includes("달빛마켓 앱에"));
+  $4("btn-fix").click();
+  check("fix: undo offered after a change", await until(() => vis4("dlg-fix") && vis4("fix-undo") && !vis4("fix-busy"), 4000) && fixPairs4().includes("단골구폰>단골쿠폰") && !fixPairs4().includes("바로피겁>바로픽업"), fixPairs4());
+  $4("fix-undo").click();
+  check("fix: undo puts the script back", await until(() => $4("text").value.includes("바로피겁") && $4("text").value.includes("달빛 마켓"), 4000) && /되돌렸어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
+  check("fix: list is found again after undo", await until(() => fixPairs4().includes("바로피겁>바로픽업") && !vis4("fix-undo"), 4000), fixPairs4());
+  // 이 기록의 자료 낱말을 고치면 다시 찾는다
+  $4("fix-edit-terms").click();
+  check("fix: record's words open for editing", vis4("dlg-terms") && $4("terms-ok").textContent === "저장하고 다시 찾기" && chips4().includes("바로픽업"));
+  Array.from(d4.querySelectorAll("#terms-list .chip")).find(c => c.firstChild.textContent === "바로픽업").querySelector("button").click();
+  $4("terms-ok").click();
+  check("fix: after editing words the list is redone", await until(() => !vis4("dlg-terms") && vis4("dlg-fix") && !vis4("fix-busy") && fixRows4().length > 0 && !fixPairs4().includes("바로피겁>바로픽업"), 5000) && !(await server4("/api/record?id=" + rid4t)).terms.includes("바로픽업"), fixPairs4());
+  $4("fix-cancel").click();
+
+  // 다음 새 받아쓰기 창: 낱말은 비어 있고(녹음마다 따로), 넣어 둔 회의록은 남아 있다
+  $4("btn-back").click();
+  w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "다음 회의.m4a"));
+  check("new dialog again: words start empty, minutes sample stays", $4("btn-terms").textContent.trim() === "자료 넣기" && /넣어 둔 회의록이 있어요/.test($4("new-style-note").textContent), [$4("terms-note").textContent, $4("new-style-note").textContent]);
+  const coh4 = d4.querySelector('input[name="quality"][value="cohere"]');
+  $4("btn-new-style").click();
+  check("minutes sample: reopening shows what is kept, can clear", vis4("dlg-style") && $4("nstyle-text").value === OLDMIN4.trim() && !$4("nstyle-clear").disabled);
+  $4("nstyle-clear").click();
+  check("minutes sample: cleared on server", await until(async () => !vis4("dlg-style") && (await server4("/api/settings")).minutes_style === "", 4000) && /넣어 두면/.test($4("new-style-note").textContent) && $4("btn-new-style").textContent.trim() === "회의록 넣기", $4("new-style-note").textContent);
+  $4("new-close").click();
+
+  // ---------------------------------------------------------------- 요약이 도는 동안: 남은 시간과 느린 까닭 (1.4.1)
+  // 긴 글(지어낸 것)을 넣고 요약을 시작한다. 가짜 AI는 그래픽 카드 없이 도는 것으로 답한다.
+  const long4 = Array.from({ length: 70 }, (_, i) => "[" + String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00") + "] 어 그러니까 이번 주 견적서는 이제 금요일까지 다시 보내기로 했습니다. 네. 맞아요. 음 그리고 회의실 예약은 " + (i + 1) + "번 방으로 잡아 두겠습니다. 발표 자료도 같이 검토하면 좋겠습니다.").join("\n\n");
+  await fetch(base4 + "/api/record/save?id=" + rid4t, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ script: long4 }) });
+  await w4.sorigul.openRecord(rid4t);
+  await until(() => vis4("view-rec") && $4("text").value.includes("70번 방"), 4000);
+  w4.sorigul.setDocTab("summary");
+  check("summary: ready to make", await until(() => vis4("ai-ready") && !$4("btn-make").disabled, 12000));
+  w4.__confirm = true;
+  $4("btn-make").click();
+  check("summary: reading in pieces", await until(() => vis4("ai-run") && /글을 나눠 읽는 중… \(\d+\/\d+\)/.test($4("ai-status").textContent), 30000), $4("ai-status").textContent);
+  check("summary: says it runs without a graphics card", await until(() => /그래픽 카드 없이/.test($4("ai-run-note").textContent), 8000), $4("ai-run-note").textContent);
+  check("summary: time left appears after the first piece", await until(() => /걸린 시간 .* · 남은 시간 약 /.test($4("ai-sub").textContent), 20000), $4("ai-sub").textContent);
+  const aj4 = (await server4("/api/state")).ai_job;
+  check("summary: job runs in 'fast' way on the cpu", aj4 && aj4.speed === "fast" && aj4.proc === "cpu" && aj4.steps < Math.ceil(long4.length / 3500), aj4 && [aj4.speed, aj4.proc, aj4.steps]);
+  $4("btn-ai-cancel").click();
+  check("summary: stop works", await until(() => /멈췄어요/.test($4("toast-text").textContent), 15000), $4("toast-text").textContent);
   check("no script errors (speakers page)", errors4.length === 0, errors4.slice(0, 3));
   w4.close();
 

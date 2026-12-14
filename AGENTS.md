@@ -16,5 +16,6 @@
   transformers 의 실제 API 모양(README "Cohere(시험용) 엔진")과 어긋나지 않게 고칩니다. 기본 설치(`setup.ps1`, `requirements.txt`)에는 torch 를 넣지 않습니다.
 - 1.3.1 의 AI 프로그램 설치 단추(`ai_install_run` 등)를 고치면 `t/test_install.py` 도 돌립니다(api_test2.sh 안에서도 돈다). 설치 파일은 서명 확인을 통과한 것만 실행하고, 확인을 빼거나 느슨하게 하지 마세요.
 - 1.4.0 의 말한 사람 나누기(`diarize`, `assign_speakers`, `rename_speaker`, `spk_install_run` 등)나 회의록 말투(`style_skeleton`, `prompt_doc`)를 고치면 `t/test_speakers.py` 도 돌립니다(api_test2.sh 안에서도 돈다). 내려받는 모델 파일의 크기와 SHA-256 확인을 빼지 마세요. 기본 설치(`setup.ps1`, `requirements.txt`)에는 sherpa-onnx 를 넣지 않습니다(화면의 준비 단추로만 설치).
+- 1.4.1 의 자료 낱말(`doc_text`, `extract_terms`, `suggest_fixes`, `apply_fixes`)을 고치면 `t/test_terms.py`, 요약 속도(`condense_script`, `prompt_notes`, `prompt_doc`, `default_ai_model`, `ai_proc`)를 고치면 `t/test_speed.py` 도 돌립니다(둘 다 api_test2.sh 안에서도 돈다). 시험에 쓰는 글은 지어낸 것만 씁니다. 실제 회의나 회사 자료의 글을 시험·문서·저장소에 넣지 마세요.
 - 확인하지 못한 것을 확인했다고 쓰지 마세요.
 - 다른 서비스의 이름·로고·문구·화면을 베끼지 마세요. 외부로 자료를 보내는 코드를 넣지 마세요.

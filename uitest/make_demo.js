@@ -135,7 +135,7 @@ const MOCK = `
   document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
   try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
   var now = Date.now() / 1000;
-  var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "" };
+  var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast" };
   var vocab = D.words.slice(), folders = D.folders.slice();
   var KINDS = ["summary", "minutes", "tasks"];
   var recs = D.records.map(function (r) {
@@ -166,7 +166,7 @@ const MOCK = `
     o = o || {};
     var u = new URL(url, "http://demo.local"), p = u.pathname, q = u.searchParams, m = (o.method || "GET").toUpperCase();
     var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
-    if (p === "/api/state") return json({ app: "sorigul", version: "1.4.0", job: null, speakers: { ready: true, mb: 55, install: null, job: null }, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
+    if (p === "/api/state") return json({ app: "sorigul", version: "1.4.1", job: null, speakers: { ready: true, mb: 55, install: null, job: null }, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
     if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }) });
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
     if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
