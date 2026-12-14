@@ -37,7 +37,7 @@
 | `t/` | API 시험, 묶음(zip) 만들기, 시험용 소리 파일. `t/test_cohere.py` + `t/cohere_stub/`(가짜 torch·transformers·torchaudio) 는 Cohere 엔진 시험, `t/test_speakers.py` 는 말한 사람 나누기와 회의록 말투 시험 |
 | `stub/fake_ollama.py` | 시험용 가짜 Ollama |
 | `uitest/` | 화면 시험(jsdom), 서버 없이 보는 미리보기 만들기 |
-| `web/` | 설치 없는 **웹 시험판** (브라우저 안에서 받아쓰기만). 아래 "웹 시험판" 참고 |
+| `web/` | 설치 없는 **웹판** (설치판 화면과 뒷부분을 브라우저 안에서 돌림). 아래 "웹판" 참고 |
 
 ## 개발 준비
 
@@ -66,17 +66,16 @@ bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(
 `demo/index.html` 은 예시 자료가 들어 있어 브라우저로 바로 열어 볼 수 있습니다.
 주소 끝에 `#home` `#records` `#record` `#record-tasks` `#new` `#vocab` `#recorder` `#settings` (밝은 화면은 `&light`) 를 붙이면 그 화면으로 갑니다.
 
-## 웹 시험판 (`web/`)
+## 웹판 (`web/`)
 
-설치 없이 브라우저 안에서 녹음을 받아써 보는 **시험판**입니다. 정적 파일뿐이라 GitHub Pages 에 그대로 올릴 수 있습니다.
-녹음은 브라우저 밖으로 나가지 않고, 받아쓰기 모델(Whisper)만 처음 한 번 Hugging Face 에서 내려받습니다.
-요약·회의록·할 일은 없고 받아쓰기만 합니다. 90분 회의 녹음도 브라우저 안에서 쓸 만한지 알아보려고 만들었습니다.
-화면은 설치판처럼 왼쪽 메뉴(홈 / 새 받아쓰기 / 내 기록)와 홈 화면(파일·녹음 카드, 최근 기록)으로 되어 있고, 새 받아쓰기 창에서 파일을 고르거나 마이크로 바로 녹음해서 받아쓸 수 있습니다.
-자세한 내용과 로컬에서 여는 법은 `web/README.md` 에 있습니다.
+설치 없이 브라우저에서 여는 소리글입니다. 설치판의 화면(`index.html`)과 뒷부분(`sorigul.py`)을 그대로 쓰고, 뒷부분은 브라우저 안의 파이썬(Pyodide)에서 돕니다.
+받아쓰기, 말한 사람 나누기, 요약·회의록·할 일, 폴더, 단어장, 자료 낱말, 예전 회의록 말투까지 브라우저 안에서 합니다. 녹음과 글은 브라우저 밖으로 나가지 않습니다.
+설치판과 다른 점, 만드는 법, 확인하지 못한 것은 `web/README.md` 에 있습니다.
 
 ```bash
-node web/test/lib.test.js   # 순수 함수 시험
-node web/test/ui.test.js    # 화면 흐름 시험 (jsdom, 가짜 일꾼·가짜 소리 장치·가짜 IndexedDB·가짜 마이크)
+python3 web/build.py <나올 폴더>   # gh-pages 에 올릴 묶음 만들기
+python3 web/test/build.test.py && node web/test/lib.test.js && node web/test/speakers.test.js
+PYODIDE_DIR=<pyodide 폴더> node web/test/backend.test.mjs
 ```
 
 ## 묶음 만들기
@@ -115,10 +114,10 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 3. 진짜 Whisper 모델로 받아쓴 품질과 속도, 단어장(hotwords) 효과.
 4. 진짜 Ollama 와 모델로 만든 요약·회의록·할 일의 품질, 시각 표시(`[mm:ss]`)가 제대로 붙는지.
 5. 마이크 녹음, 보관한 녹음 다시 듣기(구간 이동), 파일 끌어다 놓기.
-6. 웹 시험판(`web/`)은 실제 브라우저에서 진짜 모델로 한 번도 돌려 보지 않았습니다 (자동 시험은 가짜 일꾼으로 흐름만 확인).
-7. 웹 시험판으로 진짜 녹음을 받아썼을 때의 속도와 정확도는 모릅니다.
-8. 웹 시험판에서 아주 긴 파일(예: 90분 .m4a)을 열 때 메모리가 버티는지 모릅니다.
-9. 웹 시험판의 녹음하기와 새 화면(왼쪽 메뉴, 홈)은 실제 브라우저와 진짜 마이크로 확인하지 못했습니다 (가짜 마이크와 jsdom 으로만 시험).
+6. 웹판(`web/`)은 실제 브라우저에서 짧은 영어 시험 소리로만 돌려 봤습니다 (CPU). WebGPU 로 도는 AI 글쓰기는 돌려 보지 못했습니다.
+7. 웹판으로 진짜 녹음을 받아썼을 때의 속도와 정확도는 모릅니다.
+8. 웹판에서 아주 긴 파일(예: 90분 .m4a)을 열 때 메모리가 버티는지 모릅니다.
+9. 웹판의 마이크 녹음은 실제 브라우저와 진짜 마이크로 확인하지 못했습니다.
 10. Cohere(시험용) 엔진은 진짜 모델로 한 번도 돌리지 못했습니다: `Cohere 엔진 설치.bat`/`setup-cohere.ps1` (윈도우·PowerShell 에서 실행해 본 적 없음),
     torch/transformers 설치, 모델 내려받기(로그인 요구 여부 포함), 불러오기, 받아쓴 품질과 속도(90분 녹음, CPU), 메모리, 낱말 시각(torchaudio)
     모두 확인하지 못했습니다. API 모양은 transformers 5.27.1 소스를 읽고 맞췄고, 시험은 가짜 모듈로만 했습니다.

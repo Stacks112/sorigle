@@ -17,5 +17,6 @@
 - 1.3.1 의 AI 프로그램 설치 단추(`ai_install_run` 등)를 고치면 `t/test_install.py` 도 돌립니다(api_test2.sh 안에서도 돈다). 설치 파일은 서명 확인을 통과한 것만 실행하고, 확인을 빼거나 느슨하게 하지 마세요.
 - 1.4.0 의 말한 사람 나누기(`diarize`, `assign_speakers`, `rename_speaker`, `spk_install_run` 등)나 회의록 말투(`style_skeleton`, `prompt_doc`)를 고치면 `t/test_speakers.py` 도 돌립니다(api_test2.sh 안에서도 돈다). 내려받는 모델 파일의 크기와 SHA-256 확인을 빼지 마세요. 기본 설치(`setup.ps1`, `requirements.txt`)에는 sherpa-onnx 를 넣지 않습니다(화면의 준비 단추로만 설치).
 - 1.4.1 의 자료 낱말(`doc_text`, `extract_terms`, `suggest_fixes`, `apply_fixes`)을 고치면 `t/test_terms.py`, 요약 속도(`condense_script`, `prompt_notes`, `prompt_doc`, `default_ai_model`, `ai_proc`)를 고치면 `t/test_speed.py` 도 돌립니다(둘 다 api_test2.sh 안에서도 돈다). 시험에 쓰는 글은 지어낸 것만 씁니다. 실제 회의나 회사 자료의 글을 시험·문서·저장소에 넣지 마세요.
+- 웹판(`web/`)은 설치판의 `index.html` 과 `sorigul.py` 를 그대로 씁니다. 이 두 파일을 고치면 `python3 web/test/build.test.py` 와 `web/test/backend.test.mjs` 도 돌립니다 (`web/build.py` 가 화면에서 바꿔 끼울 자리를 못 찾으면 멈춥니다). 웹판을 올릴 때는 `web/build.py` 로 만든 폴더를 gh-pages 에 올립니다. 자세한 것은 `web/README.md`.
 - 확인하지 못한 것을 확인했다고 쓰지 마세요.
 - 다른 서비스의 이름·로고·문구·화면을 베끼지 마세요. 외부로 자료를 보내는 코드를 넣지 마세요.

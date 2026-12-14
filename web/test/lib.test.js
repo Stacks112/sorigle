@@ -475,9 +475,10 @@ async function workerTests() {
     check("greedy: never longer than the model's limit", r.ids.length === 2 && r.stopped === "max", r.ids.length);
   }
   const src = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
-  const pageSrc = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
-  const vs = [(/src="lib\.js\?v=([0-9a-z]+)"/.exec(pageSrc) || [])[1], (/Worker\("worker\.js\?v=([0-9a-z]+)"/.exec(pageSrc) || [])[1], (/import "\.\/lib\.js\?v=([0-9a-z]+)"/.exec(src) || [])[1]];
-  check("page and worker ask for the same file version", !!vs[0] && vs[0] === vs[1] && vs[1] === vs[2], vs);
+  const pageSrc = fs.readFileSync(path.join(__dirname, "..", "backend.js"), "utf8");
+  const spkSrc = fs.readFileSync(path.join(__dirname, "..", "spk-worker.js"), "utf8");
+  const vs = [(/var V = "([0-9a-z]+)";/.exec(pageSrc) || [])[1], (/import "\.\/speakers\.js\?v=([0-9a-z]+)"/.exec(spkSrc) || [])[1], (/import "\.\/lib\.js\?v=([0-9a-z]+)"/.exec(src) || [])[1]];
+  check("page and workers ask for the same file version", !!vs[0] && vs[0] === vs[1] && vs[1] === vs[2] && /"worker\.js\?v=" \+ V/.test(pageSrc), vs);
   check("worker loads lib.js from its own folder", /^import "\.\/lib\.js\?v=[0-9a-z]+";$/m.test(src) && /const L = self\.SorigulLib;/.test(src));
   const patched = src.replace(/^import "\.\/lib\.js\?v=[0-9a-z]+";$/m, "").replace("await import(TJS_URL)", "await __fakeImport(TJS_URL)");
   check("worker source patchable for test", patched !== src && !/\bimport\s*\(/.test(patched) && !/^import /m.test(patched));

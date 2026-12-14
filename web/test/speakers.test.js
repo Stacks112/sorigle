@@ -1,0 +1,43 @@
+// 말한 사람 나누기 계산 시험 (지어낸 값만 씁니다).  node web/test/speakers.test.js
+"use strict";
+var path = require("path");
+global.self = global;
+require(path.join(__dirname, "..", "speakers.js"));
+var S = global.SorigulSpk, pass = 0, fail = 0;
+function ok(c, name) { if (c) pass++; else { fail++; console.error("FAIL: " + name); } }
+function vec(a, b, c) { return S.normalize(Float32Array.from([a, b, c])); }
+
+ok(S.SR === 16000 && S.EMB_FILE === "voxceleb_resnet34_LM", "기본 값");
+var v = S.normalize(Float32Array.from([3, 4]));
+ok(Math.abs(v[0] - 0.6) < 1e-6 && Math.abs(v[1] - 0.8) < 1e-6, "길이를 1로 맞춤");
+
+// 세 무리: 가까운 것끼리 묶인다
+var embs = [vec(1, 0.02, 0), vec(0.98, 0, 0.03), vec(0, 1, 0.02), vec(0.01, 0.97, 0), vec(0, 0.02, 1), vec(0.03, 0, 0.99)];
+var lab = S.cluster(embs, null, { threshold: 0.55 });
+ok(lab[0] === lab[1] && lab[2] === lab[3] && lab[4] === lab[5], "같은 목소리는 한 무리");
+ok(new Set(lab).size === 3, "자동으로 세 사람");
+ok(new Set(S.cluster(embs, null, { count: 2 })).size === 2, "사람 수를 정하면 그 수로");
+ok(new Set(S.cluster(embs, null, { count: 9 })).size === 6, "조각보다 많이 나누지는 않음");
+ok(S.cluster([], null, {}).length === 0, "빈 입력");
+ok(new Set(S.cluster([vec(1, 0, 0), vec(1, 0.01, 0)], null, { threshold: 0.55 })).size === 1, "한 사람");
+
+// 다듬기: 아주 짧은 조각은 버리고, 가까운 같은 사람 조각은 잇는다
+var fps = S.SR / S.HOP, n = Math.round(fps * 20), line = new Int32Array(n).fill(-1), i;
+for (i = 0; i < Math.round(fps * 5); i++) line[i] = 0;
+for (i = Math.round(fps * 5.2); i < Math.round(fps * 8); i++) line[i] = 0;          // 0.2초 쉼 → 이어짐
+for (i = Math.round(fps * 9); i < Math.round(fps * 9.1); i++) line[i] = 1;          // 0.1초 → 버림
+for (i = Math.round(fps * 10); i < Math.round(fps * 15); i++) line[i] = 1;
+var turns = S.smooth(line, S.SR * 20);
+ok(turns.length === 2, "두 차례로 다듬음 (" + JSON.stringify(turns) + ")");
+ok(turns[0][2] === 0 && turns[0][0] < 0.2 && Math.abs(turns[0][1] - 8) < 0.2, "첫 차례 시각");
+ok(turns[1][2] === 1 && Math.abs(turns[1][0] - 10) < 0.2 && Math.abs(turns[1][1] - 15) < 0.2, "둘째 차례 시각");
+ok(turns.every(function (t) { return t[0] >= 0 && t[1] <= 20; }), "녹음 길이를 넘지 않음");
+
+// 소리 값 계산: 틀 수와 크기
+var wave = new Float32Array(S.SR); for (i = 0; i < wave.length; i++) wave[i] = Math.sin(i * 0.05) * 0.3;
+var fb = S.fbank(wave);
+ok(fb && fb.frames > 90 && fb.frames < 100 && fb.data.length === fb.frames * 80, "1초 소리의 틀 수");
+ok(Array.prototype.every.call(fb.data, Number.isFinite), "값이 모두 수");
+
+console.log("RESULT: " + pass + " passed, " + fail + " failed");
+process.exit(fail ? 1 : 0);

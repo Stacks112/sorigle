@@ -1,0 +1,178 @@
+// 웹판 뒷부분 시험: 설치판 sorigul.py 를 Pyodide 안에서 돌리고, 흉내 낸 엔진으로 흐름을 끝까지 확인합니다.
+// 돌리는 법:  npm i pyodide@314.0.8 (아무 폴더)  →  PYODIDE_DIR=<그 폴더>/node_modules/pyodide node web/test/backend.test.mjs
+// 시험 글은 모두 지어낸 것입니다.
+import { readFileSync } from "node:fs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import path from "node:path";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(here, "..", "..");
+const pyDir = process.env.PYODIDE_DIR;
+if (!pyDir) { console.error("PYODIDE_DIR 를 정해 주세요 (node_modules/pyodide 폴더)"); process.exit(2); }
+const { loadPyodide } = await import(pathToFileURL(path.join(pyDir, "pyodide.mjs")).href);
+
+let pass = 0, fail = 0;
+function ok(cond, name) { if (cond) pass++; else { fail++; console.error("FAIL: " + name); } }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const py = await loadPyodide();
+py.FS.mkdirTree("/sorigul/app");
+py.FS.writeFile("/sorigul/app/sorigul.py", readFileSync(path.join(root, "pkg/Sorigul/app/sorigul.py")));
+py.FS.writeFile("/sorigul/app/sorigul_web.py", readFileSync(path.join(root, "web/sorigul_web.py")));
+py.runPython('import sys; sys.path.insert(0, "/sorigul/app"); import sorigul, sorigul_web');
+const W = py.pyimport("sorigul_web");
+
+// ---- 흉내 낸 엔진
+const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [] };
+let longScript = false, chatFail = false, hold = null;
+const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
+const bridge = {
+  log(t) { calls.logs.push(String(t)); },
+  persist() { calls.persist++; },
+  remember() {},
+  keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); },
+  async transcribe(quality, lang, hotwords, cb) {
+    calls.transcribe.push({ quality: String(quality), lang: String(lang), hotwords: String(hotwords) });
+    cb("download", 5, 10, ""); await sleep(5);
+    cb("loading", 0, 0, ""); cb("decoding", 0, 0, "");
+    if (hold) { await hold; return JSON.stringify({ ok: false, cancelled: true }); }
+    const n = longScript ? 200 : LINES.length;
+    cb("start", n * 4, 0, "");
+    for (let i = 0; i < n; i++) {
+      cb("segments", (i + 1) / n, 0, JSON.stringify([{ start: i * 4, end: i * 4 + 3.5, text: " " + LINES[i % LINES.length] + (longScript ? " 덧붙이는 말 " + i : "") }]));
+      if (i % 50 === 0) await sleep(1);
+    }
+    return JSON.stringify({ ok: true, duration: n * 4 });
+  },
+  async diarize(rid, speakers, cb) {
+    calls.diarize.push({ rid: String(rid), speakers: String(speakers) });
+    cb("spk", 0.5, 0, ""); await sleep(5);
+    return JSON.stringify({ ok: true, duration: 16, turns: [[0, 3.6, 0], [4, 7.6, 1], [8, 11.6, 0], [12, 15.6, 1]] });
+  },
+  async chat(model, system, prompt, maxTokens, cb) {
+    calls.chat.push({ model: String(model), prompt: String(prompt), maxTokens });
+    if (chatFail) return JSON.stringify({ ok: false, error: "" });
+    cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
+    cb("piece", "## 정리\n", 0, 0); await sleep(2); cb("piece", "- 시안은 화요일까지", 0, 0);
+    return JSON.stringify({ ok: true });
+  },
+};
+const version = W.install(bridge);
+ok(/^\d+\.\d+\.\d+$/.test(String(version)), "install returns the app version");
+W.configure(JSON.stringify({
+  models: { fast: true }, model_mb: { accurate: 590, fast: 80, cohere: 350 }, ai_ok: true, ai_models: [],
+  ai_choices: [{ tag: "onnx-community/test-model-ONNX", name: "기본", gb: 1.5, ram: 8, note: "시험" }],
+}));
+
+function req(method, url, body, ctype) {
+  const r = W.handle(method, url, body || new Uint8Array(0), ctype || "");
+  const [code, ct, data] = r.toJs(); r.destroy();
+  const text = new TextDecoder().decode(data);
+  return { code, ct, text, json: ct.startsWith("application/json") ? JSON.parse(text) : null };
+}
+async function until(fn, what, ms = 8000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(10); }
+  throw new Error("timeout: " + what);
+}
+
+// ---- 기본 응답
+let st = req("GET", "/api/state?ai=1").json;
+ok(st.version === String(version) && st.job === null, "state answers");
+ok(st.models.fast === true && st.models.accurate === false, "model flags come from the browser");
+ok(st.model_mb.accurate === 590 && st.model_mb.fast === 80, "model sizes come from the browser");
+ok(st.speakers.ready === true && st.engines.cohere.installed === true, "speakers and cohere need no add-on on the web");
+ok(st.ai.running === true && st.ai.choices.length === 1 && st.ai.choices[0].ready === false && st.ai.chosen === "onnx-community/test-model-ONNX", "ai status lists the browser model");
+ok(req("GET", "/api/records").json.records.length === 0, "no records at first");
+ok(req("POST", "/api/vocab", new TextEncoder().encode(JSON.stringify({ words: ["달빛보드"] })), "application/json").code === 200, "vocab saves");
+ok(req("GET", "/api/vocab").json.words[0] === "달빛보드", "vocab reads back");
+ok(req("POST", "/api/folders", new TextEncoder().encode(JSON.stringify({ folders: ["주간 회의"] })), "application/json").code === 200, "folders save");
+const te = req("POST", "/api/terms/extract?name=" + encodeURIComponent("기획서.txt"), new TextEncoder().encode("달빛보드 2.0 기획서\n담당: 김하늘\n달빛보드는 PixelNote 와 연동합니다. 달빛보드 일정."), "text/plain");
+ok(te.code === 200 && te.json.words.includes("달빛보드"), "terms come out of a planning text");
+
+// ---- 받아쓰기 + 말한 사람 + 자동 요약
+const q = "/api/start?name=" + encodeURIComponent("주간 회의.m4a") + "&lang=ko&quality=accurate&vocab=1&auto=summary&speakers=auto&folder=" + encodeURIComponent("주간 회의") + "&terms=" + encodeURIComponent("김하늘");
+ok(req("POST", "/api/start?name=a.m4a").code === 400, "empty upload is refused");
+let r = req("POST", q, new Uint8Array([120]), "application/octet-stream");
+ok(r.code === 200 && r.json.ok, "start accepted");
+ok(req("POST", q, new Uint8Array([120])).code === 409, "second start while busy is refused");
+const done = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "job done");
+ok(done.job.n_segments === 4 && done.job.record_id, "job finished with segments and a record");
+ok(done.job.spk_count === 2 && !done.job.spk_error, "speakers were assigned by the installed code");
+ok(done.job.duration === 16 && done.job.progress === 1, "duration and progress");
+ok(calls.transcribe[0].quality === "accurate" && /달빛보드/.test(calls.transcribe[0].hotwords) && /김하늘/.test(calls.transcribe[0].hotwords), "hotwords carry vocab and terms");
+ok(calls.diarize[0].rid === "" && calls.diarize[0].speakers === "auto", "diarize was asked for the new recording");
+const rid = done.job.record_id;
+ok(calls.keep.length === 1 && calls.keep[0][0] === rid && calls.keep[0][1] === true, "audio is kept under the record id");
+ok(JSON.parse(String(W.audio_ids())).includes(rid) && /\.m4a$/.test(String(W.audio_name(rid))), "placeholder audio file exists");
+let rec = req("GET", "/api/record?id=" + rid).json;
+ok(rec.folder === "주간 회의" && rec.has_audio === true && rec.times.length === 4 && rec.speakers === 2, "record view");
+ok(/참석자 1/.test(rec.script), "script names the speakers");
+ok(done.job.auto_started === true, "auto summary started");
+await until(() => { const s = req("GET", "/api/state").json; return s.ai_job && s.ai_job.status === "done"; }, "auto ai done");
+rec = req("GET", "/api/record?id=" + rid).json;
+ok(rec.docs && rec.docs.summary && /시안은 화요일까지/.test(rec.docs.summary.text), "summary was written through the twin of run_ai_job");
+ok(calls.chat.length === 1 && /달빛보드 일정/.test(calls.chat[0].prompt) && calls.chat[0].maxTokens === 1800, "chat got the installed prompt");
+ok(req("GET", "/api/state?ai=1").json.ai.choices[0].ready === true, "model shows as ready after first use");
+ok(calls.persist >= 2, "storage is saved after jobs");
+
+// ---- 손으로 회의록 + 할 일
+r = req("POST", "/api/ai/start?id=" + rid + "&kinds=minutes,tasks&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
+ok(r.code === 200, "ai start accepted");
+await until(() => req("GET", "/api/state").json.ai_job.status === "done", "ai job done");
+rec = req("GET", "/api/record?id=" + rid).json;
+ok(rec.docs.minutes && rec.docs.tasks, "minutes and tasks written");
+
+// ---- AI 가 실패하면 설치판과 같은 문구
+chatFail = true;
+req("POST", "/api/ai/reset");
+req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
+const aj = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s.status === "error" ? s : null; }, "ai error");
+ok(/AI가 글을 만드는 중에 문제가/.test(aj.error), "ai failure message");
+chatFail = false; req("POST", "/api/ai/reset");
+
+// ---- 이미 받아쓴 기록에 말한 사람 다시 나누기
+r = req("POST", "/api/record/speakers?id=" + rid + "&n=2");
+ok(r.code === 200, "speakers start accepted " + r.text);
+const sj = await until(() => { const s = req("GET", "/api/state").json.speakers.job; return s && s.status !== "decoding" && s.status !== "speakers" ? s : null; }, "spk job");
+ok(sj.status === "done" && sj.count === 2, "speakers job done");
+ok(calls.diarize[1].rid === rid && calls.diarize[1].speakers === "2", "diarize was asked for the stored recording");
+
+// ---- 긴 글: 메모를 먼저 뽑는 길 (make_notes 의 쌍둥이)
+longScript = true; calls.chat.length = 0;
+r = req("POST", "/api/start?name=long.mp3&lang=ko&quality=fast&auto=all", new Uint8Array([120]));
+ok(r.code === 200, "long start accepted");
+const done2 = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" && s.job.n_segments === 200 ? s : null; }, "long job");
+await until(() => req("GET", "/api/state").json.ai_job.status === "done", "long ai done", 15000);
+const rec2 = req("GET", "/api/record?id=" + done2.job.record_id).json;
+ok(rec2.docs.summary && rec2.docs.minutes && rec2.docs.tasks, "all three documents for a long script");
+ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 380), "notes were taken in pieces first (fast mode)");
+ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
+longScript = false;
+
+// ---- 그만두기
+let release; hold = new Promise((res) => { release = res; });
+req("POST", "/api/start?name=c.wav&lang=ko&quality=fast", new Uint8Array([120]));
+await sleep(30);
+ok(req("POST", "/api/cancel").code === 200, "cancel accepted");
+release(); hold = null;
+await until(() => req("GET", "/api/state").json.job.status === "cancelled", "cancelled");
+ok(true, "job shows as cancelled");
+
+// ---- 예전 웹 시험판 기록 옮기기
+const imp = String(W.import_record(JSON.stringify({ title: "예전 기록", created: 1765500000, duration: 8, lang: "ko", has_audio: true, ext: "webm",
+  segments: [{ start: 0, end: 3, text: "첫 문장입니다." }, { start: 4, end: 8, text: "둘째 문장입니다." }] })));
+ok(/^\d{8}-\d{6}-[0-9a-f]{6}$/.test(imp), "old record imported");
+const ir = req("GET", "/api/record?id=" + imp).json;
+ok(ir.title === "예전 기록" && ir.times.length === 2 && ir.has_audio === true && ir.created === 1765500000, "imported record keeps title, time and audio flag");
+
+// ---- 지우기, 내보내기
+ok(/첫 문장입니다/.test(req("GET", "/api/record/text?id=" + imp).text), "text export");
+ok(/-->/.test(req("GET", "/api/record/srt?id=" + rid).text), "srt export");
+ok(req("POST", "/api/record/delete?id=" + imp).code === 200 && !JSON.parse(String(W.audio_ids())).includes(imp), "delete removes the record and its audio placeholder");
+ok(req("GET", "/api/settings").json.keep_audio === true, "settings read");
+ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ keep_audio: false })), "application/json").code === 200 && req("GET", "/api/settings").json.keep_audio === false, "settings write to the records folder");
+ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file sits where it is saved with the records");
+
+console.log(pass + " passed, " + fail + " failed");
+process.exit(fail ? 1 : 0);
