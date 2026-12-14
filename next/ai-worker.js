@@ -2,7 +2,7 @@
 // 요약·회의록·할 일을 만드는 언어 모델을 이 브라우저 안에서 돌립니다. 받아쓴 글은 어디로도 보내지 않습니다.
 // 도구(Transformers.js)는 jsDelivr 에서, 모델 파일은 그 도구가 Hugging Face 에서 한 번 받아 브라우저에 넣어 둡니다.
 //  - gemma-4-e2b: 그래픽 가속(WebGPU, 16비트 계산)이 있어야 돕니다.
-//  - gemma-3-1b : 더 작은 모델. 그래픽 가속이 없으면 CPU 로 돌립니다(많이 느립니다).
+//  - gemma-3-1b : 더 작은 모델. 이것도 그래픽 가속(WebGPU)이 있어야 돕니다 (4비트 파일의 계산이 CPU 쪽에는 없음. 실제 브라우저에서 확인).
 // 일꾼은 한 번 불러온 모델을 들고 있다가, 같은 모델로 다시 부르면 바로 씁니다.
 
 const TJS_VERSION = "4.3.2";
@@ -10,8 +10,7 @@ const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_
 
 const MODELS = {
   "gemma-4-e2b": { kind: "gemma4", repo: "onnx-community/gemma-4-E2B-it-ONNX", dtype: "q4f16" },
-  // q4 는 WebGPU 에서만 돕니다 (CPU 에는 그 계산이 없음). CPU 로는 8비트 파일을 씁니다.
-  "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4", cpuDtype: "q8" },
+  "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4" },
   // 시험용(?ai_test=1): 같은 길로 도는 아주 작은 모델. 글의 질은 보지 않고 흐름만 확인합니다.
   "test": { kind: "pipeline", repo: "onnx-community/gemma-3-270m-it-ONNX", dtype: "fp32" },
 };
@@ -68,9 +67,8 @@ async function load(key, device) {
     const model = await tjs.Gemma4ForConditionalGeneration.from_pretrained(spec.repo, { dtype: spec.dtype, device, progress_callback: progress });
     loaded = { key, device, kind: spec.kind, processor, model, tokenizer: processor.tokenizer, dtype: spec.dtype };
   } else {
-    const dtype = device === "webgpu" ? spec.dtype : (spec.cpuDtype || spec.dtype);
-    const generator = await tjs.pipeline("text-generation", spec.repo, { dtype, device, progress_callback: progress });
-    loaded = { key, device, kind: spec.kind, generator, tokenizer: generator.tokenizer, dtype };
+    const generator = await tjs.pipeline("text-generation", spec.repo, { dtype: spec.dtype, device, progress_callback: progress });
+    loaded = { key, device, kind: spec.kind, generator, tokenizer: generator.tokenizer, dtype: spec.dtype };
   }
   return loaded;
 }
@@ -109,17 +107,9 @@ async function chat(job) {
     tjs = tjs || await import(TJS_URL);
     stage = "load";
     const key = job.test ? "test" : job.model;
-    let device = job.test ? "wasm" : (job.device === "webgpu" ? "webgpu" : "wasm");
-    let rt;
-    try {
-      rt = await load(key, device);
-    } catch (e) {
-      // 작은 모델은 그래픽 가속으로 못 불러오면 CPU 로 한 번 바꿔 봅니다.
-      if (device !== "webgpu" || !MODELS[key] || MODELS[key].kind !== "pipeline") throw e;
-      post({ type: "note", detail: errDetail(e) });
-      device = "wasm";
-      rt = await load(key, device);
-    }
+    const device = job.test ? "wasm" : "webgpu";
+    if (!job.test && job.device !== "webgpu") throw new Error("this model needs WebGPU");
+    const rt = await load(key, device);
     post({ type: "ready", device: rt.device, dtype: rt.dtype });
     stage = "write";
     const t0 = performance.now();
