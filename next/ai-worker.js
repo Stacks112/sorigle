@@ -1,0 +1,143 @@
+// 소리글 웹판 — AI 글 만들기 일꾼 (module Web Worker)
+// 요약·회의록·할 일을 만드는 언어 모델을 이 브라우저 안에서 돌립니다. 받아쓴 글은 어디로도 보내지 않습니다.
+// 도구(Transformers.js)는 jsDelivr 에서, 모델 파일은 그 도구가 Hugging Face 에서 한 번 받아 브라우저에 넣어 둡니다.
+//  - gemma-4-e2b: 그래픽 가속(WebGPU, 16비트 계산)이 있어야 돕니다.
+//  - gemma-3-1b : 더 작은 모델. 그래픽 가속이 없으면 CPU 로 돌립니다(많이 느립니다).
+// 일꾼은 한 번 불러온 모델을 들고 있다가, 같은 모델로 다시 부르면 바로 씁니다.
+
+const TJS_VERSION = "4.3.2";
+const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_VERSION;
+
+const MODELS = {
+  "gemma-4-e2b": { kind: "gemma4", repo: "onnx-community/gemma-4-E2B-it-ONNX", dtype: "q4f16" },
+  "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4" },
+  // 시험용(?ai_test=1): 같은 길로 도는 아주 작은 모델. 글의 질은 보지 않고 흐름만 확인합니다.
+  "test": { kind: "pipeline", repo: "onnx-community/gemma-3-270m-it-ONNX", dtype: "fp32" },
+};
+
+let tjs = null;
+let loaded = null;       // { key, device, kind, generator | { processor, model } }
+let stopper = null;
+let busy = false;
+
+function post(msg) { self.postMessage(msg); }
+
+function errDetail(e) {
+  if (!e) return "unknown error";
+  const name = e.name ? e.name + ": " : "";
+  return (name + (e.message || String(e))).slice(0, 2000);
+}
+
+function makeProgress() {
+  const files = {};
+  let lastSent = 0;
+  return (x) => {
+    if (!x || typeof x !== "object" || !x.file) return;
+    if (x.status === "progress") files[x.file] = { loaded: Number(x.loaded) || 0, total: Number(x.total) || 0 };
+    else if (x.status === "done" && files[x.file]) files[x.file].loaded = files[x.file].total;
+    else return;
+    let done = 0, total = 0;
+    for (const k in files) { done += files[k].loaded; total += files[k].total; }
+    const now = Date.now();
+    if (now - lastSent < 200 && done < total) return;
+    lastSent = now;
+    post({ type: "pull", loaded: done, total });
+  };
+}
+
+async function dispose() {
+  const old = loaded;
+  loaded = null;
+  if (!old) return;
+  try {
+    if (old.generator && old.generator.dispose) await old.generator.dispose();
+    if (old.model && old.model.dispose) await old.model.dispose();
+  } catch (_) { /* 무시 */ }
+}
+
+async function load(key, device) {
+  if (loaded && loaded.key === key && loaded.device === device) return loaded;
+  await dispose();
+  const spec = MODELS[key];
+  if (!spec) throw new Error("unknown model " + key);
+  const progress = makeProgress();
+  if (spec.kind === "gemma4") {
+    if (device !== "webgpu") throw new Error("this model needs WebGPU");
+    const processor = await tjs.AutoProcessor.from_pretrained(spec.repo, { progress_callback: progress });
+    const model = await tjs.Gemma4ForConditionalGeneration.from_pretrained(spec.repo, { dtype: spec.dtype, device, progress_callback: progress });
+    loaded = { key, device, kind: spec.kind, processor, model, tokenizer: processor.tokenizer, dtype: spec.dtype };
+  } else {
+    const generator = await tjs.pipeline("text-generation", spec.repo, { dtype: spec.dtype, device, progress_callback: progress });
+    loaded = { key, device, kind: spec.kind, generator, tokenizer: generator.tokenizer, dtype: spec.dtype };
+  }
+  return loaded;
+}
+
+async function generate(rt, system, prompt, maxTokens, onPiece) {
+  stopper = new tjs.InterruptableStoppingCriteria();
+  const streamer = new tjs.TextStreamer(rt.tokenizer, { skip_prompt: true, skip_special_tokens: true, callback_function: onPiece });
+  const withSystem = [{ role: "system", content: system }, { role: "user", content: prompt }];
+  const merged = [{ role: "user", content: (system ? system + "\n\n" : "") + prompt }];
+  const gen = { max_new_tokens: maxTokens, do_sample: false, streamer, stopping_criteria: stopper };
+  if (rt.kind === "gemma4") {
+    let text;
+    try {
+      text = rt.processor.apply_chat_template(system ? withSystem : merged, { enable_thinking: false, add_generation_prompt: true });
+    } catch (_) {
+      text = rt.processor.apply_chat_template(merged, { enable_thinking: false, add_generation_prompt: true });
+    }
+    const inputs = await rt.processor(text, null, null, { add_special_tokens: false });
+    await rt.model.generate(Object.assign({}, inputs, gen));
+    return;
+  }
+  try {
+    await rt.generator(system ? withSystem : merged, gen);
+  } catch (e) {
+    // 대화 틀이 system 을 받지 않는 모델이면 한 덩어리로 합쳐 다시 합니다.
+    if (!system || !/system|role|template/i.test(String(e && e.message))) throw e;
+    await rt.generator(merged, gen);
+  }
+}
+
+async function chat(job) {
+  if (busy) { post({ type: "error", stage: "write", detail: "busy" }); return; }
+  busy = true;
+  let stage = "library";
+  try {
+    tjs = tjs || await import(TJS_URL);
+    stage = "load";
+    const key = job.test ? "test" : job.model;
+    let device = job.test ? "wasm" : (job.device === "webgpu" ? "webgpu" : "wasm");
+    let rt;
+    try {
+      rt = await load(key, device);
+    } catch (e) {
+      // 작은 모델은 그래픽 가속으로 못 불러오면 CPU 로 한 번 바꿔 봅니다.
+      if (device !== "webgpu" || !MODELS[key] || MODELS[key].kind !== "pipeline") throw e;
+      post({ type: "note", detail: errDetail(e) });
+      device = "wasm";
+      rt = await load(key, device);
+    }
+    post({ type: "ready", device: rt.device, dtype: rt.dtype });
+    stage = "write";
+    const t0 = performance.now();
+    let text = "", pieces = 0;
+    await generate(rt, String(job.system || ""), String(job.prompt || ""), Math.max(16, Math.min(4096, job.maxTokens | 0 || 700)), (t) => {
+      if (!t) return;
+      text += t; pieces++;
+      post({ type: "piece", text: t });
+    });
+    const cancelled = !!(stopper && stopper.interrupted);
+    post({ type: "done", text, tokens: pieces, ms: Math.round(performance.now() - t0), cancelled });
+  } catch (e) {
+    post({ type: "error", stage, detail: errDetail(e) });
+  } finally {
+    busy = false;
+  }
+}
+
+self.onmessage = (ev) => {
+  const msg = ev.data || {};
+  if (msg.type === "chat") chat(msg);
+  else if (msg.type === "cancel") { try { if (stopper) stopper.interrupt(); } catch (_) { /* 무시 */ } }
+};
