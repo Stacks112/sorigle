@@ -249,6 +249,10 @@ async def web_ai_chat(job, prompt, max_tokens, live=True):
     cb = _proxy(on_event)
     try:
         res = await _call("chat", job.model, S.AI_SYSTEM, prompt, int(max_tokens), cb)
+        if not res.get("ok") and res.get("retry") and not job.cancel.is_set():
+            # 글을 쓰다가 그래픽 카드 쪽에서 한 번 걸린 것: 모델을 새로 올려 한 번만 다시 해 본다
+            del buf[:]
+            res = await _call("chat", job.model, S.AI_SYSTEM, prompt, int(max_tokens), cb)
     finally:
         _unproxy(cb)
     if job.cancel.is_set() or res.get("cancelled"):

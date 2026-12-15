@@ -2769,12 +2769,22 @@ def task_note_rule(rec, fast=False):
     )
 
 
+# 회의에서 한 말을 옮겨 적은 줄: '○○ 방식 설명', '○○ 소개함'. 회의 뒤에 할 일이 아니다.
+TASK_TALK_RE = re.compile(r"(?:설명|소개|언급)(?:함|했음|하였음|\s*진행)?$")
+
+
+def is_talk(what):
+    """할 일이 아니라 회의에서 설명한 것을 적은 줄인가."""
+    t = re.sub(r"\[[^\]]*\]?", " ", what or "")
+    return bool(TASK_TALK_RE.search(t.strip(" .。·-\t")))
+
+
 def task_lines(notes):
-    """메모에서 '- 할 일: …' 줄만 뽑는다."""
+    """메모에서 '- 할 일: …' 줄만 뽑는다. 설명한 것을 적은 줄은 뺀다."""
     out = []
     for line in (notes or "").splitlines():
         m = TASK_MARK_RE.match(line)
-        if m and len(re.sub(r"[^0-9A-Za-z가-힣]", "", m.group(1))) >= 2:
+        if m and len(re.sub(r"[^0-9A-Za-z가-힣]", "", m.group(1))) >= 2 and not is_talk(m.group(1)):
             out.append("- " + m.group(1).strip())
     return out
 
@@ -2939,7 +2949,7 @@ def clean_tasks(text):
             who = "미정"
         what = cells[1].replace("**", "").strip()
         key = _task_key(what)
-        if key in _TASK_EMPTY:
+        if key in _TASK_EMPTY or is_talk(what):
             continue
         due = cells[2] if len(cells) > 2 else ""
         if _task_key(due) in _TASK_EMPTY:

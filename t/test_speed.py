@@ -144,6 +144,20 @@ class Prompts(unittest.TestCase):
 
 
 class CleanTasks(unittest.TestCase):
+    def test_lines_that_only_retell_an_explanation_are_dropped(self):
+        notes = ("- 포장 상자 크기를 줄이기로 함 [00:40]\n"
+                 "- 할 일: 참석자 2가 새 상자 치수 설명 [01:10]\n"
+                 "- 할 일: 참석자 3이 금요일까지 견본 주문하기 [02:05]\n"
+                 "- 할 일: 참석자 2가 배송 방식 소개함.\n"
+                 "- 할 일: 참석자 4가 거래처에 바뀐 치수 설명하기 [03:00]")
+        self.assertEqual(s.task_lines(notes), [
+            "- 참석자 3이 금요일까지 견본 주문하기 [02:05]",
+            "- 참석자 4가 거래처에 바뀐 치수 설명하기 [03:00]"])
+        raw = ("참석자 2 | 새 상자 치수 설명 | - | [01:10]\n"
+               "참석자 3 | 견본 주문하기 | 금요일 | [02:05]\n"
+               "참석자 2 | 배송 방식 설명 진행 | - | -")
+        self.assertEqual(s.clean_tasks(raw), "참석자 3 | 견본 주문하기 | 금요일 | [02:05]")
+
     def test_same_task_once_and_nobody_last(self):
         raw = ("담당자 | 할 일 | 기한 | 시각\n---|---|---|---\n"
                "미정 | 공지문 쓰기 | - | 공지문 쓰기\n"

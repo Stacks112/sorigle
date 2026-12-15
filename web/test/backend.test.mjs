@@ -24,7 +24,7 @@ const W = py.pyimport("sorigul_web");
 
 // ---- 흉내 낸 엔진
 const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [] };
-let longScript = false, chatFail = false, hold = null;
+let longScript = false, chatFail = false, chatHiccup = 0, hold = null;
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
   log(t) { calls.logs.push(String(t)); },
@@ -52,6 +52,7 @@ const bridge = {
   async chat(model, system, prompt, maxTokens, cb) {
     calls.chat.push({ model: String(model), prompt: String(prompt), maxTokens });
     if (chatFail) return JSON.stringify({ ok: false, error: "" });
+    if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
     if (String(prompt).includes("담당자 | 할 일 | 기한 | 시각") && longScript) {   // 할 일: 같은 일을 두 번 쓰고, 근거에 할 일을 되풀이하는 작은 모델 흉내
       cb("piece", "김하늘 | 시안 보내기 | 화요일 | 시안 보내기 [00:10]\n미정 | 시안 보내기 | - | -", 0, 0);
@@ -135,6 +136,18 @@ req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&model=" + encodeURICompo
 const aj = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s.status === "error" ? s : null; }, "ai error");
 ok(/AI가 글을 만드는 중에 문제가/.test(aj.error), "ai failure message");
 chatFail = false; req("POST", "/api/ai/reset");
+
+// ---- 글을 쓰다가 한 번 걸리면 한 번만 다시 해 본다
+chatHiccup = 1;
+let nChat = calls.chat.length;
+req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
+await until(() => req("GET", "/api/state").json.ai_job.status === "done", "ai retry done");
+ok(calls.chat.length === nChat + 2 && !/쓰다 만 글/.test(req("GET", "/api/record?id=" + rid).json.docs.summary.text), "one hiccup while writing is retried once and the half-written text is dropped");
+chatHiccup = 2;
+req("POST", "/api/ai/reset");
+req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
+ok(/잠깐 걸림/.test((await until(() => { const s = req("GET", "/api/state").json.ai_job; return s.status === "error" ? s : null; }, "ai error twice")).error), "a second hiccup in a row is reported");
+chatHiccup = 0; req("POST", "/api/ai/reset");
 
 // ---- 이미 받아쓴 기록에 말한 사람 다시 나누기
 r = req("POST", "/api/record/speakers?id=" + rid + "&n=2");

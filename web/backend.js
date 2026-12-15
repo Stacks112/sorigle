@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261215a";
+  var V = "20261215b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -380,7 +380,7 @@
         else if (m.type === "done") { log("ai done:", m.tokens, "tokens,", m.ms, "ms"); finish(m.cancelled ? { ok: false, cancelled: true } : { ok: true, text: m.text || "" }); }
         else if (m.type === "error") {
           log("ai error:", m.stage, m.detail);
-          finish({ ok: false, error: m.stage === "write"
+          finish({ ok: false, retry: m.stage === "write", error: m.stage === "write"
             ? "AI가 글을 만드는 중에 문제가 생겼어요. 글이 너무 길거나 메모리가 모자랄 수 있어요. ‘가볍게’ 모델로 다시 해 보세요."
             : "AI 모델을 내려받거나 준비하지 못했어요. 인터넷 연결과 남은 저장 공간을 확인하고 다시 해 주세요." }, true);
         }
