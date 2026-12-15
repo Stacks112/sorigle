@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -240,6 +241,100 @@ class Prompts2(unittest.TestCase):
             s.ollama_get = real
 
 
+class ByParts(unittest.TestCase):
+    """긴 녹음의 요약과 회의록: 메모를 부분마다 정리해서 엮는다. 글은 모두 지어낸 것이다."""
+
+    def notes(self, n=60):
+        return "\n".join("- 포장 상자 이야기 %d번: %s [%02d:%02d]" % (i, "가나다라" * 8, i, 5) for i in range(n))
+
+    def test_stamps_past_the_end_of_the_recording_are_dropped(self):
+        notes = "- 상자 크기를 줄이기로 함 [59:05]\n- 견본을 보내기 [2:51:18]\n- 끝인사 [1:00:04]"
+        self.assertEqual(s.drop_late_stamps(notes, 3600.0),
+                         "- 상자 크기를 줄이기로 함 [59:05]\n- 견본을 보내기\n- 끝인사 [1:00:04]")
+        self.assertEqual(s.drop_late_stamps(notes, 0), notes)              # 길이를 모르면 그대로
+        self.assertEqual(s.drop_late_stamps(notes, None), notes)
+
+    def test_parts_cover_every_line_in_order_and_fit(self):
+        notes = self.notes() + "\n(2/3)"
+        parts = s.split_lines(notes, s.AI_PART_CHARS)
+        self.assertGreater(len(parts), 2)
+        self.assertEqual("\n".join(parts), self.notes())                   # 빠진 줄이 없고, 나눈 표시 줄만 빠진다
+        self.assertTrue(all(len(x) <= s.AI_PART_CHARS + 80 for x in parts))
+        self.assertLess(max(map(len, parts)) - min(map(len, parts)), 200)  # 크기가 고르다
+        self.assertEqual(s.split_lines("", 100), [])
+
+    def test_cut_tail_is_dropped_only_when_it_looks_cut(self):
+        full = "## 상자\n- 크기를 줄임 [00:10]\n- 견본 주문 [00:20]\n- 색은 그대로 [00:30]"
+        self.assertEqual(s.drop_cut_tail(full + "\n- 다음 주에는 배"), full)
+        self.assertEqual(s.drop_cut_tail(full), full)
+        plain = "## 상자\n- 크기를 줄임\n- 견본 주문\n- 색은 그대로"
+        self.assertEqual(s.drop_cut_tail(plain), plain)                    # 시각 표시를 안 쓰는 글은 건드리지 않는다
+
+    def test_part_reply_is_read_into_topics(self):
+        got = s.parse_part("**상자 크기**\n1. 크기를 두고 이야기함 [00:40]\n- **결정**: 견본을 먼저 주문 [02:05]\n"
+                           "- 할 일: 참석자 3이 견본 주문하기 [02:05]\n## 일정\n* 일정: 다음 회의는 금요일 [03:00]\n- ..\n그냥 한 말")
+        self.assertEqual(got, [{"title": "상자 크기", "points": [["", "크기를 두고 이야기함 [00:40]"], ["결정", "견본을 먼저 주문 [02:05]"]]},
+                               {"title": "일정", "points": [["일정", "다음 회의는 금요일 [03:00]"]]}])
+        self.assertEqual(s.parse_part("머리말만 있고 항목이 없는 글"), [])
+        # 표시를 붙이지 않아도 말끝으로 결정과 일정을 알아보고, 메모에 없는 시각 표시(지어낸 것)는 뗀다
+        got = s.parse_part("## 상자\n- 상자는 작은 것으로 하기로 함 [00:40]\n- 견본 마감은 12월 20일 [9:59:59]\n- 색을 두고 이야기함 [01:10]",
+                           "- 상자 이야기 [00:40]\n- 색 이야기 [01:10]")
+        self.assertEqual(got[0]["points"], [["결정", "상자는 작은 것으로 하기로 함 [00:40]"], ["일정", "견본 마감은 12월 20일"], ["", "색을 두고 이야기함 [01:10]"]])
+
+    def test_topics_are_merged_and_thinned(self):
+        many = [["", "이야기 %d번 [00:%02d]" % (i, i)] for i in range(20)] + [["결정", "상자는 작게 [00:30]"]]
+        got = s.tidy_topics([{"title": "상자", "points": many}, {"title": "상자", "points": [["", "이야기 3번 [00:03]"], ["", "새 이야기 [00:40]"]]},
+                             {"title": "", "points": [["", "제목 없는 줄 [00:50]"]]}])
+        self.assertEqual([t["title"] for t in got], ["상자"])
+        self.assertLessEqual(len(got[0]["points"]), s.AI_PART_POINTS)
+        self.assertIn(["결정", "상자는 작게 [00:30]"], got[0]["points"])   # 결정은 솎아 내지 않는다
+        self.assertEqual(got[0]["points"][0], ["", "이야기 0번 [00:00]"])
+
+    def test_long_talk_is_written_to_the_end(self):
+        """작은 AI 모델이 메모를 줄마다 옮겨 적어도, 요약과 회의록에 마지막 부분까지 들어가고 쓰다 만 줄로 끝나지 않는다."""
+        notes = self.notes() + "\n- 할 일: 참석자 3이 금요일까지 견본 주문하기 [59:30]"
+        asked = []
+
+        def fake_chat(job, prompt, max_tokens=0, live=True):
+            asked.append(max_tokens)
+            if "주제별로 묶어 정리하세요" in prompt:
+                body = prompt.split("[메모]\n")[1].split("\n[메모 끝]")[0]
+                return "## 포장 상자 %d\n" % len(asked) + body + "\n- 쓰다 만"      # 줄마다 그대로 옮겨 적고 한도에서 끊긴 흉내
+            if "세 줄만 쓰세요" in prompt:
+                return "정리하면 다음과 같습니다."                                   # 형식을 지키지 않음
+            return "참석자 3 | 견본 주문하기 | 금요일 | [59:30]"
+
+        class Job:
+            cancel = threading.Event()
+            model = "m"
+            def set(self, **kw):
+                pass
+
+        real = s.ai_chat
+        s.ai_chat = fake_chat
+        try:
+            rec = {"title": "상자 회의", "date": "2026-12-16", "people": "김하늘, 이바다"}
+            topics = s.make_digest(Job(), rec, notes)
+        finally:
+            s.ai_chat = real
+        self.assertEqual(asked, [s.AI_PART_TOKENS] * len(s.split_lines(self.notes(), s.AI_PART_CHARS)))
+        self.assertTrue(all(len(t["points"]) <= s.AI_PART_POINTS for t in topics))
+        rows = s.task_rows("참석자 3 | 견본 주문하기 | 금요일 | [59:30]\n담당자 | 할 일 | 기한 | 시각\n미정 | 색 정하기 | - | -")
+        self.assertEqual(rows, [("참석자 3", "견본 주문하기", "금요일", "[59:30]"), ("미정", "색 정하기", "", "")])
+        summary = s.build_summary(topics, s.lead_lines("정리하면 다음과 같습니다.", topics), rows)
+        minutes = s.build_minutes(rec, topics, rows)
+        for doc in (summary, minutes):
+            self.assertIn("[00:05]", doc)
+            self.assertIn("[59:05]", doc)                                  # 메모의 마지막 줄까지 들어간다
+            self.assertNotIn("쓰다 만", doc)
+            self.assertLess(len(doc), 4500)
+        self.assertTrue(summary.startswith("## 한눈에 보기\n- 포장 상자 이야기 0번"))
+        self.assertTrue(summary.endswith("## 다음에 할 일\n- 참석자 3: 견본 주문하기 (기한: 금요일) [59:30]\n- 미정: 색 정하기 (기한: 미정)"))
+        self.assertIn("## 결정된 것\n- 없음", summary)
+        self.assertTrue(minutes.startswith("# 회의록\n- 회의명: 상자 회의\n- 일시: 2026-12-16\n- 참석자: 김하늘, 이바다\n\n## 안건\n1. 포장 상자 1 [00:05]"))
+        self.assertTrue(minutes.endswith("## 할 일\n- 참석자 3 / 견본 주문하기 / 금요일 [59:30]\n- 미정 / 색 정하기 / 미정\n\n## 다음 일정과 기타\n- 확인 필요"))
+
+
 class Server:
     def __init__(self):
         self.dir = TMP / ("srv-%d" % time.monotonic_ns())
@@ -369,11 +464,34 @@ class Api(unittest.TestCase):
         etas = [x["eta"] for x in seen if x["status"] in ("notes", "writing") and x["eta"] is not None]
         self.assertTrue(etas and all(isinstance(e, int) and 0 <= e < 600 for e in etas), etas[:5])
         notes = [x for x in log if x["options"]["num_predict"] == s.AI_FAST_NOTE_TOKENS]
-        docs = [x for x in log if x["options"]["num_predict"] == 1800]
         short = s.condense_script(script)
         self.assertEqual(len(notes), len(s.split_chunks(short, s.AI_FAST_CHUNK)))
-        self.assertEqual(len(docs), 2)
-        self.assertEqual(len(log), len(notes) + len(docs))           # 가짜 AI의 메모는 짧아서 줄이기 단계가 없다
+        # 긴 녹음의 요약과 회의록은 한 번에 길게 쓰게 하지 않는다 (1.4.1 뒤, 2026-12-16):
+        # 메모를 부분마다 정리(한 번만, 두 문서가 함께 씀) + 할 일 줄 정리 + '한눈에 보기' 세 줄. 프로그램이 문서로 엮는다.
+        self.assertFalse([x for x in log if x["options"]["num_predict"] == 1800])
+        parts = [x for x in log if x["options"]["num_predict"] == s.AI_PART_TOKENS]
+        self.assertGreaterEqual(len(parts), 1)
+        self.assertTrue(all(x["chars"] < s.AI_PART_CHARS + 1200 for x in parts))
+        self.assertEqual(len([x for x in log if x["options"]["num_predict"] == s.AI_TASK_TOKENS]), 1)
+        self.assertEqual(len([x for x in log if x["options"]["num_predict"] == s.AI_LEAD_TOKENS]), 1)
+        self.assertEqual(len(log), len(notes) + len(parts) + 2)       # 가짜 AI의 메모는 짧아서 줄이기 단계가 없다
+        docs = srv.get("/api/record?id=" + rid)["docs"]
+        summary, minutes = docs["summary"]["text"], docs["minutes"]["text"]
+        self.assertTrue(summary.startswith("## 한눈에 보기\n- 견적서를 다시 보내기로 했다.\n- 다음 회의는 다음 주 월요일이다.\n\n## 견적과 일정\n"), summary)
+        self.assertIn("\n## 결정된 것\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n\n## 다음에 할 일\n- 김민지: 견적서 다시 보내기 (기한: 금요일)", summary)
+        self.assertNotIn("쓰다 만 줄", summary)                       # 글 길이 한도에 걸려 쓰다 만 마지막 줄은 버린다
+        self.assertNotIn("9:59:59", summary)                          # 메모에 없는 시각 표시는 뗀다
+        self.assertTrue(minutes.startswith("# 회의록\n- 회의명: "), minutes)
+        for head in ("\n## 안건\n1. 견적과 일정 [00:12]\n", "\n## 논의 내용\n### 1. 견적과 일정\n- 회의실 예약은 박준호가 맡음 [00:22]\n",
+                     "\n## 결정 사항\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n", "\n## 할 일\n- 김민지 / 견적서 다시 보내기 / 금요일",
+                     "\n## 다음 일정과 기타\n- 다음 회의는 다음 주 월요일"):
+            self.assertIn(head, minutes)
+
+        # 요약만 다시 만들면: 정리해 둔 것과 이미 만든 할 일을 그대로 쓰고 '한눈에 보기'만 다시 쓴다
+        srv.post("/api/record/save?id=" + rid, {"docs": {"tasks": "박준호 | 회의실 예약하기 | 수요일 | [00:22]"}})
+        seen, log = srv.run_ai(rid, "summary")
+        self.assertEqual((seen[-1]["status"], [x["options"]["num_predict"] for x in log]), ("done", [s.AI_LEAD_TOKENS]))
+        self.assertIn("## 다음에 할 일\n- 박준호: 회의실 예약하기 (기한: 수요일) [00:22]", srv.get("/api/record?id=" + rid)["docs"]["summary"]["text"])
         fast_chars = sum(x["chars"] for x in notes)
         self.assertEqual({x["keep_alive"] for x in log}, {"30m"})
         self.assertTrue(all("아래는 받아쓴 글의 일부(" not in x["head"] for x in notes))   # 바뀌는 부분은 뒤에 있다

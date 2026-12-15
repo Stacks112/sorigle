@@ -153,6 +153,22 @@ def fmt_stamp(t):
 STAMP_RE = re.compile(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]")
 
 
+def drop_late_stamps(text, duration):
+    """녹음 길이를 넘는 시각 표시는 AI가 잘못 적은 것이므로 뗀다. 길이를 모르면 그대로 둔다."""
+    try:
+        limit = float(duration or 0)
+    except (TypeError, ValueError):
+        limit = 0.0
+    if limit <= 0 or not text:
+        return text
+
+    def fix(m):
+        p = [int(x) for x in m.group(0)[1:-1].split(":")]
+        t = p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1]
+        return m.group(0) if t <= limit + 5 else ""
+    return "\n".join(STAMP_RE.sub(fix, line).rstrip() for line in text.split("\n"))
+
+
 def spk_name(n, names=None):
     """말한 사람 n 의 이름. 사용자가 바꾼 이름이 있으면 그것, 없으면 '참석자 n'."""
     name = (names or {}).get(str(n))
@@ -2108,6 +2124,13 @@ AI_FAST_CHUNK = 4500
 AI_FAST_NOTE_TOKENS = 460   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
 AI_TASK_TOKENS = 1100       # 할 일 문서의 길이(토큰)
 NOTES_VER = "3"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
+# 긴 녹음의 요약과 회의록은 메모를 몇 부분으로 나눠 부분마다 정리하게 한 뒤, 프로그램이 한 문서로 엮는다 (1.4.1 뒤, 2026-12-16).
+# 한 번에 쓰게 하면 작은 AI 모델이 메모를 줄마다 옮겨 적다가 글 길이 한도에 걸려, 1시간 반 회의의 뒤쪽 30분이 통째로 빠졌다.
+AI_PART_CHARS = 1200        # 부분 하나에 읽히는 메모의 글자 수
+AI_PART_TOKENS = 520        # 부분마다 정리해 쓰는 글의 길이(토큰)
+AI_PART_POINTS = 7          # 소제목 하나에 남기는 항목 수
+AI_LEAD_TOKENS = 260        # '한눈에 보기' 세 줄의 길이(토큰)
+DIGEST_VER = "2"            # 부분마다 정리하는 방식이 바뀌면 올린다
 
 AI_SYSTEM = (
     "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. "
@@ -3010,6 +3033,218 @@ def clean_doc(kind, text):
     return text
 
 
+# ---- 긴 녹음: 메모를 부분마다 정리해서 요약과 회의록으로 엮기 ----
+_PART_SKIP = re.compile(r"^\(\d+/\d+\)$")
+_PART_HEAD = re.compile(r"^(?:#{1,6}\s*(.+)|\*\*(.+?)\*\*\s*:?)$")
+_PART_ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s*(.+)$")
+_PART_MARK = re.compile(r"^\**\s*(결정|일정)\s*\**\s*[:：]\s*(.+)$")
+_STAMP_END = re.compile(STAMP_RE.pattern + r"\s*$")
+# 작은 모델은 '- 결정:' 같은 표시를 잘 붙이지 않는다. 표시가 없어도 말끝으로 결정과 일정을 알아본다.
+_DECIDED = re.compile(r"기로\s*(?:함|했|결정|정함|확정)|(?:으로|로)\s*(?:결정|확정)|결정(?:함|됨|했|하였)|확정(?:함|됨|했|하였)|정해짐")
+_DATED = re.compile(r"다음\s*(?:회의|미팅)|마감|\d{1,2}월\s*\d{1,2}일|[월화수목금토일]요일|(?:다음|이번)\s*주")
+
+
+def split_lines(text, size):
+    """메모의 줄을 차례대로 묶어 size 글자 안쪽의 덩어리로 나눈다. 덩어리 크기는 서로 비슷하게 맞춘다."""
+    lines = [l.rstrip() for l in (text or "").splitlines() if l.strip() and not _PART_SKIP.match(l.strip())]
+    total = sum(len(l) + 1 for l in lines)
+    if not total:
+        return []
+    n = max(1, -(-total // size))
+    target = total / float(n)
+    parts, cur, acc = [], [], 0
+    for l in lines:
+        cur.append(l)
+        acc += len(l) + 1
+        if acc >= target and len(parts) < n - 1:
+            parts.append("\n".join(cur))
+            cur, acc = [], 0
+    if cur:
+        parts.append("\n".join(cur))
+    return parts
+
+
+def drop_cut_tail(text):
+    """글 길이 한도에 걸려 쓰다 만 마지막 줄을 버린다: 다른 항목은 거의 다 시각 표시로 끝나는데 마지막 항목만 아닐 때."""
+    lines = (text or "").rstrip().splitlines()
+    items = [i for i, l in enumerate(lines) if _PART_ITEM.match(l.strip())]
+    if len(items) < 3 or items[-1] != len(lines) - 1:
+        return "\n".join(lines)
+    stamped = [bool(_STAMP_END.search(lines[i])) for i in items]
+    if not stamped[-1] and sum(stamped[:-1]) >= 0.7 * (len(items) - 1):
+        lines.pop()
+    return "\n".join(lines)
+
+
+def prompt_part(rec, part, i, n):
+    return (
+        "회의를 받아쓴 글에서 차례대로 뽑은 메모의 일부(%d/%d)입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n"
+        "위 [메모]를 주제별로 묶어 정리하세요. 아래 형식만 쓰고 다른 말은 쓰지 마세요.\n"
+        "## (주제를 나타내는 짧은 소제목, 15자 안쪽)\n- (핵심 내용을 한 문장으로) [시각]\n"
+        "소제목은 1~2개, 소제목마다 항목은 3~5개만 쓰세요. "
+        "메모를 줄마다 옮겨 적지 말고, 비슷한 내용은 한 줄로 합치고 덜 중요한 것은 빼세요.\n"
+        "'~에 대해 논의함'처럼 무엇을 이야기했는지만 쓰지 말고, 어떻게 하기로 했는지나 무엇이 문제인지 그 내용을 쓰세요.\n"
+        "하기로 정한 것은 줄을 '- 결정: '으로, 다음 회의 날짜나 마감 같은 일정은 줄을 '- 일정: '으로 시작하세요.\n"
+        "줄 끝의 [12:40] 같은 시각 표시는 메모에 있는 것을 그대로 붙이고, 메모에 없는 내용은 쓰지 마세요."
+    ) % (i, n, meeting_header(rec), part)
+
+
+def parse_part(text, source=None):
+    """부분을 정리한 글을 [{"title": 소제목, "points": [[갈래, 내용], …]}, …]로 읽는다. 갈래: "", "결정", "일정".
+    source(그 부분의 메모)를 주면, 메모에 없는 시각 표시는 지어낸 것이므로 뗀다."""
+    topics, cur = [], None
+    real = set(STAMP_RE.findall(source)) if source is not None else None
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _PART_HEAD.match(line)
+        if m:
+            cur = {"title": (m.group(1) or m.group(2) or "").strip(" *#:").strip()[:40], "points": []}
+            topics.append(cur)
+            continue
+        m = _PART_ITEM.match(line)
+        if not m or TASK_MARK_RE.match(line):      # 할 일 줄은 따로 다룬다
+            continue
+        body = m.group(1).strip()
+        k = _PART_MARK.match(body)
+        kind, body = (k.group(1), k.group(2).strip()) if k else ("", body.strip("* "))
+        if real is not None:
+            body = STAMP_RE.sub(lambda m: m.group(0) if m.group(0) in real else "", body).strip()
+        if len(_task_key(STAMP_RE.sub("", body))) < 2:
+            continue
+        if not kind:
+            kind = "결정" if _DECIDED.search(body) else "일정" if _DATED.search(body) else ""
+        if cur is None:
+            cur = {"title": "", "points": []}
+            topics.append(cur)
+        cur["points"].append([kind, body])
+    return [t for t in topics if t["points"]]
+
+
+def tidy_topics(topics):
+    """같은 소제목은 합치고, 되풀이한 항목은 빼고, 항목이 너무 많은 주제는 고르게 솎는다."""
+    out, by_title, seen = [], {}, set()
+    for t in topics:
+        key = _task_key(t.get("title"))
+        if not key and out:
+            dst = out[-1]
+        elif key in by_title:
+            dst = by_title[key]
+        else:
+            dst = {"title": t.get("title") or "이야기한 내용", "points": []}
+            out.append(dst)
+            by_title[key] = dst
+        for kind, body in t.get("points") or []:
+            k = _task_key(STAMP_RE.sub("", body))
+            if k and k not in seen:
+                seen.add(k)
+                dst["points"].append([kind, body])
+    for t in out:
+        pts = t["points"]
+        if len(pts) > AI_PART_POINTS:
+            plain = [p for p in pts if not p[0]]
+            room = max(2, AI_PART_POINTS - (len(pts) - len(plain)))
+            if len(plain) > room:
+                step = (len(plain) - 1) / float(room - 1)      # 첫 항목과 마지막 항목은 남긴다
+                keep = set(id(plain[int(round(j * step))]) for j in range(room))
+                t["points"] = [p for p in pts if p[0] or id(p) in keep]
+    return [t for t in out if t["points"]]
+
+
+def digest_text(topics):
+    return "\n\n".join("## %s\n%s" % (t["title"], "\n".join(
+        "- " + (kind + ": " if kind else "") + body for kind, body in t["points"])) for t in topics)
+
+
+def make_digest(job, rec, source):
+    """메모를 몇 부분으로 나눠 부분마다 주제별로 정리하게 한다. 어느 부분도 글 길이 한도에 걸리지 않을 만큼 작게 나눈다."""
+    body, _todo = split_task_notes(source)
+    parts = split_lines(body, AI_PART_CHARS)
+    n = len(parts)
+    topics = []
+    t0 = time.time()
+    for i, part in enumerate(parts, 1):
+        if job.cancel.is_set():
+            raise Cancelled()
+        job.set(step=i, steps=n)
+        reply = ai_chat(job, prompt_part(rec, part, i, n), max_tokens=AI_PART_TOKENS, live=False)
+        got = parse_part(drop_cut_tail(reply), part) or parse_part(part)   # 형식을 지키지 않았으면 메모 줄을 그대로 쓴다
+        topics.extend(got)
+        avg = (time.time() - t0) / i
+        job.set(text=digest_text(tidy_topics(topics)), eta_at=time.time() + avg * (n - i + 1))
+    job.set(step=0, steps=0)
+    return tidy_topics(topics)
+
+
+def prompt_lead(rec, text):
+    return (
+        "아래는 회의 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n"
+        "이 회의를 듣지 않은 사람이 바로 알 수 있게, 가장 중요한 내용 세 가지를 골라 '- '로 시작하는 한 문장씩 세 줄로 쓰세요. "
+        "[정리]에 없는 내용은 쓰지 말고, 소제목이나 다른 말 없이 세 줄만 쓰세요."
+    ) % (meeting_header(rec), text)
+
+
+def lead_lines(reply, topics):
+    """'한눈에 보기'에 넣을 줄. AI가 형식을 지키지 않았으면 앞쪽 주제의 첫 항목을 쓴다."""
+    out = []
+    for raw in (reply or "").splitlines():
+        m = _PART_ITEM.match(raw.strip())
+        if m and len(_task_key(STAMP_RE.sub("", m.group(1)))) >= 4:
+            out.append("- " + m.group(1).strip("* "))
+    if not out:
+        out = ["- " + t["points"][0][1] for t in topics[:3]]
+    return out[:3]
+
+
+def task_rows(text):
+    """할 일 문서의 줄을 (담당자, 할 일, 기한, 시각)으로 읽는다."""
+    rows = []
+    for line in (text or "").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or not _task_key(cells[1]):
+            continue
+        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
+        m = STAMP_RE.search(" ".join(cells[3:]))
+        rows.append((cells[0].replace("*", ""), cells[1], due, m.group(0) if m else ""))
+    return rows
+
+
+def _decisions(topics, kind):
+    return ["- " + body for t in topics for k, body in t["points"] if k == kind]
+
+
+def build_summary(topics, lead, rows):
+    out = ["## 한눈에 보기"] + lead + [""]
+    for t in topics:
+        out += ["## " + t["title"]] + ["- " + body for _k, body in t["points"]] + [""]
+    out += ["## 결정된 것"] + (_decisions(topics, "결정")[:12] or ["- 없음"]) + [""]
+    out += ["## 다음에 할 일"] + ([("- %s: %s (기한: %s) %s" % (who, what, due or "미정", stamp)).rstrip()
+                               for who, what, due, stamp in rows] or ["- 없음"])
+    return "\n".join(out).strip()
+
+
+def build_minutes(rec, topics, rows):
+    people = (rec.get("people") or "").strip()
+    if not people and speaker_count(rec.get("segments")):
+        people = ", ".join(x["name"] for x in speaker_names(rec))
+    out = ["# 회의록", "- 회의명: " + (rec.get("title") or "확인 필요"), "- 일시: " + (rec.get("date") or "확인 필요"),
+           "- 참석자: " + (people or "확인 필요"), "", "## 안건"]
+    for i, t in enumerate(topics, 1):
+        m = STAMP_RE.search(" ".join(body for _k, body in t["points"]))
+        out.append(("%d. %s %s" % (i, t["title"], m.group(0) if m else "")).rstrip())
+    out += ["", "## 논의 내용"]
+    for i, t in enumerate(topics, 1):
+        talk = ["- " + body for k, body in t["points"] if not k]
+        if talk:
+            out += ["### %d. %s" % (i, t["title"])] + talk
+    out += ["", "## 결정 사항"] + (_decisions(topics, "결정") or ["- 확인 필요"])
+    out += ["", "## 할 일"] + ([("- %s / %s / %s %s" % (who, what, due or "미정", stamp)).rstrip()
+                             for who, what, due, stamp in rows] or ["- 확인 필요"])
+    out += ["", "## 다음 일정과 기타"] + (_decisions(topics, "일정") or ["- 확인 필요"])
+    return "\n".join(out).strip()
+
+
 def script_hash(script, model):
     return hashlib.sha1((model + "\n" + script).encode("utf-8")).hexdigest()
 
@@ -3098,8 +3333,10 @@ def run_ai_job(job):
             else:
                 notes = make_notes(job, rec, script)
                 update_record(job.rid, lambda r: r.__setitem__("notes", {"hash": h, "text": notes}))
-            source, label = notes, "메모"
+            source, label = drop_late_stamps(notes, rec.get("duration")), "메모"
         t_doc = None
+        topics = None       # 긴 녹음: 메모를 부분마다 정리한 것. 요약과 회의록이 함께 쓴다
+        rows = None         # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다
         for kind in job.kinds:
             if job.cancel.is_set():
                 raise Cancelled()
@@ -3111,7 +3348,34 @@ def run_ai_job(job):
             rec = load_record(job.rid)  # 제목이나 참석자를 그사이 고쳤을 수 있다
             style = style_skeleton(get_settings()["minutes_style"]) if kind == "minutes" else ""
             src, lab = doc_source(kind, source, label)
-            text = ai_chat(job, prompt_doc(kind, rec, src, lab, style), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
+            by_parts = label == "메모" and kind != "tasks"
+            if by_parts and topics is None:
+                h2 = script_hash(source, job.model + "\ndigest" + DIGEST_VER)
+                kept = rec.get("digest") or {}
+                if kept.get("hash") == h2 and kept.get("topics"):
+                    topics = kept["topics"]
+                else:
+                    topics = make_digest(job, rec, source)
+                    update_record(job.rid, lambda r: r.__setitem__("digest", {"hash": h2, "topics": topics}))
+            if label == "메모" and rows is None and task_lines(source):
+                had = ((rec.get("docs") or {}).get("tasks") or {}).get("text") or ""
+                if "tasks" not in job.kinds and task_rows(had):
+                    rows = had          # 이미 만들어 둔(고쳤을 수도 있는) 할 일을 그대로 쓴다
+                else:
+                    tsrc, tlab = doc_source("tasks", source, label)
+                    rows = clean_tasks(ai_chat(job, prompt_doc("tasks", rec, tsrc, tlab), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"))
+            if kind == "tasks" and rows is not None:
+                text = rows
+            elif by_parts and kind == "summary":
+                lead = ai_chat(job, prompt_lead(rec, digest_text(topics)), max_tokens=AI_LEAD_TOKENS, live=False)
+                text = build_summary(topics, lead_lines(lead, topics), task_rows(rows))
+            elif by_parts and not style:
+                text = build_minutes(rec, topics, task_rows(rows))
+            elif by_parts:      # 예전 회의록의 짜임새를 따라 쓸 때: 짧게 정리한 것을 읽혀서 끝까지 쓰게 한다
+                short = digest_text(topics) + ("\n\n## 할 일\n" + rows if rows else "")
+                text = drop_cut_tail(ai_chat(job, prompt_doc(kind, rec, short, lab, style), max_tokens=1800))
+            else:
+                text = ai_chat(job, prompt_doc(kind, rec, src, lab, style), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
             text = clean_doc(kind, text)
             doc = {"text": text, "made": time.time(), "model": job.model}
             update_record(job.rid, lambda r, k=kind, d=doc: r.setdefault("docs", {}).__setitem__(k, d))
