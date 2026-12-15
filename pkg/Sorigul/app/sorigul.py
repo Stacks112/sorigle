@@ -2105,7 +2105,9 @@ AI_NOTES_MAX = 4500     # 메모가 이보다 길면 한 번 더 줄인다
 AI_NOTE_TOKENS = 700    # 조각마다 뽑는 메모의 길이(토큰)
 # '빠르게' (1.4.1): 군말을 덜어낸 글을 더 크게 잘라 읽히고 메모를 짧게 받는다. AI가 쓰는 글자가 가장 느리기 때문이다.
 AI_FAST_CHUNK = 4500
-AI_FAST_NOTE_TOKENS = 380
+AI_FAST_NOTE_TOKENS = 460   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
+AI_TASK_TOKENS = 1100       # 할 일 문서의 길이(토큰)
+NOTES_VER = "2"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
 
 AI_SYSTEM = (
     "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. "
@@ -2741,19 +2743,63 @@ def spk_rule(rec):
     return SPK_RULE if speaker_count(rec.get("segments")) else ""
 
 
+# 할 일은 메모와 따로 표시해 둔다 (1.4.1 뒤, 2026-12-15): 작은 AI 모델은 메모만 보고는 할 일과 논의 내용을 가르지 못해서,
+# 받아쓴 글을 직접 읽을 때 '할 일:' 줄로 적게 하고, 할 일 문서는 그 줄만 모아서 만든다.
+# 글귀는 웹판의 작은 모델(gemma-4-e2b)에 지어낸 회의 글을 읽혀 보고 정했다: '담당자 / 일 / 기한' 꼴은 차례가 뒤섞이고 시각 표시가 빠졌다.
+TASK_MARK_RE = re.compile(r"^\s*(?:[-*•]\s*)*\**\[?\s*할\s?일\s*\]?\**\s*[:：]\s*(.+)$")
+WHO_HINT_SPK = "글에 이름이 나오면 이름을, 이름이 없으면 그 일을 맡은 사람의 '참석자 2' 같은 표시를 그대로 쓰세요"
+WHO_HINT = "글에 나온 이름을 쓰세요"
+TASK_DEF = (
+    "할 일은 회의가 끝난 뒤에 누군가 해야 하는 일입니다: 하겠다고 말한 일, 해 달라고 부탁받은 일, 하기로 정한 일. "
+    "설명, 의견, 논의한 내용, 이미 끝난 일은 할 일이 아닙니다."
+)
+
+
+def who_hint(rec):
+    return WHO_HINT_SPK if speaker_count(rec.get("segments")) else WHO_HINT
+
+
+def task_note_rule(rec, fast=False):
+    return (
+        "할 일이 나오면 메모와 따로, 줄마다 '- 할 일: '로 시작해서 누가 언제까지 무엇을 하는지 한 문장으로 적으세요%s. "
+        "예: - 할 일: 참석자 2가 금요일까지 ○○ 보내기 [12:40]\n"
+        "%s 맡은 사람은 %s. 누가 할지 알 수 없으면 '미정'이라고 쓰세요. "
+        "할 일이 없으면 '할 일' 줄은 쓰지 마세요.\n" % (
+            " ('할 일' 줄은 8줄에 세지 않습니다)" if fast else "", TASK_DEF, who_hint(rec))
+    )
+
+
+def task_lines(notes):
+    """메모에서 '- 할 일: …' 줄만 뽑는다."""
+    out = []
+    for line in (notes or "").splitlines():
+        m = TASK_MARK_RE.match(line)
+        if m and len(re.sub(r"[^0-9A-Za-z가-힣]", "", m.group(1))) >= 2:
+            out.append("- " + m.group(1).strip())
+    return out
+
+
+def doc_source(kind, source, label):
+    """문서를 만들 때 AI에게 읽힐 글. 할 일은 메모에 '할 일:' 줄이 있으면 그 줄만 읽힌다."""
+    if kind == "tasks" and label == "메모":
+        lines = task_lines(source)
+        if lines:
+            return "\n".join(lines), "할 일 메모"
+    return source, label
+
+
 def prompt_notes(rec, chunk, i, n, fast=False):
     # 조각마다 똑같은 말을 앞에 두고 달라지는 것(몇 번째인지, 글)은 뒤에 둔다: AI가 앞부분을 다시 읽지 않아도 된다.
     return (
         "녹음을 받아쓴 글의 일부를 드립니다.\n%s\n\n"
         "이 부분에서 다음을 %s 메모로 적으세요.\n"
         "- 이야기한 주제와 핵심 내용\n- 결정된 것\n"
-        "- 누가 무엇을 언제까지 하기로 했는지 (이름이 나오면 이름을 그대로)\n"
         "- 숫자, 날짜, 고유한 이름\n"
-        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s\n"
+        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s%s\n"
         "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
             meeting_header(rec), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
             " 가장 중요한 것만 8줄 안쪽으로, 줄마다 한 문장으로 짧게 쓰세요." if fast else "",
-            STAMP_RULE, spk_rule(rec), i, n, chunk)
+            task_note_rule(rec, fast), STAMP_RULE, spk_rule(rec), i, n, chunk)
     )
 
 
@@ -2844,15 +2890,100 @@ def prompt_doc(kind, rec, source, label, style=""):
             "## 할 일\n- 담당자 / 할 일 / 기한 [시각]\n\n## 다음 일정과 기타\n-"
         )
     else:
+        if label == "할 일 메모":
+            lead = (
+                "위 메모는 회의에서 차례대로 뽑은 할 일입니다. 같은 일은 하나로 합치고 담당자별로 정리하세요.\n"
+                + TASK_DEF + " 할 일이 아닌 줄은 빼세요.\n"
+            )
+        else:
+            lead = (
+                "이 내용에서 할 일만 찾아 담당자별로 나눠 주세요.\n" + TASK_DEF + "\n"
+                "같은 일은 한 번만 쓰고, 중요한 것부터 20개까지만 쓰세요.\n"
+            )
         ask = (
-            "이 내용에서 사람들이 하기로 한 일을 모두 찾아 담당자별로 나눠 주세요.\n"
-            "줄마다 정확히 이 형식으로 한 가지씩 쓰세요:\n담당자 | 할 일 | 기한 | 근거\n"
-            "- 담당자: 글에 나온 이름. 누가 할지 분명하지 않으면 '미정'\n"
-            "- 할 일: 무엇을 하는지 한 문장으로\n- 기한: 글에 나온 날짜나 때. 없으면 '-'\n"
-            "- 근거: 그렇게 판단한 말을 짧게\n"
+            lead +
+            "줄마다 정확히 이 형식으로 한 가지씩 쓰세요:\n담당자 | 할 일 | 기한 | 시각\n"
+            "- 담당자: 그 일을 하겠다고 말했거나 부탁받은 사람. " + who_hint(rec) + ". 누가 할지 정말 알 수 없을 때만 '미정'\n"
+            "- 할 일: 무엇을 하는지 한 문장으로. 담당자나 기한을 여기에 다시 쓰지 마세요\n"
+            "- 기한: 글에 나온 날짜나 때. 없으면 '-'\n"
+            "- 시각: 그 말이 나온 부분의 시각 표시. [12:40] 같은 모양 그대로. 모르면 '-'\n"
             "표 머리글, 번호, 다른 설명은 쓰지 말고 위 형식의 줄만 쓰세요. 할 일이 하나도 없으면 '없음'이라고만 쓰세요."
         )
-    return head + "위 [%s]을 읽고 다음 일을 하세요.\n" % label + ask
+    return head + "위 [%s]%s 읽고 다음 일을 하세요.\n" % (label, "을" if label.endswith("글") else "를") + ask
+
+
+_TASK_NOBODY = {"", "-", "?", "없음", "미상", "불명", "모름", "확인필요", "담당자미정", "미정", "담당자", "누군가"}
+_TASK_EMPTY = {"", "-", "없음", "할일", "무엇을하는지", "미정", "확인필요"}
+
+
+def _task_key(t):
+    return re.sub(r"[^0-9A-Za-z가-힣]", "", t or "")
+
+
+def clean_tasks(text):
+    """AI가 쓴 할 일 줄을 다듬는다: 같은 일은 한 번만, 할 일을 되풀이한 근거는 빼고, '미정'은 맨 뒤로.
+    형식에 맞는 줄이 하나도 없으면 글을 그대로 돌려준다."""
+    rows, seen = [], {}
+    for line in (text or "").splitlines():
+        if re.match(r"^\s*-\s*\|", line):          # 담당자 칸이 '-'인 줄
+            line = "미정 " + line.lstrip()[1:]
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
+        line = line.strip("|")
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) < 2 or not cells[0] or not cells[1]:
+            continue
+        if cells[0].replace("*", "") == "담당자" or not re.sub(r"[-:\s|]", "", "".join(cells)):
+            continue
+        who = cells[0].replace("**", "").strip(" :：")
+        if _task_key(who) in _TASK_NOBODY:
+            who = "미정"
+        what = cells[1].replace("**", "").strip()
+        key = _task_key(what)
+        if key in _TASK_EMPTY:
+            continue
+        due = cells[2] if len(cells) > 2 else ""
+        if _task_key(due) in _TASK_EMPTY:
+            due = "-"
+        why = " | ".join(c for c in cells[3:] if c)
+        wkey = _task_key(STAMP_RE.sub("", why))
+        if wkey and (wkey in key or key in wkey):   # 할 일을 그대로 되풀이한 근거
+            why = " ".join(STAMP_RE.findall(why))
+        if why.strip() in ("-", "없음"):
+            why = ""
+        if key in seen:                              # 같은 일: 담당자가 정해진 쪽을 남긴다
+            old = rows[seen[key]]
+            if old[0] == "미정" and who != "미정":
+                old[0] = who
+            if old[2] == "-" and due != "-":
+                old[2] = due
+            if not old[3] and why:
+                old[3] = why
+            continue
+        seen[key] = len(rows)
+        rows.append([who, what, due, why])
+    if not rows:
+        return text
+    order = []
+    for r in rows:
+        if r[0] not in order and r[0] != "미정":
+            order.append(r[0])
+    order.append("미정")
+    out = []
+    for who in order:
+        for r in rows:
+            if r[0] == who:
+                out.append(" | ".join(r if r[3] else r[:3]))
+    return "\n".join(out)
+
+
+def clean_doc(kind, text):
+    """AI가 쓴 문서에서 자주 틀리는 모양을 바로잡는다."""
+    text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text or "", flags=re.M)   # 닫히지 않은 시각 표시
+    if kind == "minutes":
+        text = re.sub(r"\(확인 필요\)\s*\[확인 필요\]|\[확인 필요\]", "확인 필요", text)
+    if kind == "tasks":
+        text = clean_tasks(text)
+    return text
 
 
 def script_hash(script, model):
@@ -2931,7 +3062,7 @@ def run_ai_job(job):
         threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
         source, label = script, "받아쓴 글"
         if len(script) > AI_DIRECT_MAX:
-            h = script_hash(script, job.model if job.speed == "full" else job.model + "\nfast")
+            h = script_hash(script, (job.model if job.speed == "full" else job.model + "\nfast") + "\nnotes" + NOTES_VER)
             if job.speed == "fast":
                 short = condense_script(script)
                 log("ai fast: script %d -> %d chars" % (len(script), len(short)))
@@ -2954,7 +3085,9 @@ def run_ai_job(job):
             job.set(status="writing", kind=kind, text="", step=0, steps=0)
             rec = load_record(job.rid)  # 제목이나 참석자를 그사이 고쳤을 수 있다
             style = style_skeleton(get_settings()["minutes_style"]) if kind == "minutes" else ""
-            text = ai_chat(job, prompt_doc(kind, rec, source, label, style), max_tokens=1800)
+            src, lab = doc_source(kind, source, label)
+            text = ai_chat(job, prompt_doc(kind, rec, src, lab, style), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
+            text = clean_doc(kind, text)
             doc = {"text": text, "made": time.time(), "model": job.model}
             update_record(job.rid, lambda r, k=kind, d=doc: r.setdefault("docs", {}).__setitem__(k, d))
             with job.lock:

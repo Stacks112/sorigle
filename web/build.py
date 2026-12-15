@@ -26,6 +26,9 @@ PATCHES = [
     ('<script>\n(function () {\n  "use strict";\n  var $ = function (id) { return document.getElementById(id); };',
      '<script src="lib.js?v=@V@"></script>\n<script src="backend.js?v=@V@"></script>\n'
      '<script>\n(function () {\n  "use strict";\n  var $ = function (id) { return document.getElementById(id); };', 1),
+    # 브라우저에 이미 받아 둔 AI 모델을 다시 올릴 때도 같은 막대가 나오므로 '내려받는 중'이라고 못 박지 않는다
+    ('        s = "AI 모델을 내려받는 중… (처음 한 번만)";',
+     '        s = "AI 모델을 준비하는 중… (처음 한 번은 내려받느라 몇 분 걸려요)";', 1),
     # 녹음 소리는 브라우저 저장소에서 꺼낸다
     ('audio.src = "/api/record/audio?id=" + enc(rec.id);',
      '(function (id) { window.SORIGUL_WEB.audioUrl(id).then(function (u) { if (u && rec && rec.id === id) audio.src = u; }); })(rec.id);', 1),

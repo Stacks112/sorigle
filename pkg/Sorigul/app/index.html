@@ -2410,8 +2410,15 @@
       if (cells[0] === "담당자" || /^[-:\s]*$/.test(cells.join(""))) return;
       var who = cells[0].replace(/\*\*/g, ""), due = cells[2] && cells[2] !== "-" && cells[2] !== "없음" ? cells[2] : "";
       if (!(who in index)) { index[who] = people.length; people.push({ who: who, items: [] }); }
-      people[index[who]].items.push({ what: cells[1], due: due, why: cells.slice(3).join(" | ") });
+      // 할 일을 그대로 되풀이한 근거는 보이지 않는다. 시각 표시만 있으면 그것만 남긴다.
+      var why = cells.slice(3).join(" | "), bare = function (t) { return t.replace(STAMP_ANY, "").replace(/[^0-9A-Za-z가-힣]/g, ""); };
+      var wk = bare(why), tk = bare(cells[1]);
+      if (why === "-" || why === "없음") why = "";
+      else if (wk && tk && (tk.indexOf(wk) >= 0 || wk.indexOf(tk) >= 0)) why = (why.match(STAMP_ANY) || []).join(" ");
+      people[index[who]].items.push({ what: cells[1], due: due, why: why });
     });
+    // 담당자가 정해지지 않은 일은 맨 뒤에 둔다.
+    people.sort(function (a, b) { return (a.who === "미정") - (b.who === "미정"); });
     return people;
   }
   function renderPeople(text) {

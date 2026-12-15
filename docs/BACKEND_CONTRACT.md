@@ -240,7 +240,7 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
 ## AI document formats
 - 요약: `## 소제목` sections (first is `## 한눈에 보기`), `- ` bullets ending with ` [stamp]`.
 - 회의록: `# 회의록`, `## ...` sections, bullets end with ` [stamp]` where they rest on the script.
-- 할 일: unchanged, one line per task `담당자 | 할 일 | 기한 | 근거`, or `없음`.
+- 할 일: unchanged, one line per task `담당자 | 할 일 | 기한 | 시각`, or `없음` (1.4.1 뒤: the 4th cell is a time stamp like `[12:40]` and may be left out; older records have a free-text reason there).
 - stub/fake_ollama.py answers now carry stamps at the end of summary/minutes bullets
   (e.g. `- 견적서 재발송 [00:10]`); the rest of the text is unchanged.
 

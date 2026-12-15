@@ -109,6 +109,70 @@ class Prompts(unittest.TestCase):
             self.assertIn("위 [메모]", ask)
         self.assertEqual(len(heads), 1)
 
+    def test_notes_prompt_asks_for_marked_task_lines(self):
+        plain = s.prompt_notes(self.REC, "글", 1, 2, True)
+        self.assertIn("'- 할 일: '로 시작", plain)
+        self.assertIn("8줄에 세지 않습니다", plain)
+        self.assertNotIn("8줄에 세지 않습니다", s.prompt_notes(self.REC, "글", 1, 2))
+        self.assertNotIn("참석자 2' 같은 표시", plain)                # 말한 사람을 나누지 않은 기록
+        with_spk = {"title": "회의", "segments": [{"start": 0, "end": 1, "text": "가", "spk": 1}]}
+        self.assertIn("참석자 2' 같은 표시", s.prompt_notes(with_spk, "글", 1, 2, True))
+        self.assertIn("참석자 2' 같은 표시", s.prompt_doc("tasks", with_spk, "글", "받아쓴 글"))
+
+    def test_task_lines_are_picked_out_of_the_notes(self):
+        notes = "(1/2)\n- 포장은 초록색 상자로 정함 [01:40]\n- 할 일: 참석자 2가 내일까지 인쇄소에 수량 확인하기 [01:02]\n" \
+                "- - 할 일: 참석자 3 금요일까지 문구 고쳐 보내기 [01:25]\n\n(2/2)\n- **할 일**: 미정, 공지문 쓰기\n- 할 일은 없었음\n- 할 일: -"
+        self.assertEqual(s.task_lines(notes), [
+            "- 참석자 2가 내일까지 인쇄소에 수량 확인하기 [01:02]",
+            "- 참석자 3 금요일까지 문구 고쳐 보내기 [01:25]",
+            "- 미정, 공지문 쓰기"])
+        src, label = s.doc_source("tasks", notes, "메모")
+        self.assertEqual(label, "할 일 메모")
+        self.assertNotIn("초록색", src)
+        self.assertEqual(s.doc_source("summary", notes, "메모"), (notes, "메모"))      # 요약과 회의록은 메모를 그대로 읽는다
+        self.assertEqual(s.doc_source("tasks", "- 메모만 있음", "메모"), ("- 메모만 있음", "메모"))
+        self.assertEqual(s.doc_source("tasks", notes, "받아쓴 글"), (notes, "받아쓴 글"))
+        p = s.prompt_doc("tasks", self.REC, src, label)
+        self.assertIn("위 [할 일 메모]를 읽고", p)
+        self.assertIn("같은 일은 하나로 합치고", p)
+        self.assertIn("담당자 | 할 일 | 기한 | 시각", p)
+        self.assertIn("위 [받아쓴 글]을 읽고", s.prompt_doc("tasks", self.REC, "글", "받아쓴 글"))
+
+    def test_old_notes_are_not_reused_after_the_notes_change(self):
+        import inspect
+        self.assertIn('"\\nnotes" + NOTES_VER', inspect.getsource(s.run_ai_job))
+
+
+class CleanTasks(unittest.TestCase):
+    def test_same_task_once_and_nobody_last(self):
+        raw = ("담당자 | 할 일 | 기한 | 시각\n---|---|---|---\n"
+               "미정 | 공지문 쓰기 | - | 공지문 쓰기\n"
+               "1. **참석자 2** | 인쇄소에 수량 확인하기 | 내일 | [01:02]\n"
+               "- 미정 | 인쇄소에 수량 확인하기. | - | -\n"
+               "참석자 3 | 문구 고쳐 보내기 | 없음 | 문구 고쳐 보내기 [01:25]\n"
+               "- | 회의실 잡기 | 금요일 | 금요일에 회의실이 필요하다고 함\n"
+               "참석자 2 | 할 일 | - | -\n")
+        self.assertEqual(s.clean_tasks(raw).split("\n"), [
+            "참석자 2 | 인쇄소에 수량 확인하기 | 내일 | [01:02]",
+            "참석자 3 | 문구 고쳐 보내기 | - | [01:25]",
+            "미정 | 공지문 쓰기 | -",
+            "미정 | 회의실 잡기 | 금요일 | 금요일에 회의실이 필요하다고 함"])
+
+    def test_owner_found_later_wins_over_nobody(self):
+        out = s.clean_tasks("미정 | 견적서 보내기 | - | -\n김민지 | 견적서 보내기 | 금요일 | [00:10]")
+        self.assertEqual(out, "김민지 | 견적서 보내기 | 금요일 | [00:10]")
+
+    def test_text_without_rows_is_kept(self):
+        self.assertEqual(s.clean_tasks("없음"), "없음")
+        self.assertEqual(s.clean_tasks("할 일을 찾지 못했어요."), "할 일을 찾지 못했어요.")
+
+    def test_clean_doc_fixes_common_slips(self):
+        self.assertEqual(s.clean_doc("summary", "- 일정을 미룸 [1:03:05\n- 다음 [22:57] 끝 [3:10"), "- 일정을 미룸 [1:03:05]\n- 다음 [22:57] 끝 [3:10]")
+        self.assertEqual(s.clean_doc("minutes", "- 회의명: (확인 필요) [확인 필요]\n- 일시: [확인 필요]"), "- 회의명: 확인 필요\n- 일시: 확인 필요")
+        self.assertEqual(s.clean_doc("tasks", "가 | 나 | - | 나"), "가 | 나 | -")
+
+
+class Prompts2(unittest.TestCase):
     def test_default_model_is_the_fast_one(self):
         small, big = s.AI_MODELS[0]["tag"], s.AI_MODELS[-1]["tag"]
         self.assertNotEqual(small, big)
@@ -273,6 +337,12 @@ class Api(unittest.TestCase):
         # 같은 글, 같은 방식이면 메모를 다시 만들지 않는다
         seen, log = srv.run_ai(rid, "tasks")
         self.assertEqual((seen[-1]["status"], len(log)), ("done", 1))
+        # 할 일은 메모의 '할 일' 줄만 읽혀서 만든다 (1.4.1 뒤, 2026-12-15). 같은 일은 한 번만 남는다.
+        self.assertEqual(log[0]["options"]["num_predict"], s.AI_TASK_TOKENS)
+        self.assertLess(log[0]["chars"], 2500)
+        tasks = srv.get("/api/record?id=" + rid)["docs"]["tasks"]["text"]
+        self.assertEqual(tasks.split("\n")[0], "김민지 | 견적서 다시 보내기 | 금요일 | 민지 씨가 금요일까지 보내기로 함")
+        self.assertTrue(tasks.split("\n")[-1].startswith("미정 | "))
 
         # 꼼꼼하게: 메모를 새로 만들고, 글을 다 읽힌다
         srv.post("/api/settings", {"ai_speed": "full"})

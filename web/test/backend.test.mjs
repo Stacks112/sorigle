@@ -53,7 +53,12 @@ const bridge = {
     calls.chat.push({ model: String(model), prompt: String(prompt), maxTokens });
     if (chatFail) return JSON.stringify({ ok: false, error: "" });
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
+    if (String(prompt).includes("담당자 | 할 일 | 기한 | 시각") && longScript) {   // 할 일: 같은 일을 두 번 쓰고, 근거에 할 일을 되풀이하는 작은 모델 흉내
+      cb("piece", "김하늘 | 시안 보내기 | 화요일 | 시안 보내기 [00:10]\n미정 | 시안 보내기 | - | -", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     cb("piece", "## 정리\n", 0, 0); await sleep(2); cb("piece", "- 시안은 화요일까지", 0, 0);
+    if (String(prompt).includes("받아쓴 글의 일부(")) cb("piece", "\n- 할 일: 김하늘이 화요일까지 시안 보내기 [00:10]", 0, 0);
     return JSON.stringify({ ok: true });
   },
 };
@@ -146,7 +151,11 @@ const done2 = await until(() => { const s = req("GET", "/api/state").json; retur
 await until(() => req("GET", "/api/state").json.ai_job.status === "done", "long ai done", 15000);
 const rec2 = req("GET", "/api/record?id=" + done2.job.record_id).json;
 ok(rec2.docs.summary && rec2.docs.minutes && rec2.docs.tasks, "all three documents for a long script");
-ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 380), "notes were taken in pieces first (fast mode)");
+ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 460), "notes were taken in pieces first (fast mode)");
+const taskCall = calls.chat.find((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각"));
+ok(taskCall && taskCall.maxTokens === 1100 && taskCall.prompt.includes("[할 일 메모]\n- 김하늘이 화요일까지 시안 보내기 [00:10]") && !taskCall.prompt.includes("- 시안은 화요일까지"),
+  "tasks are written from the marked task lines of the notes only");
+ok(rec2.docs.tasks.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]", "task rows are cleaned: one row per task, no repeated reason: " + rec2.docs.tasks.text);
 ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
 longScript = false;
 
