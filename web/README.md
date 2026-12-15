@@ -1,0 +1,43 @@
+# 소리글 웹판 (`web/`)
+
+설치 없이 브라우저에서 여는 소리글입니다. **화면과 뒷부분은 설치판 것을 그대로 씁니다.**
+
+- 화면: `pkg/Sorigul/app/index.html` 을 `web/build.py` 가 웹에 맞지 않는 몇 곳만 바꿔 끼워 씁니다 (바꿀 자리는 `build.py` 의 `PATCHES`).
+- 뒷부분: `pkg/Sorigul/app/sorigul.py` 를 고치지 않고 브라우저 안의 파이썬(Pyodide)에서 돌립니다. `sorigul_web.py` 가 서버 대신 요청을 받아 넘깁니다.
+- `backend.js`: 화면의 `/api/…` 요청을 가로채 브라우저 안의 파이썬으로 넘기고, 받아쓰기·말한 사람 나누기·AI 글쓰기 일꾼을 부립니다.
+- `worker.js` + `lib.js`: 받아쓰기 (Whisper / Cohere, Transformers.js).
+- `spk-worker.js` + `speakers.js`: 말한 사람 나누기 (pyannote 구간 모델 + WeSpeaker 목소리 모델).
+- `ai-worker.js`: 요약·회의록·할 일을 쓰는 AI (Gemma, WebGPU. 그래픽 가속이 없으면 작은 모델을 CPU 로).
+
+녹음과 글은 브라우저 밖으로 나가지 않습니다. 기록은 브라우저 저장소(IndexedDB)에 남고, 모델은 처음 쓸 때 한 번 Hugging Face 에서, Pyodide 와 Transformers.js 는 jsDelivr 에서 내려받습니다.
+
+## 설치판과 다른 점
+
+- 단어장과 자료 낱말은 받아쓰기 모델에 힌트로 넘기지 못합니다 (받아쓴 뒤 ‘낱말 바로잡기’와 AI 글에만 씁니다).
+- 언어 ‘자동으로 알아내기’가 없습니다.
+- ‘받아쓴 글’ 폴더가 없습니다. 기록 화면의 내보내기로 내려받습니다.
+- 창을 닫으면 하던 일이 멈춥니다.
+- AI 는 Ollama 가 아니라 브라우저 안에서 도는 작은 모델이라 글 품질이 설치판보다 낮을 수 있습니다.
+
+## 만들기와 시험
+
+```bash
+python3 web/build.py <나올 폴더>       # 그 폴더를 gh-pages 에 그대로 올립니다
+python3 web/test/build.test.py         # 바꿔 끼우기 시험
+node web/test/lib.test.js              # 받아쓰기 쪽 순수 함수
+node web/test/speakers.test.js         # 말한 사람 나누기 계산
+PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/backend.test.mjs   # 뒷부분 (흉내 낸 엔진)
+```
+
+설치판 화면(`index.html`)을 고치면 `build.py` 의 바꿀 자리가 어긋날 수 있습니다. 그때는 `build.py` 가 멈추고 어느 자리인지 알려 줍니다.
+파일을 고치면 `backend.js` 의 `V` 와 `worker.js`·`spk-worker.js` 의 `?v=` 를 같은 값으로 올립니다 (브라우저가 옛 파일을 쓰지 않게).
+
+## 시험용 주소 꼬리표
+
+- `?debug=1` 화면 아래에 일지 줄을 보입니다.
+- `?sample=1` (9초) / `?sample=2` (53초) 시험 소리를 바로 받아씁니다. `&q=fast|accurate|cohere` `&lang=en` `&spk=auto|2..8` `&auto=none|summary|all`
+- `?gpu=0` 그래픽 가속을 쓰지 않습니다. `?ai_test=1` AI 글쓰기를 아주 작은 시험용 모델로 돌립니다 (글은 엉터리, 흐름 확인용).
+
+## 확인하지 못한 것
+
+WebGPU 로 도는 AI 글쓰기, 한국어 회의 녹음에서의 말한 사람 나누기, 실제 휴대폰, 긴 녹음에서의 속도와 메모리.

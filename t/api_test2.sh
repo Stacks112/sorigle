@@ -1,8 +1,8 @@
 #!/bin/bash
-# 소리글 1.2.0 API 시험 (가짜 Whisper + 가짜 Ollama).
+# 소리글 1.4.1 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용), 1.3.1 에서 AI 프로그램 설치, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를, 1.4.1 에서 자료 낱말(t/test_terms.py)과 요약 속도(t/test_speed.py) 검사를 더했다.
 # 패키지를 임시 폴더에 복사해서 돌리므로 pkg/Sorigul/기록 에는 아무것도 남지 않는다.
 # 쓰는 법: bash t/api_test2.sh            (포트 47721, 가짜 Ollama 11471)
-#          PORT=47722 OPORT=11472 bash t/api_test2.sh
+#          PORT=47722 OPORT=11472 CPORT=47725 bash t/api_test2.sh   (CPORT: Cohere 가 설치된 것처럼 띄우는 두 번째 서버)
 # 끝나면 PASS/FAIL 개수를 찍고, 하나라도 FAIL 이면 1 로 끝난다. 임시 폴더 경로를 마지막에 알려 준다.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,19 +46,20 @@ trap cleanup EXIT
 for i in $(seq 1 50); do C "$B/api/ping" >/dev/null && break; sleep 0.2; done
 
 echo "== basics"
-check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.2.0"
-check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.2.0"
+check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.4.1"
+check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.4.1"
 check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folders")" "403"
 check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
 
 echo "== settings"
-check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "dark", "keep_audio": true}'
-check "settings partial theme" "$(post_json /api/settings '{"theme":"light"}' | J 'd')" '{"theme": "light", "keep_audio": true}'
+check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
+check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
 check "settings bad theme 400" "$(post_code /api/settings '{"theme":"blue"}')" "400"
 check "settings bad theme text" "$(body | J 'd["error"]')" "설정이 올바르지 않아요."
 check "settings bad keep_audio 400" "$(post_code /api/settings '{"keep_audio":"yes"}')" "400"
 check "settings not json 400" "$(post_code /api/settings 'xx')" "400"
-check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "light", "keep_audio": true}'
+check "settings bad ai_speed 400" "$(post_code /api/settings '{"ai_speed":"turbo"}')" "400"
+check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
 
 echo "== folders"
 check "folders empty" "$(C "$B/api/folders" | J 'd')" '{"folders": []}'
@@ -95,6 +96,12 @@ check "start bad auto" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary
 check "start bad vocab" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&vocab=2")" "400"
 MEMO_LONG=$($PY -c 'print("%EA%B0%80"*5001)')
 check "start memo too long" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&memo=$MEMO_LONG"; echo -n ' '; body | J 'd["error"]')" "400 메모가 너무 길어요. 5000자까지 쓸 수 있어요."
+echo "== Cohere(시험용) not installed"
+check "state lists cohere engine (not installed)" "$(C "$B/api/state" | J 'd["engines"]')" '{"cohere": {"installed": false}}'
+check "state models has cohere" "$(C "$B/api/state" | J '[d["models"]["cohere"], d["model_mb"]["cohere"], sorted(d["models"])]')" '[false, 933, ["accurate", "cohere", "fast"]]'
+check "start cohere not installed -> 400 + text" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&quality=cohere"; echo -n ' '; body | J '"Cohere 엔진 설치" in d["error"] and "설치되지 않았어요" in d["error"]')" "400 true"
+check "start unknown quality still 400" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&quality=best")" "400"
+check "server still fine after refused cohere" "$(C "$B/api/ping" | J 'd["app"]')" "sorigul"
 check "no job after rejected starts" "$(C "$B/api/state" | J 'd["job"]')" "null"
 
 echo "== start with folder + vocab + memo + auto=all (AI model not pulled yet)"
@@ -126,7 +133,7 @@ check "brief new keys" "$(J 'sorted(d["records"][0].keys())' < "$TMPF/recs.json"
 check "brief values" "$(J '[d["records"][0]["folder"], d["records"][0]["star"], d["records"][0]["has_audio"], d["records"][0]["filename"]]' < "$TMPF/recs.json")" '["회사", false, true, "주간회의.M4A"]'
 check "brief preview clean" "$(J '(lambda p: "[" not in p and "\n" not in p and 0 < len(p) <= 90)(d["records"][0]["preview"])' < "$TMPF/recs.json")" "true"
 check "brief has docs" "$(J 'd["records"][0]["has"]' < "$TMPF/recs.json")" '{"summary": true, "minutes": true, "tasks": true}'
-check "settings kept with ai_model" "$($PY -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("theme"), d.get("ai_model"))' "$WORK/Sorigul/runtime/settings.json")" "light gemma3:4b"
+check "settings kept with ai_model" "$($PY -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("theme"), d.get("ai_model"))' "$WORK/Sorigul/runtime/settings.json")" "dark gemma3:4b"
 
 echo "== audio streaming"
 SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
@@ -222,7 +229,68 @@ C -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=c.webm&lang=ko&q
 wait_job done
 ST=$(C "$B/api/state"); RID3=$(echo "$ST" | J 'd["job"]["record_id"]')
 check "auto skipped (no error)" "$(echo "$ST" | J '[d["job"]["status"], d["job"]["auto_started"], d["ai_job"]]')" '["done", false, null]'
+check "whisper record carries engine field" "$(C "$B/api/record?id=$RID3" | J '[d["engine"], d["quality"]]')" '["whisper", "fast"]'
 check "webm audio type" "$(C -D "$TMPF/h" -o /dev/null -w '%{http_code}' "$B/api/record/audio?id=$RID3"; grep -i '^content-type:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2- | sed 's/^/ /')" "200 audio/webm"
+
+echo "== old record without engine field"
+OLDID=20240101-000000-abcdef
+echo '{"id":"'$OLDID'","title":"예전","created":1704067200,"date":"2024-01-01","duration":5,"script":"[00:00:00] 예전 글","segments":[],"docs":{}}' > "$REC/$OLDID.json"
+check "old record view engine empty" "$(C "$B/api/record?id=$OLDID" | J '[d["engine"], d["quality"]]')" '["", ""]'
+C -X POST "$B/api/record/delete?id=$OLDID" >/dev/null
+
+echo "== Cohere(시험용) installed (second FAKE server, SORIGUL_FAKE_COHERE=1)"
+CPORT=${CPORT:-47725}
+CB=http://127.0.0.1:$CPORT
+mkdir -p "$WORK/cohere/Sorigul"
+cp -r "$ROOT/pkg/Sorigul/app" "$WORK/cohere/Sorigul/app"
+rm -rf "$WORK/cohere/Sorigul/app/__pycache__"
+SORIGUL_FAKE=1 SORIGUL_FAKE_COHERE=1 SORIGUL_OLLAMA=$OL $PY "$WORK/cohere/Sorigul/app/sorigul.py" --no-browser --port "$CPORT" > "$WORK/cohere/server.out" 2>&1 &
+CPID=$!
+cleanup() { kill "$SPID" 2>/dev/null; [ -n "${OPID:-}" ] && kill "$OPID" 2>/dev/null; [ -n "${CPID:-}" ] && kill "$CPID" 2>/dev/null; }
+for i in $(seq 1 50); do C "$CB/api/ping" >/dev/null && break; sleep 0.2; done
+check "cohere engine installed (FAKE)" "$(C "$CB/api/state" | J 'd["engines"]["cohere"]["installed"]')" "true"
+C -X POST -H 'Content-Type: application/json' --data-binary '{"words":["소리글","김민지"]}' "$CB/api/vocab" >/dev/null
+check "start cohere ok" "$(C -X POST --data-binary @"$ROOT/t/녹음_테스트.m4a" "$CB/api/start?name=cohere.m4a&lang=auto&quality=cohere&vocab=1" | J 'd["ok"]')" "true"
+check "cohere job: quality, no vocab/hotwords" "$(C "$CB/api/state" | J '[d["job"]["quality"], d["job"]["vocab"], d["job"]["hotwords"], d["job"]["lang"]]')" '["cohere", false, "", "auto"]'
+for i in $(seq 1 150); do s=$(C "$CB/api/state" | J 'd["job"]["status"] if d["job"] else "none"'); [ "$s" = "done" ] && break; sleep 0.2; done
+ST=$(C "$CB/api/state")
+check "cohere job done" "$(echo "$ST" | J '[d["job"]["status"], d["job"]["n_segments"] > 0, d["models"]["cohere"]]')" '["done", true, true]'
+CRID=$(echo "$ST" | J 'd["job"]["record_id"]')
+check "cohere record engine field" "$(C "$CB/api/record?id=$CRID" | J '[d["engine"], d["quality"]]')" '["cohere", "cohere"]'
+check "cohere record on disk" "$(J '[d["engine"], d["quality"], d["lang"]]' < "$WORK/cohere/Sorigul/기록/$CRID.json")" '["cohere", "cohere", "auto"]'
+check "cohere model dir used" "$(ls "$WORK/cohere/Sorigul/runtime/models" | tr '\n' ' ')" "cohere-transcribe-2.0-nano "
+kill "$CPID" 2>/dev/null; wait "$CPID" 2>/dev/null; CPID=""
+
+echo "== --selfcheck-cohere without the parts (no traceback on screen)"
+SC=$(cd "$WORK" && $PY -I "$WORK/Sorigul/app/sorigul.py" --selfcheck-cohere 2>&1); SCC=$?
+check "selfcheck-cohere exit 1 when torch missing" "$SCC" "1"
+check "selfcheck-cohere plain lines" "$(echo "$SC" | grep -E '^(TRANSCRIBE|WORD_TIMING) ' | tr '\n' ' ')" "TRANSCRIBE NO WORD_TIMING NO "
+check "selfcheck-cohere no traceback" "$(echo "$SC" | grep -c 'Traceback')" "0"
+
+echo "== Cohere engine unit + plumbing (t/test_cohere.py, stub torch/transformers)"
+CT=$($PY -I "$ROOT/t/test_cohere.py" 2>&1)
+echo "$CT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_cohere.py all passed" "$(echo "$CT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== one-button AI program install (t/test_install.py)"
+IT=$($PY -I "$ROOT/t/test_install.py" 2>&1)
+echo "$IT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_install.py all passed" "$(echo "$IT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== speakers + minutes style (t/test_speakers.py, fake diarizer)"
+ST=$($PY -I "$ROOT/t/test_speakers.py" 2>&1)
+echo "$ST" | grep -E '(FAIL|ERROR)' | head -5
+check "test_speakers.py all passed" "$(echo "$ST" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== materials words + fixing near-misses (t/test_terms.py)"
+TT=$($PY -I -B "$ROOT/t/test_terms.py" 2>&1)
+echo "$TT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_terms.py all passed" "$(echo "$TT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== summary speed (t/test_speed.py, fake AI)"
+TS=$($PY -I -B "$ROOT/t/test_speed.py" 2>&1)
+echo "$TS" | grep -E '(FAIL|ERROR)' | head -5
+check "test_speed.py all passed" "$(echo "$TS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '

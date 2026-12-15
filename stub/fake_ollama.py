@@ -11,15 +11,17 @@ LOG = []
 
 
 def answer_for(prompt):
-    if "담당자 | 할 일 | 기한 | 근거" in prompt:
+    if "담당자 | 할 일 | 기한 | 시각" in prompt:
         return "김민지 | 견적서 다시 보내기 | 금요일 | 민지 씨가 금요일까지 보내기로 함\n박준호 | 회의실 예약 | - | 준호 씨가 맡기로 함\n김민지 | 고객사에 일정 확인 | 12월 15일 | 확인해 보겠다고 함\n미정 | 발표 자료 검토 | - | 누가 할지 정하지 않음\n"
+    if "[예전 회의록 보기]" in prompt:
+        return "주간 회의 결과\n\n1. 안건\n 가. 견적 [00:00]\n\n2. 결정\n 가. 금요일까지 견적서를 다시 보냄 [00:03]\n"
     if "# 회의록" in prompt:
         return "# 회의록\n- 회의명: 시험 회의\n- 일시: 2026-12-11\n- 참석자: 김민지, 박준호\n\n## 안건\n1. 견적 [00:00]\n\n## 논의 내용\n견적을 다시 보내기로 했다. [00:03]\n\n## 결정 사항\n- 금요일까지 견적서 발송 [00:03]\n\n## 할 일\n- 김민지 / 견적서 보내기 / 금요일 [00:03]\n\n## 다음 일정과 기타\n- 확인 필요\n"
     if "## 한눈에 보기" in prompt:
         return "## 한눈에 보기\n견적과 일정을 이야기했다. [00:00]\n\n## 주요 내용\n- 견적서 재발송 [00:03]\n\n## 결정된 것\n- 금요일까지 발송 [00:03]\n\n## 다음에 할 일\n- 김민지: 견적서 보내기 [00:06]\n"
     if "절반 길이로" in prompt:
         return "- 줄인 메모: 견적서 금요일까지, 담당 김민지 [00:10]\n"
-    return "- 메모: 견적서를 다시 보내기로 함 (김민지, 금요일)\n- 메모: 회의실 예약은 박준호\n"
+    return "- 메모: 견적서를 다시 보내기로 함 (김민지, 금요일)\n- 메모: 회의실 예약은 박준호\n- 할 일: 김민지가 금요일까지 견적서 다시 보내기 [00:10]\n"
 
 
 class H(BaseHTTPRequestHandler):
@@ -39,6 +41,8 @@ class H(BaseHTTPRequestHandler):
             return self._json({"version": "0.0.0-fake"})
         if self.path == "/api/tags":
             return self._json({"models": [{"name": m, "model": m} for m in sorted(MODELS)]})
+        if self.path == "/api/ps":   # 모델이 CPU에서 도는 것으로 흉내 낸다
+            return self._json({"models": [{"name": m, "model": m, "size": 1000, "size_vram": 0} for m in sorted(MODELS)]})
         if self.path == "/__log":
             return self._json(LOG)
         self._json({"error": "not found"}, 404)
@@ -66,7 +70,8 @@ class H(BaseHTTPRequestHandler):
             elif self.path == "/api/chat":
                 prompt = req["messages"][-1]["content"]
                 LOG.append({"chat": req.get("model"), "chars": len(prompt), "options": req.get("options"),
-                            "system": req["messages"][0]["role"] == "system", "head": prompt[:60]})
+                            "system": req["messages"][0]["role"] == "system", "head": prompt[:60],
+                            "keep_alive": req.get("keep_alive")})
                 if req.get("model") not in MODELS:
                     emit({"error": "model not found"})
                     return

@@ -1,0 +1,634 @@
+// 소리글 웹 시험판 — lib.js 시험
+// 쓰는 법: node web/test/lib.test.js
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const L = require("../lib.js");
+
+let pass = 0, fail = 0;
+const check = (name, ok, extra) => {
+  if (ok) pass++; else fail++;
+  console.log((ok ? "PASS " : "FAIL ") + name + (ok || extra === undefined ? "" : " -> " + JSON.stringify(extra).slice(0, 300)));
+};
+const SR = 16000;
+
+// 결정적인 잡음 (같은 값이 매번 나오게)
+function noise(n, amp, seed) {
+  const out = new Float32Array(n);
+  let s = seed || 12345;
+  for (let i = 0; i < n; i++) { s = (s * 1103515245 + 12345) & 0x7fffffff; out[i] = ((s / 0x7fffffff) * 2 - 1) * amp; }
+  return out;
+}
+function covers(ws, total) {
+  if (!ws.length) return total === 0;
+  if (ws[0].start !== 0 || ws[ws.length - 1].end !== total) return false;
+  for (let i = 1; i < ws.length; i++) if (ws[i].start !== ws[i - 1].end) return false;
+  return ws.every(w => w.end > w.start);
+}
+
+// ---------------------------------------------------------------- 조각 나누기
+{
+  // 70초 말소리(잡음) 가운데 24.0~24.6초, 51.0~51.5초가 조용함
+  const sig = noise(70 * SR, 0.3, 7);
+  for (let i = 24 * SR; i < 24.6 * SR; i++) sig[i] = 0;
+  for (let i = 51 * SR; i < 51.5 * SR; i++) sig[i] = 0.0005;
+  const ws = L.planWindows(sig);
+  check("windows never longer than 30 s", ws.every(w => w.end - w.start <= 30 * SR), ws.map(w => (w.end - w.start) / SR));
+  check("windows cover whole signal, no overlap or gap", covers(ws, sig.length), ws.map(w => [w.start, w.end]));
+  check("first cut lands in quiet gap 24.0-24.6 s", ws[0].endSec >= 24.0 && ws[0].endSec <= 24.6, ws[0].endSec);
+  check("second cut lands in quiet gap 51.0-51.5 s", ws[1].endSec >= 51.0 && ws[1].endSec <= 51.5, ws[1] && ws[1].endSec);
+  check("three windows for 70 s", ws.length === 3, ws.length);
+  check("startSec/endSec match samples", ws.every(w => Math.abs(w.startSec - w.start / SR) < 1e-9 && Math.abs(w.endSec - w.end / SR) < 1e-9));
+  check("loud windows not silent", ws.every(w => !w.silent));
+}
+{
+  // 10초 말 + 50초 조용함 + 10초 말
+  const sig = new Float32Array(70 * SR);
+  sig.set(noise(10 * SR, 0.2, 3), 0);
+  for (let i = 0; i < 50 * SR; i++) sig[10 * SR + i] = ((i % 7) - 3) * 0.0002; // 아주 작은 바닥 잡음
+  sig.set(noise(10 * SR, 0.2, 5), 60 * SR);
+  const ws = L.planWindows(sig);
+  check("silent region windows covered", covers(ws, sig.length), ws.map(w => [w.startSec, w.endSec, w.silent]));
+  check("at least one silent window is flagged", ws.some(w => w.silent), ws.map(w => w.silent));
+  check("windows holding speech are not silent", ws.filter(w => w.startSec < 10 || w.endSec > 60).every(w => !w.silent), ws.map(w => [w.startSec, w.endSec, w.silent]));
+  const todo = ws.filter(w => !w.silent);
+  check("skipping silent windows keeps speech parts", todo.length >= 2 && todo.length < ws.length, todo.length);
+  check("no window over 30 s here either", ws.every(w => w.end - w.start <= 30 * SR));
+}
+{
+  const short = noise(12 * SR, 0.1, 9);
+  const ws = L.planWindows(short);
+  check("short signal is one window", ws.length === 1 && ws[0].start === 0 && ws[0].end === short.length);
+  check("empty signal gives no windows", L.planWindows(new Float32Array(0)).length === 0);
+  const exact = noise(30 * SR, 0.1, 2);
+  check("exactly 30 s is one window", L.planWindows(exact).length === 1);
+  const long = noise(95 * 60 * SR / 60, 0.1, 4); // 95초
+  const lw = L.planWindows(long);
+  check("95 s uniform noise: covered and <=30 s each", covers(lw, long.length) && lw.every(w => w.end - w.start <= 30 * SR) && lw.slice(0, -1).every(w => w.end - w.start >= 20 * SR), lw.map(w => (w.end - w.start) / SR));
+  check("all-zero signal is one silent window per chunk", L.planWindows(new Float32Array(40 * SR)).every(w => w.silent));
+}
+{
+  const a = new Float32Array([1, 0, -1]), b = new Float32Array([0, 1, 1]);
+  const m = L.mixDown([a, b]);
+  check("mixDown averages channels", m.length === 3 && m[0] === 0.5 && m[1] === 0.5 && m[2] === 0);
+  const one = L.mixDown([a]);
+  check("mixDown mono makes a copy", one !== a && one[2] === -1 && one.buffer !== a.buffer);
+}
+
+// ---------------------------------------------------------------- 시각 더하기, 고치기
+{
+  const segs = L.offsetSegments([
+    { timestamp: [0, 4.5], text: " 안녕하세요." },
+    { timestamp: [4.5, null], text: " 회의를 시작합니다." },
+    { timestamp: [9, 12], text: " 다음" },
+  ], 60, 20);
+  check("offset added to start/end", segs[0].start === 60 && segs[0].end === 64.5, segs[0]);
+  check("null end becomes next start", segs[1].end === 69, segs[1]);
+  const last = L.offsetSegments([{ timestamp: [3, null], text: "끝" }], 100, 7.25);
+  check("null end on last becomes window end", last[0].start === 103 && last[0].end === 107.25, last[0]);
+  const bad = L.offsetSegments([{ timestamp: [5, 2], text: "a" }, { timestamp: [40, 50], text: "b" }, { timestamp: [-3, 1], text: "c" }, { text: "d" }], 10, 30);
+  check("end < start repaired to start", bad[0].start === 15 && bad[0].end === 15, bad[0]);
+  check("beyond window clamped to window end", bad[1].start === 40 && bad[1].end === 40, bad[1]);
+  check("negative start clamped and never before previous start", bad[2].start >= 40, bad[2]);
+  check("missing timestamp uses previous end", bad[3].start >= 40 && bad[3].end <= 40, bad[3]);
+  check("text kept", bad.map(s => s.text).join("") === "abcd");
+}
+
+// ---------------------------------------------------------------- 헛소리 거르기
+{
+  const mk = (t, s) => ({ start: s || 0, end: (s || 0) + 1, text: t });
+  const out = L.guardSegments([], [mk("좋아요"), mk("좋아요"), mk("좋아요"), mk("좋아요"), mk("다음 안건")]);
+  check("third identical segment dropped", out.map(s => s.text).join("|") === "좋아요|좋아요|다음 안건", out.map(s => s.text));
+  const out2 = L.guardSegments([mk("시청해 주셔서 감사합니다"), mk("시청해 주셔서 감사합니다")], [mk(" 시청해 주셔서 감사합니다 ")]);
+  check("repeat across windows dropped (uses kept list)", out2.length === 0, out2);
+  const out3 = L.guardSegments([], [mk("..."), mk("  "), mk("♪ ♪"), mk("?!"), mk("네.")]);
+  check("punctuation-only segments dropped", out3.length === 1 && out3[0].text === "네.", out3);
+  check("loop collapsed (spaced)", L.collapseLoops("감사합니다 감사합니다 감사합니다 감사합니다 감사합니다") === "감사합니다", L.collapseLoops("감사합니다 감사합니다 감사합니다 감사합니다 감사합니다"));
+  check("loop collapsed inside sentence", L.guardSegments([], [mk("그래서 네 알겠습니다, 네 알겠습니다, 네 알겠습니다, 네 알겠습니다. 끝")])[0].text === "그래서 네 알겠습니다. 끝",
+    L.guardSegments([], [mk("그래서 네 알겠습니다, 네 알겠습니다, 네 알겠습니다, 네 알겠습니다. 끝")])[0].text);
+  check("three repeats are kept", L.collapseLoops("좋아 좋아 좋아") === "좋아 좋아 좋아");
+  check("numbers not collapsed", L.collapseLoops("10101010 원") === "10101010 원");
+  check("normal sentence untouched", L.collapseLoops("오늘 회의는 예산과 일정을 다룹니다.") === "오늘 회의는 예산과 일정을 다룹니다.");
+  check("start/end kept by guard", out[0].start === 0 && out[0].end === 1);
+}
+
+// ---------------------------------------------------------------- 문단
+{
+  const segs = [
+    { start: 0, end: 2, text: "첫 문장입니다." },
+    { start: 2.5, end: 4, text: "이어지는 말." },
+    { start: 6.1, end: 8, text: "2초 넘게 쉬고 새 문단." },
+    { start: 8.2, end: 9, text: "  " },
+    { start: 9.5, end: 10, text: "붙는 말" },
+  ];
+  const p = L.buildParagraphs(segs);
+  check("pause >= 2 s starts new paragraph", p.length === 2 && p[0].text === "첫 문장입니다. 이어지는 말." && p[1].start === 6.1, p);
+  check("paragraph keeps first segment start and last end", p[1].start === 6.1 && p[1].end === 10 && p[1].text === "2초 넘게 쉬고 새 문단. 붙는 말", p[1]);
+  const exact2 = L.buildParagraphs([{ start: 0, end: 1, text: "a" }, { start: 3, end: 4, text: "b" }]);
+  check("exactly 2 s pause splits (>=)", exact2.length === 2);
+  const softSegs = [];
+  for (let i = 0; i < 8; i++) softSegs.push({ start: i, end: i + 0.9, text: "가".repeat(49) + (i === 6 ? "." : "") });
+  const sp = L.buildParagraphs(softSegs);
+  // 길이 300 을 넘은 뒤 문장 끝(.)에서 끊음: 0..6 (7*49+1=344) 다음 7 은 새 문단
+  check("soft length splits at sentence end", sp.length === 2 && sp[1].start === 7, sp.map(x => [x.start, x.text.length]));
+  const hardSegs = [];
+  for (let i = 0; i < 20; i++) hardSegs.push({ start: i, end: i + 0.9, text: "나".repeat(100) });
+  const hp = L.buildParagraphs(hardSegs);
+  check("hard length caps paragraph (no sentence end)", hp.length === 4 && hp.every(x => x.text.replace(/ /g, "").length <= 600), hp.map(x => x.text.length));
+  check("empty input gives no paragraphs", L.buildParagraphs([]).length === 0);
+}
+
+// ---------------------------------------------------------------- 시각 표시, 길이, 속도
+{
+  check("stamp mm:ss", L.fmtStamp(0) === "00:00" && L.fmtStamp(65.9) === "01:05" && L.fmtStamp(3599) === "59:59");
+  check("stamp h:mm:ss", L.fmtStamp(3600) === "1:00:00" && L.fmtStamp(5025) === "1:23:45", L.fmtStamp(5025));
+  check("clock", L.fmtClock(185) === "3:05" && L.fmtClock(3723) === "1:02:03");
+  check("duration seconds", L.fmtDurationKo(45) === "45초" && L.fmtDurationKo(0.2) === "1초");
+  check("duration minutes+seconds under 10 min", L.fmtDurationKo(200) === "3분 20초" && L.fmtDurationKo(180) === "3분");
+  check("duration minutes", L.fmtDurationKo(18 * 60 + 10) === "18분");
+  check("duration hours", L.fmtDurationKo(5400) === "1시간 30분" && L.fmtDurationKo(7200) === "2시간", L.fmtDurationKo(5400));
+  check("speed sentence hours/minutes", L.speedSentence(5400, 18 * 60) === "녹음 1시간 30분을 18분 만에 받아썼어요", L.speedSentence(5400, 18 * 60));
+  check("speed sentence particle 를", L.speedSentence(45, 30) === "녹음 45초를 30초 만에 받아썼어요", L.speedSentence(45, 30));
+  check("speed sentence 2시간을", L.speedSentence(7200, 3700) === "녹음 2시간을 1시간 2분 만에 받아썼어요", L.speedSentence(7200, 3700));
+  check("speed sentence stopped", L.speedSentence(5400, 420, 1500) === "녹음 1시간 30분 중 앞 25분을 7분 만에 받아썼어요", L.speedSentence(5400, 420, 1500));
+  check("remaining hidden before 5%", L.remainingText(100, 0.04) === null && L.remainingText(100, 0) === null);
+  check("remaining minutes", L.remainingText(60, 0.1) === "약 9분 남음", L.remainingText(60, 0.1));
+  check("remaining hours", L.remainingText(600, 0.1) === "약 1시간 30분 남음", L.remainingText(600, 0.1));
+  check("MB format", L.fmtMB(12345678) === "12.3" && L.fmtMB(586000000) === "586");
+}
+
+// ---------------------------------------------------------------- 내보내기, 찾기, 이름
+{
+  const paras = [{ start: 0, text: "첫 문단" }, { start: 3725, text: "둘째 문단" }];
+  const t1 = L.toTxt(paras, true);
+  check("txt starts with BOM", t1.charCodeAt(0) === 0xFEFF);
+  check("txt with stamps, CRLF", t1 === "\uFEFF[00:00] 첫 문단\r\n\r\n[1:02:05] 둘째 문단\r\n", JSON.stringify(t1));
+  const t2 = L.toTxt(paras, false);
+  check("txt without stamps", t2 === "\uFEFF첫 문단\r\n\r\n둘째 문단\r\n", JSON.stringify(t2));
+  check("txt has no bare LF", !/[^\r]\n/.test(t1) && !/[^\r]\n/.test(t2));
+  check("txt utf-8 BOM bytes", Buffer.from(t1, "utf8").slice(0, 3).equals(Buffer.from([0xEF, 0xBB, 0xBF])));
+  check("txt empty", L.toTxt([], true) === "\uFEFF");
+  const sm = L.splitMatches("Wwise 연동과 wwise 설정", "WWISE");
+  check("splitMatches case-insensitive", sm.filter(x => x.hit).length === 2 && sm.map(x => x.text).join("") === "Wwise 연동과 wwise 설정", sm);
+  check("splitMatches no query", L.splitMatches("abc", " ").length === 1);
+  check("baseName strips extension", L.baseName("C:\\녹음\\회의 3월.m4a") === "회의 3월" && L.baseName("a.b.mp3") === "a.b" && L.baseName(".m4a") === ".m4a");
+  check("safeFileName", L.safeFileName('a/b:c*?"<>|') === "a_b_c______" && L.safeFileName("  ") === "녹음");
+  check("decode error: memory", L.classifyDecodeError(new RangeError("Array buffer allocation failed")) === "memory");
+  check("decode error: unsupported", L.classifyDecodeError({ name: "EncodingError", message: "Unable to decode audio data" }) === "unsupported");
+}
+
+// ---------------------------------------------------------------- 정확도 계획
+{
+  check("accurate needs WebGPU with f16", L.levelPlan("accurate", { ok: false }) === null && L.levelPlan("accurate", { ok: true, f16: false }) === null && L.levelPlan("accurate", { ok: true, f16: true }).device === "webgpu");
+  check("fast/normal fall back to wasm q8", L.levelPlan("normal", { ok: false }).device === "wasm" && L.levelPlan("normal", { ok: false }).dtype === "q8");
+  check("model ids", L.LEVELS.fast.model === "onnx-community/whisper-base" && L.LEVELS.normal.model === "onnx-community/whisper-small" && L.LEVELS.accurate.model === "onnx-community/whisper-large-v3-turbo");
+  const workerSrc = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
+  check("worker pins the same library version as lib.js", workerSrc.includes('const TJS_VERSION = "' + L.TJS_VERSION + '"') && L.TJS_URL === "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + L.TJS_VERSION);
+}
+
+// ---------------------------------------------------------------- 시험용 Cohere: 정확도 계획과 낱말 시각 → 문장 조각
+{
+  const c0 = L.levelPlan("cohere", { ok: false }), c1 = L.levelPlan("cohere", { ok: true, f16: false }), c2 = L.levelPlan("cohere", { ok: true, f16: true });
+  check("cohere: usable without WebGPU (wasm q4)", c0 && c0.device === "wasm" && c0.dtype === "q4" && c0.engine === "cohere" && c0.model === "kaptionai/cohere-transcribe-2-nano-web" && c0.model === L.COHERE.repo, c0);
+  check("cohere: CPU even when WebGPU is there (only the CPU path was checked in a real browser)", c1 && c1.device === "wasm" && c2 && c2.device === "wasm" && c2.dtype === "q4" && c2.sizeMB === c0.sizeMB, [c1, c2]);
+  const c3 = L.levelPlan("cohere", { ok: true, f16: true }, { tryGpu: true }), c4 = L.levelPlan("cohere", { ok: false }, { tryGpu: true });
+  check("cohere: tryGpu switches to WebGPU only when there is one", c3 && c3.device === "webgpu" && c3.dtype === "q4" && c3.wasmDtype === "q4" && c4 && c4.device === "wasm", [c3, c4]);
+  check("tryGpu changes nothing for Whisper levels", JSON.stringify(L.levelPlan("normal", { ok: false }, { tryGpu: true })) === JSON.stringify(L.levelPlan("normal", { ok: false })) && JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true }, { tryGpu: true })) === JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true })));
+  check("whisper plans carry engine whisper and q8 fallback", L.levelPlan("normal", { ok: false }).engine === "whisper" && L.levelPlan("accurate", { ok: true, f16: true }).wasmDtype === "q8");
+  check("unknown level names give no plan", L.levelPlan("toString", { ok: true }) === null && L.levelPlan("", { ok: true }) === null);
+  check("level order ends with the trial", L.LEVEL_KEYS.join(",") === "fast,normal,accurate,cohere" && L.LEVELS.cohere.label === "Cohere (시험용)" && L.LEVELS.cohere.trial === true);
+
+  const W = (text, s, e) => ({ text, timestamp: [s, e] });
+  const a = L.wordsToChunks("오늘 회의를 시작할게요. 예산부터 볼까요? 네", [W("오늘", 0.2, 0.6), W("회의를", 0.6, 1.1), W("시작할게요.", 1.1, 2.0), W("예산부터", 2.3, 2.9), W("볼까요?", 2.9, 3.4), W("네", 3.6, 3.8)], 5);
+  check("words: split at sentence ends, joined with spaces", a.map(x => x.text).join("|") === "오늘 회의를 시작할게요.|예산부터 볼까요?|네", a);
+  check("words: times from first and last word", a[0].timestamp[0] === 0.2 && a[0].timestamp[1] === 2 && a[1].timestamp[0] === 2.3 && a[2].timestamp[1] === 3.8, a.map(x => x.timestamp));
+  const g = L.wordsToChunks("", [W("하나", 0, 0.5), W("둘", 0.6, 1), W("셋", 2.5, 3)], 10);
+  check("words: a gap over 1.2s starts a new piece", g.length === 2 && g[0].text === "하나 둘" && g[1].text === "셋" && g[1].timestamp[0] === 2.5, g);
+  const long = []; for (let i = 0; i < 40; i++) long.push(W("말" + i, i, i + 0.9));
+  const lg = L.wordsToChunks("", long, 40);
+  check("words: no piece longer than 15s", lg.length >= 3 && lg.every(x => x.timestamp[1] - x.timestamp[0] <= 15.01) && lg.map(x => x.text).join(" ") === long.map(x => x.text).join(" "), lg.map(x => x.timestamp));
+  const m = L.wordsToChunks("", [W("가.", 3, 4), W("나.", 2, 2.5), W("다.", 9, 99), W("라.", -1, 0.5)], 10);
+  check("words: times only move forward and stay inside the clip", m.every((x, i) => x.timestamp[0] <= x.timestamp[1] && x.timestamp[1] <= 10 && x.timestamp[0] >= 0 && (i === 0 || x.timestamp[0] >= m[i - 1].timestamp[1])), m.map(x => x.timestamp));
+  const n = L.wordsToChunks("", [W("앞.", 1, 2), { text: "가운데." }, W("뒤.", 5, 6)], 8);
+  check("words: a word without times keeps its text and sits between its neighbours", n.length === 3 && n[1].text === "가운데." && n[1].timestamp[0] === 2 && n[1].timestamp[1] === 5, n);
+  const z = L.wordsToChunks("첫 문장이에요. 둘째 문장은 조금 더 길어요! 끝", [], 12);
+  check("no times: sentences spread over the clip by length", z.length === 3 && z[0].timestamp[0] === 0 && z[2].timestamp[1] === 12 && z[0].timestamp[1] === z[1].timestamp[0] && z[1].timestamp[1] - z[1].timestamp[0] > z[0].timestamp[1] - z[0].timestamp[0], z);
+  const z2 = L.wordsToChunks("", [{ text: "낱말만", timestamp: [null, null] }, { text: "있어요." }], 4);
+  check("no times and no text: words are joined", z2.length === 1 && z2[0].text === "낱말만 있어요." && z2[0].timestamp[1] === 4, z2);
+  const j = L.wordsToChunks("今日は会議です。", [W("今日", 0, 0.4), W("は", 0.4, 0.5), W("会議", 0.5, 1), W("です。", 1, 1.4)], 2);
+  check("text without spaces is joined without spaces", j.length === 1 && j[0].text === "今日は会議です。", j);
+  check("empty input gives no pieces", L.wordsToChunks("", [], 5).length === 0 && L.wordsToChunks(null, null, 5).length === 0 && L.wordsToChunks("  ", [{ text: " " }], 5).length === 0);
+  check("full-width sentence marks split too", L.splitSentences("好的。真的吗？是！").length === 3 && L.splitSentences("그래요... \"정말?\" 네").length === 3, L.splitSentences("그래요... \"정말?\" 네"));
+  check("unsupported-model errors are recognised", L.isUnsupportedModelError("Error: Unsupported model type: cohere_asr_v2") && !L.isUnsupportedModelError("TypeError: Failed to fetch") && !L.isUnsupportedModelError(""));
+  const workerSrc = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
+  check("worker: the trial model is run directly, not through the pipeline", /model_file_name: name/.test(workerSrc) && /L\.cohereGreedy\(/.test(workerSrc) && !/return_timestamps: "word"/.test(workerSrc));
+}
+
+// ---------------------------------------------------------------- 시험용 Cohere 직접 돌리기: 특징, 처음 토큰, 토큰 고르기, 글로 바꾸기
+{
+  const C = L.COHERE;
+  check("cohere config: pinned revision, two graphs with sizes", /^[0-9a-f]{40}$/.test(C.revision) && C.files.length === 2 && C.files[0].path === "q4/encoder.onnx" && C.files[1].path === "q4/decoder.onnx" && C.files.every(f => f.bytes > 1e8) && Math.abs(C.files[0].bytes + C.files[1].bytes - L.LEVELS.cohere.cpu.sizeMB * 1e6) < 1e7);
+  check("prompt: start, context, transcript, punctuation, verbatim, language", L.coherePrompt("ko").join() === "13764,7,4,5,221,110" && L.coherePrompt("en").join() === "13764,7,4,5,221,62" && L.coherePrompt("ja", "clean").join() === "13764,7,4,5,222,98");
+  check("prompt: no or unknown language → the model's own detection token", L.coherePrompt(null).join() === "13764,7,4,5,221,21" && L.coherePrompt("xx").join() === L.coherePrompt("").join() && L.coherePrompt("toString").join() === L.coherePrompt(null).join());
+
+  // FFT 를 느린 정의식과 견줌
+  const re = new Float64Array(16), im = new Float64Array(16), src = [];
+  for (let i = 0; i < 16; i++) { src.push(Math.sin(i * 1.3) + 0.3 * Math.cos(i * 0.4) + (i % 3) * 0.1); re[i] = src[i]; }
+  L.fftInPlace(re, im);
+  let fftErr = 0;
+  for (let k = 0; k < 16; k++) {
+    let a = 0, b = 0;
+    for (let n = 0; n < 16; n++) { a += src[n] * Math.cos(2 * Math.PI * k * n / 16); b -= src[n] * Math.sin(2 * Math.PI * k * n / 16); }
+    fftErr = Math.max(fftErr, Math.abs(a - re[k]), Math.abs(b - im[k]));
+  }
+  check("fft matches the definition", fftErr < 1e-9, fftErr);
+
+  const filt = L.cohereMelFilters();
+  check("mel filters: 128 triangles inside 257 bins, rising centre", filt.length === 128 && filt.every(f => f.weights.length >= 1 && f.start >= 0 && f.start + f.weights.length <= 257) && filt[0].start === 1 && filt[127].start + filt[127].weights.length === 256 && filt.every((f, i) => i === 0 || f.start >= filt[i - 1].start), [filt[0].start, filt[127].start, filt[127].weights.length]);
+
+  // 정해 둔 소리로 낸 값을 모델의 공식 전처리(파이썬)를 그대로 옮겨 계산한 값과 견줌 (잡음 더하기는 끔)
+  function sig(n) { const a = new Float32Array(n); let s = 12345; for (let i = 0; i < n; i++) { s = (Math.imul(s, 1103515245) + 12345) >>> 0; const r = (s / 4294967296 - 0.5) * 0.02; a[i] = 0.3 * Math.sin(2 * Math.PI * 440 * i / 16000) + 0.2 * Math.sin(2 * Math.PI * 1900 * i / 16000 + 1) + 0.1 * Math.sin(2 * Math.PI * 5200 * i / 16000) * Math.sin(2 * Math.PI * 3 * i / 16000) + r; } return a; }
+  const wave = sig(16000 + 77);
+  const f0 = L.cohereFeatures(wave, { dither: 0 });
+  const golden = [[0, 0, 6.7108], [0, 127, 0.3402], [3, 10, -1.6895], [50, 37, -0.3541], [50, 90, -0.2871], [99, 5, 0.3569], [99, 64, 0.3993], [99, 127, -0.6075]];
+  check("features: one row of 128 per 10 ms, last partial hop dropped", f0.frames === 100 && f0.data.length === 100 * 128 && f0.data instanceof Float32Array);
+  check("features: values match the reference preprocessing", golden.every(g => Math.abs(f0.data[g[0] * 128 + g[1]] - g[2]) < 2e-3), golden.map(g => f0.data[g[0] * 128 + g[1]]));
+  let worst = 0;
+  for (let m = 0; m < 128; m++) { let sum = 0, sq = 0; for (let t = 0; t < 100; t++) sum += f0.data[t * 128 + m]; const mean = sum / 100; for (let t = 0; t < 100; t++) sq += Math.pow(f0.data[t * 128 + m] - mean, 2); worst = Math.max(worst, Math.abs(mean), Math.abs(Math.sqrt(sq / 99) - 1)); }
+  check("features: every mel band has mean 0 and deviation 1", worst < 1e-3, worst);
+  const f1 = L.cohereFeatures(wave), f2 = L.cohereFeatures(wave);
+  let same = true, diff = 0;
+  for (let i = 0; i < f1.data.length; i++) { if (f1.data[i] !== f2.data[i]) same = false; diff = Math.max(diff, Math.abs(f1.data[i] - f0.data[i])); }
+  check("features: the tiny added noise is the same every time and barely changes real sound", same && diff > 0 && diff < 0.05, diff);
+  const quiet = L.cohereFeatures(new Float32Array(16000));
+  check("features: digital silence gives finite numbers", quiet.frames === 100 && quiet.data.every(v => isFinite(v)));
+  check("features: too short → nothing", L.cohereFeatures(new Float32Array(300)).frames === 0 && L.cohereFeatures(new Float32Array(0)).frames === 0 && L.cohereFeatures(null).frames === 0);
+
+  check("argmax over a slice", L.argmax(Float32Array.from([0, 3, 9, 2])) === 2 && L.argmax(Float32Array.from([5, 1, 7, 9, 2, 1]), 3, 6) === 0 && L.argmax(Float32Array.from([-5, -1, -7])) === 1);
+  const tm = L.cohereTokenTable({ model: { type: "BPE", vocab: { "<unk>": 0, "\u2581회의": 5, "를": 6, "\u2581시작": 7 } }, added_tokens: [{ id: 0, content: "<unk>", special: true }, { id: 8, content: "<|x|>", special: true }, { id: 9, content: "!", special: false }] });
+  check("token table from a piece→id map, added tokens marked", tm.size === 10 && tm.kind === "BPE" && tm.pieces[5] === "\u2581회의" && tm.special[0] === 1 && tm.special[8] === 1 && tm.special[9] === 0 && tm.pieces[3] === "");
+  check("decode: specials and out-of-range ids skipped, ▁ becomes a space, edges trimmed", L.cohereDecode(tm, [0, 5, 6, 8, 7, 9, 99, -1]) === "회의를 시작!" && L.cohereDecode(tm, []) === "" && L.cohereDecode(L.cohereTokenTable(null), [1, 2]) === "");
+  check("tokenLoop: repeats of one token or a short group", L.tokenLoop(Array(16).fill(7)) === 1 && L.tokenLoop(Array(15).fill(7)) === 0 && L.tokenLoop([1, 2, 3].concat(Array(8).fill([4, 5]).flat())) === 2 && L.tokenLoop([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) === 0 && L.tokenLoop([]) === 0);
+}
+
+// ---------------------------------------------------------------- 자주 나온 낱말 (uitest/run3.js 와 같은 경우)
+{
+  const tw = (t, n) => L.topWords(t, n || 10);
+  const twWords = (t, n) => tw(t, n).map(x => x.word);
+  let twr = tw("도감이 좋아요. 도감을 봤어요. 도감은 새것. 도감. 지도가 있고 지도를 펴고 지도에서 찾고");
+  check("topWords strips particles + orders by count", JSON.stringify(twr) === '[{"word":"도감","count":4},{"word":"지도","count":3}]', twr);
+  check("topWords drops fillers", twWords("그래서 이제 그래서 이제 그래서 이제 그래서 이제 회의 회의 회의").join() === "회의");
+  check("topWords drops verb forms", twWords("됩니다 됩니다 됩니다 하고요 하고요 하고요 했는데 했는데 했는데 예산 예산 예산").join() === "예산");
+  check("topWords needs 3 times", twWords("예산이 예산을 일정이 일정을 일정은").join() === "일정");
+  const many = ["사과", "포도", "수박", "참외", "딸기", "자두", "앵두", "살구", "매실", "유자", "모과", "대추"].map((x, i) => Array(3 + (i % 2)).fill(x).join(" ")).join(" ");
+  twr = twWords(many);
+  check("topWords at most 10, ties by first appearance", twr.length === 10 && twr[0] === "포도" && twr[5] === "대추" && twr[6] === "사과" && twr[9] === "앵두", twr);
+  check("topWords ignores stamps and numbers", twWords("[12:40] 서버 [12:40] 서버 [12:40] 서버 2026 2026 2026 40 40 40").join() === "서버");
+  check("topWords Latin case-insensitive, first form shown", JSON.stringify(tw("Wwise 연동, wwise 설정, WWISE 버전")) === '[{"word":"Wwise","count":3}]');
+  // 설치판 함수와 글자 그대로 같은지 (낱말 목록과 함수 몸통)
+  const app = fs.readFileSync(path.join(__dirname, "..", "..", "pkg", "Sorigul", "app", "index.html"), "utf8");
+  const libSrc = fs.readFileSync(path.join(__dirname, "..", "lib.js"), "utf8");
+  const grab = (src) => { const i = src.indexOf("var KW_TAILS"); const j = src.indexOf(".map(function (c) { return { word: c.word, count: c.count }; });", i); return i < 0 || j < 0 ? null : src.slice(i, j).replace(/\s+/g, " "); };
+  check("topWords source identical to installed app", grab(app) !== null && grab(app) === grab(libSrc));
+}
+
+// ---------------------------------------------------------------- 날짜, 녹음 이름, 기록 종류
+{
+  const t1 = new Date(2026, 11, 12, 15, 46, 7).getTime();
+  check("fmtLongDate", L.fmtLongDate(t1) === "2026년 12월 12일 토요일", L.fmtLongDate(t1));
+  check("fmtWhen afternoon", L.fmtWhen(new Date(2026, 11, 2, 17, 32).getTime()) === "2026년 12월 2일 오후 5:32", L.fmtWhen(new Date(2026, 11, 2, 17, 32).getTime()));
+  check("fmtWhen midnight = 오전 12", L.fmtWhen(new Date(2026, 0, 5, 0, 5).getTime()) === "2026년 1월 5일 오전 12:05");
+  check("fmtWhen noon = 오후 12", L.fmtWhen(new Date(2026, 0, 5, 12, 0).getTime()) === "2026년 1월 5일 오후 12:00");
+  check("recordingName webm", L.recordingName(t1, "audio/webm;codecs=opus") === "녹음 2026-12-12 15-46.webm", L.recordingName(t1, "audio/webm;codecs=opus"));
+  check("recordingExt", L.recordingExt("audio/ogg") === ".ogg" && L.recordingExt("audio/mp4") === ".m4a" && L.recordingExt("") === ".webm");
+  check("recordKind: old record without kind is file", L.recordKind({}) === "file" && L.recordKind({ kind: "record" }) === "record" && L.kindLabel({}) === "파일" && L.kindLabel({ kind: "record" }) === "녹음");
+}
+
+// ---------------------------------------------------------------- 지어낸 말 거르기 (자막 표시, 뜻 없는 소리, 인사말만 있는 창)
+{
+  const mk = (t, s, e) => ({ start: s || 0, end: e == null ? (s || 0) + 1 : e, text: t });
+  const halluc = ["한글자막 by 홍길동", "자막 by 홍길동", "한글 자막 제공: 홍길동", "자막 제작 홍길동", "시청해주셔서 감사합니다.", "시청해 주셔서 감사합니다!",
+    "구독과 좋아요 부탁드려요", "다음 영상에서 만나요", "XYZ 뉴스 홍길동입니다.", "QRS뉴스 홍길동 입니다", "Thanks for watching!", "Thank you for watching.", "Subtitles by 홍길동"];
+  check("hallucination list catches credit/outro lines", halluc.every(L.isHallucination), halluc.filter(x => !L.isHallucination(x)));
+  const real = ["오늘 회의 자막 작업 일정 정해요", "감사합니다", "뉴스 기사 보셨어요?", "구독료가 올랐어요", "다음 회의에서 만나요", "영상 편집은 홍길동 님이 맡아요"];
+  check("hallucination list leaves real sentences", real.every(x => !L.isHallucination(x)), real.filter(L.isHallucination));
+  check("hallucination patterns kept in one exported array", Array.isArray(L.HALLUCINATIONS) && L.HALLUCINATIONS.length >= 10 && L.HALLUCINATIONS.every(r => r instanceof RegExp));
+  const fillers = ["아", "아 아", "아아", "음...", "어 어 어", "으음", "에", "오!", "흠, 흠", "  아 . 아  "];
+  check("filler-only lines detected", fillers.every(L.isFillerOnly), fillers.filter(x => !L.isFillerOnly(x)));
+  const answers = ["네", "예", "응", "아니요", "맞아요", "네 네", "아 그래요", "음 좋아요", "어 그거요", "...", ""];
+  check("short real answers are not fillers", answers.every(x => !L.isFillerOnly(x)), answers.filter(L.isFillerOnly));
+  check("stock-only detection", L.isStockOnly("안녕하세요. 감사합니다. 감사합니다.") && L.isStockOnly("수고하셨습니다!") && L.isStockOnly("고맙습니다 고맙습니다") &&
+    !L.isStockOnly("안녕하세요 오늘 안건은 예산이에요") && !L.isStockOnly("네 감사합니다") && !L.isStockOnly(""));
+
+  const g = L.guardSegments([], [mk("한글자막 by 홍길동"), mk("아 아"), mk("네"), mk("음..."), mk("예산을 봐요"), mk("시청해 주셔서 감사합니다")]);
+  check("guard always drops credit lines and fillers, keeps 네", g.map(x => x.text).join("|") === "네|예산을 봐요", g.map(x => x.text));
+
+  // 창 하나가 인사말뿐이고 글이 적음 → 통째로 버림
+  const w1 = L.dropWindowNoise([mk("안녕하세요.", 3, 5), mk("감사합니다. 감사합니다.", 20, 24)], 30);
+  check("stock-only sparse window dropped", w1.length === 0, w1);
+  const w1b = L.dropWindowNoise([mk("안녕하세요.", 3, 5), mk("아 아", 8, 9), mk("감사합니다.", 20, 24), mk("한글자막 by 홍길동", 26, 29)], 30);
+  check("stock-only after removing fillers/credits also dropped", w1b.length === 0, w1b);
+  // 인사말이 다른 말과 함께 있으면 남음
+  const w2 = L.dropWindowNoise([mk("안녕하세요.", 0, 2), mk("오늘은 예산과 일정을 이야기할게요.", 2, 6)], 30);
+  check("greeting next to real speech kept", w2.length === 2 && w2[0].text === "안녕하세요.", w2);
+  // 인사말뿐이어도 창이 짧아서 촘촘하면 남음 (진짜로 한 인사)
+  const w3 = L.dropWindowNoise([mk("안녕하세요. 감사합니다.", 0, 3)], 4);
+  check("stock-only but dense (short window) kept", w3.length === 1, w3);
+  check("rate threshold ~1 letter/s (punctuation not counted): 15 letters in 14 s kept, in 16 s dropped",
+    L.dropWindowNoise([mk("안녕하세요. 감사합니다. 감사합니다.")], 14).length === 1 && L.dropWindowNoise([mk("안녕하세요. 감사합니다. 감사합니다.")], 16).length === 0);
+  const w4 = L.dropWindowNoise([mk("  감사합니다 감사합니다 감사합니다 감사합니다 감사합니다  ", 0, 25)], 25);
+  check("looped stock phrase collapsed then dropped as sparse", w4.length === 0, w4);
+  const w5 = L.dropWindowNoise([mk(" 오늘   회의 ", 1, 2)], 30);
+  check("dropWindowNoise tidies text and keeps times", w5.length === 1 && w5[0].text === "오늘 회의" && w5[0].start === 1 && w5[0].end === 2, w5);
+}
+
+// ---------------------------------------------------------------- 말소리 찾기 도우미
+{
+  check("VAD constants", L.VAD.model === "onnx-community/silero-vad" && L.VAD.frame === 512 && L.VAD.frameSec === 0.032 && L.VAD.stateSize === 256 && L.VAD.threshold === 0.35 && L.VAD.minSpeechSec === 0.4 && L.VAD.retrySpeechSec === 8);
+  const probs = new Array(100); for (let i = 0; i < 100; i++) probs[i] = i < 25 ? 0.9 : (i === 30 ? 0.35 : 0.1);
+  check("speechSec = frames >= 0.35 × 0.032", L.speechSecFromProbs(probs) === 0.83, L.speechSecFromProbs(probs));
+  check("speechSec empty", L.speechSecFromProbs(new Float32Array(0)) === 0 && L.speechSecFromProbs(null) === 0);
+  const okState = { data: new Float32Array(256), dims: [2, 1, 128] };
+  const good = L.readVadStep({ output: { data: new Float32Array([0.7]), dims: [1, 1] }, stateN: okState });
+  check("readVadStep accepts a proper result", good && Math.abs(good.prob - 0.7) < 1e-6 && good.state === okState);
+  const bads = [null, {}, { output: { data: [] }, stateN: okState }, { output: { data: [NaN] }, stateN: okState }, { output: { data: [3] }, stateN: okState },
+    { output: { data: [0.5] } }, { output: { data: [0.5] }, stateN: { data: new Float32Array(128) } }, { output: { data: [0.5] }, stateN: { data: new Float32Array(256), dims: [1, 2, 128] } },
+    { output: { data: [0.5] }, stateN: { data: Object.assign(new Float32Array(256), { 5: Infinity }) } }];
+  check("readVadStep rejects wrong shapes and non-finite values", bads.every(b => L.readVadStep(b) === null), bads.map(b => !!L.readVadStep(b)));
+  const sig = new Float32Array(10 * SR); sig.set(noise(3 * SR, 0.1, 2), 2 * SR);
+  check("loudSec counts 0.2 s frames above 0.003", L.loudSec(sig) === 3, L.loudSec(sig));
+  check("loudSec of silence is 0", L.loudSec(new Float32Array(SR)) === 0);
+  const s2 = noise(30 * SR, 0.2, 8); for (let i = 13 * SR; i < 13 * SR + 600; i++) s2[i] = 0;
+  const cut = L.quietestCut(s2, 512);
+  check("quietestCut lands in the quiet spot of the middle third", cut >= 13 * SR && cut <= 13 * SR + 600, cut / SR);
+  const s3 = noise(30 * SR, 0.2, 8); for (let i = 3 * SR; i < 4 * SR; i++) s3[i] = 0; // 조용한 곳이 가운데 1/3 밖
+  const c3 = L.quietestCut(s3, 512);
+  check("quietestCut stays inside the middle third", c3 >= 10 * SR && c3 <= 20 * SR, c3 / SR);
+  check("needsRetry rule", L.needsRetry(20, 4) && !L.needsRetry(20, 25) && !L.needsRetry(7.9, 0) && L.needsRetry(8, 7));
+  check("windowTextChars counts kept text only", L.windowTextChars([{ text: " 아 아", timestamp: [0, 2] }, { text: " 예산 회의", timestamp: [2, 4] }], 20) === 4);
+}
+
+// ---------------------------------------------------------------- 창 하나 받아쓰기 순서 (가짜 말소리 찾기, 가짜 받아쓰기)
+(async () => {
+  const sr = SR;
+  const win = noise(20 * sr, 0.2, 11); for (let i = 9 * sr; i < 9 * sr + 2000; i++) win[i] = 0;
+  const fake = (speech, answers) => {
+    const calls = [];
+    return { calls, deps: { sampleRate: sr, detectSpeech: () => Promise.resolve(speech), transcribe: s => { calls.push(s.length); return Promise.resolve(answers[calls.length - 1] || []); } } };
+  };
+  let f = fake(0.2, []);
+  let r = await L.transcribeWindow(win, f.deps);
+  check("window: < 0.4 s speech → not transcribed, noSpeech", r.noSpeech && r.chunks.length === 0 && f.calls.length === 0 && r.vad && r.speechSec === 0.2, r);
+  f = fake(12, [[{ text: " 오늘 회의는 예산 이야기부터 할게요. 그리고 일정을 정해요.", timestamp: [0, 6] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("window: enough text → one pass, no retry", !r.noSpeech && !r.retried && f.calls.length === 1 && f.calls[0] === win.length && r.chunks.length === 1, r);
+  f = fake(18, [[{ text: " 아 아", timestamp: [0, 20] }], [{ text: " 예산은 다음 주에 다시 볼게요.", timestamp: [0, 4] }, { text: " 일정이 빠듯해요.", timestamp: [5, null] }], [{ text: " 저도 그렇게 생각해요. 자료는 제가 보낼게요.", timestamp: [1, 6] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  const cutS = f.calls[1];
+  check("window: speech-rich but empty → retried as two halves", r.retried && r.retryUsed && f.calls.length === 3 && f.calls[1] + f.calls[2] === win.length && cutS >= 9 * sr && cutS <= 9 * sr + 2000, [f.calls, r.retried]);
+  check("window: halves merged, second half shifted by the cut", r.chunks.length === 3 && r.chunks[2].timestamp[0] === Math.round((1 + cutS / sr) * 100) / 100 && r.chunks[1].timestamp[1] === null, r.chunks);
+  f = fake(18, [[{ text: " 예산 이야기", timestamp: [0, 2] }], [{ text: " 아", timestamp: [0, 1] }], [{ text: " 음", timestamp: [0, 1] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("window: retry kept only when it gives more text", r.retried && !r.retryUsed && r.chunks.length === 1 && r.chunks[0].text === " 예산 이야기", r);
+  // 말소리 찾기가 꺼짐(null): 건너뛰지 않고, 소리 세기로 다시 받아쓰기를 정함
+  f = fake(null, [[{ text: " 아 아", timestamp: [0, 20] }], [{ text: " 첫 절반에서 나온 긴 문장이에요 정말로요.", timestamp: [0, 5] }], []]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("window: detector off → loud time stands in, retry still works", !r.vad && !r.noSpeech && r.speechSec >= 19 && r.retried && r.retryUsed && f.calls.length === 3, r);
+  f = fake(null, [[]]);
+  r = await L.transcribeWindow(new Float32Array(20 * sr), f.deps);
+  check("window: detector off never skips (old behaviour)", !r.noSpeech && f.calls.length === 1 && r.speechSec === 0, r);
+  f = fake(NaN, [[{ text: " 네", timestamp: [0, 1] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("window: non-finite speech value treated as detector off", !r.vad && !r.noSpeech && f.calls.length >= 1 && f.calls[0] === win.length, r);
+  let failed = null;
+  await L.transcribeWindow(win, { sampleRate: sr, detectSpeech: () => Promise.resolve(5), transcribe: () => Promise.reject(new Error("boom")) }).catch(e => { failed = e; });
+  check("window: transcribe error propagates (worker handles it)", failed && failed.message === "boom");
+  // 말소리 없는 앞뒤 잘라 내기: 시각이 실제 말과 맞아야 함
+  const sp = L.speechSpanFromProbs(Float32Array.from([0, 0, 0.9, 0.1, 0.8, 0]));
+  check("span: first/last speech frame", sp.speechSec === 0.06 && sp.firstSec === 0.06 && sp.lastSec === 0.16, sp);
+  const none = L.speechSpanFromProbs(new Float32Array(4));
+  check("span: no speech → nulls", none.speechSec === 0 && none.firstSec === null && none.lastSec === null, none);
+  f = fake({ speechSec: 6, firstSec: 11, lastSec: 17.5 }, [[{ text: " 오늘 회의는 예산 이야기부터 할게요.", timestamp: [0, 3] }, { text: " 일정도 정해요.", timestamp: [3.5, null] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("trim: long lead-in and tail cut before transcribing", f.calls.length === 1 && f.calls[0] === Math.ceil(17.8 * sr) - Math.floor(10.7 * sr), f.calls);
+  check("trim: times shifted back to window time", r.chunks[0].timestamp[0] === 10.7 && r.chunks[0].timestamp[1] === 13.7 && r.chunks[1].timestamp[0] === 14.2 && r.chunks[1].timestamp[1] === null && r.trimSec === 10.7, r);
+  f = fake({ speechSec: 15, firstSec: 0.5, lastSec: 19.6 }, [[{ text: " 오늘 회의는 예산 이야기부터 할게요. 그리고 일정을 정해요.", timestamp: [0, 6] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("trim: short lead-in and tail left alone", f.calls[0] === win.length && r.chunks[0].timestamp[0] === 0 && r.trimSec === 0, r);
+  f = fake({ speechSec: 0.2, firstSec: 3, lastSec: 3.2 }, []);
+  r = await L.transcribeWindow(win, f.deps);
+  check("trim: span object with too little speech → noSpeech", r.noSpeech && f.calls.length === 0);
+})().then(() => workerTests()).then(() => {
+  console.log("RESULT: " + pass + " passed, " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+}, e => { console.log("FAIL crashed: " + (e && e.stack || e)); console.log("RESULT: " + pass + " passed, " + (fail + 1) + " failed"); process.exit(1); });
+
+// ---------------------------------------------------------------- 문단 안의 문장 조각, 찾기 토막, 지금 조각 찾기
+{
+  const segs = [
+    { start: 0, end: 2, text: "첫 문장입니다." }, { start: 2.5, end: 4, text: "이어지는 말." },
+    { start: 6.1, end: 8, text: "2초 넘게 쉬고 새 문단." }, { start: 9.5, end: 10, text: "붙는 말" },
+  ];
+  const paras = L.buildParagraphs(segs);
+  const pcs = L.paragraphPieces(paras, segs);
+  check("pieces: one per segment, char ranges join back to paragraph", pcs.length === 2 && pcs[0].length === 2 && pcs[1].length === 2 &&
+    pcs.every((list, i) => list.map(p => paras[i].text.slice(p.from, p.to)).join(" ") === paras[i].text), pcs);
+  check("pieces carry segment times", pcs[0][1].start === 2.5 && pcs[0][1].end === 4 && pcs[1][0].start === 6.1 && !pcs[0][0].whole);
+  const old = L.paragraphPieces(paras, []);
+  check("old record without segments: whole paragraph is one piece", old.every((l, i) => l.length === 1 && l[0].whole && l[0].start === paras[i].start && l[0].end === paras[i].end && l[0].to === paras[i].text.length));
+  const odd = L.paragraphPieces([{ start: 0, end: 4, text: "다른 글" }, paras[1]], segs);
+  check("mismatching paragraph falls back, later paragraph still matched", odd[0][0].whole && odd[1].length === 2 && !odd[1][0].whole, odd);
+  check("pieces with no paragraphs", L.paragraphPieces([], segs).length === 0);
+
+  const text = paras[0].text; // "첫 문장입니다. 이어지는 말."
+  let pr = L.pieceRuns(text, pcs[0], "");
+  check("runs without search: span, gap, span; text identical", pr.hits === 0 && pr.runs.map(r => r.piece).join(",") === "0,-1,1" && pr.runs.map(r => r.text).join("") === text, pr.runs);
+  pr = L.pieceRuns(text, pcs[0], "문장");
+  check("runs with a hit inside a piece", pr.hits === 1 && pr.runs.filter(r => r.hit >= 0).map(r => r.text + "@" + r.piece).join() === "문장@0" && pr.runs.map(r => r.text).join("") === text, pr.runs);
+  pr = L.pieceRuns(text, pcs[0], "다. 이어");
+  check("hit across a piece boundary counts once, split into parts", pr.hits === 1 && pr.runs.filter(r => r.hit === 0).map(r => r.piece).join() === "0,-1,1" && pr.runs.map(r => r.text).join("") === text, pr.runs);
+  pr = L.pieceRuns("예산예산", [{ from: 0, to: 4 }], "예산");
+  check("adjacent hits stay separate", pr.hits === 2 && pr.runs.length === 2 && pr.runs[0].hit === 0 && pr.runs[1].hit === 1);
+
+  const starts = [0, 2.5, 6.1, 9.5];
+  check("pieceAt inside, at start, in gap, before first, after last", L.pieceAt(starts, 1) === 0 && L.pieceAt(starts, 2.5) === 1 && L.pieceAt(starts, 5) === 1 && L.pieceAt([1, 2], 0.5) === -1 && L.pieceAt(starts, 999) === 3 && L.pieceAt([], 3) === -1 && L.pieceAt(starts, NaN) === -1);
+  const big = []; for (let i = 0; i < 1500; i++) big.push(i * 3.6);
+  check("pieceAt on 1,500 pieces", L.pieceAt(big, 3600) === 1000 && L.pieceAt(big, 3601) === 1000 && L.pieceAt(big, 5396.5) === 1499 && L.pieceAt(big, 3.59) === 0);
+}
+
+// ---------------------------------------------------------------- 일꾼(worker.js)을 가짜 도구로 돌려 보기
+// worker.js 를 vm 에서 읽습니다. import "./lib.js" 는 빼고 self.SorigulLib 에 이 lib 을 넣고,
+// 도구 불러오기(import(TJS_URL))는 가짜 도구로 바꿉니다. 진짜 모델은 여기서 돌릴 수 없습니다.
+async function workerTests() {
+  const vm = require("vm");
+  {
+    // 토큰 고르기: 끝 토큰에서 멈춤, 한도에서 멈춤, 되풀이에서 멈춤. step 에는 처음엔 처음 토큰 전부, 그 뒤로는 하나씩.
+    const calls = [];
+    const mk = seq => (ids, past) => { calls.push({ ids: ids.slice(), past }); const lg = new Float32Array(50); const n = (past || 0) + 1; lg[n <= seq.length ? seq[n - 1] : 3] = 1; return Promise.resolve({ logits: lg, past: n }); };
+    let r = await L.cohereGreedy([10, 11, 12], mk([20, 21, 22]));
+    check("greedy: stops at the end token, prompt first then one token at a time", r.ids.join() === "20,21,22" && r.stopped === "eos" && r.steps === 4 && calls[0].ids.join() === "10,11,12" && calls[0].past === null && calls[1].ids.join() === "20" && calls[1].past === 1 && calls.length === 4, r);
+    r = await L.cohereGreedy([10], mk([20, 21, 22, 23, 24, 25]), { maxNew: 4 });
+    check("greedy: stops at the limit", r.ids.join() === "20,21,22,23" && r.stopped === "max", r);
+    r = await L.cohereGreedy([10], mk([20, 21].concat(Array(40).fill(30))));
+    check("greedy: a repeating token is kept once and stops the run", r.ids.join() === "20,21,30" && r.stopped === "loop", r);
+    r = await L.cohereGreedy(Array(510).fill(1), mk(Array(30).fill(0).map((_, i) => 5 + i)));
+    check("greedy: never longer than the model's limit", r.ids.length === 2 && r.stopped === "max", r.ids.length);
+  }
+  const src = fs.readFileSync(path.join(__dirname, "..", "worker.js"), "utf8");
+  const pageSrc = fs.readFileSync(path.join(__dirname, "..", "backend.js"), "utf8");
+  const spkSrc = fs.readFileSync(path.join(__dirname, "..", "spk-worker.js"), "utf8");
+  const vs = [(/var V = "([0-9a-z]+)";/.exec(pageSrc) || [])[1], (/import "\.\/speakers\.js\?v=([0-9a-z]+)"/.exec(spkSrc) || [])[1], (/import "\.\/lib\.js\?v=([0-9a-z]+)"/.exec(src) || [])[1]];
+  check("page and workers ask for the same file version", !!vs[0] && vs[0] === vs[1] && vs[1] === vs[2] && /"worker\.js\?v=" \+ V/.test(pageSrc), vs);
+  check("worker loads lib.js from its own folder", /^import "\.\/lib\.js\?v=[0-9a-z]+";$/m.test(src) && /const L = self\.SorigulLib;/.test(src));
+  const patched = src.replace(/^import "\.\/lib\.js\?v=[0-9a-z]+";$/m, "").replace("await import(TJS_URL)", "await __fakeImport(TJS_URL)");
+  check("worker source patchable for test", patched !== src && !/\bimport\s*\(/.test(patched) && !/^import /m.test(patched));
+
+  // 가짜 도구: Tensor, AutoModel(말소리 찾기), pipeline(받아쓰기)
+  function makeLib(opts) {
+    const log = { vadCalls: [], asr: [], states: [] };
+    class Tensor { constructor(type, data, dims) { this.type = type; this.data = data; this.dims = dims; } }
+    const vadModel = function (inputs) {
+      log.vadCalls.push(inputs);
+      if (opts.vadBadAt != null && log.vadCalls.length >= opts.vadBadAt) return Promise.resolve({ output: { data: [NaN] }, stateN: new Tensor("float32", new Float32Array(256), [2, 1, 128]) });
+      log.states.push(inputs.state);
+      const x = inputs.input.data; let e = 0; for (let i = 0; i < x.length; i++) e += x[i] * x[i];
+      const loud = Math.sqrt(e / x.length) > 0.01;
+      const st = new Float32Array(256); st[0] = inputs.state.data[0] + 1; // 상태가 이어지는지 보려고 하나씩 셈
+      return Promise.resolve({ output: new Tensor("float32", new Float32Array([loud ? 0.9 : 0.05]), [1, 1]), stateN: new Tensor("float32", st, [2, 1, 128]) });
+    };
+    // 가짜 Cohere 그래프: encoder 는 cross_* 를, decoder 는 정해 둔 토큰을 차례로 가장 높은 점수로 돌려줍니다.
+    log.graphs = []; log.enc = []; log.dec = [];
+    function cohereGraph(id, o) {
+      log.graphs.push({ id, o });
+      if (opts.cohereGpuFail && o.device === "webgpu") return Promise.reject(new Error("no webgpu here"));
+      if (o.progress_callback) { o.progress_callback({ status: "progress", file: "q4/" + o.model_file_name + ".onnx", loaded: 1000, total: 0 }); o.progress_callback({ status: "done", file: "q4/" + o.model_file_name + ".onnx" }); }
+      if (o.model_file_name === "encoder") return Promise.resolve(function (feeds) {
+        log.enc.push(feeds);
+        const pos = Math.ceil(feeds.input_features.dims[1] / 8), out = {};
+        for (let i = 0; i < 4; i++) { out["cross_key." + i] = new Tensor("float32", new Float32Array(8 * pos * 128), [1, 8, pos, 128]); out["cross_value." + i] = new Tensor("float32", new Float32Array(8 * pos * 128), [1, 8, pos, 128]); }
+        return Promise.resolve(out);
+      });
+      return Promise.resolve(function (feeds) {
+        log.dec.push(feeds);
+        const T = feeds.input_ids.dims[1], past = feeds["past_key.0"].dims[2], V = 1000;
+        const script = opts.cohereScript || [255, 256, 257, 258, 259, 257, 3];
+        const made = past + T - 6;           // 지금까지 나온 토큰 수 (처음 토큰 6개 뒤)
+        const logits = new Float32Array(T * V);
+        logits[(T - 1) * V + (made < script.length ? script[made] : 3)] = 5;
+        const out = { logits: new Tensor("float32", logits, [1, T, V]) };
+        for (let i = 0; i < 4; i++) { out["present_key." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); out["present_value." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); }
+        return Promise.resolve(out);
+      });
+    }
+    const lib = {
+      env: { version: "4.3.2" }, Tensor,
+      AutoModel: { from_pretrained: (id, o) => {
+        if (o && o.model_file_name) return cohereGraph(id, o);
+        log.vadLoad = { id, o }; return opts.vadLoadFail ? Promise.reject(new Error("no vad")) : Promise.resolve(vadModel);
+      } },
+      pipeline: (task, model, o) => {
+        log.pipeline = { task, model, o };
+        const p = (audio, o2) => { log.asr.push({ len: audio.length, o: o2 }); const ans = (opts.asr || [])[log.asr.length - 1]; return Promise.resolve(ans || { text: " 보기 문장이에요 말이 충분히 길어요 정말로", chunks: [{ text: " 보기 문장이에요 말이 충분히 길어요 정말로 길게 이어져요", timestamp: [0, 3] }] }); };
+        return Promise.resolve(p);
+      },
+    };
+    return { lib, log };
+  }
+  // 가짜 토큰 표: 0~254 는 특수 토큰, 그 뒤로 글 조각 몇 개 (한 글자를 바이트로 나눈 것도 넣음)
+  const vocabList = [];
+  for (let i = 0; i < 1000; i++) vocabList.push(["x" + i, 0]);
+  ["\u2581Hello", "\u2581world", ".", "\u2581안녕", "하세요", "<0xEC>", "<0x95>", "<0x88>"].forEach((p, i) => { vocabList[255 + i] = [p, 0]; });
+  const tokJson = { model: { type: "Unigram", vocab: vocabList }, decoder: { type: "Metaspace" }, added_tokens: [] };
+  for (let i = 0; i < 255; i++) tokJson.added_tokens.push({ id: i, content: "<|t" + i + "|>", special: true });
+  async function runWorker(opts, audio, windows, job) {
+    const { lib, log } = makeLib(opts);
+    const msgs = [];
+    const self = { postMessage: m => msgs.push(m), SorigulLib: L };
+    log.fetched = [];
+    const fetch = url => { log.fetched.push(url); return Promise.resolve(opts.tokFail ? { ok: false, status: 404 } : { ok: true, status: 200, clone() { return this; }, json: () => Promise.resolve(tokJson) }); };
+    const ctx = vm.createContext({ self, __fakeImport: () => Promise.resolve(lib), performance: { now: () => 0 }, console, fetch, BigInt64Array, Float32Array, BigInt });
+    vm.runInContext(patched, ctx);
+    self.onmessage({ data: Object.assign({ type: "start", audio, sampleRate: SR, windows, model: "m", device: "wasm", dtype: "q8", language: "ko" }, job || {}) });
+    for (let i = 0; i < 400 && !msgs.some(m => m.type === "done" || m.type === "error"); i++) await new Promise(r => setImmediate(r));
+    return { msgs, log };
+  }
+  // 소리: 0~10 s 조용함(아주 작은 잡음), 10~30 s 말(큰 잡음)
+  const audio = new Float32Array(30 * SR);
+  for (let i = 0; i < 10 * SR; i++) audio[i] = ((i % 5) - 2) * 0.001;
+  audio.set(noise(20 * SR, 0.2, 3), 10 * SR);
+  const windows = [{ start: 0, end: 10 * SR }, { start: 10 * SR, end: 30 * SR }];
+
+  let { msgs, log } = await runWorker({}, audio, windows);
+  const ready = msgs.find(m => m.type === "ready");
+  const wins = msgs.filter(m => m.type === "window");
+  check("worker: detector loaded as asked", log.vadLoad && log.vadLoad.id === "onnx-community/silero-vad" && log.vadLoad.o.config.model_type === "custom" && log.vadLoad.o.dtype === "fp32" && log.vadLoad.o.device === "wasm" && !log.vadLoad.o.progress_callback);
+  check("worker: vad ok message, ready says vad on", msgs.some(m => m.type === "vad" && m.ok) && ready && ready.vad === true && msgs.indexOf(ready) > msgs.findIndex(m => m.type === "vad"));
+  const c0 = log.vadCalls[1];
+  check("worker: detector inputs shaped [1,512], sr int64 scalar, state [2,1,128]", c0.input.type === "float32" && c0.input.dims.join() === "1,512" && c0.input.data.length === 512 &&
+    c0.sr.type === "int64" && c0.sr.dims.length === 0 && c0.sr.data[0] === 16000n && c0.state.type === "float32" && c0.state.dims.join() === "2,1,128" && c0.state.data.length === 256);
+  // 상태: 창마다 0 에서 시작하고, 칸마다 앞 칸의 stateN 이 들어감 (가짜는 state[0] 을 하나씩 늘림)
+  const perWin = Math.ceil(10 * SR / 512);
+  check("worker: state threaded frame to frame and reset per window", log.states[1].data[0] === 0 && log.states[2].data[0] === 1 && log.states[perWin].data[0] === perWin - 1 && log.states[1 + perWin].data[0] === 0, [log.states[1].data[0], log.states[2].data[0], log.states[1 + perWin].data[0]]);
+  check("worker: quiet window skipped as noSpeech, not transcribed", wins[0].noSpeech === true && wins[0].chunks.length === 0 && wins[0].speechSec === 0 && wins[0].vad === true && log.asr.length === 1 && log.asr[0].len === 20 * SR);
+  check("worker: speech window transcribed with speechSec", !wins[1].noSpeech && wins[1].chunks.length === 1 && wins[1].speechSec >= 19.9 && wins[1].retried === false && wins[1].startSec === 10 && wins[1].durSec === 20, wins[1]);
+  check("worker: transcribe options unchanged", log.asr[0].o.task === "transcribe" && log.asr[0].o.return_timestamps === true && log.asr[0].o.language === "ko");
+  check("worker: finishes with done", msgs[msgs.length - 1].type === "done");
+
+  // 말소리가 많은데 "아 아" 만 나옴 → 반으로 나눠 다시
+  ({ msgs, log } = await runWorker({ asr: [{ text: " 아 아", chunks: [{ text: " 아 아", timestamp: [0, 20] }] }] }, audio, windows));
+  let w1 = msgs.filter(m => m.type === "window")[1];
+  check("worker: retry for dropped speech (two halves, more text used)", w1.retried && w1.retryUsed && log.asr.length === 3 && log.asr[1].len + log.asr[2].len === 20 * SR && w1.chunks.length === 2, w1);
+
+  // 모양이 틀린 결과 → 말소리 찾기를 끄고 예전처럼 계속
+  ({ msgs, log } = await runWorker({ vadBadAt: 3 }, audio, windows));
+  const off = msgs.filter(m => m.type === "vad");
+  let ws = msgs.filter(m => m.type === "window");
+  check("worker: bad detector output switches it off once, job continues", off.length === 2 && off[0].ok && !off[1].ok && /unexpected/.test(off[1].detail) && msgs[msgs.length - 1].type === "done" && !msgs.some(m => m.type === "error"), off);
+  check("worker: after switch-off no window is skipped (both transcribed, vad false)", ws.length === 2 && ws.every(w => !w.noSpeech && w.vad === false) && log.asr.length === 2 && log.vadCalls.length === 3, [ws.map(w => [w.noSpeech, w.vad]), log.asr.length, log.vadCalls.length]);
+
+  // 불러오기 실패 → 꺼짐, ready 는 vad false, 받아쓰기는 그대로
+  ({ msgs, log } = await runWorker({ vadLoadFail: true }, audio, windows));
+  ws = msgs.filter(m => m.type === "window");
+  check("worker: detector load failure → off, everything transcribed", msgs.some(m => m.type === "vad" && !m.ok && /no vad/.test(m.detail)) && msgs.find(m => m.type === "ready").vad === false && ws.length === 2 && log.asr.length === 2 && msgs[msgs.length - 1].type === "done");
+
+  // ---- 시험용 Cohere: 그래프 두 개를 직접 불러와 돌림
+  // 말소리가 6초뿐인 소리로 (8초가 넘으면 글이 적을 때 반으로 나눠 다시 받아쓰는 규칙이 끼어듦)
+  const C = L.COHERE, cjob = { engine: "cohere", model: C.repo, device: "wasm", dtype: "q4", wasmDtype: "q4", language: "ko" };
+  const caudio = audio.slice(0, 16 * SR), cwindows = [{ start: 0, end: 10 * SR }, { start: 10 * SR, end: 16 * SR }];
+  ({ msgs, log } = await runWorker({}, caudio, cwindows, cjob));
+  const g = log.graphs;
+  check("cohere worker: both graphs loaded from the pinned repo as custom models", g.length === 2 && g[0].o.model_file_name === "encoder" && g[1].o.model_file_name === "decoder" &&
+    g.every(x => x.id === C.repo && x.o.revision === C.revision && x.o.subfolder === "q4" && x.o.dtype === "fp32" && x.o.device === "wasm" && x.o.config.model_type === "custom" && typeof x.o.progress_callback === "function"), g.map(x => [x.id, x.o.model_file_name, x.o.device]));
+  check("cohere worker: token table fetched once from the pinned revision", log.fetched.length === 1 && log.fetched[0] === "https://huggingface.co/" + C.repo + "/resolve/" + C.revision + "/tokenizer.json", log.fetched);
+  check("cohere worker: the pipeline is not used", !log.pipeline && log.asr.length === 0);
+  const dl = msgs.filter(m => m.type === "download");
+  check("cohere worker: download progress counts both files from the start", dl.length >= 1 && dl.every(m => m.total === C.files[0].bytes + C.files[1].bytes) && dl[dl.length - 1].loaded === dl[dl.length - 1].total, dl);
+  const cready = msgs.find(m => m.type === "ready");
+  check("cohere worker: ready names the device, variant and token table", cready && cready.device === "wasm" && cready.dtype === "q4" && /tokens=1000 kind=Unigram decoder=Metaspace/.test(cready.info) && cready.vad === true, cready);
+  let cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: quiet window skipped, speech window sent to the encoder once", cw.length === 2 && cw[0].noSpeech === true && log.enc.length === 1 && log.enc[0].input_features.type === "float32" && log.enc[0].input_features.dims.join() === "1,600,128" && log.enc[0].input_features.data.length === 600 * 128, log.enc.map(e => e.input_features.dims));
+  const d0 = log.dec[0], d1 = log.dec[1];
+  check("cohere worker: first decoder call has the Korean prompt and empty past", d0.input_ids.type === "int64" && d0.input_ids.dims.join() === "1,6" && Array.from(d0.input_ids.data).join() === "13764,7,4,5,221,110" && d0["past_key.3"].dims.join() === "1,4,0,128" && d0["past_value.0"].data.length === 0 && d0["cross_key.0"].dims.join() === "1,8,75,128" && d0["cross_value.3"].dims.join() === "1,8,75,128", [d0.input_ids.dims, d0["past_key.3"].dims]);
+  check("cohere worker: later calls feed one token and the returned state", d1.input_ids.dims.join() === "1,1" && d1.input_ids.data[0] === 255n && d1["past_key.0"].dims.join() === "1,4,6,128" && log.dec[2]["past_value.2"].dims.join() === "1,4,7,128" && log.dec.length === 7, [Number(d1.input_ids.data[0]), d1["past_key.0"].dims, log.dec.length]);
+  check("cohere worker: text split into sentences over the window, no word times", cw[1].chunks.map(c => c.text).join("|") === "Hello world.|안녕하세요." && cw[1].chunks[0].timestamp[0] === 0 && cw[1].chunks[1].timestamp[1] === 6 && cw[1].retried === false && cw[1].wordTimes === false && cw[1].cohere.tokens === 6 && cw[1].cohere.stopped === "eos", cw[1]);
+  check("cohere worker: finishes with done", msgs[msgs.length - 1].type === "done" && !msgs.some(m => m.type === "error" || m.type === "fallback"));
+
+  // 언어를 비우면 모델이 스스로 알아내는 토큰, 글자를 바이트로 나눈 토큰도 한 글자로
+  ({ msgs, log } = await runWorker({ cohereScript: [258, 260, 261, 262, 3] }, caudio, cwindows, Object.assign({}, cjob, { language: null })));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: no language → detection token; byte tokens joined into one letter", Array.from(log.dec[0].input_ids.data).join() === "13764,7,4,5,221,21" && cw[1].chunks.length === 1 && cw[1].chunks[0].text === "안녕안", cw[1].chunks);
+
+  // 끝 토큰이 안 나오고 같은 토큰만 되풀이 → 한 번만 남기고 멈춤
+  ({ msgs, log } = await runWorker({ cohereScript: [255, 256].concat(Array(600).fill(259)) }, caudio, cwindows, cjob));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: a repeating token stops the loop early", cw[1].cohere.stopped === "loop" && log.dec.length < 40 && msgs[msgs.length - 1].type === "done", [cw[1].cohere, log.dec.length]);
+
+  // 그래픽 가속으로 불러오지 못하면 CPU 로 바꿔 계속
+  ({ msgs, log } = await runWorker({ cohereGpuFail: true }, caudio, cwindows, Object.assign({}, cjob, { device: "webgpu" })));
+  check("cohere worker: WebGPU load failure falls back to CPU and finishes", msgs.some(m => m.type === "fallback" && /no webgpu/.test(m.detail)) && log.graphs.map(x => x.o.device).join() === "webgpu,wasm,wasm" && msgs.find(m => m.type === "ready").device === "wasm" && msgs[msgs.length - 1].type === "done", log.graphs.map(x => x.o.device));
+
+  // 토큰 표를 못 받으면 내려받기 단계의 오류로 끝남
+  ({ msgs, log } = await runWorker({ tokFail: true }, caudio, cwindows, cjob));
+  const cerr = msgs.find(m => m.type === "error");
+  check("cohere worker: token table failure is a download-stage error", cerr && cerr.stage === "download" && cerr.engine === "cohere" && /tokenizer download failed: HTTP 404/.test(cerr.detail) && log.graphs.length === 0, cerr);
+}

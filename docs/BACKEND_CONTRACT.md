@@ -1,6 +1,6 @@
-# 소리글 1.2.0 backend contract (sorigul.py)
+# 소리글 backend contract (sorigul.py) — 1.2.0, with the 1.3.0 additions marked "1.3.0", the 1.3.1 additions marked "1.3.1", the 1.4.0 additions marked "1.4.0" and the 1.4.1 additions marked "1.4.1"
 
-Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 120 passed, 0 failed; old checks via
+Status: FINAL. Implemented and tested (`bash t/api_test2.sh` -> 140 passed, 0 failed; old checks via
 `bash t/run_api_test.sh` behave as in 1.1.0).
 
 General
@@ -10,7 +10,7 @@ General
 - Unknown record id or id not matching `^\d{8}-\d{6}-[0-9a-f]{6}$` -> 404 `{"error":"기록을 찾지 못했어요."}`.
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
-- `VERSION` = `"1.2.0"` (in `/api/ping` and `/api/state`).
+- `VERSION` = `"1.4.1"` (in `/api/ping` and `/api/state`).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -42,8 +42,22 @@ Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.
 {"id", "title", "filename", "created", "date", "people", "duration", "script",
  "docs": {"summary": {"text": "...", "made"?, "model"?, "edited"?}, "minutes": {...}, "tasks": {...}},
  "has_segments": bool,
- "folder": "", "star": false, "memo": "", "has_audio": bool}
+ "folder": "", "star": false, "memo": "", "has_audio": bool,
+ "engine": "" | "whisper" | "cohere", "quality": "" | "accurate" | "fast" | "cohere",
+ "times": [[start, end, nchars], ...],
+ "speakers": 0, "speaker_names": [{"n": 1, "name": "참석자 1"}, ...]}
 ```
+1.4.0: `speakers` is the number of different speakers in the stored segments (0 = the record was never split),
+`speaker_names` lists them in order of first appearance with the name to show (the user's name, else `참석자 N`).
+When a record has speakers, each paragraph of `script` (and of the text/srt exports) starts with `<name>: ` right
+after the time stamp: `[00:04] 참석자 2: 네, 시작할게요.` A paragraph also ends where the speaker changes. The page
+turns that prefix into a tag only when it equals one of `speaker_names` exactly; the user may edit it away.
+1.3.1: `times` has one entry per stored segment that has text, in order: start and end in seconds (2 decimals) and
+the number of characters of the segment text without white space. The page uses it to estimate when each sentence
+of a paragraph is spoken (sentence highlight while playing). `[]` when the record has no segments; the page then
+spreads the sentences evenly between the paragraph's stamp and the next one.
+1.3.0: `engine` / `quality` say how the record was transcribed. New records store `engine` on disk;
+records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may still give `quality`).
 (docs entries always present; `{"text": ""}` when not made.)
 
 ### POST /api/record/save?id=   (JSON body, all keys optional)
@@ -108,15 +122,53 @@ Setting off -> nothing kept, `has_audio` false.
   - `"'X' — 이미 단어장에 있는 단어예요."`
   - `"단어장에는 50개까지 넣을 수 있어요."`
 
+### 1.4.0 POST /api/record/speaker-name?id=&n=<speaker number>&name=<URL-encoded name>
+Renames one speaker. `name`: 1-20 chars after white space is collapsed, no `:` `[` `]`; else 400
+`"이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요."`. Unknown `n` -> 400 `"그 참석자를 찾지 못했어요."`; a name another
+speaker already shows -> 1.4.1: **409** `{"error": "‘<name>’은(는) 이미 다른 참석자의 이름이에요.", "same_name": "<name>"}`
+(the page then asks whether to merge); unknown record -> 404. 200 -> the full record (as GET).
+1.4.1 `&merge=1`: when the name belongs to another speaker, speaker `n` is merged into that speaker instead (segments
+re-labelled, `spk_names` entry of `n` dropped, paragraph prefixes in `script` rewritten). Cannot be undone.
+Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
+`script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
+
+### 1.4.0 POST /api/record/speakers?id=&n=auto|2..8
+Splits an existing record by speaker (needs the kept audio and stored segments). 200 `{"ok": true, "id"}` and the
+work shows up as `speakers.job` in `/api/state`. 400: bad `n` (`"설정이 올바르지 않아요."`), parts not installed (`SPK_MISSING`
+text), no kept audio (`"보관한 녹음 파일이 없어서 말한 사람을 나눌 수 없어요."`), no segments; 404 unknown record; 409 while a
+transcription, an AI job or another split is running. When it finishes the record's segments get `spk`, the
+`script` is rebuilt from the segments (user edits to the script are lost), `spk_names` is emptied and the text file
+in 받아쓴 글 is rewritten. On error or cancel the record is not touched.
+POST `/api/speakers/cancel` stops it, POST `/api/speakers/reset` forgets a finished job -> `{"ok": true}`.
+
+### 1.4.0 Speaker parts (optional add-on, installed from the page)
+POST `/api/speakers/install` -> `{"ok": true, "id"}`; 409 `"이미 말한 사람 나누기를 준비하는 중이에요."`. It runs
+`<runtime python> -m pip install sherpa-onnx==2.0.4` and then downloads the two model files in `SPK_FILES` from the
+sherpa-onnx GitHub releases into `<model folder>/speakers/` (size and SHA-256 are pinned in the source; a file that
+does not match is deleted and the job ends in `error`). POST `/api/speakers/install/cancel`, `/install/reset`.
+Diarization itself runs in a separate process (`sorigul.py --diarize <npy> <out.json> <n|-1> <model dir> <threads>`),
+so a crash there cannot take the server down. Test hooks: `SORIGUL_FAKE_SPEAKERS=ready|fail|install-fail` (with
+`SORIGUL_FAKE=1`; unset = parts missing until the fake install is run), step time `SORIGUL_FAKE_INSTALL_STEP`.
+NOT VERIFIED on Windows: pip inside the embedded Python, the wheel, the download, the sub-process.
+
 ## POST /api/start  (raw file bytes as body, as 1.1.0)
 Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|auto, default ko),
-`quality` (accurate|fast, default accurate), NEW optional:
+`quality` (accurate|fast|cohere, default accurate; 1.3.0 adds `cohere`), NEW optional:
 - `folder`: "" or an existing folder name; unknown -> 400 `"그런 폴더가 없어요."`
 - `vocab`: `0` | `1` (default 0). With 1 and a non-empty word list the words are passed to Whisper as hotwords.
 - `auto`: `none` | `summary` | `all` (default none). Other values -> 400 `"설정이 올바르지 않아요."`
 - `memo`: URL-encoded UTF-8 text, max 5000 chars, else 400 `"메모가 너무 길어요. 5000자까지 쓸 수 있어요."`
   (`encodeURIComponent` it; the whole URL must stay under ~60 KB).
 `folder` and `memo` are copied into the new record.
+- 1.4.0 `speakers`: `""`/`0`/`off` (default, no split) | `auto` | `2`..`8`. Other values -> 400 `"설정이 올바르지 않아요."`.
+  When asked for and the speaker parts are not installed -> 400 with the `SPK_MISSING` text (check
+  `speakers.ready` in `/api/state` first). The split runs after the transcription (job status `speakers`); if it
+  fails the transcript is still saved and the job ends `done` with `spk_error` set.
+1.3.0 `quality=cohere` (trial engine): when the Cohere engine is not installed -> 400
+`{"error": "Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요."}`
+(check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
+the job shows `vocab: false`, no hotwords), `lang=auto` means the model detects the language. Model download
+on first use as for the other qualities (`downloading`, `dl_done`/`dl_total`, ~933 MB).
 Responses: 200 `{"ok": true, "id": "<job id>"}`; 400 `"빈 파일이에요."` / `"설정이 올바르지 않아요."`;
 413 `"파일이 너무 커요 (8GB까지)."`; 409 `"지금 다른 파일을 받아쓰는 중이에요."` or
 `"AI가 글을 만드는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."`; 500 upload failure.
@@ -129,34 +181,66 @@ transcription job turns `done`, so the first `/api/state` that shows `job.status
 than 20 chars, nothing is started (no error). Note: while that AI job runs, a new upload gets 409.
 
 ## GET /api/state?since=N[&ai=1]
-`{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool},
-  "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>}`
+`{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
+  "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>,
+  "engines": {"cohere": {"installed": bool}},
+  "speakers": {"ready": bool, "mb": 55, "install": <install job|null>, "job": <split job|null>}}`
+  (1.3.0: `cohere` in models/model_mb, and `engines`; 1.4.0: `speakers`)
+- 1.4.0 `speakers.install`: `{"id","status" (installing|downloading|done|error|cancelled),"done","total" (bytes),
+  "error","elapsed"}`. `speakers.job` (split of an existing record): `{"id","rid","status"
+  (decoding|speakers|done|error|cancelled),"progress" 0..1,"count","error","elapsed"}`.
+- 1.4.0 job: status may also be `speakers` (after `transcribing`), plus `"speakers"` (the request value, `""`
+  when off), `"spk_progress"` 0..1, `"spk_count"` (0 when off or failed), `"spk_error"` (Korean text or `""`).
+- `engines.cohere.installed`: torch and transformers are importable (checked once with `importlib.util.find_spec`,
+  nothing is imported at start). With `SORIGUL_FAKE=1` it is `SORIGUL_FAKE_COHERE == "1"` instead.
 - job: `{"id","filename","status" (preparing|downloading|loading|decoding|transcribing|done|error|cancelled),
   "progress" 0..1, "duration","elapsed","eta","error","result_file","record_id","dl_done","dl_total",
   "n_segments","segments" (from index since),"quality","lang",`
   NEW `"folder","vocab" (bool),"auto" ("none"|"summary"|"all"),"auto_started" (bool)}`;
   only when the server runs with SORIGUL_FAKE=1 also `"hotwords"` (string, "" when none).
 - ai: `{"running","installed","version","choices":[{"tag","name","gb","ram","note","ready","recommended"}],
-  "chosen","ram_gb","known"}` (unchanged).
+  "chosen","ram_gb","known", "install": <install job|null>, "can_install": bool}`
+  1.3.1: `can_install` is true on Windows (or when `SORIGUL_FAKE_INSTALL` is set). `install` is the one-button
+  install job: `{"id","status" (downloading|checking|installing|starting|pulling|done|error|cancelled),
+  "done","total" (bytes of the installer download, then of the model pull),"error","manual" (true: show the
+  manual way),"model","model_ready","can_cancel" (only while downloading/pulling),"elapsed"}`.
 - ai_job: `{"id","rid","kinds","kind","model","status" (starting|pulling|notes|writing|done|error|cancelled),
   "step","steps","text","done_kinds","error","pull_done","pull_total","elapsed"}` (unchanged).
 
-## AI endpoints (unchanged)
+## AI endpoints (1.3.1 adds the install ones)
+- 1.3.1 POST `/api/ai/install` -> `{"ok":true,"id"}`; 409 `{"error":"이미 AI 프로그램을 설치하는 중이에요."}` while one is
+  active. Steps: download the official Ollama installer (`OLLAMA_SETUP_URLS`, in order) -> size and `MZ` check ->
+  Authenticode check with PowerShell (status `Valid`, signer contains `OLLAMA_SIGNER`) -> run it silently
+  (`OLLAMA_SETUP_ARGS`) -> wait for the Ollama API (starts it if needed) -> pull the default model. Any failure
+  ends in `status: "error"` with a Korean `error`, and `manual: true` when the user should install by hand.
+  If only the model pull fails the job still ends `done` with `model_ready: false`.
+- 1.3.1 POST `/api/ai/install/cancel` (stops a download or pull; the installer itself is not interrupted),
+  `/api/ai/install/reset` (forgets a finished job) -> `{"ok":true}`.
+- Test hooks: `SORIGUL_FAKE_INSTALL=ok|fail` skips the real download/installer (`fail` = the signature check
+  refuses); `SORIGUL_FAKE_INSTALL_STEP=<seconds>` is how long each fake step takes (default 0.15).
+  NOT VERIFIED on Windows: the download address, the signer name and the silent flags.
 - POST `/api/ai/start?id=&kinds=summary,minutes,tasks&model=<tag>` -> `{"ok":true,"id"}`; 400/404/409.
 - POST `/api/ai/cancel`, `/api/ai/reset`, `/api/ai/launch`, `/api/ai/open-download` -> `{"ok":true}`.
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false}` (defaults dark / true)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full"}` (defaults light / true / "" / fast; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys
   (e.g. `ai_model`) are kept.
+- 1.4.1 `ai_speed`: how long scripts are read before writing. `fast` (default) or `full`; anything else -> 400 as above.
+  See "1.4.1 additions" at the end.
+- 1.4.0 `minutes_style`: an old meeting record of the user's, used as a style sample when the AI writes 회의록.
+  Must be a string (else 400 as above), CRLF is normalised and it is trimmed; longer than 6000 chars -> 400
+  `"예전 회의록은 6000자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요."`. `""` switches it off. The prompt gets only a
+  skeleton of it (`style_skeleton`: first ~1000 chars, long lines cut to their first and last words) between
+  `[예전 회의록 보기]` and `[예전 회의록 보기 끝]`, with rules to copy the structure and tone but none of its content.
 
 ## AI document formats
 - 요약: `## 소제목` sections (first is `## 한눈에 보기`), `- ` bullets ending with ` [stamp]`.
 - 회의록: `# 회의록`, `## ...` sections, bullets end with ` [stamp]` where they rest on the script.
-- 할 일: unchanged, one line per task `담당자 | 할 일 | 기한 | 근거`, or `없음`.
+- 할 일: unchanged, one line per task `담당자 | 할 일 | 기한 | 시각`, or `없음` (1.4.1 뒤: the 4th cell is a time stamp like `[12:40]` and may be left out; older records have a free-text reason there).
 - stub/fake_ollama.py answers now carry stamps at the end of summary/minutes bullets
   (e.g. `- 견적서 재발송 [00:10]`); the rest of the text is unchanged.
 
@@ -172,5 +256,62 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
   `SORIGUL_FAKE=1 SORIGUL_OLLAMA=http://127.0.0.1:<ollama port> venv/bin/python <copy>/Sorigul/app/sorigul.py --no-browser --port <port>`
   and `venv/bin/python stub/fake_ollama.py <ollama port> [model tags already present...]`
   (with no tags the first AI start pulls the model, which the stub fakes in ~0.5 s).
-- Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-1.2.0.zip`),
+- 1.3.0: `python sorigul.py --selfcheck-cohere` prints ASCII lines (`torch <ver>`, `transformers <ver>`,
+  `torchaudio <ver>`, `TRANSCRIBE OK|NO`, `WORD_TIMING OK|NO`) and exits 0 when transcription can work,
+  1 otherwise. Details go to `runtime/log.txt`. Used by `app/setup-cohere.ps1`.
+- Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-<VERSION>.zip`),
   `t/run_api_test.sh` (runs the old `t/api_test.sh` against a temp copy).
+
+## 1.4.1 additions
+
+### Materials words (자료 낱말) — per-record hint words taken from a planning document
+- Constants: `MAX_TERMS` = 30 words per record, `DOC_MAX_BYTES` = 20 MB per file. Words follow the 단어장 word rules
+  (2-24 chars, no control chars); duplicates (case-insensitive) are dropped.
+- `POST /api/terms/extract?name=<file name>` — body: the file bytes, or plain UTF-8 text when `name` is missing or ends
+  in `.txt`/`.md`. Reads `.txt .md .docx .pptx .xlsx .hwpx` with the standard library only (zip + XML). 200
+  `{"words": [...], "chars": <chars read>, "max": 30}`. 400 with a plain-Korean message for `.pdf`, `.hwp`, `.doc`,
+  `.ppt`, `.xls`, unknown types, broken files, empty text, files over the size limit. Nothing is stored.
+  Words are picked by rules (`extract_terms`), not by the AI: quoted words, Latin-letter words, names before
+  님/매니저/팀장… , and nouns that repeat; common words are filtered out.
+- `POST /api/start` takes `terms=<words joined by "\n">` (URL-encoded). Bad words -> 400. The words are merged with the
+  단어장 words into Whisper `hotwords` (`merge_hotwords`; terms first) — the Cohere engine ignores them while
+  transcribing. The job snapshot has `"terms": <count>`; the record stores `terms` (list).
+- `POST /api/record/save` accepts `"terms": [...]` (same rules; replaces the list).
+- Record view (`GET /api/record`): `terms` (list), `can_undo_fix` (bool).
+- `POST /api/record/fix-suggest {"id", "words"?}` -> `{"suggestions": [{"from", "to", "count", "sample"}], "words": [...],
+  "can_undo_fix"}`. Looks in the current `script` for near-misses of the record's terms (or of `words` when given):
+  the same word written with spaces, or within a small jamo edit distance (`suggest_fixes`). Hangul-vs-Latin
+  spellings of the same word are not matched.
+- `POST /api/record/fix-apply {"id", "fixes": [{"from", "to"}]}` -> the record view plus `"changed": <places>`. Each pair
+  is replaced in `script` and in the stored segment texts. Bad pairs -> 400 `"바꿀 말이 올바르지 않아요."`; nothing found
+  -> 400 `"바꿀 곳을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요."`. The state before the change is kept once in `fix_undo`.
+- `POST /api/record/fix-undo {"id"}` -> the record view, script and segment texts as before the last apply; 400
+  `"되돌릴 것이 없어요."` when there is nothing to undo. Editing the script by hand (or splitting speakers again) drops
+  `fix_undo`.
+
+### POST /api/doc/text?name=<file name>
+Body: file bytes. Returns the text of a document for the 예전 회의록 box: `{"text": <cut to 6000 chars>, "chars": <full
+length>, "cut": bool}`. Same file types and errors as `/api/terms/extract`. Nothing is stored (the page then saves it
+with `POST /api/settings {"minutes_style": ...}`).
+
+### Summary speed
+- Setting `ai_speed`: `fast` (default) | `full`.
+  - `fast`: the script is first condensed (`condense_script`: filler words and back-channel-only sentences removed,
+    time stamps and speaker names kept), read in chunks of `AI_FAST_CHUNK` = 4500 chars with notes of at most
+    `AI_FAST_NOTE_TOKENS` = 380 tokens ("the 8 most important lines").
+  - `full`: the 1.4.0 behaviour (`AI_CHUNK` = 3500, `AI_NOTE_TOKENS` = 700, nothing removed).
+  - Scripts up to `AI_DIRECT_MAX` = 4000 chars (after condensing in `fast`) skip the notes step.
+- Prompts are ordered for Ollama's prompt cache: the constant instructions (notes) or the source text (documents)
+  come first, the part that changes comes last. Making 요약 + 회의록 + 할 일 in one job reads the script once.
+- The notes cache key includes the mode, so `fast` and `full` notes are kept apart.
+- `default_ai_model` now always prefers the first entry of `AI_MODELS` (`gemma3:4b`); the larger model is used only
+  when the user picked it (stored `ai_model`) or when it is the only one installed. Requests send `keep_alive: "30m"`.
+- `ai_job` snapshot adds `"speed"` (`fast`|`full`), `"proc"` (`"gpu"`|`"cpu"`|`"mixed"`|`""` — read from Ollama
+  `GET /api/ps`: `size_vram` against `size`), and `"eta"` (seconds left, int, or null until the first step is done).
+
+### Speakers
+- `assign_speakers` now also runs `split_mixed_segments` (a transcript segment in which a second speaker has at least
+  0.7 s and 20 % of the time is split at a sentence boundary; needs two or more sentences and 1.5 s) and
+  `smooth_speakers` (a run of at most 3 s / 30 chars between two runs of the same speaker is given to that speaker
+  when the cut falls mid-sentence and the gap is under 1 s; skipped when fewer than half of the segments end with
+  sentence punctuation). Both are rules on text and times; they were tested on made-up text only.

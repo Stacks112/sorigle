@@ -1,6 +1,6 @@
 // 화면을 눈으로 확인하기 위한 데모 페이지를 만든다.
 // 쓰는 법: node uitest/make_demo.js  ->  demo/index.html (서버 없이 열리는 한 파일)
-// 시작 화면은 주소 끝의 #으로 고른다: #home #records #record #record-tasks #new #vocab #recorder #settings (+ &light)
+// 시작 화면은 주소 끝의 #으로 고른다: #home #records #record #record-tasks #new #vocab #recorder #settings (+ &dark, 예전 주소의 &light 도 됨)
 const fs = require("fs");
 const path = require("path");
 
@@ -42,7 +42,11 @@ const SCRIPT = [
   ["10:38", "체험단 모집 글은 제가 쓸게요. 신청 양식은 준호 씨가 간단하게 만들어 줄 수 있죠?"],
   ["10:55", "네, 목요일까지 만들어 둘게요. 신청한 분들한테 자동으로 안내 메일이 가게도 해 둘게요."],
   ["11:30", "좋아요. 오늘 정한 건 제가 정리해서 공유할게요. 다음 회의는 다음 주 목요일 오전 10시예요. 수고 많으셨어요."]
-].map(([t, x]) => "[" + t + "] " + x).join("\n\n") + "\n";
+];
+// 말한 사람 (1.4.0): 문단마다 누가 말했는지. 1번은 이름을 바꾸지 않은 채로 둬서 두 가지 표시를 다 보여 준다.
+const WHO = [1, 1, 2, 1, 2, 1, 3, 1, 2, 3, 1, 1, 4, 1, 4, 1, 3, 1, 4, 3, 1, 4, 2, 1];
+const SPEAKERS = [{ n: 1, name: "참석자 1" }, { n: 2, name: "박준호" }, { n: 3, name: "이서연" }, { n: 4, name: "김민지" }];
+const SCRIPT_TEXT = SCRIPT.map(([t, x], i) => "[" + t + "] " + SPEAKERS[WHO[i] - 1].name + ": " + x).join("\n\n") + "\n";
 
 const SUMMARY = `## 한눈에 보기
 3분기 신제품 출시 준비 상황을 점검하고, 출시일을 7월 넷째 주 화요일로 일주일 미루기로 했다. [03:58]
@@ -102,7 +106,7 @@ const TASKS = `김민지 | 지난 분기 가입 자료로 요금제 비교표 �
 
 const DATA = {
   main: "20261209-140212-a1b2c3",
-  script: SCRIPT, summary: SUMMARY, minutes: MINUTES, tasks: TASKS,
+  script: SCRIPT_TEXT, speakers: SPEAKERS, summary: SUMMARY, minutes: MINUTES, tasks: TASKS,
   memo: "대표님께 출시일 바뀐 것 꼭 말씀드리기.\n한빛물산 견적은 비교표 나오고 나서 보내기.",
   folders: ["회사", "개인"],
   words: ["김민지", "박준호", "이서연", "한빛물산", "소리글", "3분기 로드맵"],
@@ -127,11 +131,11 @@ const MOCK = `
   var D = ${JSON.stringify(DATA)};
   var SILENT = ${JSON.stringify(silentWav(2))};
   var hash = (location.hash || "#home").slice(1).split("&");
-  var start = hash[0] || "home", light = hash.indexOf("light") >= 0;
+  var start = hash[0] || "home", light = hash.indexOf("dark") < 0;
   document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
   try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
   var now = Date.now() / 1000;
-  var settings = { theme: light ? "light" : "dark", keep_audio: true };
+  var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast" };
   var vocab = D.words.slice(), folders = D.folders.slice();
   var KINDS = ["summary", "minutes", "tasks"];
   var recs = D.records.map(function (r) {
@@ -143,7 +147,8 @@ const MOCK = `
     if (!main && r.has[2]) docs.tasks = { text: "김민지 | 데모 할 일 | - | [00:00]" };
     return { id: r.id, title: r.title, filename: r.filename, created: c.getTime() / 1000, date: c.toISOString().slice(0, 10),
              people: r.people || "", duration: r.duration, script: script, docs: docs, has_segments: true,
-             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio };
+             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio,
+             speakers: main ? D.speakers.length : 0, speaker_names: main ? D.speakers.map(function (s) { return { n: s.n, name: s.name }; }) : [] };
   });
   function brief(r) {
     return { id: r.id, title: r.title, created: r.created, date: r.date, duration: r.duration,
@@ -154,14 +159,14 @@ const MOCK = `
   function find(id) { return recs.filter(function (r) { return r.id === id; })[0]; }
   function json(obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } })); }
   function text(t) { return Promise.resolve(new Response(t, { status: 200, headers: { "Content-Type": "text/plain" } })); }
-  var AI = { running: true, installed: true, version: "0.0.0", known: true, ram_gb: 16, chosen: "gemma3:4b",
+  var AI = { running: true, installed: true, version: "0.0.0", known: true, ram_gb: 16, chosen: "gemma3:4b", install: null, can_install: false,
              choices: [{ tag: "gemma3:4b", name: "Gemma 3 4B", gb: 3.3, ram: 8, note: "대부분의 PC에 알맞아요", ready: true, recommended: true },
                        { tag: "gemma3:12b", name: "Gemma 3 12B", gb: 8.1, ram: 24, note: "더 꼼꼼하지만 느려요", ready: false, recommended: true }] };
   window.fetch = function (url, o) {
     o = o || {};
     var u = new URL(url, "http://demo.local"), p = u.pathname, q = u.searchParams, m = (o.method || "GET").toUpperCase();
     var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
-    if (p === "/api/state") return json({ app: "sorigul", version: "1.2.0", job: null, models: { accurate: true, fast: true }, model_mb: { accurate: 1600, fast: 500 }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
+    if (p === "/api/state") return json({ app: "sorigul", version: "1.4.1", job: null, speakers: { ready: true, mb: 55, install: null, job: null }, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
     if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }) });
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
     if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
@@ -177,6 +182,18 @@ const MOCK = `
       Object.keys(body).forEach(function (k) { if (k === "docs") Object.keys(body.docs).forEach(function (d) { r.docs[d] = { text: body.docs[d] }; }); else r[k] = body[k]; });
       return json({ ok: true, brief: brief(r) });
     }
+    if (p === "/api/record/speaker-name" && r) {
+      var who = r.speaker_names.filter(function (s) { return String(s.n) === q.get("n"); })[0], nm = (q.get("name") || "").trim();
+      if (!who) return json({ error: "그 참석자를 찾지 못했어요." }, 400);
+      if (!nm || nm.length > 20 || /[:\\[\\]]/.test(nm)) return json({ error: "이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요." }, 400);
+      if (r.speaker_names.some(function (s) { return s !== who && s.name === nm; })) return json({ error: "이미 다른 참석자가 쓰는 이름이에요." }, 400);
+      r.script = r.script.split("\\n").map(function (line) {
+        var m = /^(\\[[0-9:]+\\] )?/.exec(line)[0];
+        return line.slice(m.length).indexOf(who.name + ": ") === 0 ? m + nm + ": " + line.slice(m.length + who.name.length + 2) : line;
+      }).join("\\n");
+      who.name = nm; return json(r);
+    }
+    if (p === "/api/record/speakers" && r) return json({ error: "미리보기에서는 말한 사람을 다시 나눌 수 없어요." }, 400);
     if (p === "/api/record/delete" && r) { recs.splice(recs.indexOf(r), 1); return json({ ok: true }); }
     if (p === "/api/record/text" && r) return text(q.get("ts") === "1" ? r.script : r.script.replace(/\\[[0-9:]+\\]\\s?/g, ""));
     if (p === "/api/record/srt" && r) return text("1\\n00:00:00,000 --> 00:00:21,000\\n데모 자막이에요.\\n");

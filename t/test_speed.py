@@ -1,0 +1,435 @@
+# -*- coding: utf-8 -*-
+"""요약 빨리 만들기(1.4.1) 시험: 군말 덜어내기, 프롬프트 차례, 기본 모델 고르기, '빠르게/꼼꼼하게' 설정,
+남은 시간과 CPU/그래픽 카드 표시, 자료 파일에서 글 읽기(/api/doc/text).
+
+진짜 AI는 쓰지 않는다 (stub/fake_ollama.py). 시험에 쓰는 글은 모두 지어낸 것이다.
+쓰는 법: venv/bin/python -I t/test_speed.py   (끝에 "RESULT: n passed, m failed")
+"""
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TMP = Path(tempfile.mkdtemp(prefix="sorigul-speed-"))
+APP = TMP / "Sorigul" / "app"
+APP.mkdir(parents=True)
+for name in ("sorigul.py", "index.html"):
+    shutil.copy(ROOT / "pkg" / "Sorigul" / "app" / name, APP / name)
+os.environ["SORIGUL_FAKE"] = "1"
+for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "all_proxy", "ALL_PROXY"):
+    os.environ.pop(k, None)   # 이 PC 안의 서버만 쓴다
+os.environ["no_proxy"] = "*"
+sys.path.insert(0, str(APP))
+
+import sorigul as s  # noqa: E402
+
+AUDIO = (ROOT / "t" / "녹음_테스트.m4a").read_bytes()
+
+
+def free_port():
+    k = socket.socket()
+    k.bind(("127.0.0.1", 0))
+    p = k.getsockname()[1]
+    k.close()
+    return p
+
+
+def long_script(paras=100):
+    """지어낸 회의 글. 문단마다 군말과 맞장구가 섞여 있다. 4000자를 넘겨서 '조각으로 나눠 읽기'로 간다."""
+    out = []
+    for i in range(paras):
+        out.append("[%02d:%02d] 참석자 %d: 어 그러니까 이번 주 견적서는 이제 금요일까지 다시 보내기로 했습니다. 네. 맞아요. "
+                   "음 그리고 회의실 예약은 약간 서둘러서 %d번 방으로 잡아 두겠습니다. 그냥 발표 자료도 같이 검토하면 좋겠습니다."
+                   % (i // 2, (i % 2) * 30, i % 3 + 1, i + 1))
+    return "\n\n".join(out)
+
+
+class Condense(unittest.TestCase):
+    def test_drops_fillers_and_nods_but_keeps_heads(self):
+        src = ("[00:00] 김민지: 어 그러니까 견적서는 이제 금요일까지 보내겠습니다. 네. 맞아요.\n\n"
+               "[00:30] 참석자 2: 네.\n\n"
+               "[01:00] 박준호: 음, 회의실은 제가 약간 일찍 잡아 둘게요. 회의실은 제가 약간 일찍 잡아 둘게요.")
+        out = s.condense_script(src)
+        self.assertEqual(out, "[00:00] 김민지: 견적서는 금요일까지 보내겠습니다.\n\n[01:00] 박준호: 회의실은 제가 일찍 잡아 둘게요.")
+
+    def test_keeps_numbers_and_words_that_only_look_like_fillers(self):
+        # 숫자가 든 문장은 그대로. 낱말 안에 든 '어', '이제', '막'은 건드리지 않는다.
+        src = "[00:00] 어 3월 2일까지 이제 5개 보냅니다. 어제 받은 이제품은 막대 모양이고 아이디어 회의 때 음악을 틀었습니다."
+        out = s.condense_script(src)
+        self.assertIn("어 3월 2일까지 이제 5개 보냅니다.", out)
+        for word in ("어제", "이제품은", "막대", "아이디어", "음악을"):
+            self.assertIn(word, out)
+
+    def test_plain_text_without_marks_and_empty(self):
+        self.assertEqual(s.condense_script("어 그냥 해 보겠습니다.\n\n\n네."), "해 보겠습니다.")
+        self.assertEqual(s.condense_script(""), "")
+        self.assertEqual(s.condense_script(None), "")
+
+    def test_gets_shorter_on_a_long_talk(self):
+        src = long_script()
+        out = s.condense_script(src)
+        self.assertLess(len(out), len(src) * 0.9)
+        self.assertEqual(out.count("\n\n"), src.count("\n\n"))       # 문단 수는 그대로
+        self.assertEqual(out.count("금요일까지"), src.count("금요일까지"))
+
+
+class Prompts(unittest.TestCase):
+    REC = {"title": "회의", "segments": []}
+
+    def test_notes_prompt_keeps_the_same_start_for_every_piece(self):
+        a = s.prompt_notes(self.REC, "첫 조각", 1, 12, True)
+        b = s.prompt_notes(self.REC, "둘째 조각", 2, 12, True)
+        same = os.path.commonprefix([a, b])
+        self.assertIn("아래는 받아쓴 글의 일부(", same)                # 바뀌는 것(차례와 글)은 맨 뒤에만 있다
+        self.assertTrue(a.endswith("(1/12)입니다.\n[받아쓴 글]\n첫 조각"))
+        self.assertIn("8줄 안쪽", a)
+        full = s.prompt_notes(self.REC, "첫 조각", 1, 12)
+        self.assertNotIn("8줄 안쪽", full)
+        self.assertIn("빠짐없이", full)
+
+    def test_doc_prompts_share_the_source_part(self):
+        heads = set()
+        for kind in s.DOC_KINDS:
+            p = s.prompt_doc(kind, self.REC, "- 메모 한 줄 [00:10]", "메모")
+            head, ask = p.split("[메모 끝]")
+            heads.add(head)
+            self.assertIn("[메모]\n- 메모 한 줄 [00:10]\n", head)
+            self.assertIn("위 [메모]", ask)
+        self.assertEqual(len(heads), 1)
+
+    def test_notes_prompt_asks_for_marked_task_lines(self):
+        plain = s.prompt_notes(self.REC, "글", 1, 2, True)
+        self.assertIn("'- 할 일: '로 시작", plain)
+        self.assertIn("8줄에 세지 않습니다", plain)
+        self.assertNotIn("8줄에 세지 않습니다", s.prompt_notes(self.REC, "글", 1, 2))
+        self.assertNotIn("참석자 2' 같은 표시", plain)                # 말한 사람을 나누지 않은 기록
+        with_spk = {"title": "회의", "segments": [{"start": 0, "end": 1, "text": "가", "spk": 1}]}
+        self.assertIn("참석자 2' 같은 표시", s.prompt_notes(with_spk, "글", 1, 2, True))
+        self.assertIn("참석자 2' 같은 표시", s.prompt_doc("tasks", with_spk, "글", "받아쓴 글"))
+
+    def test_task_lines_are_picked_out_of_the_notes(self):
+        notes = "(1/2)\n- 포장은 초록색 상자로 정함 [01:40]\n- 할 일: 참석자 2가 내일까지 인쇄소에 수량 확인하기 [01:02]\n" \
+                "- - 할 일: 참석자 3 금요일까지 문구 고쳐 보내기 [01:25]\n\n(2/2)\n- **할 일**: 미정, 공지문 쓰기\n- 할 일은 없었음\n- 할 일: -"
+        self.assertEqual(s.task_lines(notes), [
+            "- 참석자 2가 내일까지 인쇄소에 수량 확인하기 [01:02]",
+            "- 참석자 3 금요일까지 문구 고쳐 보내기 [01:25]",
+            "- 미정, 공지문 쓰기"])
+        src, label = s.doc_source("tasks", notes, "메모")
+        self.assertEqual(label, "할 일 메모")
+        self.assertNotIn("초록색", src)
+        self.assertEqual(s.doc_source("summary", notes, "메모"), (notes, "메모"))      # 요약과 회의록은 메모를 그대로 읽는다
+        self.assertEqual(s.doc_source("tasks", "- 메모만 있음", "메모"), ("- 메모만 있음", "메모"))
+        self.assertEqual(s.doc_source("tasks", notes, "받아쓴 글"), (notes, "받아쓴 글"))
+        p = s.prompt_doc("tasks", self.REC, src, label)
+        self.assertIn("위 [할 일 메모]를 읽고", p)
+        self.assertIn("같은 일은 하나로 합치고", p)
+        self.assertIn("담당자 | 할 일 | 기한 | 시각", p)
+        self.assertIn("위 [받아쓴 글]을 읽고", s.prompt_doc("tasks", self.REC, "글", "받아쓴 글"))
+
+    def test_old_notes_are_not_reused_after_the_notes_change(self):
+        import inspect
+        self.assertIn('"\\nnotes" + NOTES_VER', inspect.getsource(s.run_ai_job))
+
+
+class ShrinkKeepsTasks(unittest.TestCase):
+    def test_task_lines_are_set_aside_and_talk_goes_back_to_plain_notes(self):
+        body, todo = s.split_task_notes("(1/2)\n- 상자 크기를 줄이기로 함 [00:40]\n- 할 일: 참석자 3이 견본 주문하기 [02:05]\n"
+                                        "- 할 일: 참석자 2가 배송 방식 설명 [03:00]")
+        self.assertEqual(body, "(1/2)\n- 상자 크기를 줄이기로 함 [00:40]\n- 참석자 2가 배송 방식 설명 [03:00]")
+        self.assertEqual(todo, "- 할 일: 참석자 3이 견본 주문하기 [02:05]")
+
+    def test_shrinking_long_notes_does_not_lose_the_task_lines(self):
+        class Job:
+            speed, kinds, model = "fast", ["tasks"], "m"
+            def set(self, **kw): pass
+        asked = []
+        def fake_chat(job, prompt, max_tokens=0, live=True):
+            asked.append(prompt)
+            if "절반 길이로" in prompt:
+                return "- 줄인 메모"
+            return "- 긴 메모 " + "가" * 900 + "\n- 할 일: 참석자 3이 견본 %d 주문하기 [02:05]" % len(asked)
+        old = s.ai_chat
+        s.ai_chat = fake_chat
+        try:
+            notes = s.make_notes(Job(), {"title": "회의"}, ("[00:10] 참석자 1: 말 " + "나" * 400 + "\n\n") * 60)
+        finally:
+            s.ai_chat = old
+        shrinks = [p for p in asked if "절반 길이로" in p]
+        self.assertTrue(shrinks and not any("할 일:" in p.split("[메모]")[1] for p in shrinks))
+        self.assertEqual(len(s.task_lines(notes)), len(asked) - len(shrinks))
+        self.assertTrue(notes.startswith("- 줄인 메모"))
+
+
+class CleanTasks(unittest.TestCase):
+    def test_lines_that_only_retell_an_explanation_are_dropped(self):
+        notes = ("- 포장 상자 크기를 줄이기로 함 [00:40]\n"
+                 "- 할 일: 참석자 2가 새 상자 치수 설명 [01:10]\n"
+                 "- 할 일: 참석자 3이 금요일까지 견본 주문하기 [02:05]\n"
+                 "- 할 일: 참석자 2가 배송 방식 소개함.\n"
+                 "- 할 일: 참석자 4가 거래처에 바뀐 치수 설명하기 [03:00]")
+        self.assertEqual(s.task_lines(notes), [
+            "- 참석자 3이 금요일까지 견본 주문하기 [02:05]",
+            "- 참석자 4가 거래처에 바뀐 치수 설명하기 [03:00]"])
+        raw = ("참석자 2 | 새 상자 치수 설명 | - | [01:10]\n"
+               "참석자 3 | 견본 주문하기 | 금요일 | [02:05]\n"
+               "참석자 2 | 배송 방식 설명 진행 | - | -\n"
+               "참석자 2 | 새 상자 관련하여 설명 제공 | - | [01:40]")
+        self.assertEqual(s.clean_tasks(raw), "참석자 3 | 견본 주문하기 | 금요일 | [02:05]")
+
+    def test_same_task_once_and_nobody_last(self):
+        raw = ("담당자 | 할 일 | 기한 | 시각\n---|---|---|---\n"
+               "미정 | 공지문 쓰기 | - | 공지문 쓰기\n"
+               "1. **참석자 2** | 인쇄소에 수량 확인하기 | 내일 | [01:02]\n"
+               "- 미정 | 인쇄소에 수량 확인하기. | - | -\n"
+               "참석자 3 | 문구 고쳐 보내기 | 없음 | 문구 고쳐 보내기 [01:25]\n"
+               "- | 회의실 잡기 | 금요일 | 금요일에 회의실이 필요하다고 함\n"
+               "참석자 2 | 할 일 | - | -\n")
+        self.assertEqual(s.clean_tasks(raw).split("\n"), [
+            "참석자 2 | 인쇄소에 수량 확인하기 | 내일 | [01:02]",
+            "참석자 3 | 문구 고쳐 보내기 | - | [01:25]",
+            "미정 | 공지문 쓰기 | -",
+            "미정 | 회의실 잡기 | 금요일 | 금요일에 회의실이 필요하다고 함"])
+
+    def test_owner_found_later_wins_over_nobody(self):
+        out = s.clean_tasks("미정 | 견적서 보내기 | - | -\n김민지 | 견적서 보내기 | 금요일 | [00:10]")
+        self.assertEqual(out, "김민지 | 견적서 보내기 | 금요일 | [00:10]")
+
+    def test_text_without_rows_is_kept(self):
+        self.assertEqual(s.clean_tasks("없음"), "없음")
+        self.assertEqual(s.clean_tasks("할 일을 찾지 못했어요."), "할 일을 찾지 못했어요.")
+
+    def test_clean_doc_fixes_common_slips(self):
+        self.assertEqual(s.clean_doc("summary", "- 일정을 미룸 [1:03:05\n- 다음 [22:57] 끝 [3:10"), "- 일정을 미룸 [1:03:05]\n- 다음 [22:57] 끝 [3:10]")
+        self.assertEqual(s.clean_doc("minutes", "- 회의명: (확인 필요) [확인 필요]\n- 일시: [확인 필요]"), "- 회의명: 확인 필요\n- 일시: 확인 필요")
+        self.assertEqual(s.clean_doc("tasks", "가 | 나 | - | 나"), "가 | 나 | -")
+
+
+class Prompts2(unittest.TestCase):
+    def test_default_model_is_the_fast_one(self):
+        small, big = s.AI_MODELS[0]["tag"], s.AI_MODELS[-1]["tag"]
+        self.assertNotEqual(small, big)
+        self.assertEqual(s.default_ai_model(set()), small)
+        self.assertEqual(s.default_ai_model({small, big}), small)
+        self.assertEqual(s.default_ai_model({big}), big)             # 큰 모델만 받아 둔 PC에서는 그걸 쓴다
+
+    def test_proc_reads_what_the_ai_program_reports(self):
+        real = s.ollama_get
+        try:
+            for size, vram, want in ((1000, 1000, "gpu"), (1000, 0, "cpu"), (1000, 400, "mixed"), (0, 0, "")):
+                s.ollama_get = lambda path, timeout=2.0, a=size, b=vram: {"models": [{"name": "gemma3:4b", "size": a, "size_vram": b}]}
+                self.assertEqual(s.ai_proc("gemma3:4b"), want)
+            self.assertEqual(s.ai_proc("other:1b"), "")
+
+            def broken(path, timeout=2.0):
+                raise OSError("꺼져 있음")
+            s.ollama_get = broken
+            self.assertEqual(s.ai_proc("gemma3:4b"), "")
+        finally:
+            s.ollama_get = real
+
+
+class Server:
+    def __init__(self):
+        self.dir = TMP / ("srv-%d" % time.monotonic_ns())
+        (self.dir / "Sorigul" / "app").mkdir(parents=True)
+        for name in ("sorigul.py", "index.html"):
+            shutil.copy(APP / name, self.dir / "Sorigul" / "app" / name)
+        self.port = free_port()
+        self.base = "http://127.0.0.1:%d" % self.port
+        self.oport = free_port()
+        self.stub = subprocess.Popen([sys.executable, str(ROOT / "stub" / "fake_ollama.py"), str(self.oport), "gemma3:4b"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        env = dict(os.environ, SORIGUL_FAKE="1", SORIGUL_OLLAMA="http://127.0.0.1:%d" % self.oport)
+        self.out = open(self.dir / "server.out", "w")
+        self.proc = subprocess.Popen([sys.executable, str(self.dir / "Sorigul" / "app" / "sorigul.py"), "--no-browser",
+                                      "--port", str(self.port)], env=env, stdout=self.out, stderr=subprocess.STDOUT)
+        for _ in range(80):
+            try:
+                self.get("/api/ping")
+                return
+            except Exception:
+                time.sleep(0.1)
+        raise RuntimeError("server did not start")
+
+    def stop(self):
+        for p in (self.proc, self.stub):
+            p.terminate()
+            try:
+                p.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                p.kill()
+        self.out.close()
+
+    def call(self, method, path, body=None):
+        data = body if isinstance(body, (bytes, type(None))) else json.dumps(body).encode("utf-8")
+        if method == "POST" and data is None:
+            data = b""
+        req = urllib.request.Request(self.base + path, data=data, method=method)
+        if body is not None and not isinstance(body, bytes):
+            req.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status, json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode("utf-8"))
+
+    def get(self, path):
+        return self.call("GET", path)[1]
+
+    def post(self, path, body=None):
+        return self.call("POST", path, body)
+
+    def ai_log(self):
+        with urllib.request.urlopen("http://127.0.0.1:%d/__log" % self.oport, timeout=5) as r:
+            return [x for x in json.loads(r.read().decode("utf-8")) if "chat" in x]
+
+    def transcribe(self):
+        code, j = self.post("/api/start?name=" + urllib.parse.quote("회의.m4a") + "&lang=ko&auto=none", AUDIO)
+        assert code == 200, j
+        end = time.time() + 60
+        while time.time() < end:
+            job = self.get("/api/state")["job"]
+            if job and job["status"] in ("done", "error", "cancelled"):
+                break
+            time.sleep(0.1)
+        self.post("/api/reset")
+        return job["record_id"]
+
+    def run_ai(self, rid, kinds):
+        """AI 일을 끝까지 돌리고, 도는 동안 본 상태들과 그동안 AI가 받은 요청을 돌려준다."""
+        before = len(self.ai_log())
+        code, j = self.post("/api/ai/start?id=%s&kinds=%s&model=gemma3:4b" % (rid, kinds))
+        assert code == 200, j
+        seen = []
+        end = time.time() + 90
+        while time.time() < end:
+            job = self.get("/api/state")["ai_job"]
+            seen.append(job)
+            if job["status"] in ("done", "error", "cancelled"):
+                break
+            time.sleep(0.05)
+        self.post("/api/ai/reset")
+        return seen, self.ai_log()[before:]
+
+
+def docx_bytes(paragraphs):
+    body = "".join("<w:p><w:r><w:t>%s</w:t></w:r></w:p>" % p for p in paragraphs)
+    xml = ('<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+           "<w:body>%s</w:body></w:document>" % body)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+class Api(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = Server()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.stop()
+
+    def test_1_setting(self):
+        srv = self.srv
+        self.assertEqual(srv.get("/api/state")["version"], "1.4.1")
+        self.assertEqual(srv.get("/api/settings")["ai_speed"], "fast")
+        code, j = srv.post("/api/settings", {"ai_speed": "full"})
+        self.assertEqual((code, j["ai_speed"]), (200, "full"))
+        self.assertEqual(srv.post("/api/settings", {"ai_speed": "turbo"})[0], 400)
+        self.assertEqual(srv.post("/api/settings", {"theme": "dark"})[1]["ai_speed"], "full")   # 다른 설정을 바꿔도 남는다
+        self.assertEqual(srv.post("/api/settings", {"ai_speed": "fast"})[1]["ai_speed"], "fast")
+
+    def test_2_fast_reads_less_and_full_reads_all(self):
+        srv = self.srv
+        rid = srv.transcribe()
+        script = long_script()
+        self.assertGreater(len(script), s.AI_DIRECT_MAX * 2)
+        self.assertEqual(srv.post("/api/record/save?id=" + rid, {"script": script})[0], 200)
+
+        # 빠르게 (기본)
+        seen, log = srv.run_ai(rid, "summary,minutes")
+        self.assertEqual(seen[-1]["status"], "done", seen[-1])
+        self.assertEqual({x["speed"] for x in seen}, {"fast"})
+        self.assertEqual(seen[-1]["proc"], "cpu")                    # 가짜 AI는 그래픽 카드 없이 도는 것으로 답한다
+        self.assertIsNone(seen[-1]["eta"])                           # 끝나면 남은 시간이 없다
+        etas = [x["eta"] for x in seen if x["status"] in ("notes", "writing") and x["eta"] is not None]
+        self.assertTrue(etas and all(isinstance(e, int) and 0 <= e < 600 for e in etas), etas[:5])
+        notes = [x for x in log if x["options"]["num_predict"] == s.AI_FAST_NOTE_TOKENS]
+        docs = [x for x in log if x["options"]["num_predict"] == 1800]
+        short = s.condense_script(script)
+        self.assertEqual(len(notes), len(s.split_chunks(short, s.AI_FAST_CHUNK)))
+        self.assertEqual(len(docs), 2)
+        self.assertEqual(len(log), len(notes) + len(docs))           # 가짜 AI의 메모는 짧아서 줄이기 단계가 없다
+        fast_chars = sum(x["chars"] for x in notes)
+        self.assertEqual({x["keep_alive"] for x in log}, {"30m"})
+        self.assertTrue(all("아래는 받아쓴 글의 일부(" not in x["head"] for x in notes))   # 바뀌는 부분은 뒤에 있다
+
+        # 같은 글, 같은 방식이면 메모를 다시 만들지 않는다
+        seen, log = srv.run_ai(rid, "tasks")
+        self.assertEqual((seen[-1]["status"], len(log)), ("done", 1))
+        # 할 일은 메모의 '할 일' 줄만 읽혀서 만든다 (1.4.1 뒤, 2026-12-15). 같은 일은 한 번만 남는다.
+        self.assertEqual(log[0]["options"]["num_predict"], s.AI_TASK_TOKENS)
+        self.assertLess(log[0]["chars"], 2500)
+        tasks = srv.get("/api/record?id=" + rid)["docs"]["tasks"]["text"]
+        self.assertEqual(tasks.split("\n")[0], "김민지 | 견적서 다시 보내기 | 금요일 | 민지 씨가 금요일까지 보내기로 함")
+        self.assertTrue(tasks.split("\n")[-1].startswith("미정 | "))
+
+        # 꼼꼼하게: 메모를 새로 만들고, 글을 다 읽힌다
+        srv.post("/api/settings", {"ai_speed": "full"})
+        seen, log = srv.run_ai(rid, "summary")
+        self.assertEqual(seen[-1]["status"], "done", seen[-1])
+        self.assertEqual({x["speed"] for x in seen if x["status"] != "pulling"} - {""}, {"full"})
+        notes = [x for x in log if x["options"]["num_predict"] == s.AI_NOTE_TOKENS]
+        self.assertEqual(len(notes), len(s.split_chunks(script, s.AI_CHUNK)))
+        self.assertGreater(len(notes), 0)
+        self.assertGreater(sum(x["chars"] for x in notes), fast_chars)
+        srv.post("/api/settings", {"ai_speed": "fast"})
+
+        # 다시 빠르게로 돌아오면 꼼꼼하게 만든 메모를 쓰지 않는다 (메모는 방식마다 따로)
+        seen, log = srv.run_ai(rid, "summary")
+        self.assertGreater(len(log), 1)
+
+    def test_3_short_talk_goes_straight_in_both_modes(self):
+        srv = self.srv
+        rid = srv.transcribe()
+        seen, log = srv.run_ai(rid, "summary")
+        self.assertEqual((seen[-1]["status"], len(log)), ("done", 1))
+        self.assertEqual(log[0]["options"]["num_predict"], 1800)
+
+    def test_4_doc_text(self):
+        srv = self.srv
+        q = urllib.parse.quote
+        code, j = srv.post("/api/doc/text?name=" + q("지난 회의록.txt"), "주간 회의 결과\r\n\r\n1. 안건\r\n 가. 견적".encode("utf-8"))
+        self.assertEqual((code, j), (200, {"text": "주간 회의 결과\n\n1. 안건\n 가. 견적", "chars": 22, "cut": False}))
+        code, j = srv.post("/api/doc/text?name=" + q("지난 회의록.docx"), docx_bytes(["주간 회의 결과", "1. 안건"]))
+        self.assertEqual((code, j["text"]), (200, "주간 회의 결과\n1. 안건"))
+        code, j = srv.post("/api/doc/text?name=long.txt", ("가" * 7000).encode("utf-8"))
+        self.assertEqual((code, len(j["text"]), j["chars"], j["cut"]), (200, s.MINUTES_STYLE_MAX, 7000, True))
+        self.assertEqual(srv.post("/api/doc/text?name=a.txt", b"")[0], 400)
+        code, j = srv.post("/api/doc/text?name=a.pdf", b"%PDF-1.4 ...")
+        self.assertEqual(code, 400)
+        self.assertIn("PDF", j["error"])
+        self.assertEqual(srv.post("/api/doc/text?name=a.docx", b"not a zip")[0], 400)
+        self.assertEqual(srv.get("/api/settings")["minutes_style"], "")     # 읽기만 하고 저장하지 않는다
+
+
+if __name__ == "__main__":
+    res = unittest.main(exit=False, verbosity=1).result
+    bad = len(res.failures) + len(res.errors)
+    print("RESULT: %d passed, %d failed" % (res.testsRun - bad, bad))
+    shutil.rmtree(TMP, ignore_errors=True)
+    sys.exit(1 if bad else 0)
