@@ -143,6 +143,35 @@ class Prompts(unittest.TestCase):
         self.assertIn('"\\nnotes" + NOTES_VER', inspect.getsource(s.run_ai_job))
 
 
+class ShrinkKeepsTasks(unittest.TestCase):
+    def test_task_lines_are_set_aside_and_talk_goes_back_to_plain_notes(self):
+        body, todo = s.split_task_notes("(1/2)\n- 상자 크기를 줄이기로 함 [00:40]\n- 할 일: 참석자 3이 견본 주문하기 [02:05]\n"
+                                        "- 할 일: 참석자 2가 배송 방식 설명 [03:00]")
+        self.assertEqual(body, "(1/2)\n- 상자 크기를 줄이기로 함 [00:40]\n- 참석자 2가 배송 방식 설명 [03:00]")
+        self.assertEqual(todo, "- 할 일: 참석자 3이 견본 주문하기 [02:05]")
+
+    def test_shrinking_long_notes_does_not_lose_the_task_lines(self):
+        class Job:
+            speed, kinds, model = "fast", ["tasks"], "m"
+            def set(self, **kw): pass
+        asked = []
+        def fake_chat(job, prompt, max_tokens=0, live=True):
+            asked.append(prompt)
+            if "절반 길이로" in prompt:
+                return "- 줄인 메모"
+            return "- 긴 메모 " + "가" * 900 + "\n- 할 일: 참석자 3이 견본 %d 주문하기 [02:05]" % len(asked)
+        old = s.ai_chat
+        s.ai_chat = fake_chat
+        try:
+            notes = s.make_notes(Job(), {"title": "회의"}, ("[00:10] 참석자 1: 말 " + "나" * 400 + "\n\n") * 60)
+        finally:
+            s.ai_chat = old
+        shrinks = [p for p in asked if "절반 길이로" in p]
+        self.assertTrue(shrinks and not any("할 일:" in p.split("[메모]")[1] for p in shrinks))
+        self.assertEqual(len(s.task_lines(notes)), len(asked) - len(shrinks))
+        self.assertTrue(notes.startswith("- 줄인 메모"))
+
+
 class CleanTasks(unittest.TestCase):
     def test_lines_that_only_retell_an_explanation_are_dropped(self):
         notes = ("- 포장 상자 크기를 줄이기로 함 [00:40]\n"
