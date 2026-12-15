@@ -2107,7 +2107,7 @@ AI_NOTE_TOKENS = 700    # 조각마다 뽑는 메모의 길이(토큰)
 AI_FAST_CHUNK = 4500
 AI_FAST_NOTE_TOKENS = 460   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
 AI_TASK_TOKENS = 1100       # 할 일 문서의 길이(토큰)
-NOTES_VER = "2"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
+NOTES_VER = "3"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
 
 AI_SYSTEM = (
     "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. "
@@ -2789,6 +2789,20 @@ def task_lines(notes):
     return out
 
 
+def split_task_notes(notes):
+    """메모를 (보통 메모, '- 할 일: …' 줄 묶음)으로 나눈다. 설명한 것을 '할 일'로 적은 줄은 보통 메모로 돌린다."""
+    body, todo = [], []
+    for line in (notes or "").splitlines():
+        m = TASK_MARK_RE.match(line)
+        if not m:
+            body.append(line)
+        elif is_talk(m.group(1)):
+            body.append("- " + m.group(1).strip())
+        elif len(re.sub(r"[^0-9A-Za-z가-힣]", "", m.group(1))) >= 2:
+            todo.append("- 할 일: " + m.group(1).strip())
+    return "\n".join(body).strip(), "\n".join(todo)
+
+
 def doc_source(kind, source, label):
     """문서를 만들 때 AI에게 읽힐 글. 할 일은 메모에 '할 일:' 줄이 있으면 그 줄만 읽힌다."""
     if kind == "tasks" and label == "메모":
@@ -3043,9 +3057,10 @@ def make_notes(job, rec, script):
         # 남은 시간 어림: 남은 조각 + 문서 하나에 조각 한 개 반쯤
         avg = (time.time() - t0) / i
         job.set(text="\n\n".join(notes), eta_at=time.time() + avg * ((n - i) + 1.5 * len(job.kinds)))
-    text = "\n\n".join(notes)
+    # 할 일 줄은 메모를 줄이는 동안 사라지지 않게 떼어 두었다가 끝에 다시 붙인다
+    text, todo = split_task_notes("\n\n".join(notes))
     rounds = 0
-    while len(text) > AI_NOTES_MAX and rounds < 2:
+    while len(text) + len(todo) > AI_NOTES_MAX and rounds < 2:
         rounds += 1
         parts = split_chunks(text, AI_CHUNK)
         job.set(step=0, steps=len(parts))
@@ -3056,7 +3071,7 @@ def make_notes(job, rec, script):
             shrunk.append(ai_chat(job, prompt_shrink(part), max_tokens=900, live=False))
         text = "\n".join(shrunk)
         job.set(text=text)
-    return text
+    return (text + "\n\n" + todo).strip() if todo else text
 
 
 def run_ai_job(job):
