@@ -153,6 +153,22 @@ def fmt_stamp(t):
 STAMP_RE = re.compile(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]")
 
 
+def drop_late_stamps(text, duration):
+    """녹음 길이를 넘는 시각 표시는 AI가 잘못 적은 것이므로 뗀다. 길이를 모르면 그대로 둔다."""
+    try:
+        limit = float(duration or 0)
+    except (TypeError, ValueError):
+        limit = 0.0
+    if limit <= 0 or not text:
+        return text
+
+    def fix(m):
+        p = [int(x) for x in m.group(0)[1:-1].split(":")]
+        t = p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1]
+        return m.group(0) if t <= limit + 5 else ""
+    return "\n".join(STAMP_RE.sub(fix, line).rstrip() for line in text.split("\n"))
+
+
 def spk_name(n, names=None):
     """말한 사람 n 의 이름. 사용자가 바꾼 이름이 있으면 그것, 없으면 '참석자 n'."""
     name = (names or {}).get(str(n))
@@ -3317,7 +3333,7 @@ def run_ai_job(job):
             else:
                 notes = make_notes(job, rec, script)
                 update_record(job.rid, lambda r: r.__setitem__("notes", {"hash": h, "text": notes}))
-            source, label = notes, "메모"
+            source, label = drop_late_stamps(notes, rec.get("duration")), "메모"
         t_doc = None
         topics = None       # 긴 녹음: 메모를 부분마다 정리한 것. 요약과 회의록이 함께 쓴다
         rows = None         # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다
