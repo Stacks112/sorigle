@@ -247,6 +247,13 @@ class ByParts(unittest.TestCase):
     def notes(self, n=60):
         return "\n".join("- 포장 상자 이야기 %d번: %s [%02d:%02d]" % (i, "가나다라" * 8, i, 5) for i in range(n))
 
+    def test_stamps_past_the_end_of_the_recording_are_dropped(self):
+        notes = "- 상자 크기를 줄이기로 함 [59:05]\n- 견본을 보내기 [2:51:18]\n- 끝인사 [1:00:04]"
+        self.assertEqual(s.drop_late_stamps(notes, 3600.0),
+                         "- 상자 크기를 줄이기로 함 [59:05]\n- 견본을 보내기\n- 끝인사 [1:00:04]")
+        self.assertEqual(s.drop_late_stamps(notes, 0), notes)              # 길이를 모르면 그대로
+        self.assertEqual(s.drop_late_stamps(notes, None), notes)
+
     def test_parts_cover_every_line_in_order_and_fit(self):
         notes = self.notes() + "\n(2/3)"
         parts = s.split_lines(notes, s.AI_PART_CHARS)
