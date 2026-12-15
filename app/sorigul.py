@@ -2770,7 +2770,7 @@ def task_note_rule(rec, fast=False):
 
 
 # 회의에서 한 말을 옮겨 적은 줄: '○○ 방식 설명', '○○ 소개함'. 회의 뒤에 할 일이 아니다.
-TASK_TALK_RE = re.compile(r"(?:설명|소개|언급)(?:함|했음|하였음|\s*진행)?$")
+TASK_TALK_RE = re.compile(r"(?:설명|소개|언급)(?:\s*(?:제공|진행))?(?:함|했음|하였음)?$")
 
 
 def is_talk(what):
