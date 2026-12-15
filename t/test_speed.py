@@ -184,7 +184,8 @@ class CleanTasks(unittest.TestCase):
             "- 참석자 4가 거래처에 바뀐 치수 설명하기 [03:00]"])
         raw = ("참석자 2 | 새 상자 치수 설명 | - | [01:10]\n"
                "참석자 3 | 견본 주문하기 | 금요일 | [02:05]\n"
-               "참석자 2 | 배송 방식 설명 진행 | - | -")
+               "참석자 2 | 배송 방식 설명 진행 | - | -\n"
+               "참석자 2 | 새 상자 관련하여 설명 제공 | - | [01:40]")
         self.assertEqual(s.clean_tasks(raw), "참석자 3 | 견본 주문하기 | 금요일 | [02:05]")
 
     def test_same_task_once_and_nobody_last(self):
