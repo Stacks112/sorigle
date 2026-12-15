@@ -58,6 +58,11 @@ const bridge = {
       cb("piece", "김하늘 | 시안 보내기 | 화요일 | 시안 보내기 [00:10]\n미정 | 시안 보내기 | - | -", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("주제별로 묶어 정리하세요")) {   // 긴 글: 메모의 한 부분을 정리 (마지막 줄은 쓰다 만 것)
+      cb("piece", "## 시안 일정\n- 시안을 다시 그리기로 함 [00:05]\n- 결정: 시안은 화요일까지 [00:10]\n- 색은 그대로 둠 [00:12]\n- 쓰다 만", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("세 줄만 쓰세요")) { cb("piece", "- 시안을 화요일까지 다시 그린다.", 0, 0); return JSON.stringify({ ok: true }); }
     cb("piece", "## 정리\n", 0, 0); await sleep(2); cb("piece", "- 시안은 화요일까지", 0, 0);
     if (String(prompt).includes("받아쓴 글의 일부(")) cb("piece", "\n- 할 일: 김하늘이 화요일까지 시안 보내기 [00:10]", 0, 0);
     return JSON.stringify({ ok: true });
@@ -168,6 +173,13 @@ ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 460), "notes
 const taskCall = calls.chat.find((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각"));
 ok(taskCall && taskCall.maxTokens === 1100 && taskCall.prompt.includes("[할 일 메모]\n- 김하늘이 화요일까지 시안 보내기 [00:10]") && !taskCall.prompt.includes("- 시안은 화요일까지"),
   "tasks are written from the marked task lines of the notes only");
+// 긴 글의 요약과 회의록: 한 번에 길게 쓰게 하지 않고, 부분마다 정리한 것을 엮는다 (make_digest 의 쌍둥이)
+ok(calls.chat.some((c) => c.maxTokens === 520) && !calls.chat.some((c) => c.maxTokens === 1800) && calls.chat.filter((c) => c.maxTokens === 1100).length === 1,
+  "long script: notes are tidied part by part, the task rows are written once, and no long single write");
+ok(rec2.docs.summary.text === "## 한눈에 보기\n- 시안을 화요일까지 다시 그린다.\n\n## 시안 일정\n- 시안을 다시 그리기로 함 [00:05]\n- 시안은 화요일까지 [00:10]\n- 색은 그대로 둠 [00:12]\n\n## 결정된 것\n- 시안은 화요일까지 [00:10]\n\n## 다음에 할 일\n- 김하늘: 시안 보내기 (기한: 화요일) [00:10]",
+  "long script: the summary is put together to the end: " + rec2.docs.summary.text);
+ok(rec2.docs.minutes.text.startsWith("# 회의록\n- 회의명: ") && rec2.docs.minutes.text.includes("\n## 안건\n1. 시안 일정 [00:05]\n") && rec2.docs.minutes.text.includes("\n## 할 일\n- 김하늘 / 시안 보내기 / 화요일 [00:10]\n") && rec2.docs.minutes.text.endsWith("## 다음 일정과 기타\n- 확인 필요"),
+  "long script: the minutes are put together to the end: " + rec2.docs.minutes.text);
 ok(rec2.docs.tasks.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]", "task rows are cleaned: one row per task, no repeated reason: " + rec2.docs.tasks.text);
 ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
 longScript = false;

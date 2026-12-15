@@ -450,8 +450,10 @@ def install(bridge):
     S.refresh_ai_status = web_refresh_ai_status
     S.web_ai_chat = web_ai_chat
     S.web_make_notes = _async_twin(S.make_notes, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_make_digest = _async_twin(S.make_digest, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_ai_job = _async_twin(S.run_ai_job, [
         ("make_notes(job, rec, script)", "await web_make_notes(job, rec, script)"),
+        ("make_digest(job, rec, source)", "await web_make_digest(job, rec, source)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
     _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap)
