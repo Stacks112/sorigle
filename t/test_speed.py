@@ -264,11 +264,15 @@ class ByParts(unittest.TestCase):
         self.assertEqual(s.drop_cut_tail(plain), plain)                    # 시각 표시를 안 쓰는 글은 건드리지 않는다
 
     def test_part_reply_is_read_into_topics(self):
-        got = s.parse_part("**상자 크기**\n1. 크기를 줄이기로 함 [00:40]\n- **결정**: 견본을 먼저 주문 [02:05]\n"
+        got = s.parse_part("**상자 크기**\n1. 크기를 두고 이야기함 [00:40]\n- **결정**: 견본을 먼저 주문 [02:05]\n"
                            "- 할 일: 참석자 3이 견본 주문하기 [02:05]\n## 일정\n* 일정: 다음 회의는 금요일 [03:00]\n- ..\n그냥 한 말")
-        self.assertEqual(got, [{"title": "상자 크기", "points": [["", "크기를 줄이기로 함 [00:40]"], ["결정", "견본을 먼저 주문 [02:05]"]]},
+        self.assertEqual(got, [{"title": "상자 크기", "points": [["", "크기를 두고 이야기함 [00:40]"], ["결정", "견본을 먼저 주문 [02:05]"]]},
                                {"title": "일정", "points": [["일정", "다음 회의는 금요일 [03:00]"]]}])
         self.assertEqual(s.parse_part("머리말만 있고 항목이 없는 글"), [])
+        # 표시를 붙이지 않아도 말끝으로 결정과 일정을 알아보고, 메모에 없는 시각 표시(지어낸 것)는 뗀다
+        got = s.parse_part("## 상자\n- 상자는 작은 것으로 하기로 함 [00:40]\n- 견본 마감은 12월 20일 [9:59:59]\n- 색을 두고 이야기함 [01:10]",
+                           "- 상자 이야기 [00:40]\n- 색 이야기 [01:10]")
+        self.assertEqual(got[0]["points"], [["결정", "상자는 작은 것으로 하기로 함 [00:40]"], ["일정", "견본 마감은 12월 20일"], ["", "색을 두고 이야기함 [01:10]"]])
 
     def test_topics_are_merged_and_thinned(self):
         many = [["", "이야기 %d번 [00:%02d]" % (i, i)] for i in range(20)] + [["결정", "상자는 작게 [00:30]"]]
@@ -467,12 +471,13 @@ class Api(unittest.TestCase):
         docs = srv.get("/api/record?id=" + rid)["docs"]
         summary, minutes = docs["summary"]["text"], docs["minutes"]["text"]
         self.assertTrue(summary.startswith("## 한눈에 보기\n- 견적서를 다시 보내기로 했다.\n- 다음 회의는 다음 주 월요일이다.\n\n## 견적과 일정\n"), summary)
-        self.assertIn("\n## 결정된 것\n- 금요일까지 견적서 발송 [00:12]\n\n## 다음에 할 일\n- 김민지: 견적서 다시 보내기 (기한: 금요일)", summary)
+        self.assertIn("\n## 결정된 것\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n\n## 다음에 할 일\n- 김민지: 견적서 다시 보내기 (기한: 금요일)", summary)
         self.assertNotIn("쓰다 만 줄", summary)                       # 글 길이 한도에 걸려 쓰다 만 마지막 줄은 버린다
+        self.assertNotIn("9:59:59", summary)                          # 메모에 없는 시각 표시는 뗀다
         self.assertTrue(minutes.startswith("# 회의록\n- 회의명: "), minutes)
-        for head in ("\n## 안건\n1. 견적과 일정 [00:10]\n", "\n## 논의 내용\n### 1. 견적과 일정\n- 견적서를 다시 보내기로 함 [00:10]\n",
-                     "\n## 결정 사항\n- 금요일까지 견적서 발송 [00:12]\n", "\n## 할 일\n- 김민지 / 견적서 다시 보내기 / 금요일",
-                     "\n## 다음 일정과 기타\n- 다음 회의는 다음 주 월요일 [00:20]"):
+        for head in ("\n## 안건\n1. 견적과 일정 [00:12]\n", "\n## 논의 내용\n### 1. 견적과 일정\n- 회의실 예약은 박준호가 맡음 [00:22]\n",
+                     "\n## 결정 사항\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n", "\n## 할 일\n- 김민지 / 견적서 다시 보내기 / 금요일",
+                     "\n## 다음 일정과 기타\n- 다음 회의는 다음 주 월요일"):
             self.assertIn(head, minutes)
 
         # 요약만 다시 만들면: 정리해 둔 것과 이미 만든 할 일을 그대로 쓰고 '한눈에 보기'만 다시 쓴다

@@ -2114,7 +2114,7 @@ AI_PART_CHARS = 1200        # 부분 하나에 읽히는 메모의 글자 수
 AI_PART_TOKENS = 520        # 부분마다 정리해 쓰는 글의 길이(토큰)
 AI_PART_POINTS = 7          # 소제목 하나에 남기는 항목 수
 AI_LEAD_TOKENS = 260        # '한눈에 보기' 세 줄의 길이(토큰)
-DIGEST_VER = "1"            # 부분마다 정리하는 방식이 바뀌면 올린다
+DIGEST_VER = "2"            # 부분마다 정리하는 방식이 바뀌면 올린다
 
 AI_SYSTEM = (
     "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. "
@@ -3023,6 +3023,9 @@ _PART_HEAD = re.compile(r"^(?:#{1,6}\s*(.+)|\*\*(.+?)\*\*\s*:?)$")
 _PART_ITEM = re.compile(r"^(?:[-*•]|\d+[.)])\s*(.+)$")
 _PART_MARK = re.compile(r"^\**\s*(결정|일정)\s*\**\s*[:：]\s*(.+)$")
 _STAMP_END = re.compile(STAMP_RE.pattern + r"\s*$")
+# 작은 모델은 '- 결정:' 같은 표시를 잘 붙이지 않는다. 표시가 없어도 말끝으로 결정과 일정을 알아본다.
+_DECIDED = re.compile(r"기로\s*(?:함|했|결정|정함|확정)|(?:으로|로)\s*(?:결정|확정)|결정(?:함|됨|했|하였)|확정(?:함|됨|했|하였)|정해짐")
+_DATED = re.compile(r"다음\s*(?:회의|미팅)|마감|\d{1,2}월\s*\d{1,2}일|[월화수목금토일]요일|(?:다음|이번)\s*주")
 
 
 def split_lines(text, size):
@@ -3064,14 +3067,17 @@ def prompt_part(rec, part, i, n):
         "## (주제를 나타내는 짧은 소제목, 15자 안쪽)\n- (핵심 내용을 한 문장으로) [시각]\n"
         "소제목은 1~2개, 소제목마다 항목은 3~5개만 쓰세요. "
         "메모를 줄마다 옮겨 적지 말고, 비슷한 내용은 한 줄로 합치고 덜 중요한 것은 빼세요.\n"
+        "'~에 대해 논의함'처럼 무엇을 이야기했는지만 쓰지 말고, 어떻게 하기로 했는지나 무엇이 문제인지 그 내용을 쓰세요.\n"
         "하기로 정한 것은 줄을 '- 결정: '으로, 다음 회의 날짜나 마감 같은 일정은 줄을 '- 일정: '으로 시작하세요.\n"
         "줄 끝의 [12:40] 같은 시각 표시는 메모에 있는 것을 그대로 붙이고, 메모에 없는 내용은 쓰지 마세요."
     ) % (i, n, meeting_header(rec), part)
 
 
-def parse_part(text):
-    """부분을 정리한 글을 [{"title": 소제목, "points": [[갈래, 내용], …]}, …]로 읽는다. 갈래: "", "결정", "일정"."""
+def parse_part(text, source=None):
+    """부분을 정리한 글을 [{"title": 소제목, "points": [[갈래, 내용], …]}, …]로 읽는다. 갈래: "", "결정", "일정".
+    source(그 부분의 메모)를 주면, 메모에 없는 시각 표시는 지어낸 것이므로 뗀다."""
     topics, cur = [], None
+    real = set(STAMP_RE.findall(source)) if source is not None else None
     for raw in (text or "").splitlines():
         line = raw.strip()
         if not line:
@@ -3087,8 +3093,12 @@ def parse_part(text):
         body = m.group(1).strip()
         k = _PART_MARK.match(body)
         kind, body = (k.group(1), k.group(2).strip()) if k else ("", body.strip("* "))
+        if real is not None:
+            body = STAMP_RE.sub(lambda m: m.group(0) if m.group(0) in real else "", body).strip()
         if len(_task_key(STAMP_RE.sub("", body))) < 2:
             continue
+        if not kind:
+            kind = "결정" if _DECIDED.search(body) else "일정" if _DATED.search(body) else ""
         if cur is None:
             cur = {"title": "", "points": []}
             topics.append(cur)
@@ -3143,7 +3153,7 @@ def make_digest(job, rec, source):
             raise Cancelled()
         job.set(step=i, steps=n)
         reply = ai_chat(job, prompt_part(rec, part, i, n), max_tokens=AI_PART_TOKENS, live=False)
-        got = parse_part(drop_cut_tail(reply)) or parse_part(part)   # 형식을 지키지 않았으면 메모 줄을 그대로 쓴다
+        got = parse_part(drop_cut_tail(reply), part) or parse_part(part)   # 형식을 지키지 않았으면 메모 줄을 그대로 쓴다
         topics.extend(got)
         avg = (time.time() - t0) / i
         job.set(text=digest_text(tidy_topics(topics)), eta_at=time.time() + avg * (n - i + 1))
