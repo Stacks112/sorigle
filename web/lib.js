@@ -385,7 +385,11 @@
     retrySpeechSec: 8,     // 말소리가 이만큼 넘는데
     retryCps: 1,           // 남은 글이 말소리 1초에 1자 미만이면 반으로 나눠 다시 받아씀
     padSec: 0.3,           // 말소리 앞뒤로 이만큼은 남기고
-    trimMinSec: 1          // 말소리 없는 앞뒤가 이보다 길면 잘라 내고 받아씀 (시각이 실제 말과 맞도록)
+    trimMinSec: 1,         // 말소리 없는 앞뒤가 이보다 길면 잘라 내고 받아씀 (시각이 실제 말과 맞도록)
+    gapMinSec: 3,          // 받아쓴 조각 사이가 이만큼 넘게 비었는데
+    gapSpeechSec: 1.2,     // 그 안에 말소리가 이만큼 넘게 들리면 그 자리만 따로 한 번 더 받아씀
+    gapMax: 3,             // 한 창에서 따로 받아쓰는 빈 곳은 많아야 이만큼 (말소리가 많은 곳부터)
+    gapMaxCps: 12          // 따로 받아쓴 글이 1초에 이 글자 수를 넘으면 같은 말을 되풀이해 지어낸 것으로 보고 버림
   };
 
   /** 말소리 확률들 → 말소리 초 (문턱 이상인 칸 수 × 칸 길이) */
@@ -453,6 +457,42 @@
       .reduce(function (a, s) { return a + nonSpaceLen(s.text); }, 0);
   }
 
+  /**
+   * 받아쓴 조각들 사이의 빈 곳 가운데 말소리가 들리는 곳을 찾습니다. 여럿이 겹쳐 말하거나 말이 빠른 곳에서
+   * 모델이 한 토막을 통째로 건너뛰는 일이 있어서, 그런 곳만 따로 한 번 더 받아쓰려는 것입니다.
+   * chunks: [{timestamp:[s,e], text}] (창 안 시각), probs: 칸마다의 말소리 확률, durSec: 창 길이.
+   * 돌려주는 값: [{from, to, speechSec}] (창 안 초, 말소리 앞뒤로 padSec 만큼 남김). 말소리가 많은 곳부터 gapMax 개까지.
+   */
+  function speechGaps(chunks, probs, durSec) {
+    var n = probs ? probs.length : 0, fs = VAD.frameSec, dur = Math.max(0, num(durSec) || 0);
+    if (!n || !dur) return [];
+    var spans = offsetSegments(chunks || [], 0, dur).filter(function (x) { return nonSpaceLen(x.text) > 0; })
+      .sort(function (a, b) { return a.start - b.start; });
+    var holes = [], prev = 0;
+    spans.forEach(function (x) { if (x.start - prev >= VAD.gapMinSec) holes.push([prev, x.start]); if (x.end > prev) prev = x.end; });
+    if (dur - prev >= VAD.gapMinSec) holes.push([prev, dur]);
+    var out = [];
+    holes.forEach(function (h) {
+      var a = Math.max(0, Math.ceil(h[0] / fs)), b = Math.min(n, Math.floor(h[1] / fs)), cnt = 0, first = -1, last = -1;
+      for (var i = a; i < b; i++) if (probs[i] >= VAD.threshold) { cnt++; if (first < 0) first = i; last = i; }
+      if (cnt * fs < VAD.gapSpeechSec) return;
+      out.push({ from: r2(Math.max(h[0], first * fs - VAD.padSec)), to: r2(Math.min(h[1], (last + 1) * fs + VAD.padSec)), speechSec: r2(cnt * fs) });
+    });
+    out.sort(function (x, y) { return y.speechSec - x.speechSec; });
+    return out.slice(0, VAD.gapMax).sort(function (x, y) { return x.from - y.from; });
+  }
+
+  /** 새로 받아쓴 글이 이미 있는 글을 되풀이한 것인지: 글자 둘씩 묶음의 70% 이상이 이미 있는 글에 있으면 되풀이로 봅니다. */
+  function isEchoOf(text, existing) {
+    var a = bareText(text), b = bareText(existing);
+    if (a.length < 2) return true;
+    if (!b) return false;
+    if (b.indexOf(a) >= 0) return true;
+    var hit = 0, total = a.length - 1;
+    for (var i = 0; i < total; i++) if (b.indexOf(a.substr(i, 2)) >= 0) hit++;
+    return hit / total >= 0.7;
+  }
+
   function needsRetry(speechSec, chars) {
     return speechSec >= VAD.retrySpeechSec && chars < speechSec * VAD.retryCps;
   }
@@ -468,10 +508,12 @@
    *  - 말소리 찾기가 켜져 있고 말소리가 0.4초 미만이면 받아쓰지 않고 noSpeech
    *  - 말소리가 8초 이상인데 글이 아주 적으면 가장 조용한 자리에서 반으로 나눠 한 번 더 받아쓰고, 글이 더 많은 쪽을 씀
    *  - 말소리 찾기가 꺼져 있으면 말소리 초 대신 loudSec 을 씀 (건너뛰기는 하지 않음)
+   *  - detectSpeech 가 칸마다의 확률(probs)도 주면, 받아쓴 조각 사이 빈 곳에 말소리가 들릴 때 그 자리만 따로 받아써 끼워 넣음
+   *    (gaps = 그런 빈 곳 수, gapFilled = 끼워 넣은 조각 수)
    */
   function transcribeWindow(samples, deps) {
     var sr = deps.sampleRate || SAMPLE_RATE;
-    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0 };
+    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0, gaps: 0, gapFilled: 0 };
     function shift(chunks, by) {
       if (!by) return chunks || [];
       return (chunks || []).map(function (c) {
@@ -512,6 +554,33 @@
               return res;
             });
           });
+        }).then(function () {
+          // 받아쓴 조각 사이가 비었는데 말소리가 들리는 곳은 그 자리만 따로 한 번 더 받아씁니다.
+          var probs = res.vad && span && span.probs && span.probs.length ? span.probs : null;
+          if (!probs) return res;
+          var winDur = samples.length / sr, gaps = speechGaps(res.chunks, probs, winDur), k = 0;
+          function next() {
+            if (k >= gaps.length) return res;
+            var g = gaps[k++], a = Math.max(0, Math.floor(g.from * sr)), b = Math.min(samples.length, Math.ceil(g.to * sr));
+            if (b - a < sr) return next();
+            return deps.transcribe(samples.subarray(a, b)).then(function (extra) {
+              var have = res.chunks.map(function (c) { return c.text; }).join(" ");
+              var pieceSec = (b - a) / sr;
+              var raw = (extra || []).reduce(function (n, c) { return n + nonSpaceLen(c && c.text); }, 0);
+              var add = raw > pieceSec * VAD.gapMaxCps ? [] : dropWindowNoise(offsetSegments(extra || [], a / sr, pieceSec), pieceSec)
+                .filter(function (x) { return !isStockOnly(x.text) && !isEchoOf(x.text, have); })
+                .map(function (x) { return { text: x.text, timestamp: [r2(x.start), r2(x.end)] }; });
+              if (add.length) {
+                res.gapFilled += add.length;
+                res.chunks = res.chunks.concat(add).sort(function (x, y) {
+                  return (num(x.timestamp && x.timestamp[0]) || 0) - (num(y.timestamp && y.timestamp[0]) || 0);
+                });
+              }
+              return next();
+            });
+          }
+          res.gaps = gaps.length;
+          return next();
         });
       });
   }
@@ -1096,6 +1165,7 @@
     dropWindowNoise: dropWindowNoise,
     VAD: VAD, speechSecFromProbs: speechSecFromProbs, speechSpanFromProbs: speechSpanFromProbs, readVadStep: readVadStep, loudSec: loudSec, quietestCut: quietestCut,
     windowTextChars: windowTextChars, needsRetry: needsRetry, transcribeWindow: transcribeWindow,
+    speechGaps: speechGaps, isEchoOf: isEchoOf,
     paragraphPieces: paragraphPieces, pieceRuns: pieceRuns, pieceAt: pieceAt,
     buildParagraphs: buildParagraphs,
     fmtStamp: fmtStamp, fmtClock: fmtClock, fmtDurationKo: fmtDurationKo, objParticle: objParticle,

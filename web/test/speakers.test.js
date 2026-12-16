@@ -21,6 +21,27 @@ ok(new Set(S.cluster(embs, null, { count: 9 })).size === 6, "조각보다 많이
 ok(S.cluster([], null, {}).length === 0, "빈 입력");
 ok(new Set(S.cluster([vec(1, 0, 0), vec(1, 0.01, 0)], null, { threshold: 0.55 })).size === 1, "한 사람");
 
+// 울림이 많은 녹음: 한 사람의 지문이 둘로 갈려도 다시 합친다. 깨끗한 녹음의 두 사람은 합치지 않는다. (지어낸 값)
+var seed = 7;
+function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }
+function gauss() { var s = 0; for (var g = 0; g < 6; g++) s += rnd(); return (s - 3) / 0.707; }
+function unit(dim, at) { var v = new Float32Array(dim); v[at] = 1; return v; }
+function mix(a, b, wb) { var v = new Float32Array(a.length); for (var d = 0; d < v.length; d++) v[d] = a[d] + b[d] * wb; return v; }
+function blob(center, noise, count) {
+  var out = [];
+  for (var c = 0; c < count; c++) { var v = new Float32Array(center.length); for (var d = 0; d < v.length; d++) v[d] = center[d] + gauss() * noise; out.push(S.normalize(v)); }
+  return out;
+}
+var ADAPT = { ratio: 1.6, cap: 0.72, minMembers: 5 };
+var noisy = blob(mix(unit(64, 0), unit(64, 1), 0.45), 0.125, 12).concat(blob(mix(unit(64, 0), unit(64, 1), -0.45), 0.125, 12), blob(unit(64, 2), 0.125, 12));
+ok(new Set(S.cluster(noisy, null, { threshold: 0.55 })).size === 3, "울림이 많으면 한 사람이 둘로 갈림 (합치기 전)");
+var merged = S.cluster(noisy, null, { threshold: 0.55, adapt: ADAPT });
+ok(new Set(merged).size === 2 && merged[0] === merged[12] && merged[0] !== merged[24], "갈린 한 사람은 다시 합치고 다른 사람은 그대로");
+var clean = blob(mix(unit(64, 3), unit(64, 4), 0.68), 0.03, 8).concat(blob(mix(unit(64, 3), unit(64, 4), -0.68), 0.03, 8));
+var cl = S.cluster(clean, null, { threshold: 0.55, adapt: ADAPT });
+ok(new Set(cl).size === 2 && cl[0] !== cl[8], "깨끗한 녹음의 두 사람은 합치지 않음");
+ok(new Set(S.cluster(noisy.slice(0, 4).concat(noisy.slice(12, 16)), null, { threshold: 0.55, adapt: ADAPT })).size >= 2, "조각이 몇 개뿐인 묶음은 이 기준으로 합치지 않음");
+
 // 다듬기: 아주 짧은 조각은 버리고, 가까운 같은 사람 조각은 잇는다
 var fps = S.SR / S.HOP, n = Math.round(fps * 20), line = new Int32Array(n).fill(-1), i;
 for (i = 0; i < Math.round(fps * 5); i++) line[i] = 0;

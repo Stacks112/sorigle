@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261216c";
+import "./lib.js?v=20261216d";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -139,7 +139,10 @@ async function loadVad() {
 async function detectSpeech(samples) {
   if (!vad) return null;
   try {
-    return L.speechSpanFromProbs(await vadProbs(samples), L.VAD.threshold, L.VAD.frameSec);
+    const probs = await vadProbs(samples);
+    const span = L.speechSpanFromProbs(probs, L.VAD.threshold, L.VAD.frameSec);
+    span.probs = probs;   // 받아쓴 조각 사이 빈 곳에 말소리가 있는지 볼 때 씁니다
+    return span;
   } catch (e) {
     vadOff(e);
     return null;
@@ -327,6 +330,7 @@ async function run(job) {
         startSec: w.start / sr, durSec: (w.end - w.start) / sr,
         chunks: res.chunks, ms: Math.round(performance.now() - t0),
         speechSec: res.speechSec, vad: res.vad, noSpeech: res.noSpeech, retried: res.retried, retryUsed: res.retryUsed,
+        gaps: res.gaps, gapFilled: res.gapFilled,
         wordTimes: cohere ? false : undefined, cohere: cohere && lastCohere ? lastCohere : undefined,
       });
     }

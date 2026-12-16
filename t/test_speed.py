@@ -95,9 +95,9 @@ class Prompts(unittest.TestCase):
         same = os.path.commonprefix([a, b])
         self.assertIn("아래는 받아쓴 글의 일부(", same)                # 바뀌는 것(차례와 글)은 맨 뒤에만 있다
         self.assertTrue(a.endswith("(1/12)입니다.\n[받아쓴 글]\n첫 조각"))
-        self.assertIn("8줄 안쪽", a)
+        self.assertIn("10줄 안쪽", a)
         full = s.prompt_notes(self.REC, "첫 조각", 1, 12)
-        self.assertNotIn("8줄 안쪽", full)
+        self.assertNotIn("10줄 안쪽", full)
         self.assertIn("빠짐없이", full)
 
     def test_doc_prompts_share_the_source_part(self):
@@ -113,8 +113,8 @@ class Prompts(unittest.TestCase):
     def test_notes_prompt_asks_for_marked_task_lines(self):
         plain = s.prompt_notes(self.REC, "글", 1, 2, True)
         self.assertIn("'- 할 일: '로 시작", plain)
-        self.assertIn("8줄에 세지 않습니다", plain)
-        self.assertNotIn("8줄에 세지 않습니다", s.prompt_notes(self.REC, "글", 1, 2))
+        self.assertIn("10줄에 세지 않습니다", plain)
+        self.assertNotIn("10줄에 세지 않습니다", s.prompt_notes(self.REC, "글", 1, 2))
         self.assertNotIn("참석자 2' 같은 표시", plain)                # 말한 사람을 나누지 않은 기록
         with_spk = {"title": "회의", "segments": [{"start": 0, "end": 1, "text": "가", "spk": 1}]}
         self.assertIn("참석자 2' 같은 표시", s.prompt_notes(with_spk, "글", 1, 2, True))
@@ -151,26 +151,37 @@ class ShrinkKeepsTasks(unittest.TestCase):
         self.assertEqual(body, "(1/2)\n- 상자 크기를 줄이기로 함 [00:40]\n- 참석자 2가 배송 방식 설명 [03:00]")
         self.assertEqual(todo, "- 할 일: 참석자 3이 견본 주문하기 [02:05]")
 
-    def test_shrinking_long_notes_does_not_lose_the_task_lines(self):
+    def test_long_notes_are_kept_whole_with_the_task_lines_at_the_end(self):
         class Job:
             speed, kinds, model = "fast", ["tasks"], "m"
             def set(self, **kw): pass
         asked = []
         def fake_chat(job, prompt, max_tokens=0, live=True):
             asked.append(prompt)
-            if "절반 길이로" in prompt:
-                return "- 줄인 메모"
-            return "- 긴 메모 " + "가" * 900 + "\n- 할 일: 참석자 3이 견본 %d 주문하기 [02:05]" % len(asked)
+            return "- 긴 메모 %d " % len(asked) + "가" * 900 + "\n- 할 일: 참석자 3이 견본 %d 주문하기 [02:05]" % len(asked)
         old = s.ai_chat
         s.ai_chat = fake_chat
         try:
             notes = s.make_notes(Job(), {"title": "회의"}, ("[00:10] 참석자 1: 말 " + "나" * 400 + "\n\n") * 60)
         finally:
             s.ai_chat = old
-        shrinks = [p for p in asked if "절반 길이로" in p]
-        self.assertTrue(shrinks and not any("할 일:" in p.split("[메모]")[1] for p in shrinks))
-        self.assertEqual(len(s.task_lines(notes)), len(asked) - len(shrinks))
-        self.assertTrue(notes.startswith("- 줄인 메모"))
+        self.assertFalse(any("절반 길이로" in p for p in asked))          # 메모를 반으로 줄이는 단계는 없다
+        self.assertEqual(len(s.task_lines(notes)), len(asked))
+        self.assertEqual(notes.count("- 긴 메모"), len(asked))           # 조각마다 뽑은 메모가 그대로 남는다
+        self.assertTrue(notes.rstrip().splitlines()[-1].startswith("- 할 일:"))
+
+    def test_lines_that_only_name_a_topic_are_thinned_out(self):
+        self.assertTrue(s.is_vague("포장 방식에 대해 논의함 [03:10]"))
+        self.assertTrue(s.is_vague("배송 일정 관련 이야기를 나눔"))
+        self.assertFalse(s.is_vague("상자 크기를 20% 줄이는 방안을 검토함 [04:00]"))
+        self.assertFalse(s.is_vague("견본을 먼저 받아 본 뒤 큰 상자와 작은 상자 가운데 고르자는 의견을 공유함"))
+        self.assertFalse(s.is_vague("상자 크기를 줄이기로 함 [00:40]"))
+        topics = [{"title": "포장", "points": [["", "포장 방식에 대해 논의함 [03:10]"], ["", "상자가 커서 배송비가 많이 듦 [03:30]"],
+                                              ["결정", "상자 크기를 줄이기로 함 [04:10]"]]},
+                  {"title": "일정", "points": [["", "배송 일정에 대해 논의함 [10:00]"]]}]
+        out = s.tidy_topics(topics)
+        self.assertEqual([b for _k, b in out[0]["points"]], ["상자가 커서 배송비가 많이 듦 [03:30]", "상자 크기를 줄이기로 함 [04:10]"])
+        self.assertEqual(len(out[1]["points"]), 1)                       # 그 줄뿐인 주제는 사라지지 않는다
 
 
 class CleanTasks(unittest.TestCase):

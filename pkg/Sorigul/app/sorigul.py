@@ -2117,20 +2117,19 @@ AI_MODELS = [
 AI_NUM_CTX = 8192       # AI가 한 번에 읽을 수 있는 양(토큰)
 AI_DIRECT_MAX = 4000    # 이 글자 수까지는 받아쓴 글을 통째로 읽힌다
 AI_CHUNK = 3500         # 더 길면 이만큼씩 잘라 메모를 뽑은 뒤, 메모로 문서를 만든다
-AI_NOTES_MAX = 4500     # 메모가 이보다 길면 한 번 더 줄인다
 AI_NOTE_TOKENS = 700    # 조각마다 뽑는 메모의 길이(토큰)
 # '빠르게' (1.4.1): 군말을 덜어낸 글을 더 크게 잘라 읽히고 메모를 짧게 받는다. AI가 쓰는 글자가 가장 느리기 때문이다.
-AI_FAST_CHUNK = 4500
-AI_FAST_NOTE_TOKENS = 460   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
+AI_FAST_CHUNK = 3500
+AI_FAST_NOTE_TOKENS = 560   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
 AI_TASK_TOKENS = 1100       # 할 일 문서의 길이(토큰)
-NOTES_VER = "3"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
+NOTES_VER = "4"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
 # 긴 녹음의 요약과 회의록은 메모를 몇 부분으로 나눠 부분마다 정리하게 한 뒤, 프로그램이 한 문서로 엮는다 (1.4.1 뒤, 2026-12-16).
 # 한 번에 쓰게 하면 작은 AI 모델이 메모를 줄마다 옮겨 적다가 글 길이 한도에 걸려, 1시간 반 회의의 뒤쪽 30분이 통째로 빠졌다.
 AI_PART_CHARS = 1200        # 부분 하나에 읽히는 메모의 글자 수
 AI_PART_TOKENS = 520        # 부분마다 정리해 쓰는 글의 길이(토큰)
 AI_PART_POINTS = 7          # 소제목 하나에 남기는 항목 수
 AI_LEAD_TOKENS = 260        # '한눈에 보기' 세 줄의 길이(토큰)
-DIGEST_VER = "2"            # 부분마다 정리하는 방식이 바뀌면 올린다
+DIGEST_VER = "3"            # 부분마다 정리하는 방식이 바뀌면 올린다
 
 AI_SYSTEM = (
     "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. "
@@ -2788,7 +2787,7 @@ def task_note_rule(rec, fast=False):
         "예: - 할 일: 참석자 2가 금요일까지 ○○ 보내기 [12:40]\n"
         "%s 맡은 사람은 %s. 누가 할지 알 수 없으면 '미정'이라고 쓰세요. "
         "할 일이 없으면 '할 일' 줄은 쓰지 마세요.\n" % (
-            " ('할 일' 줄은 8줄에 세지 않습니다)" if fast else "", TASK_DEF, who_hint(rec))
+            " ('할 일' 줄은 10줄에 세지 않습니다)" if fast else "", TASK_DEF, who_hint(rec))
     )
 
 
@@ -2842,10 +2841,12 @@ def prompt_notes(rec, chunk, i, n, fast=False):
         "이 부분에서 다음을 %s 메모로 적으세요.\n"
         "- 이야기한 주제와 핵심 내용\n- 결정된 것\n"
         "- 숫자, 날짜, 고유한 이름\n"
+        "'~에 대해 논의함', '~을 이야기함'처럼 주제만 적지 말고, 누가 무엇을 하자고 했는지, 무엇이 왜 문제인지, "
+        "어떻게 하기로 했는지 그 내용이 드러나게 적으세요.\n"
         "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s%s\n"
         "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
             meeting_header(rec), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
-            " 가장 중요한 것만 8줄 안쪽으로, 줄마다 한 문장으로 짧게 쓰세요." if fast else "",
+            " 중요한 것을 10줄 안쪽으로, 줄마다 한 문장으로 쓰세요." if fast else "",
             task_note_rule(rec, fast), STAMP_RULE, spk_rule(rec), i, n, chunk)
     )
 
@@ -2886,14 +2887,6 @@ def condense_script(script):
         if kept:
             out.append(head + " ".join(kept))
     return "\n\n".join(out)
-
-
-def prompt_shrink(notes):
-    return (
-        "아래 메모를 절반 길이로 줄이세요. 결정된 것, 담당자와 할 일, 기한, 숫자와 이름은 빠뜨리지 마세요.\n"
-        "형식: 줄마다 '- '로 시작. 줄 끝의 [12:40] 같은 시각 표시는 그대로 남기고, "
-        "두 줄을 합치면 앞 줄의 시각 표시를 쓰세요.\n\n[메모]\n" + notes
-    )
 
 
 def prompt_doc(kind, rec, source, label, style=""):
@@ -3122,8 +3115,27 @@ def parse_part(text, source=None):
     return [t for t in topics if t["points"]]
 
 
+# 무엇을 이야기했는지만 적은 줄: '○○에 대해 논의함', '○○ 관련 이야기를 나눔'. 내용이 없어 읽는 사람에게 도움이 안 된다.
+_VAGUE_END = re.compile(
+    r"\s*(?:(?:에|과|와)\s*(?:대해|대하여|대한|관해|관하여|관한)|관련(?:해|하여|된)?)?\s*"
+    r"(?:논의|이야기|의논|토의|토론|언급|검토|공유|설명|소개)(?:\s*(?:를|을|가|이))?\s*"
+    r"(?:함|했음|하였음|됨|되었음|진행|진행함|진행됨|나눔|나누었음|있었음|이루어짐)?$")
+
+
+def is_vague(body):
+    """주제만 적고 내용이 없는 줄인가. 숫자가 들었거나 앞말이 길면(무엇을 어떻게 하자는 내용이 있으면) 아니다."""
+    t = STAMP_RE.sub("", body or "").strip(" .。·-\t")
+    m = _VAGUE_END.search(t)
+    if not m or not m.group(0).strip():
+        return False
+    rest = t[:m.start()]
+    if re.search(r"\d", rest):
+        return False
+    return len(re.sub(r"\s+", "", rest)) <= 18
+
+
 def tidy_topics(topics):
-    """같은 소제목은 합치고, 되풀이한 항목은 빼고, 항목이 너무 많은 주제는 고르게 솎는다."""
+    """같은 소제목은 합치고, 되풀이한 항목은 빼고, 주제만 적은 줄은 솎고, 항목이 너무 많은 주제는 고르게 솎는다."""
     out, by_title, seen = [], {}, set()
     for t in topics:
         key = _task_key(t.get("title"))
@@ -3141,6 +3153,9 @@ def tidy_topics(topics):
                 seen.add(k)
                 dst["points"].append([kind, body])
     for t in out:
+        solid = [p for p in t["points"] if p[0] or not is_vague(p[1])]
+        if len(solid) >= 2:          # 내용 있는 줄이 둘 넘게 있을 때만 솎는다: 주제가 통째로 사라지지 않게
+            t["points"] = solid
         pts = t["points"]
         if len(pts) > AI_PART_POINTS:
             plain = [p for p in pts if not p[0]]
@@ -3292,20 +3307,9 @@ def make_notes(job, rec, script):
         # 남은 시간 어림: 남은 조각 + 문서 하나에 조각 한 개 반쯤
         avg = (time.time() - t0) / i
         job.set(text="\n\n".join(notes), eta_at=time.time() + avg * ((n - i) + 1.5 * len(job.kinds)))
-    # 할 일 줄은 메모를 줄이는 동안 사라지지 않게 떼어 두었다가 끝에 다시 붙인다
+    # 메모는 줄이지 않는다: 요약과 회의록은 메모를 부분으로 나눠 읽히고(make_digest), 할 일은 '할 일' 줄만 읽힌다.
+    # 예전에는 메모가 길면 반으로 줄였는데, 그때 구체적인 내용이 많이 사라졌다.
     text, todo = split_task_notes("\n\n".join(notes))
-    rounds = 0
-    while len(text) + len(todo) > AI_NOTES_MAX and rounds < 2:
-        rounds += 1
-        parts = split_chunks(text, AI_CHUNK)
-        job.set(step=0, steps=len(parts))
-        shrunk = []
-        job.set(eta_at=None)
-        for i, part in enumerate(parts, 1):
-            job.set(step=i)
-            shrunk.append(ai_chat(job, prompt_shrink(part), max_tokens=900, live=False))
-        text = "\n".join(shrunk)
-        job.set(text=text)
     return (text + "\n\n" + todo).strip() if todo else text
 
 
@@ -3348,7 +3352,8 @@ def run_ai_job(job):
             rec = load_record(job.rid)  # 제목이나 참석자를 그사이 고쳤을 수 있다
             style = style_skeleton(get_settings()["minutes_style"]) if kind == "minutes" else ""
             src, lab = doc_source(kind, source, label)
-            by_parts = label == "메모" and kind != "tasks"
+            # 긴 녹음은 메모를 통째로 읽히지 않는다. 할 일도 '할 일' 줄이 하나도 없으면 정리한 것을 읽힌다
+            by_parts = label == "메모" and (kind != "tasks" or not task_lines(source))
             if by_parts and topics is None:
                 h2 = script_hash(source, job.model + "\ndigest" + DIGEST_VER)
                 kept = rec.get("digest") or {}
@@ -3366,6 +3371,8 @@ def run_ai_job(job):
                     rows = clean_tasks(ai_chat(job, prompt_doc("tasks", rec, tsrc, tlab), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"))
             if kind == "tasks" and rows is not None:
                 text = rows
+            elif by_parts and kind == "tasks":
+                text = ai_chat(job, prompt_doc(kind, rec, digest_text(topics), "메모"), max_tokens=AI_TASK_TOKENS)
             elif by_parts and kind == "summary":
                 lead = ai_chat(job, prompt_lead(rec, digest_text(topics)), max_tokens=AI_LEAD_TOKENS, live=False)
                 text = build_summary(topics, lead_lines(lead, topics), task_rows(rows))
