@@ -389,7 +389,9 @@
     gapMinSec: 3,          // 받아쓴 조각 사이가 이만큼 넘게 비었는데
     gapSpeechSec: 1.2,     // 그 안에 말소리가 이만큼 넘게 들리면 그 자리만 따로 한 번 더 받아씀
     gapMax: 3,             // 한 창에서 따로 받아쓰는 빈 곳은 많아야 이만큼 (말소리가 많은 곳부터)
-    gapMaxCps: 12          // 따로 받아쓴 글이 1초에 이 글자 수를 넘으면 같은 말을 되풀이해 지어낸 것으로 보고 버림
+    gapMaxCps: 12,         // 따로 받아쓴 글이 1초에 이 글자 수를 넘으면 같은 말을 되풀이해 지어낸 것으로 보고 버림
+    gapSoftThreshold: 0.1, // 멀리서 작게 말한 소리는 확률이 낮게 나와서, 빈 곳에서는 이 값 이상인 칸도 따로 셈
+    gapSoftSec: 1.5        // 그런 칸이 이만큼 넘게 있으면 그 빈 곳도 따로 한 번 더 받아씀
   };
 
   /** 말소리 확률들 → 말소리 초 (문턱 이상인 칸 수 × 칸 길이) */
@@ -463,23 +465,47 @@
    * chunks: [{timestamp:[s,e], text}] (창 안 시각), probs: 칸마다의 말소리 확률, durSec: 창 길이.
    * 돌려주는 값: [{from, to, speechSec}] (창 안 초, 말소리 앞뒤로 padSec 만큼 남김). 말소리가 많은 곳부터 gapMax 개까지.
    */
-  function speechGaps(chunks, probs, durSec) {
-    var n = probs ? probs.length : 0, fs = VAD.frameSec, dur = Math.max(0, num(durSec) || 0);
-    if (!n || !dur) return [];
+  function gapHoles(chunks, durSec) {
+    var dur = Math.max(0, num(durSec) || 0);
     var spans = offsetSegments(chunks || [], 0, dur).filter(function (x) { return nonSpaceLen(x.text) > 0; })
       .sort(function (a, b) { return a.start - b.start; });
     var holes = [], prev = 0;
     spans.forEach(function (x) { if (x.start - prev >= VAD.gapMinSec) holes.push([prev, x.start]); if (x.end > prev) prev = x.end; });
     if (dur - prev >= VAD.gapMinSec) holes.push([prev, dur]);
+    return holes;
+  }
+
+  function speechGaps(chunks, probs, durSec) {
+    var n = probs ? probs.length : 0, fs = VAD.frameSec, dur = Math.max(0, num(durSec) || 0);
+    if (!n || !dur) return [];
     var out = [];
-    holes.forEach(function (h) {
-      var a = Math.max(0, Math.ceil(h[0] / fs)), b = Math.min(n, Math.floor(h[1] / fs)), cnt = 0, first = -1, last = -1;
-      for (var i = a; i < b; i++) if (probs[i] >= VAD.threshold) { cnt++; if (first < 0) first = i; last = i; }
-      if (cnt * fs < VAD.gapSpeechSec) return;
-      out.push({ from: r2(Math.max(h[0], first * fs - VAD.padSec)), to: r2(Math.min(h[1], (last + 1) * fs + VAD.padSec)), speechSec: r2(cnt * fs) });
+    gapHoles(chunks, dur).forEach(function (h) {
+      var a = Math.max(0, Math.ceil(h[0] / fs)), b = Math.min(n, Math.floor(h[1] / fs));
+      var cnt = 0, first = -1, last = -1, soft = 0, sFirst = -1, sLast = -1;
+      for (var i = a; i < b; i++) {
+        if (probs[i] >= VAD.threshold) { cnt++; if (first < 0) first = i; last = i; }
+        if (probs[i] >= VAD.gapSoftThreshold) { soft++; if (sFirst < 0) sFirst = i; sLast = i; }
+      }
+      var loud = cnt * fs >= VAD.gapSpeechSec, quiet = soft * fs >= VAD.gapSoftSec;
+      if (!loud && !quiet) return;
+      // 작게 말한 소리로 걸린 곳은 그 소리가 들리는 처음부터 끝까지를 받아씁니다.
+      if (quiet) { first = sFirst; last = sLast; }
+      out.push({ from: r2(Math.max(h[0], first * fs - VAD.padSec)), to: r2(Math.min(h[1], (last + 1) * fs + VAD.padSec)),
+        speechSec: r2(cnt * fs), softSec: r2(soft * fs) });
     });
-    out.sort(function (x, y) { return y.speechSec - x.speechSec; });
+    out.sort(function (x, y) { return (y.speechSec - x.speechSec) || (y.softSec - x.softSec); });
     return out.slice(0, VAD.gapMax).sort(function (x, y) { return x.from - y.from; });
+  }
+
+  /** 진단용: 빈 곳마다 [시작, 끝, 확률 0.35/0.2/0.1/0.05 이상인 초] */
+  function holeStats(chunks, probs, durSec) {
+    var n = probs ? probs.length : 0, fs = VAD.frameSec, dur = Math.max(0, num(durSec) || 0);
+    if (!n || !dur) return [];
+    return gapHoles(chunks, dur).map(function (h) {
+      var a = Math.max(0, Math.ceil(h[0] / fs)), b = Math.min(n, Math.floor(h[1] / fs)), c = [0, 0, 0, 0];
+      for (var i = a; i < b; i++) { var p = probs[i]; if (p >= 0.35) c[0]++; if (p >= 0.2) c[1]++; if (p >= 0.1) c[2]++; if (p >= 0.05) c[3]++; }
+      return [r2(h[0]), r2(h[1]), r2(c[0] * fs), r2(c[1] * fs), r2(c[2] * fs), r2(c[3] * fs)];
+    });
   }
 
   /** 새로 받아쓴 글이 이미 있는 글을 되풀이한 것인지: 글자 둘씩 묶음의 70% 이상이 이미 있는 글에 있으면 되풀이로 봅니다. */
@@ -513,7 +539,7 @@
    */
   function transcribeWindow(samples, deps) {
     var sr = deps.sampleRate || SAMPLE_RATE;
-    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0, gaps: 0, gapFilled: 0 };
+    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0, gaps: 0, gapFilled: 0, holes: [] };
     function shift(chunks, by) {
       if (!by) return chunks || [];
       return (chunks || []).map(function (c) {
@@ -559,6 +585,7 @@
           var probs = res.vad && span && span.probs && span.probs.length ? span.probs : null;
           if (!probs) return res;
           var winDur = samples.length / sr, gaps = speechGaps(res.chunks, probs, winDur), k = 0;
+          res.holes = holeStats(res.chunks, probs, winDur);
           function next() {
             if (k >= gaps.length) return res;
             var g = gaps[k++], a = Math.max(0, Math.floor(g.from * sr)), b = Math.min(samples.length, Math.ceil(g.to * sr));
@@ -1165,7 +1192,7 @@
     dropWindowNoise: dropWindowNoise,
     VAD: VAD, speechSecFromProbs: speechSecFromProbs, speechSpanFromProbs: speechSpanFromProbs, readVadStep: readVadStep, loudSec: loudSec, quietestCut: quietestCut,
     windowTextChars: windowTextChars, needsRetry: needsRetry, transcribeWindow: transcribeWindow,
-    speechGaps: speechGaps, isEchoOf: isEchoOf,
+    speechGaps: speechGaps, holeStats: holeStats, isEchoOf: isEchoOf,
     paragraphPieces: paragraphPieces, pieceRuns: pieceRuns, pieceAt: pieceAt,
     buildParagraphs: buildParagraphs,
     fmtStamp: fmtStamp, fmtClock: fmtClock, fmtDurationKo: fmtDurationKo, objParticle: objParticle,
