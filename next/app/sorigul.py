@@ -2122,10 +2122,12 @@ AI_NOTE_TOKENS = 700    # 조각마다 뽑는 메모의 길이(토큰)
 AI_FAST_CHUNK = 3500
 AI_FAST_NOTE_TOKENS = 560   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
 AI_TASK_TOKENS = 1100       # 할 일 문서의 길이(토큰)
-NOTES_VER = "4"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
+NOTES_VER = "5"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
 # 긴 녹음의 요약과 회의록은 메모를 몇 부분으로 나눠 부분마다 정리하게 한 뒤, 프로그램이 한 문서로 엮는다 (1.4.1 뒤, 2026-12-16).
 # 한 번에 쓰게 하면 작은 AI 모델이 메모를 줄마다 옮겨 적다가 글 길이 한도에 걸려, 1시간 반 회의의 뒤쪽 30분이 통째로 빠졌다.
 AI_PART_CHARS = 1200        # 부분 하나에 읽히는 메모의 글자 수
+AI_TASK_PART_CHARS = 2400   # 할 일을 정리한 것에서 찾을 때 부분 하나의 글자 수
+AI_TASK_PART_TOKENS = 500   # 그 부분 하나에서 쓰는 할 일의 길이(토큰)
 AI_PART_TOKENS = 520        # 부분마다 정리해 쓰는 글의 길이(토큰)
 AI_PART_POINTS = 7          # 소제목 하나에 남기는 항목 수
 AI_LEAD_TOKENS = 260        # '한눈에 보기' 세 줄의 길이(토큰)
@@ -2782,12 +2784,13 @@ def who_hint(rec):
 
 
 def task_note_rule(rec, fast=False):
+    # 할 일을 메모보다 먼저 적게 한다 (2026-12-16): 메모 뒤에 적게 했더니, 메모를 길게 쓰는 날에는
+    # 작은 모델이 '할 일' 줄을 한 줄도 쓰지 않았다(길이 한도에 걸리거나, 할 일을 메모 줄에 섞어 적음).
     return (
-        "할 일이 나오면 메모와 따로, 줄마다 '- 할 일: '로 시작해서 누가 언제까지 무엇을 하는지 한 문장으로 적으세요%s. "
+        "먼저, 이 부분에 할 일이 나오면 맨 위에 줄마다 '- 할 일: '로 시작해서 누가 언제까지 무엇을 하는지 한 문장으로 적으세요. "
         "예: - 할 일: 참석자 2가 금요일까지 ○○ 보내기 [12:40]\n"
         "%s 맡은 사람은 %s. 누가 할지 알 수 없으면 '미정'이라고 쓰세요. "
-        "할 일이 없으면 '할 일' 줄은 쓰지 마세요.\n" % (
-            " ('할 일' 줄은 10줄에 세지 않습니다)" if fast else "", TASK_DEF, who_hint(rec))
+        "할 일이 없으면 '할 일' 줄은 쓰지 말고 바로 메모를 쓰세요.\n" % (TASK_DEF, who_hint(rec))
     )
 
 
@@ -2838,16 +2841,17 @@ def prompt_notes(rec, chunk, i, n, fast=False):
     # 조각마다 똑같은 말을 앞에 두고 달라지는 것(몇 번째인지, 글)은 뒤에 둔다: AI가 앞부분을 다시 읽지 않아도 된다.
     return (
         "녹음을 받아쓴 글의 일부를 드립니다.\n%s\n\n"
-        "이 부분에서 다음을 %s 메모로 적으세요.\n"
+        "이 부분을 읽고 두 가지를 차례로 적으세요: 할 일, 그다음 메모.\n%s"
+        "그다음, 이 부분에서 다음을 %s 메모로 적으세요.\n"
         "- 이야기한 주제와 핵심 내용\n- 결정된 것\n"
         "- 숫자, 날짜, 고유한 이름\n"
         "'~에 대해 논의함', '~을 이야기함'처럼 주제만 적지 말고, 누가 무엇을 하자고 했는지, 무엇이 왜 문제인지, "
         "어떻게 하기로 했는지 그 내용이 드러나게 적으세요.\n"
-        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s%s\n"
+        "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s\n"
         "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
-            meeting_header(rec), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
-            " 중요한 것을 10줄 안쪽으로, 줄마다 한 문장으로 쓰세요." if fast else "",
-            task_note_rule(rec, fast), STAMP_RULE, spk_rule(rec), i, n, chunk)
+            meeting_header(rec), task_note_rule(rec, fast), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
+            " 메모는 중요한 것을 10줄 안쪽으로, 줄마다 한 문장으로 쓰세요." if fast else "",
+            STAMP_RULE, spk_rule(rec), i, n, chunk)
     )
 
 
@@ -3192,6 +3196,25 @@ def make_digest(job, rec, source):
     return tidy_topics(topics)
 
 
+def tasks_by_parts(job, rec, topics):
+    """메모에 '할 일' 줄이 하나도 없을 때: 주제별로 정리한 것을 몇 부분으로 나눠 부분마다 할 일을 찾게 하고 하나로 모은다.
+    통째로 읽히면 글이 길어서 작은 PC에서는 그래픽 메모리가 모자라 멈췄다 (2026-12-16)."""
+    parts = split_lines(digest_text(topics), AI_TASK_PART_CHARS)
+    n = len(parts)
+    got = []
+    for i, part in enumerate(parts, 1):
+        if job.cancel.is_set():
+            raise Cancelled()
+        job.set(step=i, steps=n)
+        reply = ai_chat(job, prompt_doc("tasks", rec, part, "메모"), max_tokens=AI_TASK_PART_TOKENS, live=False)
+        rows = clean_tasks(drop_cut_tail(reply))
+        if task_rows(rows):
+            got.append(rows)
+            job.set(text=clean_tasks("\n".join(got)))
+    job.set(step=0, steps=0)
+    return clean_tasks("\n".join(got)) if got else "없음"
+
+
 def prompt_lead(rec, text):
     return (
         "아래는 회의 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n"
@@ -3362,17 +3385,17 @@ def run_ai_job(job):
                 else:
                     topics = make_digest(job, rec, source)
                     update_record(job.rid, lambda r: r.__setitem__("digest", {"hash": h2, "topics": topics}))
-            if label == "메모" and rows is None and task_lines(source):
+            if label == "메모" and rows is None:
                 had = ((rec.get("docs") or {}).get("tasks") or {}).get("text") or ""
                 if "tasks" not in job.kinds and task_rows(had):
                     rows = had          # 이미 만들어 둔(고쳤을 수도 있는) 할 일을 그대로 쓴다
-                else:
+                elif task_lines(source):
                     tsrc, tlab = doc_source("tasks", source, label)
                     rows = clean_tasks(ai_chat(job, prompt_doc("tasks", rec, tsrc, tlab), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"))
+                elif topics is not None:    # 메모에 '할 일' 줄이 하나도 없다: 정리한 것을 나눠 읽혀서 찾는다
+                    rows = tasks_by_parts(job, rec, topics)
             if kind == "tasks" and rows is not None:
                 text = rows
-            elif by_parts and kind == "tasks":
-                text = ai_chat(job, prompt_doc(kind, rec, digest_text(topics), "메모"), max_tokens=AI_TASK_TOKENS)
             elif by_parts and kind == "summary":
                 lead = ai_chat(job, prompt_lead(rec, digest_text(topics)), max_tokens=AI_LEAD_TOKENS, live=False)
                 text = build_summary(topics, lead_lines(lead, topics), task_rows(rows))
