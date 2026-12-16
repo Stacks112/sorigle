@@ -1,0 +1,1181 @@
+/*
+ * 소리글 웹 시험판 — 화면과 시험이 같이 쓰는 순수 함수 모음.
+ * 브라우저에서는 <script src="lib.js"> 로 읽어서 window.SorigulLib 로 쓰고,
+ * Node 에서는 require("./lib.js") 로 씁니다. DOM 이나 네트워크를 건드리지 않습니다.
+ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.SorigulLib = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  // ---------------------------------------------------------------------------
+  // 받아쓰기 도구와 모델 (2026-12 에 공식 자료로 확인한 값. README 참고)
+  // ---------------------------------------------------------------------------
+  var TJS_VERSION = "4.3.2";
+  var TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_VERSION;
+  var SAMPLE_RATE = 16000;
+
+  // 크기는 Hugging Face 모델 페이지의 onnx/ 폴더에 보이는 파일 크기를 더한 대략값입니다.
+  var LEVELS = {
+    fast: {
+      key: "fast", label: "빠르게", model: "onnx-community/whisper-base",
+      desc: "가장 가볍고 빨라요. 말이 또렷한 녹음에 알맞아요.",
+      gpu: { device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, sizeMB: 210 },
+      cpu: { device: "wasm", dtype: "q8", sizeMB: 80 }
+    },
+    normal: {
+      key: "normal", label: "보통", model: "onnx-community/whisper-small",
+      desc: "속도와 정확도의 중간이에요. 짧고 또렷한 녹음에 알맞아요.",
+      gpu: { device: "webgpu", dtype: { encoder_model: "fp32", decoder_model_merged: "q4" }, sizeMB: 590 },
+      cpu: { device: "wasm", dtype: "q8", sizeMB: 250 }
+    },
+    accurate: {
+      key: "accurate", label: "정확하게", model: "onnx-community/whisper-large-v3-turbo",
+      desc: "가장 정확해요. 회의 녹음에 권해요. 무겁고, 그래픽 가속이 있어야 해요.",
+      gpu: { device: "webgpu", dtype: { encoder_model: "fp16", decoder_model_merged: "q4" }, sizeMB: 1600, needsF16: true },
+      cpu: null
+    },
+    // 시험용: Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 를 브라우저용으로 바꿔 둔 공개 버전, Apache 2.0).
+    // 받아쓰기 도구 4.3.2 는 이 모델 종류를 몰라서, 일꾼이 그래프 두 개를 직접 돌립니다 (아래 COHERE, worker.js).
+    // cpuFirst: 실제 브라우저에서 확인한 것이 CPU(wasm) 쪽뿐이라, 그래픽 가속이 있어도 CPU 로 돌립니다.
+    // 낱말 시각이 없어서 문장 시각은 조각(30초 이하) 안에서 글자 수대로 나눈 어림값입니다.
+    cohere: {
+      key: "cohere", label: "Cohere (시험용)", model: "kaptionai/cohere-transcribe-2-nano-web", engine: "cohere", trial: true,
+      desc: "다른 공개 모델을 시험해 보는 거예요. 그래픽 가속을 쓰지 않아 느리고, 문장 시각은 어림값이에요.",
+      gpu: { device: "webgpu", dtype: "q4", sizeMB: 350 },
+      cpu: { device: "wasm", dtype: "q4", sizeMB: 350 },
+      cpuFirst: true,
+      wasmDtype: "q4"
+    }
+  };
+  var LEVEL_KEYS = ["fast", "normal", "accurate", "cohere"];
+
+  /**
+   * 이 PC 에서 그 정확도를 어떻게 돌릴지. gpu = {ok, f16}, opts = {tryGpu}
+   * 돌려주는 값: { level, model, engine("whisper"|"cohere"), device, dtype, sizeMB, wasmDtype } 또는 쓸 수 없으면 null.
+   * wasmDtype 은 그래픽 가속이 실패해서 CPU 로 바꿀 때 쓰는 형식입니다.
+   */
+  function levelPlan(levelKey, gpu, opts) {
+    var lv = Object.prototype.hasOwnProperty.call(LEVELS, levelKey) ? LEVELS[levelKey] : null;
+    if (!lv) return null;
+    var hasGpu = !!(gpu && gpu.ok), f16 = hasGpu && !!gpu.f16;
+    var pick = null;
+    // cpuFirst 인 것은 opts.tryGpu 를 줄 때만 그래픽 가속으로 돌려 봅니다 (시험용).
+    if (lv.cpuFirst && !(opts && opts.tryGpu)) pick = lv.cpu;
+    else if (hasGpu && (!lv.gpu.needsF16 || f16)) pick = lv.gpu;
+    else if (hasGpu && lv.gpuNoF16) pick = lv.gpuNoF16;
+    else pick = lv.cpu;
+    if (!pick) return null;
+    return { level: lv.key, model: lv.model, engine: lv.engine || "whisper", device: pick.device, dtype: pick.dtype, sizeMB: pick.sizeMB, wasmDtype: lv.wasmDtype || "q8" };
+  }
+
+  function sizeText(mb) {
+    if (mb >= 1000) return "약 " + (Math.round(mb / 100) / 10) + "GB";
+    return "약 " + Math.round(mb) + "MB";
+  }
+
+  // ---------------------------------------------------------------------------
+  // 소리 다루기
+  // ---------------------------------------------------------------------------
+  /** 여러 채널(Float32Array 배열)을 한 채널로 섞어 새 Float32Array 로 돌려줍니다. */
+  function mixDown(channels) {
+    if (!channels || !channels.length) return new Float32Array(0);
+    var n = channels[0].length, k = channels.length;
+    var out = new Float32Array(n);
+    if (k === 1) { out.set(channels[0]); return out; }
+    for (var c = 0; c < k; c++) {
+      var ch = channels[c];
+      for (var i = 0; i < n; i++) out[i] += ch[i];
+    }
+    var inv = 1 / k;
+    for (var j = 0; j < n; j++) out[j] *= inv;
+    return out;
+  }
+
+  function rms(samples, from, to) {
+    from = Math.max(0, from | 0); to = Math.min(samples.length, to | 0);
+    if (to <= from) return 0;
+    var s = 0;
+    for (var i = from; i < to; i++) { var v = samples[i]; s += v * v; }
+    return Math.sqrt(s / (to - from));
+  }
+
+  /**
+   * 긴 소리를 30초 이하 조각으로 나눕니다.
+   * 20~30초 사이에서 가장 조용한 0.2초 자리(소리 세기 RMS 가 가장 낮은 곳)의 가운데를 자릅니다.
+   * 조각 안에 0.2초 단위로 재서 한 번도 silenceRms 를 넘지 않으면 silent=true (받아쓰지 않음).
+   * 돌려주는 값: [{start, end, startSec, endSec, silent}] (start/end 는 표본 번호, end 는 포함하지 않음)
+   */
+  function planWindows(samples, opts) {
+    opts = opts || {};
+    var sr = opts.sampleRate || SAMPLE_RATE;
+    var maxS = Math.round((opts.maxSec || 30) * sr);
+    var minS = Math.round((opts.minSec || 20) * sr);
+    var frame = Math.max(1, Math.round((opts.frameSec || 0.2) * sr));
+    var hop = Math.max(1, Math.round(frame / 2));
+    var silence = opts.silenceRms == null ? 0.003 : opts.silenceRms;
+    var total = samples.length;
+    var out = [];
+    var pos = 0;
+    while (pos < total) {
+      var end;
+      if (total - pos <= maxS) {
+        end = total;
+      } else {
+        var best = -1, bestE = Infinity;
+        for (var f = pos + minS; f + frame <= pos + maxS; f += hop) {
+          var e = rms(samples, f, f + frame);
+          if (e < bestE) { bestE = e; best = f; }
+        }
+        end = best < 0 ? pos + maxS : best + Math.floor(frame / 2);
+        if (end > pos + maxS) end = pos + maxS;
+        if (end <= pos) end = Math.min(total, pos + maxS);
+      }
+      var loud = 0;
+      for (var g = pos; g < end; g += frame) {
+        var r = rms(samples, g, Math.min(end, g + frame));
+        if (r > loud) loud = r;
+        if (loud >= silence) break;
+      }
+      out.push({ start: pos, end: end, startSec: pos / sr, endSec: end / sr, silent: loud < silence });
+      pos = end;
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 시각 고치기, 헛소리 거르기
+  // ---------------------------------------------------------------------------
+  function num(v) { return typeof v === "number" && isFinite(v) ? v : (v != null && v !== "" && isFinite(Number(v)) ? Number(v) : NaN); }
+  function r2(v) { return Math.round(v * 100) / 100; }
+
+  /**
+   * 모델이 준 조각 [{timestamp:[s,e], text}] 의 시각을 조각 안(0~winDur)으로 바로잡고,
+   * 조각 시작 시각(offsetSec)을 더해 [{start, end, text}] 로 돌려줍니다.
+   * 끝 시각이 없으면 다음 조각 시작(없으면 조각 끝), 끝이 시작보다 앞이면 시작과 같게 둡니다.
+   */
+  function offsetSegments(chunks, offsetSec, winDurSec) {
+    var out = [];
+    var dur = Math.max(0, num(winDurSec) || 0);
+    var prevStart = 0, prevEnd = 0;
+    (chunks || []).forEach(function (c, i) {
+      if (!c) return;
+      var ts = Array.isArray(c.timestamp) ? c.timestamp : [];
+      var s = num(ts[0]);
+      if (isNaN(s)) s = prevEnd;
+      s = Math.min(Math.max(s, 0, prevStart), dur);
+      var e = num(ts[1]);
+      if (isNaN(e)) {
+        var nx = chunks[i + 1] && Array.isArray(chunks[i + 1].timestamp) ? num(chunks[i + 1].timestamp[0]) : NaN;
+        e = !isNaN(nx) && nx >= s ? nx : dur;
+      }
+      e = Math.min(Math.max(e, 0), dur);
+      if (e < s) e = s;
+      prevStart = s; prevEnd = e;
+      out.push({ start: r2(offsetSec + s), end: r2(offsetSec + e), text: String(c.text == null ? "" : c.text) });
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 낱말 시각 → 문장 조각 (Cohere 시험용 모델처럼 낱말마다 시각을 주는 모델에 씀)
+  // ---------------------------------------------------------------------------
+  var WORD_GAP_SEC = 1.2;      // 다음 낱말까지 이보다 오래 비면 조각을 끊음
+  var CHUNK_MAX_SEC = 15;      // 조각이 이보다 길어지면 끊음
+  // 문장 끝 (닫는 따옴표·괄호가 뒤에 붙어도 됨). 전각 마침표·물음표·느낌표도.
+  var SENT_END = /[.?!…。？！．｡][\s"'”’)\]」』）]*$/;
+  var SENT_SPLIT = /[^.?!…。？！．｡]+(?:[.?!…。？！．｡]+[\s"'”’)\]」』）]*)?|[.?!…。？！．｡]+[\s"'”’)\]」』）]*/g;
+
+  /** 글을 문장으로 나눕니다 (빈 문장 없음, 앞뒤 빈칸 없음). */
+  function splitSentences(text) {
+    return (String(text || "").match(SENT_SPLIT) || [])
+      .map(function (x) { return x.trim(); })
+      .filter(function (x) { return x; });
+  }
+
+  /**
+   * 모델이 준 낱말들 [{text, timestamp:[s,e]}] 을 문장 조각 [{text, timestamp:[s,e]}] 로 묶습니다 (시각은 넘겨준 소리 안의 초).
+   * - 낱말이 . ? ! … (전각 포함) 로 끝나거나, 다음 낱말까지 1.2초 넘게 비거나, 조각이 15초를 넘게 되면 끊습니다.
+   * - 조각 글은 낱말을 빈칸 하나로 잇습니다. 낱말 앞뒤에 빈칸이 없고 전체 글(text)에도 빈칸이 없으면(일본어·중국어 같은 글) 그냥 붙입니다.
+   * - 시각은 조각 안에서 시각이 있는 첫 낱말과 끝 낱말에서 가져오고, 앞으로만 가게 하며 [0, durSec] 안으로 맞춥니다.
+   *   시각이 null 이거나 없는 낱말도 글은 그대로 씁니다.
+   * - 쓸 만한 시각이 하나도 없으면 text(없으면 낱말을 이은 글)를 문장으로 나눠 글자 수에 비례해 [0, durSec] 에 나눠 놓습니다.
+   */
+  function wordsToChunks(text, words, durSec) {
+    var dur = num(durSec);
+    var hasDur = !isNaN(dur) && dur >= 0;
+    function clamp(v) { v = Math.max(0, v); return hasDur ? Math.min(v, dur) : v; }
+    var list = [];
+    (Array.isArray(words) ? words : []).forEach(function (w) {
+      if (!w) return;
+      var raw = String(w.text == null ? "" : w.text);
+      if (!raw.trim()) return;
+      var ts = Array.isArray(w.timestamp) ? w.timestamp : [];
+      var s = num(ts[0]), e = num(ts[1]);
+      if (!isNaN(s) && !isNaN(e) && e < s) e = s;
+      list.push({ raw: raw, t: raw.trim(), s: s, e: e });
+    });
+    var full = String(text == null ? "" : text);
+    var glue = list.length && full.trim() && !/\s/.test(full.trim()) && list.every(function (w) { return w.raw === w.t; }) ? "" : " ";
+    var anyTime = list.some(function (w) { return !isNaN(w.s) || !isNaN(w.e); });
+
+    if (!anyTime) {
+      var src = full.trim() ? full : list.map(function (w) { return w.t; }).join(glue);
+      var sents = splitSentences(src);
+      if (!sents.length) return [];
+      if (!hasDur) return sents.map(function (t) { return { text: t, timestamp: [0, null] }; });
+      var lens = sents.map(function (t) { return Math.max(1, t.replace(/\s+/g, "").length); });
+      var total = lens.reduce(function (a, b) { return a + b; }, 0), acc = 0;
+      return sents.map(function (t, i) {
+        var a = dur * acc / total; acc += lens[i];
+        var b = i === sents.length - 1 ? dur : dur * acc / total;
+        return { text: t, timestamp: [r2(a), r2(b)] };
+      });
+    }
+
+    // 낱말 하나의 처음/끝 (없으면 다른 쪽으로 채움)
+    function ws(w) { return !isNaN(w.s) ? w.s : w.e; }
+    function we(w) { return !isNaN(w.e) ? w.e : w.s; }
+    var groups = [], cur = [];
+    function firstTime(g) { for (var i = 0; i < g.length; i++) if (!isNaN(ws(g[i]))) return ws(g[i]); return NaN; }
+    function lastTime(g) { for (var i = g.length - 1; i >= 0; i--) if (!isNaN(we(g[i]))) return we(g[i]); return NaN; }
+    list.forEach(function (w, i) {
+      if (cur.length) {
+        var cs = firstTime(cur), wEnd = we(w);
+        if (!isNaN(cs) && !isNaN(wEnd) && wEnd - cs > CHUNK_MAX_SEC) { groups.push(cur); cur = []; }
+      }
+      cur.push(w);
+      var next = list[i + 1];
+      var close = SENT_END.test(w.t);
+      if (!close && next) {
+        var end = lastTime(cur), ns = ws(next);
+        if (!isNaN(end) && !isNaN(ns) && ns - end > WORD_GAP_SEC) close = true;
+      }
+      if (close) { groups.push(cur); cur = []; }
+    });
+    if (cur.length) groups.push(cur);
+
+    var out = groups.map(function (g) {
+      return { text: g.map(function (w) { return w.t; }).join(glue), s: firstTime(g), e: lastTime(g) };
+    });
+    // 시각이 없는 조각은 앞 조각의 끝과 다음 조각의 처음 사이에 둡니다. 앞으로만 가게 하고 [0, dur] 안으로.
+    var prevEnd = 0;
+    return out.map(function (c, i) {
+      var s = c.s;
+      if (isNaN(s)) s = prevEnd;
+      s = clamp(Math.max(s, prevEnd));
+      var e = c.e;
+      if (isNaN(e)) {
+        var nx = NaN;
+        for (var j = i + 1; j < out.length && isNaN(nx); j++) nx = out[j].s;
+        e = !isNaN(nx) ? nx : (hasDur ? dur : s);
+      }
+      e = clamp(Math.max(e, s));
+      prevEnd = e;
+      return { text: c.text, timestamp: [r2(s), r2(e)] };
+    });
+  }
+
+  var ONLY_PUNCT = /^[\s　.,!?;:'"`~\-–—…·()[\]{}<>«»“”‘’。、！？「」『』♪♫*#_/\\|]*$/;
+
+  /** 한 조각 안에서 같은 짧은 말(2~20자)이 4번 넘게 이어지면 한 번만 남깁니다. */
+  function collapseLoops(text) {
+    var t = String(text || "");
+    var prev;
+    do {
+      prev = t;
+      t = t.replace(/(\S[\s\S]{1,19}?)(?:[\s,.!?…~]*\1){3,}/g, function (all, phrase) {
+        if (/^\d+$/.test(phrase)) return all;
+        return phrase;
+      });
+    } while (t !== prev);
+    return t;
+  }
+
+  function normText(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
+  function cleanText(t) { return normText(collapseLoops(normText(t))); }
+
+  // 아무도 하지 않은 말인데 모델이 조용한 곳이나 잡음에서 지어내는 줄들 (영상 자막에서 배운 끝인사·자막 표시).
+  // 이 중 하나라도 들어 있는 조각은 늘 버립니다. 새로 보이면 여기에 한 줄씩 더하면 됩니다.
+  var HALLUCINATIONS = [
+    /자막\s*by/i,
+    /한글\s*자막/,
+    /자막\s*제공/,
+    /자막\s*제작/,
+    /시청\s*해\s*주셔서\s*감사/,
+    /구독\s*과\s*좋아요/,
+    /다음\s*영상에서\s*만나/,
+    /[A-Z]{2,5}\s*뉴스\s*[가-힣]{2,4}\s*입니다/,   // 방송 뉴스의 끝맺음 ("XYZ 뉴스 홍길동입니다")
+    /thanks?\s+(you\s+)?for\s+watching/i,
+    /subtitles?\s+by/i
+  ];
+  function isHallucination(text) {
+    var t = String(text || "");
+    return HALLUCINATIONS.some(function (re) { return re.test(t); });
+  }
+
+  var PUNCT_ALL = /[\s　.,!?;:'"`~\-–—…·()[\]{}<>«»“”‘’。、！？「」『』♪♫*#_/\\|]+/g;
+  function bareText(text) { return String(text || "").replace(PUNCT_ALL, ""); }
+
+  /** "아 아", "음...", "어 어 어" 처럼 뜻 없는 소리(아·어·음·으·에·오·흠)만 있는 조각. "네", "응" 같은 대답은 아님. */
+  function isFillerOnly(text) {
+    var b = bareText(text);
+    return !!b && /^[아어음으에오흠]+$/.test(b);
+  }
+
+  // 인사말만 있는 조각: 조용한 곳에서 모델이 지어내는 흔한 말들.
+  var STOCK_ONLY = /^(?:안녕하세요|안녕하십니까|감사합니다|감사드립니다|고맙습니다|수고하셨습니다|수고많으셨습니다|수고하세요)+$/;
+  function isStockOnly(text) {
+    var b = bareText(text);
+    return !!b && STOCK_ONLY.test(b);
+  }
+
+  function nonSpaceLen(text) { return String(text || "").replace(/\s+/g, "").length; }
+
+  /**
+   * 한 조각(창)에서 나온 [{start,end,text}] 를 거릅니다 (다른 창과 상관없는 규칙만).
+   * - 지어낸 끝인사·자막 표시, 뜻 없는 소리만 있는 줄은 버림
+   * - 남은 것이 모두 인사말뿐이고, 창 길이에 비해 글이 아주 적으면(문장부호·빈칸 빼고 1초에 1자 미만) 창 전체를 버림
+   * 남긴 조각은 text 를 다듬어 돌려줍니다.
+   */
+  var STOCK_SPARSE_CPS = 1;
+  function dropWindowNoise(segs, winDurSec) {
+    var out = [];
+    (segs || []).forEach(function (s) {
+      var text = cleanText(s && s.text);
+      if (!text || ONLY_PUNCT.test(text) || isHallucination(text) || isFillerOnly(text)) return;
+      out.push({ start: s.start, end: s.end, text: text });
+    });
+    if (out.length) {
+      var all = out.map(function (s) { return s.text; }).join(" ");
+      var dur = Math.max(1, num(winDurSec) || 0);
+      if (isStockOnly(all) && bareText(all).length < dur * STOCK_SPARSE_CPS) return [];
+    }
+    return out;
+  }
+
+  /**
+   * 헛소리 거르기. kept 는 지금까지 남긴 조각들(바꾸지 않음), incoming 은 새 조각들.
+   * 남길 새 조각들만 돌려줍니다 (text 는 다듬어진 상태).
+   */
+  function guardSegments(kept, incoming) {
+    var last = (kept || []).slice(-2).map(function (s) { return normText(s.text); });
+    var out = [];
+    (incoming || []).forEach(function (seg) {
+      var text = cleanText(seg.text);
+      if (!text || ONLY_PUNCT.test(text) || isHallucination(text) || isFillerOnly(text)) return;
+      if (last.length === 2 && last[0] === text && last[1] === text) return;
+      out.push({ start: seg.start, end: seg.end, text: text });
+      last.push(text); if (last.length > 2) last.shift();
+    });
+    return out;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 말소리 찾기 (일꾼에서 씀). 일꾼은 import "./lib.js" 로 이 파일을 읽어 self.SorigulLib 로 씁니다.
+  // ---------------------------------------------------------------------------
+  var VAD = {
+    model: "onnx-community/silero-vad",
+    frame: 512,            // 16kHz 에서 한 번에 보는 표본 수
+    frameSec: 0.032,       // 512 / 16000
+    stateSize: 2 * 1 * 128,
+    threshold: 0.35,       // 이 값 이상이면 말소리로 봄
+    minSpeechSec: 0.4,     // 말소리가 이보다 적은 창은 받아쓰지 않음
+    retrySpeechSec: 8,     // 말소리가 이만큼 넘는데
+    retryCps: 1,           // 남은 글이 말소리 1초에 1자 미만이면 반으로 나눠 다시 받아씀
+    padSec: 0.3,           // 말소리 앞뒤로 이만큼은 남기고
+    trimMinSec: 1,         // 말소리 없는 앞뒤가 이보다 길면 잘라 내고 받아씀 (시각이 실제 말과 맞도록)
+    gapMinSec: 3,          // 받아쓴 조각 사이가 이만큼 넘게 비었는데
+    gapSpeechSec: 1.2,     // 그 안에 말소리가 이만큼 넘게 들리면 그 자리만 따로 한 번 더 받아씀
+    gapMax: 3,             // 한 창에서 따로 받아쓰는 빈 곳은 많아야 이만큼 (말소리가 많은 곳부터)
+    gapMaxCps: 12          // 따로 받아쓴 글이 1초에 이 글자 수를 넘으면 같은 말을 되풀이해 지어낸 것으로 보고 버림
+  };
+
+  /** 말소리 확률들 → 말소리 초 (문턱 이상인 칸 수 × 칸 길이) */
+  function speechSecFromProbs(probs, threshold, frameSec) {
+    var thr = threshold == null ? VAD.threshold : threshold;
+    var fs = frameSec == null ? VAD.frameSec : frameSec;
+    var n = 0;
+    for (var i = 0; i < (probs ? probs.length : 0); i++) if (probs[i] >= thr) n++;
+    return r2(n * fs);
+  }
+
+  /** 칸마다의 말소리 확률 → { speechSec, firstSec, lastSec } (말소리가 처음 시작되는 때와 마지막으로 끝나는 때, 없으면 null) */
+  function speechSpanFromProbs(probs, threshold, frameSec) {
+    var thr = threshold == null ? VAD.threshold : threshold;
+    var fs = frameSec == null ? VAD.frameSec : frameSec;
+    var n = 0, first = -1, last = -1;
+    for (var i = 0; i < (probs ? probs.length : 0); i++) if (probs[i] >= thr) { n++; if (first < 0) first = i; last = i; }
+    return { speechSec: r2(n * fs), firstSec: first < 0 ? null : r2(first * fs), lastSec: last < 0 ? null : r2((last + 1) * fs) };
+  }
+
+  /**
+   * 말소리 찾기 모델이 한 칸에 돌려준 결과를 검사합니다.
+   * 알맞으면 {prob, state} (state 는 다음 칸에 넣을 stateN), 모양이나 값이 이상하면 null.
+   */
+  function readVadStep(out) {
+    if (!out || typeof out !== "object") return null;
+    var o = out.output, st = out.stateN;
+    if (!o || !o.data || !(o.data.length >= 1)) return null;
+    var p = Number(o.data[0]);
+    if (!isFinite(p) || p < -1e-3 || p > 1 + 1e-3) return null;
+    if (!st || !st.data || st.data.length !== VAD.stateSize) return null;
+    if (Array.isArray(st.dims) && st.dims.join(",") !== "2,1,128") return null;
+    for (var i = 0; i < st.data.length; i++) if (!isFinite(st.data[i])) return null;
+    return { prob: Math.min(1, Math.max(0, p)), state: st };
+  }
+
+  /** 말소리 찾기가 꺼졌을 때 쓰는 대신값: 0.2초 칸 가운데 소리 세기가 문턱을 넘는 칸들의 시간 */
+  function loudSec(samples, opts) {
+    opts = opts || {};
+    var sr = opts.sampleRate || SAMPLE_RATE;
+    var frame = Math.max(1, Math.round((opts.frameSec || 0.2) * sr));
+    var thr = opts.silenceRms == null ? 0.003 : opts.silenceRms;
+    var n = 0, total = samples ? samples.length : 0;
+    for (var i = 0; i < total; i += frame) if (rms(samples, i, Math.min(total, i + frame)) >= thr) n++;
+    return r2(n * frame / sr);
+  }
+
+  /** 창을 반으로 나눌 자리: 가운데 1/3 안에서 가장 조용한 칸(512 표본)의 가운데. 표본 번호. */
+  function quietestCut(samples, frame) {
+    var n = samples ? samples.length : 0;
+    frame = Math.max(1, frame || VAD.frame);
+    var lo = Math.floor(n / 3), hi = Math.floor(2 * n / 3);
+    var best = -1, bestE = Infinity;
+    for (var f = lo; f + frame <= hi; f += frame) {
+      var e = rms(samples, f, f + frame);
+      if (e < bestE) { bestE = e; best = f; }
+    }
+    var cut = best < 0 ? Math.floor(n / 2) : best + Math.floor(frame / 2);
+    return Math.min(Math.max(cut, 1), Math.max(1, n - 1));
+  }
+
+  /** 모델 조각들(창 안 시각) → 거른 뒤 남는 글자 수 (빈칸 빼고) */
+  function windowTextChars(chunks, winDurSec) {
+    return dropWindowNoise(offsetSegments(chunks, 0, winDurSec), winDurSec)
+      .reduce(function (a, s) { return a + nonSpaceLen(s.text); }, 0);
+  }
+
+  /**
+   * 받아쓴 조각들 사이의 빈 곳 가운데 말소리가 들리는 곳을 찾습니다. 여럿이 겹쳐 말하거나 말이 빠른 곳에서
+   * 모델이 한 토막을 통째로 건너뛰는 일이 있어서, 그런 곳만 따로 한 번 더 받아쓰려는 것입니다.
+   * chunks: [{timestamp:[s,e], text}] (창 안 시각), probs: 칸마다의 말소리 확률, durSec: 창 길이.
+   * 돌려주는 값: [{from, to, speechSec}] (창 안 초, 말소리 앞뒤로 padSec 만큼 남김). 말소리가 많은 곳부터 gapMax 개까지.
+   */
+  function speechGaps(chunks, probs, durSec) {
+    var n = probs ? probs.length : 0, fs = VAD.frameSec, dur = Math.max(0, num(durSec) || 0);
+    if (!n || !dur) return [];
+    var spans = offsetSegments(chunks || [], 0, dur).filter(function (x) { return nonSpaceLen(x.text) > 0; })
+      .sort(function (a, b) { return a.start - b.start; });
+    var holes = [], prev = 0;
+    spans.forEach(function (x) { if (x.start - prev >= VAD.gapMinSec) holes.push([prev, x.start]); if (x.end > prev) prev = x.end; });
+    if (dur - prev >= VAD.gapMinSec) holes.push([prev, dur]);
+    var out = [];
+    holes.forEach(function (h) {
+      var a = Math.max(0, Math.ceil(h[0] / fs)), b = Math.min(n, Math.floor(h[1] / fs)), cnt = 0, first = -1, last = -1;
+      for (var i = a; i < b; i++) if (probs[i] >= VAD.threshold) { cnt++; if (first < 0) first = i; last = i; }
+      if (cnt * fs < VAD.gapSpeechSec) return;
+      out.push({ from: r2(Math.max(h[0], first * fs - VAD.padSec)), to: r2(Math.min(h[1], (last + 1) * fs + VAD.padSec)), speechSec: r2(cnt * fs) });
+    });
+    out.sort(function (x, y) { return y.speechSec - x.speechSec; });
+    return out.slice(0, VAD.gapMax).sort(function (x, y) { return x.from - y.from; });
+  }
+
+  /** 새로 받아쓴 글이 이미 있는 글을 되풀이한 것인지: 글자 둘씩 묶음의 70% 이상이 이미 있는 글에 있으면 되풀이로 봅니다. */
+  function isEchoOf(text, existing) {
+    var a = bareText(text), b = bareText(existing);
+    if (a.length < 2) return true;
+    if (!b) return false;
+    if (b.indexOf(a) >= 0) return true;
+    var hit = 0, total = a.length - 1;
+    for (var i = 0; i < total; i++) if (b.indexOf(a.substr(i, 2)) >= 0) hit++;
+    return hit / total >= 0.7;
+  }
+
+  function needsRetry(speechSec, chars) {
+    return speechSec >= VAD.retrySpeechSec && chars < speechSec * VAD.retryCps;
+  }
+
+  /**
+   * 창 하나를 받아쓰는 순서 (일꾼이 씀, 시험은 가짜로).
+   * samples: 이 창의 소리. deps = {
+   *   sampleRate,
+   *   detectSpeech(samples) → Promise<말소리 초 | {speechSec, firstSec, lastSec} | null>   (null 이면 말소리 찾기가 꺼진 것)
+   *   transcribe(samples)   → Promise<[{text, timestamp:[s,e]}]>  (시각은 넘겨준 소리 안의 초)
+   * }
+   * 돌려주는 값: Promise<{ chunks, speechSec, vad, noSpeech, retried, retryUsed }>
+   *  - 말소리 찾기가 켜져 있고 말소리가 0.4초 미만이면 받아쓰지 않고 noSpeech
+   *  - 말소리가 8초 이상인데 글이 아주 적으면 가장 조용한 자리에서 반으로 나눠 한 번 더 받아쓰고, 글이 더 많은 쪽을 씀
+   *  - 말소리 찾기가 꺼져 있으면 말소리 초 대신 loudSec 을 씀 (건너뛰기는 하지 않음)
+   *  - detectSpeech 가 칸마다의 확률(probs)도 주면, 받아쓴 조각 사이 빈 곳에 말소리가 들릴 때 그 자리만 따로 받아써 끼워 넣음
+   *    (gaps = 그런 빈 곳 수, gapFilled = 끼워 넣은 조각 수)
+   */
+  function transcribeWindow(samples, deps) {
+    var sr = deps.sampleRate || SAMPLE_RATE;
+    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0, gaps: 0, gapFilled: 0 };
+    function shift(chunks, by) {
+      if (!by) return chunks || [];
+      return (chunks || []).map(function (c) {
+        var ts = Array.isArray(c.timestamp) ? c.timestamp : [];
+        var s = num(ts[0]), e = num(ts[1]);
+        return { text: c.text, timestamp: [r2((isNaN(s) ? 0 : s) + by), isNaN(e) ? null : r2(e + by)] };
+      });
+    }
+    return Promise.resolve().then(function () { return deps.detectSpeech ? deps.detectSpeech(samples) : null; })
+      .then(function (sp) {
+        var span = sp && typeof sp === "object" ? sp : null;
+        var spSec = span ? span.speechSec : sp;
+        res.vad = typeof spSec === "number" && isFinite(spSec);
+        res.speechSec = res.vad ? r2(spSec) : loudSec(samples, { sampleRate: sr });
+        if (res.vad && res.speechSec < VAD.minSpeechSec) { res.noSpeech = true; return res; }
+        // 말소리 없는 앞뒤가 길면 잘라 내고 받아씁니다. 그래야 문장의 시각이 실제 말과 맞습니다.
+        var from = 0, to = samples.length;
+        if (res.vad && span && typeof span.firstSec === "number" && typeof span.lastSec === "number") {
+          var f = Math.floor((span.firstSec - VAD.padSec) * sr);
+          var t = Math.ceil((span.lastSec + VAD.padSec) * sr);
+          if (f >= VAD.trimMinSec * sr) from = f;
+          if (samples.length - t >= VAD.trimMinSec * sr && t > from) to = t;
+        }
+        var base = from > 0 || to < samples.length ? samples.subarray(from, to) : samples;
+        var baseSec = from / sr, dur = base.length / sr;
+        res.trimSec = r2(baseSec);
+        return deps.transcribe(base).then(function (chunks) {
+          res.chunks = shift(chunks, baseSec);
+          var chars = windowTextChars(chunks || [], dur);
+          if (!needsRetry(res.speechSec, chars) || base.length < 2) return res;
+          res.retried = true;
+          var cut = quietestCut(base, Math.round(VAD.frameSec * sr));
+          var cutSec = cut / sr;
+          return deps.transcribe(base.subarray(0, cut)).then(function (a) {
+            return deps.transcribe(base.subarray(cut)).then(function (b) {
+              var merged = (a || []).concat(shift(b, cutSec));
+              if (windowTextChars(merged, dur) > chars) { res.chunks = shift(merged, baseSec); res.retryUsed = true; }
+              return res;
+            });
+          });
+        }).then(function () {
+          // 받아쓴 조각 사이가 비었는데 말소리가 들리는 곳은 그 자리만 따로 한 번 더 받아씁니다.
+          var probs = res.vad && span && span.probs && span.probs.length ? span.probs : null;
+          if (!probs) return res;
+          var winDur = samples.length / sr, gaps = speechGaps(res.chunks, probs, winDur), k = 0;
+          function next() {
+            if (k >= gaps.length) return res;
+            var g = gaps[k++], a = Math.max(0, Math.floor(g.from * sr)), b = Math.min(samples.length, Math.ceil(g.to * sr));
+            if (b - a < sr) return next();
+            return deps.transcribe(samples.subarray(a, b)).then(function (extra) {
+              var have = res.chunks.map(function (c) { return c.text; }).join(" ");
+              var pieceSec = (b - a) / sr;
+              var raw = (extra || []).reduce(function (n, c) { return n + nonSpaceLen(c && c.text); }, 0);
+              var add = raw > pieceSec * VAD.gapMaxCps ? [] : dropWindowNoise(offsetSegments(extra || [], a / sr, pieceSec), pieceSec)
+                .filter(function (x) { return !isStockOnly(x.text) && !isEchoOf(x.text, have); })
+                .map(function (x) { return { text: x.text, timestamp: [r2(x.start), r2(x.end)] }; });
+              if (add.length) {
+                res.gapFilled += add.length;
+                res.chunks = res.chunks.concat(add).sort(function (x, y) {
+                  return (num(x.timestamp && x.timestamp[0]) || 0) - (num(y.timestamp && y.timestamp[0]) || 0);
+                });
+              }
+              return next();
+            });
+          }
+          res.gaps = gaps.length;
+          return next();
+        });
+      });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 문단 안의 문장 조각 (들으면서 지금 문장 칠하기)
+  // ---------------------------------------------------------------------------
+  /**
+   * 문단마다 그 문단을 이루는 조각들: [[{start, end, from, to}], ...]
+   * from/to 는 문단 글 안의 글자 자리. 조각 글을 " " 로 이으면 문단 글과 같아야 하고,
+   * 맞지 않거나(예전 기록에 조각이 없을 때) 하면 문단 전체를 한 조각(whole)으로 둡니다.
+   */
+  function paragraphPieces(paragraphs, segments) {
+    var segs = (segments || []).filter(function (s) { return s && String(s.text || "").trim(); });
+    var k = 0;
+    return (paragraphs || []).map(function (p) {
+      var text = String(p.text || "");
+      var whole = [{ start: p.start, end: p.end, from: 0, to: text.length, whole: true }];
+      var j = k;
+      while (j < segs.length && segs[j].start !== p.start) j++;
+      if (j >= segs.length) j = k;
+      var pieces = [], pos = 0;
+      while (j < segs.length && pos < text.length) {
+        var t = String(segs[j].text).trim();
+        if (text.substr(pos, t.length) !== t) break;
+        pieces.push({ start: num(segs[j].start), end: num(segs[j].end), from: pos, to: pos + t.length });
+        pos += t.length; j++;
+        if (pos < text.length) { if (text.charAt(pos) !== " ") break; pos++; }
+      }
+      if (!pieces.length || pieces[pieces.length - 1].to !== text.length || pieces.some(function (x) { return isNaN(x.start) || isNaN(x.end); })) return whole;
+      k = j;
+      return pieces;
+    });
+  }
+
+  /**
+   * 문단 글을 조각과 찾은 글자로 나눈 토막들: { runs: [{text, piece, hit}], hits }
+   * piece 는 조각 번호(조각 사이 빈칸은 -1), hit 은 찾은 글자 번호(아니면 -1).
+   * 찾기는 문단 전체에서 하므로 조각 경계를 넘는 찾은 글자도 하나로 셉니다.
+   */
+  function pieceRuns(text, pieces, q) {
+    text = String(text || "");
+    var hits = [], pos = 0;
+    splitMatches(text, q).forEach(function (part) {
+      if (part.hit) hits.push([pos, pos + part.text.length]);
+      pos += part.text.length;
+    });
+    var cuts = [0, text.length];
+    (pieces || []).forEach(function (p) { cuts.push(p.from, p.to); });
+    hits.forEach(function (h) { cuts.push(h[0], h[1]); });
+    cuts = cuts.filter(function (c) { return c >= 0 && c <= text.length; }).sort(function (a, b) { return a - b; });
+    var runs = [];
+    for (var i = 0; i + 1 < cuts.length; i++) {
+      var a = cuts[i], b = cuts[i + 1];
+      if (b <= a) continue;
+      var pi = -1, hi = -1;
+      for (var x = 0; x < (pieces || []).length; x++) if (pieces[x].from <= a && b <= pieces[x].to) { pi = x; break; }
+      for (var y = 0; y < hits.length; y++) if (hits[y][0] <= a && b <= hits[y][1]) { hi = y; break; }
+      var last = runs[runs.length - 1];
+      if (last && last.piece === pi && last.hit === hi) last.text += text.slice(a, b);
+      else runs.push({ text: text.slice(a, b), piece: pi, hit: hi });
+    }
+    return { runs: runs, hits: hits.length };
+  }
+
+  /** 오름차순 starts 에서 start <= t 인 마지막 번호 (없으면 -1). 사이 빈 시간에는 앞 조각이 남습니다. */
+  function pieceAt(starts, t) {
+    t = num(t);
+    if (isNaN(t) || !starts || !starts.length || t < starts[0]) return -1;
+    var lo = 0, hi = starts.length - 1;
+    while (lo < hi) {
+      var mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= t) lo = mid; else hi = mid - 1;
+    }
+    return lo;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 문단 (설치판 sorigul.py 의 build_paragraphs 와 같은 규칙)
+  // ---------------------------------------------------------------------------
+  function buildParagraphs(segments, opts) {
+    opts = opts || {};
+    var gap = opts.gap == null ? 2.0 : opts.gap;
+    var soft = opts.softLen == null ? 300 : opts.softLen;
+    var hard = opts.hardLen == null ? 600 : opts.hardLen;
+    var paras = [], cur = null;
+    (segments || []).forEach(function (s) {
+      var text = String(s.text || "").trim();
+      if (!text) return;
+      if (!cur) { cur = { start: s.start, end: s.end, texts: [text] }; return; }
+      var length = cur.texts.reduce(function (a, t) { return a + t.length; }, 0);
+      var lastT = cur.texts[cur.texts.length - 1];
+      var endsSentence = ".?!。？！…".indexOf(lastT.slice(-1)) >= 0;
+      if ((s.start - cur.end >= gap) || (length >= soft && endsSentence) || length >= hard) {
+        paras.push(cur);
+        cur = { start: s.start, end: s.end, texts: [text] };
+      } else {
+        cur.texts.push(text);
+        cur.end = s.end;
+      }
+    });
+    if (cur) paras.push(cur);
+    return paras.map(function (p) { return { start: p.start, end: p.end, text: p.texts.join(" ") }; });
+  }
+
+  // ---------------------------------------------------------------------------
+  // 시각, 길이, 속도 글
+  // ---------------------------------------------------------------------------
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  /** 한 시간 전까지는 mm:ss, 그 뒤로는 h:mm:ss (설치판 fmt_stamp 과 같음) */
+  function fmtStamp(t) {
+    t = Math.max(0, Math.floor(num(t) || 0));
+    if (t >= 3600) return Math.floor(t / 3600) + ":" + pad2(Math.floor((t % 3600) / 60)) + ":" + pad2(t % 60);
+    return pad2(Math.floor(t / 60)) + ":" + pad2(t % 60);
+  }
+
+  /** 흐른 시간 표시: 3:05, 1:02:03 */
+  function fmtClock(t) {
+    t = Math.max(0, Math.floor(num(t) || 0));
+    var h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+    return h ? h + ":" + pad2(m) + ":" + pad2(s) : m + ":" + pad2(s);
+  }
+
+  /** 길이를 쉬운 말로: 45초, 3분 20초, 18분, 1시간 30분, 2시간 */
+  function fmtDurationKo(sec) {
+    sec = Math.max(0, Math.round(num(sec) || 0));
+    if (sec < 60) return Math.max(1, sec) + "초";
+    if (sec < 600) {
+      var m = Math.floor(sec / 60), s = sec % 60;
+      return m + "분" + (s ? " " + s + "초" : "");
+    }
+    var mins = Math.round(sec / 60);
+    if (mins < 60) return mins + "분";
+    var h = Math.floor(mins / 60), mm = mins % 60;
+    return h + "시간" + (mm ? " " + mm + "분" : "");
+  }
+
+  /** 마지막 글자에 받침이 있으면 "을", 없으면 "를" */
+  function objParticle(word) {
+    var ch = String(word || "").slice(-1);
+    var code = ch.charCodeAt(0);
+    if (code >= 0xAC00 && code <= 0xD7A3) return (code - 0xAC00) % 28 ? "을" : "를";
+    if (/[0-9]/.test(ch)) return "013678".indexOf(ch) >= 0 ? "을" : "를";
+    return "을";
+  }
+
+  /**
+   * "녹음 1시간 30분을 18분 만에 받아썼어요"
+   * doneSec 가 있고 audioSec 보다 짧으면(중간에 멈춤) "녹음 1시간 30분 중 앞 25분을 7분 만에 받아썼어요"
+   */
+  function speedSentence(audioSec, workSec, doneSec) {
+    var work = fmtDurationKo(workSec);
+    if (doneSec != null && doneSec < audioSec - 0.5) {
+      var part = fmtDurationKo(doneSec);
+      return "녹음 " + fmtDurationKo(audioSec) + " 중 앞 " + part + objParticle(part) + " " + work + " 만에 받아썼어요";
+    }
+    var whole = fmtDurationKo(audioSec);
+    return "녹음 " + whole + objParticle(whole) + " " + work + " 만에 받아썼어요";
+  }
+
+  /** 남은 시간 어림. 5% 전에는 null. */
+  function remainingText(elapsedSec, fraction) {
+    if (!(fraction >= 0.05) || !(elapsedSec > 0)) return null;
+    if (fraction >= 1) return null;
+    var rem = elapsedSec * (1 - fraction) / fraction;
+    var mins = Math.max(1, Math.ceil(rem / 60));
+    if (mins < 60) return "약 " + mins + "분 남음";
+    var h = Math.floor(mins / 60), m = mins % 60;
+    return "약 " + h + "시간" + (m ? " " + m + "분" : "") + " 남음";
+  }
+
+  function fmtMB(bytes) {
+    var mb = (num(bytes) || 0) / 1e6;
+    return mb >= 100 ? String(Math.round(mb)) : String(Math.round(mb * 10) / 10);
+  }
+
+  function fmtDate(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + "." + pad2(d.getMonth() + 1) + "." + pad2(d.getDate()) + " " + pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+  }
+
+  var WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  /** 홈 화면 날짜: "2026년 12월 12일 토요일" */
+  function fmtLongDate(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + WEEKDAYS[d.getDay()] + "요일";
+  }
+
+  /** 기록 목록의 때: "2026년 12월 2일 오후 5:32" */
+  function fmtWhen(ms) {
+    var d = new Date(ms), h = d.getHours();
+    return d.getFullYear() + "년 " + (d.getMonth() + 1) + "월 " + d.getDate() + "일 " +
+      (h < 12 ? "오전 " : "오후 ") + (h % 12 || 12) + ":" + pad2(d.getMinutes());
+  }
+
+  /** MediaRecorder 가 만든 소리의 형식에 맞는 확장자 */
+  function recordingExt(mime) {
+    var m = String(mime || "").toLowerCase();
+    if (m.indexOf("ogg") >= 0) return ".ogg";
+    if (m.indexOf("mp4") >= 0 || m.indexOf("aac") >= 0) return ".m4a";
+    return ".webm";
+  }
+
+  /** 녹음한 소리의 이름: "녹음 2026-12-12 15-46.webm" */
+  function recordingName(ms, mime) {
+    var d = new Date(ms);
+    return "녹음 " + d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate()) + " " +
+      pad2(d.getHours()) + "-" + pad2(d.getMinutes()) + recordingExt(mime);
+  }
+
+  /** 기록의 종류. 예전 기록(kind 없음)은 "file" */
+  function recordKind(rec) { return rec && rec.kind === "record" ? "record" : "file"; }
+  function kindLabel(rec) { return recordKind(rec) === "record" ? "녹음" : "파일"; }
+
+  // ---------------------------------------------------------------------------
+  // 파일 이름, 내보내기, 찾기
+  // ---------------------------------------------------------------------------
+  function baseName(name) {
+    var n = String(name || "").split(/[\\/]/).pop();
+    var i = n.lastIndexOf(".");
+    var stem = i > 0 ? n.slice(0, i) : n;
+    return stem.trim() || "녹음";
+  }
+
+  function safeFileName(stem) {
+    var s = String(stem || "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").replace(/^[\s.]+|[\s.]+$/g, "");
+    return (s.slice(0, 80) || "녹음");
+  }
+
+  /** .txt 내용: UTF-8 BOM 으로 시작, 줄바꿈 CRLF, 문단 사이 빈 줄. 시각 표시는 선택. */
+  function toTxt(paragraphs, withStamps) {
+    var parts = (paragraphs || []).map(function (p) {
+      var body = String(p.text || "").replace(/\r?\n/g, "\r\n");
+      return withStamps ? "[" + fmtStamp(p.start) + "] " + body : body;
+    });
+    return "﻿" + parts.join("\r\n\r\n") + (parts.length ? "\r\n" : "");
+  }
+
+  /** 찾기 글자(대소문자 무시)로 글을 나눕니다: [{text, hit}] */
+  function splitMatches(text, q) {
+    text = String(text || "");
+    q = String(q || "").trim();
+    if (!q) return [{ text: text, hit: false }];
+    var lower = text.toLowerCase(), lq = q.toLowerCase();
+    if (lower.length !== text.length) return [{ text: text, hit: false }];
+    var out = [], i = 0, pos;
+    while ((pos = lower.indexOf(lq, i)) >= 0) {
+      if (pos > i) out.push({ text: text.slice(i, pos), hit: false });
+      out.push({ text: text.slice(pos, pos + lq.length), hit: true });
+      i = pos + lq.length;
+    }
+    if (i < text.length || !out.length) out.push({ text: text.slice(i), hit: false });
+    return out;
+  }
+
+  /** 소리 풀기 실패를 두 갈래로: "memory"(너무 길어 메모리가 모자람) / "unsupported" */
+  function classifyDecodeError(err) {
+    var name = err && err.name || "", msg = String(err && err.message || err || "");
+    if (name === "RangeError" || /memory|allocation|too large|out of/i.test(msg) || name === "QuotaExceededError") return "memory";
+    return "unsupported";
+  }
+
+  /** 받아쓰기 도구가 그 모델 종류를 모른다는 오류인지 (예: "Unsupported model type: cohere_asr_v2") */
+  function isUnsupportedModelError(detail) {
+    var m = String(detail || "");
+    return /unsupported model|model type .*not supported|not supported.*model type|unknown model|unrecognized model|cohere_asr/i.test(m);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 시험용 Cohere 모델을 직접 돌리기 위한 계산
+  // 받아쓰기 도구(Transformers.js 4.3.2)는 이 모델 종류를 몰라서, 브라우저용으로 따로 바꿔 둔 공개 모델의
+  // 그래프 두 개(encoder, decoder)를 일꾼이 직접 부릅니다. 여기에는 그때 쓰는 순수한 계산만 둡니다:
+  // 소리 → 로그 멜 특징, 처음에 넣는 토큰, 다음 토큰 고르기, 토큰 → 글.
+  // 숫자들은 그 모델 저장소의 cohere.json / processor_config.json 에서 옮긴 것이고, revision 으로 고정합니다.
+  // ---------------------------------------------------------------------------
+  var COHERE = {
+    repo: "kaptionai/cohere-transcribe-2-nano-web",
+    revision: "263517a604acb1ff7f080f421204b6143504fbe6",
+    subfolder: "q4",
+    files: [
+      { name: "encoder", path: "q4/encoder.onnx", bytes: 232731045 },
+      { name: "decoder", path: "q4/decoder.onnx", bytes: 114457441 }
+    ],
+    tokenizerFile: "tokenizer.json",
+    sampleRate: 16000, nFft: 512, winLength: 400, hop: 160, mels: 128,
+    preemphasis: 0.97, dither: 1e-5, maxClipSec: 35, minClipSec: 0.3,
+    layers: 4, pastHeads: 4, headDim: 128,
+    startToken: 13764, eos: 3, maxLength: 512,
+    prefix: [7, 4, 5],                 // <|startofcontext|>, <|startoftranscript|>, <|pnc|>
+    modes: { verbatim: 221, clean: 222 },
+    languages: { ar: 28, de: 76, el: 77, en: 62, es: 169, fr: 69, it: 97, ja: 98, ko: 110, nl: 60, pl: 148, pt: 149, vi: 194, zh: 50 },
+    unknownLanguage: 21
+  };
+
+  /** 처음에 넣는 토큰들. 언어를 모르거나 비우면 모델이 스스로 알아내는 토큰을 넣습니다. */
+  function coherePrompt(language, mode) {
+    var lang = Object.prototype.hasOwnProperty.call(COHERE.languages, String(language || "")) ? COHERE.languages[language] : COHERE.unknownLanguage;
+    var m = Object.prototype.hasOwnProperty.call(COHERE.modes, String(mode || "")) ? COHERE.modes[mode] : COHERE.modes.verbatim;
+    return [COHERE.startToken].concat(COHERE.prefix, [m, lang]);
+  }
+
+  // 512 칸 FFT (제자리 계산, 2의 거듭제곱 길이)
+  var fftCache = {};
+  function fftTables(n) {
+    if (fftCache[n]) return fftCache[n];
+    var rev = new Uint16Array(n), bits = Math.round(Math.log(n) / Math.LN2);
+    for (var i = 0; i < n; i++) {
+      var r = 0;
+      for (var b = 0; b < bits; b++) if (i & (1 << b)) r |= 1 << (bits - 1 - b);
+      rev[i] = r;
+    }
+    var cos = new Float64Array(n / 2), sin = new Float64Array(n / 2);
+    for (var k = 0; k < n / 2; k++) { cos[k] = Math.cos(2 * Math.PI * k / n); sin[k] = Math.sin(2 * Math.PI * k / n); }
+    return (fftCache[n] = { rev: rev, cos: cos, sin: sin });
+  }
+  function fftInPlace(re, im) {
+    var n = re.length, t = fftTables(n), rev = t.rev, cos = t.cos, sin = t.sin;
+    for (var i = 0; i < n; i++) {
+      var j = rev[i];
+      if (j > i) { var a = re[i]; re[i] = re[j]; re[j] = a; a = im[i]; im[i] = im[j]; im[j] = a; }
+    }
+    for (var size = 2; size <= n; size <<= 1) {
+      var half = size >> 1, step = n / size;
+      for (var s = 0; s < n; s += size) {
+        for (var k = 0; k < half; k++) {
+          var wr = cos[k * step], wi = -sin[k * step];
+          var p = s + k, q = p + half;
+          var xr = re[q] * wr - im[q] * wi, xi = re[q] * wi + im[q] * wr;
+          re[q] = re[p] - xr; im[q] = im[p] - xi;
+          re[p] += xr; im[p] += xi;
+        }
+      }
+    }
+  }
+
+  // Slaney 멜 눈금 (librosa 와 같은 식)
+  var MEL_LOGSTEP = 27 / Math.log(6.4);
+  function hzToMel(f) { return f >= 1000 ? 15 + Math.log(f / 1000) * MEL_LOGSTEP : 3 * f / 200; }
+  function melToHz(m) { return m >= 15 ? 1000 * Math.exp((m - 15) / MEL_LOGSTEP) : 200 * m / 3; }
+
+  /**
+   * 멜 필터 묶음 (세모 필터, 넓이 정규화). 필터마다 0이 아닌 구간만 담습니다.
+   * 돌려주는 값: [{ start, weights: Float32Array }] (길이 mels)
+   */
+  var melCache = null;
+  function cohereMelFilters() {
+    if (melCache) return melCache;
+    var bins = COHERE.nFft / 2 + 1, M = COHERE.mels, nyq = COHERE.sampleRate / 2;
+    var melMax = hzToMel(nyq), pts = new Float64Array(M + 2);
+    for (var i = 0; i < M + 2; i++) pts[i] = melToHz(melMax * i / (M + 1));
+    var out = [];
+    for (var m = 0; m < M; m++) {
+      var lo = pts[m], mid = pts[m + 1], hi = pts[m + 2], norm = 2 / (hi - lo);
+      var start = -1, w = [];
+      for (var b = 0; b < bins; b++) {
+        var f = nyq * b / (bins - 1);
+        var v = Math.max(0, Math.min((f - lo) / (mid - lo), (hi - f) / (hi - mid)));
+        if (v > 0) { if (start < 0) start = b; w[b - start] = Math.fround(v) * norm; }
+      }
+      var arr = new Float32Array(w.length);
+      for (var j = 0; j < w.length; j++) arr[j] = w[j] || 0;
+      out.push({ start: Math.max(0, start), weights: arr });
+    }
+    return (melCache = out);
+  }
+
+  // 아주 작은 잡음(디더)에 쓰는 난수. 같은 길이의 소리에는 늘 같은 잡음이 나옵니다.
+  function seededGauss(seed) {
+    var a = (seed >>> 0) || 1, spare = null;
+    function uni() {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    }
+    return function () {
+      if (spare != null) { var s = spare; spare = null; return s; }
+      var u = 0, v = 0;
+      while (u < 1e-12) u = uni();
+      v = uni();
+      var r = Math.sqrt(-2 * Math.log(u));
+      spare = r * Math.sin(2 * Math.PI * v);
+      return r * Math.cos(2 * Math.PI * v);
+    };
+  }
+
+  /**
+   * 16kHz 한 채널 소리를 Cohere 모델이 받는 로그 멜 특징으로 바꿉니다 (모델의 공식 전처리와 같은 순서):
+   * 작은 잡음 더하기 → 높은 소리 강조(0.97) → 512칸 FFT(400칸 Hann 창, 160칸씩 이동, 가운데 맞춤)
+   * → 세기 → 멜 128칸 → log → 멜 칸마다 평균 0, 표준편차 1.
+   * 돌려주는 값: { data: Float32Array(frames*128), frames }. 너무 짧으면 frames=0.
+   */
+  function cohereFeatures(samples, opts) {
+    opts = opts || {};
+    var C = COHERE, n = samples ? samples.length : 0, hop = C.hop, N = C.nFft, W = C.winLength, M = C.mels;
+    var frames = Math.floor(n / hop);
+    if (frames < 2) return { data: new Float32Array(0), frames: 0 };
+    var dither = opts.dither == null ? C.dither : opts.dither;
+    var x = new Float64Array(n), i;
+    if (dither > 0) {
+      var g = seededGauss(n);
+      for (i = 0; i < n; i++) x[i] = samples[i] + dither * g();
+    } else {
+      for (i = 0; i < n; i++) x[i] = samples[i];
+    }
+    for (i = n - 1; i >= 1; i--) x[i] = x[i] - C.preemphasis * x[i - 1];
+    var win = new Float64Array(W);
+    for (i = 0; i < W; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (W - 1));
+    var filters = cohereMelFilters();
+    var re = new Float64Array(N), im = new Float64Array(N), bins = N / 2 + 1, power = new Float64Array(bins);
+    var data = new Float32Array(frames * M);
+    var guard = Math.pow(2, -24), left = (N - W) / 2, half = N / 2;
+    for (var t = 0; t < frames; t++) {
+      re.fill(0); im.fill(0);
+      var base = t * hop - half + left;
+      for (var j = 0; j < W; j++) {
+        var idx = base + j;
+        if (idx >= 0 && idx < n) re[left + j] = x[idx] * win[j];
+      }
+      fftInPlace(re, im);
+      for (var b = 0; b < bins; b++) power[b] = re[b] * re[b] + im[b] * im[b];
+      var row = t * M;
+      for (var m = 0; m < M; m++) {
+        var f = filters[m], w = f.weights, s = 0;
+        for (var k = 0; k < w.length; k++) s += w[k] * power[f.start + k];
+        data[row + m] = Math.log(s + guard);
+      }
+    }
+    for (var mm = 0; mm < M; mm++) {
+      var sum = 0;
+      for (t = 0; t < frames; t++) sum += data[t * M + mm];
+      var mean = sum / frames, sq = 0;
+      for (t = 0; t < frames; t++) { var d = data[t * M + mm] - mean; sq += d * d; }
+      var std = Math.sqrt(sq / (frames - 1));
+      for (t = 0; t < frames; t++) data[t * M + mm] = (data[t * M + mm] - mean) / (std + 1e-5);
+    }
+    return { data: data, frames: frames };
+  }
+
+  /** 가장 큰 값의 자리 */
+  function argmax(arr, from, to) {
+    from = from || 0; to = to == null ? arr.length : to;
+    var best = from, bv = -Infinity;
+    for (var i = from; i < to; i++) { var v = arr[i]; if (v > bv) { bv = v; best = i; } }
+    return best - from;
+  }
+
+  /** 토큰 끝이 같은 묶음의 되풀이인지. 되풀이면 그 묶음 길이, 아니면 0. */
+  function tokenLoop(ids) {
+    for (var p = 1; p <= 8; p++) {
+      var reps = Math.max(4, Math.ceil(16 / p)), need = p * reps;
+      if (ids.length < need) continue;
+      var ok = true;
+      for (var i = ids.length - need; i < ids.length - p; i++) {
+        if (ids[i] !== ids[i + p]) { ok = false; break; }
+      }
+      if (ok) return p;
+    }
+    return 0;
+  }
+
+  /**
+   * 다음 토큰을 하나씩 골라 끝 토큰이 나올 때까지 이어 갑니다 (가장 그럴듯한 것만 고름).
+   * step(ids, past) 는 { logits: 마지막 자리의 점수(Float32Array), past } 를 돌려주는 함수입니다 (일꾼이 넣어 줍니다).
+   * 같은 토큰 묶음이 계속 되풀이되면 한 번만 남기고 멈춥니다.
+   * 돌려주는 값: { ids, steps, stopped: "eos"|"max"|"loop" }
+   */
+  async function cohereGreedy(prompt, step, opts) {
+    opts = opts || {};
+    var eos = opts.eos == null ? COHERE.eos : opts.eos;
+    var maxNew = Math.max(1, Math.min(opts.maxNew || Infinity, COHERE.maxLength - prompt.length));
+    var out = [], steps = 0, stopped = "max";
+    var res = await step(prompt, null);
+    for (;;) {
+      steps++;
+      var next = argmax(res.logits);
+      if (next === eos) { stopped = "eos"; break; }
+      out.push(next);
+      var p = tokenLoop(out);
+      if (p) {
+        var reps = Math.max(4, Math.ceil(16 / p));
+        out.length = out.length - p * (reps - 1);
+        stopped = "loop";
+        break;
+      }
+      if (out.length >= maxNew) break;
+      res = await step([next], res.past);
+    }
+    return { ids: out, steps: steps, stopped: stopped };
+  }
+
+  /**
+   * tokenizer.json 에서 토큰 번호 → 글 조각 표를 만듭니다.
+   * 낱말 표가 [조각, 점수] 목록이든 {조각: 번호} 든 받아들이고, 덧붙인 특수 토큰은 따로 표시합니다.
+   * 돌려주는 값: { pieces: [문자열], special: Uint8Array, size, kind, decoder }
+   */
+  function cohereTokenTable(tokJson) {
+    var model = (tokJson && tokJson.model) || {}, vocab = model.vocab, pieces = [];
+    if (Array.isArray(vocab)) {
+      for (var i = 0; i < vocab.length; i++) pieces[i] = String(Array.isArray(vocab[i]) ? vocab[i][0] : vocab[i]);
+    } else if (vocab && typeof vocab === "object") {
+      Object.keys(vocab).forEach(function (k) { var id = vocab[k]; if (typeof id === "number" && id >= 0) pieces[id] = k; });
+    }
+    var added = Array.isArray(tokJson && tokJson.added_tokens) ? tokJson.added_tokens : [];
+    var specials = [];
+    added.forEach(function (a) {
+      if (!a || typeof a.id !== "number" || a.id < 0) return;
+      pieces[a.id] = String(a.content == null ? "" : a.content);
+      if (a.special) specials.push(a.id);
+    });
+    var special = new Uint8Array(pieces.length);
+    specials.forEach(function (id) { special[id] = 1; });
+    for (var j = 0; j < pieces.length; j++) if (pieces[j] == null) pieces[j] = "";
+    return {
+      pieces: pieces, special: special, size: pieces.length,
+      kind: String(model.type || (Array.isArray(vocab) ? "list" : "map")),
+      decoder: String((tokJson && tokJson.decoder && tokJson.decoder.type) || "")
+    };
+  }
+
+  /** 토큰 번호들을 글로 바꿉니다. 특수 토큰은 빼고, ▁ 는 띄어쓰기, <0xHH> 는 글자의 바이트로 읽습니다. */
+  function cohereDecode(table, ids) {
+    var bytes = [], enc = new TextEncoder();
+    (ids || []).forEach(function (id) {
+      if (!(id >= 0 && id < table.size) || table.special[id]) return;
+      var p = table.pieces[id];
+      var hex = /^<0x([0-9A-Fa-f]{2})>$/.exec(p);
+      if (hex) { bytes.push(parseInt(hex[1], 16)); return; }
+      var b = enc.encode(p.replace(/▁/g, " "));
+      for (var i = 0; i < b.length; i++) bytes.push(b[i]);
+    });
+    return new TextDecoder("utf-8").decode(new Uint8Array(bytes)).replace(/\s+/g, " ").trim();
+  }
+
+  // ---------------------------------------------------------------------------
+  // 자주 나온 낱말 (설치판 index.html 의 topWords 와 같은 동작)
+  // ---------------------------------------------------------------------------
+  var KW_TAILS = ["입니다", "습니다", "이라는", "에서는", "으로는", "에서", "에게", "한테", "으로", "이랑", "이라", "라는", "처럼", "보다",
+    "까지", "부터", "이나", "이고", "인데", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑", "나"];
+  var KW_ENDS = ["는데", "지만", "니까", "어서", "아서", "해서", "하는", "되는", "있는", "없는", "하고", "되고", "한다", "된다", "했던", "하게", "되게", "면서",
+    "다", "요", "죠", "고", "서", "면", "며", "게", "지", "할", "될", "한", "된", "인", "하", "되", "있", "없", "했", "됐", "겠", "았", "었"];
+  var KW_STOP = ("그래서 그리고 그런데 근데 그러면 그러니까 그래도 그러나 하지만 이제 일단 지금 아까 약간 그냥 조금 좀더 이런 저런 그런 이렇게 저렇게 그렇게 " +
+    "여기 거기 저기 이거 그거 저거 이것 그것 저것 저희 우리 제가 내가 네가 경우 같은 같이 때문 정도 부분 하나 다른 어떤 무슨 이게 그게 저게 뭔가 사실 혹시 " +
+    "아니 그럼 네네 예예 오늘 내일 어제 씨가 씨는 씨도 씨를 씨랑 씨한테 아마 진짜 정말 너무 많이 다시 계속 바로 먼저 이번 다음 모두 전부 다들 모든 각각 어디 언제 누가 무엇 뭐가 어떻게 왜냐 " +
+    "the and that this with for you are was not but have from they will what there about just like okay yeah").split(" ");
+  function topWords(text, limit) {
+    var counts = {}, order = [];
+    String(text || "").split(/[^가-힣A-Za-z0-9]+/).forEach(function (tok) {
+      if (!tok || /^\d+$/.test(tok)) return;
+      var word = tok;
+      if (/[가-힣]/.test(tok)) {
+        // "식으로", "쪽으로", "앞으로" 같은 말은 낱말이 아니라 이음말이라 뺍니다.
+        if (tok.length === 3 && tok.slice(-2) === "으로") return;
+        for (var i = 0; i < KW_TAILS.length; i++) {
+          var t = KW_TAILS[i];
+          if (word.length - t.length >= 2 && word.slice(-t.length) === t) { word = word.slice(0, -t.length); break; }
+        }
+        if (word.length >= 3 && word.slice(-1) === "들") word = word.slice(0, -1);
+        if (KW_ENDS.some(function (e) { return word.slice(-e.length) === e; })) return;
+      }
+      var key = word.toLowerCase();
+      if (word.length < 2 || KW_STOP.indexOf(key) >= 0) return;
+      if (!counts[key]) { counts[key] = { word: word, count: 0, first: order.length }; order.push(key); }
+      counts[key].count++;
+    });
+    return order.map(function (k) { return counts[k]; })
+      .filter(function (c) { return c.count >= 3; })
+      .sort(function (a, b) { return b.count - a.count || a.first - b.first; })
+      .slice(0, limit || 10)
+      .map(function (c) { return { word: c.word, count: c.count }; });
+  }
+
+  return {
+    TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS, LEVEL_KEYS: LEVEL_KEYS,
+    levelPlan: levelPlan, sizeText: sizeText,
+    wordsToChunks: wordsToChunks, splitSentences: splitSentences, isUnsupportedModelError: isUnsupportedModelError,
+    mixDown: mixDown, rms: rms, planWindows: planWindows,
+    offsetSegments: offsetSegments, collapseLoops: collapseLoops, guardSegments: guardSegments,
+    HALLUCINATIONS: HALLUCINATIONS, isHallucination: isHallucination, isFillerOnly: isFillerOnly, isStockOnly: isStockOnly,
+    dropWindowNoise: dropWindowNoise,
+    VAD: VAD, speechSecFromProbs: speechSecFromProbs, speechSpanFromProbs: speechSpanFromProbs, readVadStep: readVadStep, loudSec: loudSec, quietestCut: quietestCut,
+    windowTextChars: windowTextChars, needsRetry: needsRetry, transcribeWindow: transcribeWindow,
+    speechGaps: speechGaps, isEchoOf: isEchoOf,
+    paragraphPieces: paragraphPieces, pieceRuns: pieceRuns, pieceAt: pieceAt,
+    buildParagraphs: buildParagraphs,
+    fmtStamp: fmtStamp, fmtClock: fmtClock, fmtDurationKo: fmtDurationKo, objParticle: objParticle,
+    speedSentence: speedSentence, remainingText: remainingText, fmtMB: fmtMB, fmtDate: fmtDate,
+    fmtLongDate: fmtLongDate, fmtWhen: fmtWhen, recordingExt: recordingExt, recordingName: recordingName,
+    recordKind: recordKind, kindLabel: kindLabel,
+    baseName: baseName, safeFileName: safeFileName, toTxt: toTxt, splitMatches: splitMatches,
+    classifyDecodeError: classifyDecodeError, topWords: topWords,
+    COHERE: COHERE, coherePrompt: coherePrompt, cohereMelFilters: cohereMelFilters, cohereFeatures: cohereFeatures,
+    fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
+    cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode
+  };
+});
