@@ -2122,7 +2122,7 @@ AI_NOTE_TOKENS = 700    # 조각마다 뽑는 메모의 길이(토큰)
 AI_FAST_CHUNK = 3500
 AI_FAST_NOTE_TOKENS = 560   # 1.4.1 뒤: '할 일' 줄을 따로 적게 해서 조금 늘림
 AI_TASK_TOKENS = 1100       # 할 일 문서의 길이(토큰)
-NOTES_VER = "5"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
+NOTES_VER = "6"            # 메모를 뽑는 방식이 바뀌면 올린다: 예전 메모를 다시 쓰지 않게
 # 긴 녹음의 요약과 회의록은 메모를 몇 부분으로 나눠 부분마다 정리하게 한 뒤, 프로그램이 한 문서로 엮는다 (1.4.1 뒤, 2026-12-16).
 # 한 번에 쓰게 하면 작은 AI 모델이 메모를 줄마다 옮겨 적다가 글 길이 한도에 걸려, 1시간 반 회의의 뒤쪽 30분이 통째로 빠졌다.
 AI_PART_CHARS = 1200        # 부분 하나에 읽히는 메모의 글자 수
@@ -2783,14 +2783,24 @@ def who_hint(rec):
     return WHO_HINT_SPK if speaker_count(rec.get("segments")) else WHO_HINT
 
 
-def task_note_rule(rec, fast=False):
-    # 할 일을 메모보다 먼저 적게 한다 (2026-12-16): 메모 뒤에 적게 했더니, 메모를 길게 쓰는 날에는
-    # 작은 모델이 '할 일' 줄을 한 줄도 쓰지 않았다(길이 한도에 걸리거나, 할 일을 메모 줄에 섞어 적음).
+# 할 일은 메모와 따로 한 번 더 읽혀서 찾는다 (2026-12-16). 메모와 한꺼번에 적게 했더니 작은 모델이 둘 중 하나를 놓쳤다:
+# 메모 뒤에 적게 하면 메모를 길게 쓰는 날에는 '할 일' 줄을 한 줄도 쓰지 않았고, 먼저 적게 하면 메모가 반으로 줄고 할 일이 60줄 가까이 나왔다.
+TODO_VER = "1"              # 할 일을 찾는 방식이 바뀌면 올린다
+AI_TODO_TOKENS = 170        # 조각 하나에서 찾는 할 일의 길이(토큰)
+AI_TODO_LINES = 3           # 조각 하나에서 받는 할 일 줄 수
+
+
+def prompt_todo(rec, chunk, i, n):
     return (
-        "먼저, 이 부분에 할 일이 나오면 맨 위에 줄마다 '- 할 일: '로 시작해서 누가 언제까지 무엇을 하는지 한 문장으로 적으세요. "
+        "녹음을 받아쓴 글의 일부를 드립니다.\n%s\n\n"
+        "이 부분에서 회의가 끝난 뒤에 누군가 해야 하는 일만 찾으세요.\n%s\n"
+        "줄마다 '- 할 일: '로 시작해서 누가 언제까지 무엇을 하는지 한 문장으로 적으세요. "
         "예: - 할 일: 참석자 2가 금요일까지 ○○ 보내기 [12:40]\n"
-        "%s 맡은 사람은 %s. 누가 할지 알 수 없으면 '미정'이라고 쓰세요. "
-        "할 일이 없으면 '할 일' 줄은 쓰지 말고 바로 메모를 쓰세요.\n" % (TASK_DEF, who_hint(rec))
+        "맡은 사람은 %s. 누가 할지 알 수 없으면 '미정'이라고 쓰세요.\n"
+        "분명히 하기로 한 일만, 많아도 %d줄까지 쓰세요. 이 부분에 그런 일이 없으면 '없음'이라고만 쓰세요. "
+        "글에 없는 내용은 쓰지 마세요.\n%s%s\n"
+        "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
+            meeting_header(rec), TASK_DEF, who_hint(rec), AI_TODO_LINES, STAMP_RULE, spk_rule(rec), i, n, chunk)
     )
 
 
@@ -2841,16 +2851,15 @@ def prompt_notes(rec, chunk, i, n, fast=False):
     # 조각마다 똑같은 말을 앞에 두고 달라지는 것(몇 번째인지, 글)은 뒤에 둔다: AI가 앞부분을 다시 읽지 않아도 된다.
     return (
         "녹음을 받아쓴 글의 일부를 드립니다.\n%s\n\n"
-        "이 부분을 읽고 두 가지를 차례로 적으세요: 할 일, 그다음 메모.\n%s"
-        "그다음, 이 부분에서 다음을 %s 메모로 적으세요.\n"
+        "이 부분에서 다음을 %s 메모로 적으세요.\n"
         "- 이야기한 주제와 핵심 내용\n- 결정된 것\n"
         "- 숫자, 날짜, 고유한 이름\n"
         "'~에 대해 논의함', '~을 이야기함'처럼 주제만 적지 말고, 누가 무엇을 하자고 했는지, 무엇이 왜 문제인지, "
         "어떻게 하기로 했는지 그 내용이 드러나게 적으세요.\n"
         "형식: 줄마다 '- '로 시작. 글에 없는 내용은 쓰지 마세요.%s\n%s%s\n"
         "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
-            meeting_header(rec), task_note_rule(rec, fast), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
-            " 메모는 중요한 것을 10줄 안쪽으로, 줄마다 한 문장으로 쓰세요." if fast else "",
+            meeting_header(rec), "골라 짧은" if fast else "빠짐없이 뽑아 짧은",
+            " 중요한 것을 10줄 안쪽으로, 줄마다 한 문장으로 쓰세요." if fast else "",
             STAMP_RULE, spk_rule(rec), i, n, chunk)
     )
 
@@ -3315,15 +3324,15 @@ def watch_ai_proc(job):
         time.sleep(0.3 if tries < 10 else 3)
 
 
-def make_notes(job, rec, script):
+def make_notes(job, rec, script, base=0, total=0):
     fast = job.speed == "fast"
     chunks = split_chunks(script, AI_FAST_CHUNK if fast else AI_CHUNK)
     n = len(chunks)
-    job.set(status="notes", step=0, steps=n, text="")
+    job.set(status="notes", step=base, steps=total or n, text="")
     notes = []
     t0 = time.time()
     for i, chunk in enumerate(chunks, 1):
-        job.set(step=i)
+        job.set(step=base + i)
         part = ai_chat(job, prompt_notes(rec, chunk, i, n, fast),
                        max_tokens=AI_FAST_NOTE_TOKENS if fast else AI_NOTE_TOKENS, live=False)
         notes.append("(%d/%d)\n%s" % (i, n, part))
@@ -3334,6 +3343,22 @@ def make_notes(job, rec, script):
     # 예전에는 메모가 길면 반으로 줄였는데, 그때 구체적인 내용이 많이 사라졌다.
     text, todo = split_task_notes("\n\n".join(notes))
     return (text + "\n\n" + todo).strip() if todo else text
+
+
+def make_todo(job, rec, script, base=0, total=0):
+    """받아쓴 글을 조각마다 한 번 더 읽혀서 '- 할 일: …' 줄만 모은다. 할 일이 없으면 빈 글."""
+    chunks = split_chunks(script, AI_FAST_CHUNK if job.speed == "fast" else AI_CHUNK)
+    n = len(chunks)
+    job.set(status="notes", step=base, steps=total or n)
+    out = []
+    t0 = time.time()
+    for i, chunk in enumerate(chunks, 1):
+        job.set(step=base + i)
+        reply = ai_chat(job, prompt_todo(rec, chunk, i, n), max_tokens=AI_TODO_TOKENS, live=False)
+        out.extend("- 할 일: " + line[2:] for line in task_lines(drop_cut_tail(reply))[:AI_TODO_LINES])
+        avg = (time.time() - t0) / i
+        job.set(eta_at=time.time() + avg * (n - i) + 20 * len(job.kinds))
+    return "\n".join(out)
 
 
 def run_ai_job(job):
@@ -3349,18 +3374,31 @@ def run_ai_job(job):
         threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
         source, label = script, "받아쓴 글"
         if len(script) > AI_DIRECT_MAX:
-            h = script_hash(script, (job.model if job.speed == "full" else job.model + "\nfast") + "\nnotes" + NOTES_VER)
+            mode = job.model if job.speed == "full" else job.model + "\nfast"
+            h = script_hash(script, mode + "\nnotes" + NOTES_VER)
+            h_todo = script_hash(script, mode + "\ntodo" + TODO_VER)
             if job.speed == "fast":
                 short = condense_script(script)
                 log("ai fast: script %d -> %d chars" % (len(script), len(short)))
                 script = short or script
             cached = rec.get("notes") or {}
-            if cached.get("hash") == h and cached.get("text"):
+            kept_todo = rec.get("todo_notes") or {}
+            have_notes = bool(cached.get("hash") == h and cached.get("text"))
+            have_todo = kept_todo.get("hash") == h_todo and isinstance(kept_todo.get("text"), str)
+            n_chunks = len(split_chunks(script, AI_FAST_CHUNK if job.speed == "fast" else AI_CHUNK))
+            total = n_chunks * ((not have_notes) + (not have_todo))
+            if have_notes:
                 notes = cached["text"]
             else:
-                notes = make_notes(job, rec, script)
+                notes = make_notes(job, rec, script, 0, total)
                 update_record(job.rid, lambda r: r.__setitem__("notes", {"hash": h, "text": notes}))
-            source, label = drop_late_stamps(notes, rec.get("duration")), "메모"
+            if have_todo:
+                todo = kept_todo["text"]
+            else:       # 할 일은 메모와 따로 한 번 더 읽혀서 찾는다
+                todo = make_todo(job, rec, script, 0 if have_notes else n_chunks, total)
+                update_record(job.rid, lambda r: r.__setitem__("todo_notes", {"hash": h_todo, "text": todo}))
+                log("ai todo notes: %d lines" % len(task_lines(todo)))
+            source, label = drop_late_stamps((notes + "\n\n" + todo).strip() if todo else notes, rec.get("duration")), "메모"
         t_doc = None
         topics = None       # 긴 녹음: 메모를 부분마다 정리한 것. 요약과 회의록이 함께 쓴다
         rows = None         # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다
