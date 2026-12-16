@@ -102,7 +102,8 @@
     floorPct: 0.1,   // 조각에서 가장 조용한 10% 칸을 바닥 잡음으로 봄
     targetPct: 0.9,  // 조각에서 큰 쪽 90% 자리의 크기를 큰 목소리 크기로 봄
     liftFrom: 2,     // 바닥 잡음의 2배부터 키우기 시작해서
-    liftFull: 4      // 4배부터는 다 키움
+    liftFull: 4,     // 4배부터는 다 키움
+    minSpeechSec: 2  // 조각에 또렷한 말소리가 이만큼은 있어야 키움 (말이 없는 조각의 잡음을 키우면 받아쓰기가 헛돌아서)
   };
 
   /** 작은 말소리를 키운 새 소리를 돌려줍니다 (길이는 그대로, 원래 소리는 건드리지 않음). */
@@ -582,7 +583,7 @@
    */
   function transcribeWindow(samples, deps) {
     var sr = deps.sampleRate || SAMPLE_RATE;
-    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0, gaps: 0, gapFilled: 0, holes: [] };
+    var res = { chunks: [], speechSec: null, vad: false, noSpeech: false, retried: false, retryUsed: false, trimSec: 0, gaps: 0, gapFilled: 0, holes: [], levelled: false };
     function shift(chunks, by) {
       if (!by) return chunks || [];
       return (chunks || []).map(function (c) {
@@ -592,6 +593,18 @@
       });
     }
     return Promise.resolve().then(function () { return deps.detectSpeech ? deps.detectSpeech(samples) : null; })
+      .then(function (sp) {
+        // 또렷한 말소리가 넉넉한 조각만 작은 소리를 키우고, 키운 소리로 말소리를 다시 찾습니다.
+        var rawSec = sp && typeof sp === "object" ? sp.speechSec : sp;
+        if (!deps.level || !deps.detectSpeech || typeof rawSec !== "number" || !isFinite(rawSec) || rawSec < LEVEL.minSpeechSec) return sp;
+        var lifted = deps.level(samples);
+        return Promise.resolve(deps.detectSpeech(lifted)).then(function (sp2) {
+          var sec2 = sp2 && typeof sp2 === "object" ? sp2.speechSec : sp2;
+          if (typeof sec2 !== "number" || !isFinite(sec2)) return sp;
+          samples = lifted; res.levelled = true;
+          return sp2;
+        });
+      })
       .then(function (sp) {
         var span = sp && typeof sp === "object" ? sp : null;
         var spSec = span ? span.speechSec : sp;
