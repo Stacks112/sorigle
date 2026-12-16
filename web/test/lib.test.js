@@ -71,6 +71,20 @@ function covers(ws, total) {
   const a = new Float32Array([1, 0, -1]), b = new Float32Array([0, 1, 1]);
   const m = L.mixDown([a, b]);
   check("mixDown averages channels", m.length === 3 && m[0] === 0.5 && m[1] === 0.5 && m[2] === 0);
+  // 작은 말소리 키우기: 큰 소리 2초, 잡음 2초, 작은 소리 2초, 잡음 2초
+  {
+    const sr = 16000, tone = (amp, sec) => Float32Array.from({ length: sr * sec }, (_, i) => amp * Math.sin(i * 0.3));
+    const noise = sec => Float32Array.from({ length: sr * sec }, (_, i) => 0.001 * Math.sin(i * 1.7));
+    const parts = [tone(0.5, 2), noise(2), tone(0.02, 2), noise(2)], x = new Float32Array(sr * 8);
+    parts.reduce((off, p) => { x.set(p, off); return off + p.length; }, 0);
+    const before = Float32Array.from(x), y = L.evenLoudness(x, sr), r = (v, a, b) => { const part = v.subarray(a * sr, b * sr); let sum = 0; for (let i = 0; i < part.length; i++) sum += part[i] * part[i]; return Math.sqrt(sum / part.length); };
+    check("evenLoudness: same length, input untouched, nothing past full scale", y.length === x.length && x.every((v, i) => v === before[i]) && y.every(v => v >= -1 && v <= 1));
+    check("evenLoudness: loud speech stays as it is", Math.abs(r(y, 0.5, 1.5) / r(x, 0.5, 1.5) - 1) < 0.05, r(y, 0.5, 1.5) / r(x, 0.5, 1.5));
+    check("evenLoudness: quiet speech is lifted, at most eight times", r(y, 4.6, 5.4) / r(x, 4.6, 5.4) > 4 && r(y, 4.6, 5.4) / r(x, 4.6, 5.4) <= 8.01, r(y, 4.6, 5.4) / r(x, 4.6, 5.4));
+    check("evenLoudness: background noise far from speech is not lifted", r(y, 7.2, 7.9) / r(x, 7.2, 7.9) < 1.05, r(y, 7.2, 7.9) / r(x, 7.2, 7.9));
+    const flat = noise(4), fy = L.evenLoudness(flat, sr);
+    check("evenLoudness: a piece with only noise, silence or almost nothing is returned unchanged", fy.every((v, i) => Math.abs(v - flat[i]) < 1e-9) && L.evenLoudness(new Float32Array(sr), sr).every(v => v === 0) && L.evenLoudness(new Float32Array(10), sr).length === 10 && L.evenLoudness(null, sr).length === 0);
+  }
   const one = L.mixDown([a]);
   check("mixDown mono makes a copy", one !== a && one[2] === -1 && one.buffer !== a.buffer);
 }
@@ -405,6 +419,14 @@ function covers(ws, total) {
   check("gaps: a hole with speech between two pieces is found (padded)", g1.length === 1 && g1[0].from >= 6.6 && g1[0].from <= 7 && g1[0].to >= 11 && g1[0].to <= 11.4 && g1[0].speechSec >= 3.9, g1);
   check("gaps: quiet holes and short holes are left alone", L.speechGaps([{ text: " 처음 말", timestamp: [0, 4] }, { text: " 끝 말", timestamp: [15, 19] }], probsFor([[0, 4], [15, 19]]), 20).length === 0 &&
     L.speechGaps([{ text: " 처음 말", timestamp: [0, 9] }, { text: " 끝 말", timestamp: [11, 19] }], probsFor([[0, 20]]), 20).length === 0 && L.speechGaps([], null, 20).length === 0);
+  // 작게 말한 소리 (확률이 낮게 나오는 곳)도 넉넉히 길면 빈 곳으로 잡힘
+  const softProbs = (loud, soft) => { const p = probsFor(loud); soft.forEach(([a, b]) => { for (let i = Math.floor(a / 0.032); i < Math.min(frames, Math.ceil(b / 0.032)); i++) p[i] = 0.15; }); return p; };
+  const two = [{ text: " 처음 말", timestamp: [0, 4] }, { text: " 끝 말", timestamp: [15, 19] }];
+  const gq = L.speechGaps(two, softProbs([[0, 4], [15, 19]], [[7, 11]]), 20);
+  check("gaps: a hole with quiet speech is found from its first to its last quiet frame", gq.length === 1 && gq[0].from >= 6.6 && gq[0].from <= 7 && gq[0].to >= 11 && gq[0].to <= 11.4 && gq[0].speechSec === 0 && gq[0].softSec >= 3.9, gq);
+  check("gaps: a hole with only a moment of quiet sound is left alone", L.speechGaps(two, softProbs([[0, 4], [15, 19]], [[7, 8]]), 20).length === 0);
+  const hs = L.holeStats(two, softProbs([[0, 4], [15, 19]], [[7, 11]]), 20);
+  check("gaps: hole stats count the seconds at each level", hs.length === 1 && hs[0][0] === 4 && hs[0][1] === 15 && hs[0][2] === 0 && hs[0][3] === 0 && hs[0][4] >= 3.9 && hs[0][5] >= 3.9 && L.holeStats(two, null, 20).length === 0, hs);
   check("gaps: at most three per window, in time order", (() => { const g = L.speechGaps([{ text: " 가", timestamp: [0, 0.5] }, { text: " 나", timestamp: [4, 4.5] }, { text: " 다", timestamp: [8, 8.5] }, { text: " 라", timestamp: [12, 12.5] }, { text: " 마", timestamp: [16, 16.5] }], probsFor([[0, 20]]), 20); return g.length === 3 && g[0].from < g[1].from && g[1].from < g[2].from; })());
   check("echo: repeated text is recognised, new text is not", L.isEchoOf("예산은 다음 주에 봐요", "오늘은 예산은 다음 주에 봐요 그리고 끝") && L.isEchoOf("예산은 다음주에 봐요!", "예산은 다음 주에 봐요") && !L.isEchoOf("자료는 제가 보낼게요", "예산은 다음 주에 봐요") && L.isEchoOf("네", "아무 글"));
   const gapFake = (sp, answers) => { const calls = []; return { calls, deps: { sampleRate: sr, detectSpeech: () => Promise.resolve(sp), transcribe: x => { calls.push(x.length); return Promise.resolve(answers[calls.length - 1] || []); } } }; };

@@ -110,14 +110,20 @@ class Prompts(unittest.TestCase):
             self.assertIn("위 [메모]", ask)
         self.assertEqual(len(heads), 1)
 
-    def test_notes_prompt_asks_for_marked_task_lines(self):
-        plain = s.prompt_notes(self.REC, "글", 1, 2, True)
+    def test_tasks_are_asked_for_in_a_pass_of_their_own(self):
+        # 메모와 할 일을 한꺼번에 적게 하면 작은 모델이 둘 중 하나를 놓친다: 메모 글귀에는 할 일 이야기가 없고, 따로 한 번 더 읽힌다
+        memo = s.prompt_notes(self.REC, "글", 1, 2, True)
+        self.assertNotIn("할 일", memo)
+        self.assertIn("중요한 것을 10줄 안쪽으로", memo)
+        self.assertNotIn("10줄 안쪽", s.prompt_notes(self.REC, "글", 1, 2))
+        plain = s.prompt_todo(self.REC, "글", 1, 2)
         self.assertIn("'- 할 일: '로 시작", plain)
-        self.assertIn("10줄에 세지 않습니다", plain)
-        self.assertNotIn("10줄에 세지 않습니다", s.prompt_notes(self.REC, "글", 1, 2))
+        self.assertIn("많아도 %d줄까지" % s.AI_TODO_LINES, plain)
+        self.assertIn("'없음'이라고만", plain)
+        self.assertTrue(plain.endswith("[받아쓴 글]\n글"))
         self.assertNotIn("참석자 2' 같은 표시", plain)                # 말한 사람을 나누지 않은 기록
         with_spk = {"title": "회의", "segments": [{"start": 0, "end": 1, "text": "가", "spk": 1}]}
-        self.assertIn("참석자 2' 같은 표시", s.prompt_notes(with_spk, "글", 1, 2, True))
+        self.assertIn("참석자 2' 같은 표시", s.prompt_todo(with_spk, "글", 1, 2))
         self.assertIn("참석자 2' 같은 표시", s.prompt_doc("tasks", with_spk, "글", "받아쓴 글"))
 
     def test_task_lines_are_picked_out_of_the_notes(self):
@@ -346,6 +352,45 @@ class ByParts(unittest.TestCase):
         self.assertTrue(minutes.endswith("## 할 일\n- 참석자 3 / 견본 주문하기 / 금요일 [59:30]\n- 미정 / 색 정하기 / 미정\n\n## 다음 일정과 기타\n- 확인 필요"))
 
 
+class TasksWithoutMarks(unittest.TestCase):
+    """메모에 '할 일' 줄이 하나도 없을 때: 정리한 것을 나눠 읽혀서 할 일을 찾는다. 글은 모두 지어낸 것이다."""
+
+    def test_digest_is_read_in_bounded_parts(self):
+        topics = [{"title": "포장 상자 %d" % i, "points": [["", "상자 이야기 %d-%d번: %s [%02d:%02d]" % (i, j, "가나다라" * 6, i, j)]
+                                                       for j in range(8)]} for i in range(16)]
+        self.assertGreater(len(s.digest_text(topics)), 2 * s.AI_TASK_PART_CHARS)
+        asked = []
+
+        def fake_chat(job, prompt, max_tokens=0, live=True):
+            asked.append((len(prompt.split("[메모]\n")[1].split("\n[메모 끝]")[0]), max_tokens))
+            n = len(asked)
+            if n == 2:
+                return "없음"
+            return "참석자 3 | 견본 %d 주문하기 | 금요일 | [0%d:05]\n참석자 2 | 인쇄소에 수량 확인하기 | - | -\n미정 | 쓰다 만" % (n, n)
+
+        class Job:
+            cancel = threading.Event()
+            model = "m"
+            def set(self, **kw):
+                pass
+
+        real = s.ai_chat
+        s.ai_chat = fake_chat
+        try:
+            rows = s.tasks_by_parts(Job(), {"title": "상자 회의"}, topics)
+            s.ai_chat = lambda *a, **k: "할 일이 보이지 않습니다."
+            none = s.tasks_by_parts(Job(), {"title": "상자 회의"}, topics[:1])
+        finally:
+            s.ai_chat = real
+        self.assertGreaterEqual(len(asked), 3)
+        self.assertTrue(all(size <= s.AI_TASK_PART_CHARS + 120 and tok == s.AI_TASK_PART_TOKENS for size, tok in asked))
+        got = s.task_rows(rows)
+        self.assertEqual([r[1] for r in got if r[0] == "참석자 2"], ["인쇄소에 수량 확인하기"])      # 부분마다 되풀이된 일은 한 번만
+        self.assertEqual(len([r for r in got if r[0] == "참석자 3"]), len(asked) - 1)
+        self.assertEqual(none, "없음")
+        self.assertEqual(s.task_rows(none), [])
+
+
 class Server:
     def __init__(self):
         self.dir = TMP / ("srv-%d" % time.monotonic_ns())
@@ -485,7 +530,11 @@ class Api(unittest.TestCase):
         self.assertTrue(all(x["chars"] < s.AI_PART_CHARS + 1200 for x in parts))
         self.assertEqual(len([x for x in log if x["options"]["num_predict"] == s.AI_TASK_TOKENS]), 1)
         self.assertEqual(len([x for x in log if x["options"]["num_predict"] == s.AI_LEAD_TOKENS]), 1)
-        self.assertEqual(len(log), len(notes) + len(parts) + 2)       # 가짜 AI의 메모는 짧아서 줄이기 단계가 없다
+        todo = [x for x in log if x["options"]["num_predict"] == s.AI_TODO_TOKENS]
+        self.assertEqual(len(todo), len(notes))                       # 할 일은 조각마다 따로 한 번 더 읽혀서 찾는다
+        self.assertEqual(len(log), len(notes) + len(todo) + len(parts) + 2)
+        steps = [(x["step"], x["steps"]) for x in seen if x["status"] == "notes" and x["steps"]]
+        self.assertTrue(steps and all(b == 2 * len(notes) and 0 <= a <= b for a, b in steps), steps[:5])   # 두 단계를 한 줄로 센다
         docs = srv.get("/api/record?id=" + rid)["docs"]
         summary, minutes = docs["summary"]["text"], docs["minutes"]["text"]
         self.assertTrue(summary.startswith("## 한눈에 보기\n- 견적서를 다시 보내기로 했다.\n- 다음 회의는 다음 주 월요일이다.\n\n## 견적과 일정\n"), summary)
