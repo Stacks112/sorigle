@@ -93,6 +93,49 @@
     return out;
   }
 
+  // 멀리서 작게 말한 소리 키우기. 한 조각 안에 큰 목소리와 작은 목소리가 섞이면 받아쓰기 모델이 작은 쪽을 흘려버립니다.
+  // 그래서 조각마다, 말소리가 있는데 작은 곳만 큰 목소리 크기에 가깝게 키웁니다. 바닥 잡음뿐인 곳은 그대로 둡니다.
+  var LEVEL = {
+    hopSec: 0.05,    // 소리 크기를 재는 칸
+    reachSec: 0.5,   // 크기를 이만큼 앞뒤로 넓혀 봄 (낱말 사이에서 출렁이지 않게)
+    maxGain: 8,      // 가장 많이 키워도 8배
+    floorPct: 0.1,   // 조각에서 가장 조용한 10% 칸을 바닥 잡음으로 봄
+    targetPct: 0.9,  // 조각에서 큰 쪽 90% 자리의 크기를 큰 목소리 크기로 봄
+    liftFrom: 2,     // 바닥 잡음의 2배부터 키우기 시작해서
+    liftFull: 4      // 4배부터는 다 키움
+  };
+
+  /** 작은 말소리를 키운 새 소리를 돌려줍니다 (길이는 그대로, 원래 소리는 건드리지 않음). */
+  function evenLoudness(samples, sampleRate) {
+    var x = samples || new Float32Array(0), sr = sampleRate || SAMPLE_RATE;
+    var hop = Math.max(1, Math.round(LEVEL.hopSec * sr)), n = Math.ceil(x.length / hop);
+    var y = new Float32Array(x.length);
+    if (n < 4) { y.set(x); return y; }
+    var i, j, level = new Float32Array(n);
+    for (i = 0; i < n; i++) {
+      var a = i * hop, b = Math.min(x.length, a + hop), sum = 0;
+      for (j = a; j < b; j++) sum += x[j] * x[j];
+      level[i] = Math.sqrt(sum / Math.max(1, b - a));
+    }
+    var R = Math.max(1, Math.round(LEVEL.reachSec / LEVEL.hopSec)), peak = new Float32Array(n), env = new Float32Array(n);
+    for (i = 0; i < n; i++) { var m = 0; for (j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) if (level[j] > m) m = level[j]; peak[i] = m; }
+    for (i = 0; i < n; i++) { var s = 0, c = 0; for (j = Math.max(0, i - R); j <= Math.min(n - 1, i + R); j++) { s += peak[j]; c++; } env[i] = s / c; }
+    var byLevel = Float32Array.from(level).sort(), byEnv = Float32Array.from(env).sort();
+    var floor = Math.max(1e-5, byLevel[Math.floor(n * LEVEL.floorPct)]), target = byEnv[Math.min(n - 1, Math.floor(n * LEVEL.targetPct))];
+    var gain = new Float32Array(n);
+    for (i = 0; i < n; i++) {
+      var want = Math.min(LEVEL.maxGain, Math.max(1, target / Math.max(env[i], 1e-6)));
+      var k = Math.min(1, Math.max(0, (env[i] / floor - LEVEL.liftFrom) / (LEVEL.liftFull - LEVEL.liftFrom)));
+      gain[i] = 1 + (want - 1) * k;
+    }
+    for (j = 0; j < x.length; j++) {
+      var p = j / hop - 0.5, i0 = Math.max(0, Math.min(n - 1, Math.floor(p))), i1 = Math.min(n - 1, i0 + 1), f = Math.max(0, Math.min(1, p - i0));
+      var v = x[j] * (gain[i0] * (1 - f) + gain[i1] * f);
+      y[j] = v > 1 ? 1 : v < -1 ? -1 : v;
+    }
+    return y;
+  }
+
   function rms(samples, from, to) {
     from = Math.max(0, from | 0); to = Math.min(samples.length, to | 0);
     if (to <= from) return 0;
@@ -1186,7 +1229,7 @@
     TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS, LEVEL_KEYS: LEVEL_KEYS,
     levelPlan: levelPlan, sizeText: sizeText,
     wordsToChunks: wordsToChunks, splitSentences: splitSentences, isUnsupportedModelError: isUnsupportedModelError,
-    mixDown: mixDown, rms: rms, planWindows: planWindows,
+    mixDown: mixDown, LEVEL: LEVEL, evenLoudness: evenLoudness, rms: rms, planWindows: planWindows,
     offsetSegments: offsetSegments, collapseLoops: collapseLoops, guardSegments: guardSegments,
     HALLUCINATIONS: HALLUCINATIONS, isHallucination: isHallucination, isFillerOnly: isFillerOnly, isStockOnly: isStockOnly,
     dropWindowNoise: dropWindowNoise,
