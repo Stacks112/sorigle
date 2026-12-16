@@ -429,6 +429,25 @@ function covers(ws, total) {
   check("gaps: hole stats count the seconds at each level", hs.length === 1 && hs[0][0] === 4 && hs[0][1] === 15 && hs[0][2] === 0 && hs[0][3] === 0 && hs[0][4] >= 3.9 && hs[0][5] >= 3.9 && L.holeStats(two, null, 20).length === 0, hs);
   check("gaps: at most three per window, in time order", (() => { const g = L.speechGaps([{ text: " 가", timestamp: [0, 0.5] }, { text: " 나", timestamp: [4, 4.5] }, { text: " 다", timestamp: [8, 8.5] }, { text: " 라", timestamp: [12, 12.5] }, { text: " 마", timestamp: [16, 16.5] }], probsFor([[0, 20]]), 20); return g.length === 3 && g[0].from < g[1].from && g[1].from < g[2].from; })());
   check("echo: repeated text is recognised, new text is not", L.isEchoOf("예산은 다음 주에 봐요", "오늘은 예산은 다음 주에 봐요 그리고 끝") && L.isEchoOf("예산은 다음주에 봐요!", "예산은 다음 주에 봐요") && !L.isEchoOf("자료는 제가 보낼게요", "예산은 다음 주에 봐요") && L.isEchoOf("네", "아무 글"));
+  // 작은 소리 키우기는 또렷한 말소리가 넉넉한 조각에서만
+  {
+    const seen = [], heard = [];
+    const mk = (rawSec, liftedSec) => ({ sampleRate: sr, level: x => { seen.push("level"); const y = new Float32Array(x.length); y.fill(0.5); return y; },
+      detectSpeech: x => { seen.push(x[0] === 0.5 ? "vad-lifted" : "vad-raw"); return Promise.resolve(x[0] === 0.5 ? liftedSec : rawSec); },
+      transcribe: x => { heard.push(x[0]); return Promise.resolve([{ text: " 충분히 긴 글을 받아쓴 조각입니다 정말로요", timestamp: [0, 5] }]); } });
+    let lr = await L.transcribeWindow(new Float32Array(sr * 6), mk(0.1, 9));
+    check("level: a window without speech is skipped and never lifted", lr.noSpeech === true && lr.levelled === false && seen.join() === "vad-raw" && heard.length === 0, seen);
+    seen.length = 0;
+    lr = await L.transcribeWindow(new Float32Array(sr * 6), mk(1.5, 9));
+    check("level: a window with only a little clear speech is transcribed as it is", lr.levelled === false && seen.join() === "vad-raw" && heard.length >= 1 && heard[0] === 0, [seen, heard]);
+    seen.length = 0; heard.length = 0;
+    lr = await L.transcribeWindow(new Float32Array(sr * 6), mk(4, 5));
+    check("level: a window with clear speech is lifted, checked for speech again and then transcribed", lr.levelled === true && seen.join() === "vad-raw,level,vad-lifted" && heard[0] === 0.5 && lr.speechSec === 5, [seen, heard, lr.speechSec]);
+    seen.length = 0; heard.length = 0;
+    const noLevel = mk(4, 5); delete noLevel.level;
+    lr = await L.transcribeWindow(new Float32Array(sr * 6), noLevel);
+    check("level: without a lifting step nothing changes", lr.levelled === false && seen.join() === "vad-raw" && heard[0] === 0);
+  }
   const gapFake = (sp, answers) => { const calls = []; return { calls, deps: { sampleRate: sr, detectSpeech: () => Promise.resolve(sp), transcribe: x => { calls.push(x.length); return Promise.resolve(answers[calls.length - 1] || []); } } }; };
   const firstPass = [{ text: " 오늘 회의는 예산 이야기부터 할게요.", timestamp: [0, 4] }, { text: " 일정은 다음 주에 정해요.", timestamp: [15, 19] }];
   f = gapFake(span([[0, 4], [7, 11], [15, 19]]), [firstPass, [{ text: " 자료는 제가 내일 보낼게요.", timestamp: [0.5, 3.5] }]]);
