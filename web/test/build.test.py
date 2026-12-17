@@ -41,6 +41,9 @@ with tempfile.TemporaryDirectory() as d:
         check("다글로" not in text and "daglo" not in text.lower(), name + ": 남의 이름 없음")
     worker = (out / "worker.js").read_text(encoding="utf-8")
     check("const level = job.level === false ? null : (x) => L.evenLoudness(x, sr);" in worker, "작은 소리 키우기는 엔진과 상관없이 켜 둠")
+    backend = (out / "backend.js").read_text(encoding="utf-8")
+    check('L.levelPlan("cohere", gpu, { tryGpu: SEARCH.get("cgpu") !== "0" })' in backend, "Cohere 는 그래픽 가속을 먼저 쓰고 cgpu=0 으로 끌 수 있음")
+    check("(transcribedOnce && !cohere)" in worker, "Cohere 는 도중에 실패해도 CPU 로 바꿔 이어 감")
 
 print("RESULT: %d passed, %d failed" % (ok, bad))
 sys.exit(1 if bad else 0)

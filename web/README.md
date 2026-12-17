@@ -36,7 +36,7 @@ PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/b
 
 - `?debug=1` 화면 아래에 일지 줄을 보입니다.
 - `?sample=1` (9초) / `?sample=2` (53초) 시험 소리를 바로 받아씁니다. `&q=fast|accurate|cohere` `&lang=en` `&spk=auto|2..8` `&auto=none|summary|all`
-- `?gpu=0` 그래픽 가속을 쓰지 않습니다. `?ai_test=1` AI 글쓰기를 아주 작은 시험용 모델로 돌립니다 (글은 엉터리, 흐름 확인용).
+- `?gpu=0` 그래픽 가속을 쓰지 않습니다. `?cgpu=0` Cohere 엔진만 처음부터 CPU 로 돌립니다 (기본은 그래픽 가속, 안 되면 CPU 로 바꿉니다). `?ai_test=1` AI 글쓰기를 아주 작은 시험용 모델로 돌립니다 (글은 엉터리, 흐름 확인용).
 
 ## 확인하지 못한 것
 

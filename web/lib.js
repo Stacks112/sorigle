@@ -38,11 +38,11 @@
     },
     // 시험용: Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 를 브라우저용으로 바꿔 둔 공개 버전, Apache 2.0).
     // 받아쓰기 도구 4.3.2 는 이 모델 종류를 몰라서, 일꾼이 그래프 두 개를 직접 돌립니다 (아래 COHERE, worker.js).
-    // cpuFirst: 실제 브라우저에서 확인한 것이 CPU(wasm) 쪽뿐이라, 그래픽 가속이 있어도 CPU 로 돌립니다.
+    // cpuFirst: tryGpu 를 주지 않으면 그래픽 가속이 있어도 CPU(wasm) 로 돌립니다. 화면(backend.js)은 tryGpu 를 줘서 그래픽 가속을 먼저 씁니다.
     // 낱말 시각이 없어서 문장 시각은 조각(30초 이하) 안에서 글자 수대로 나눈 어림값입니다.
     cohere: {
       key: "cohere", label: "Cohere (시험용)", model: "kaptionai/cohere-transcribe-2-nano-web", engine: "cohere", trial: true,
-      desc: "다른 공개 모델을 시험해 보는 거예요. 그래픽 가속을 쓰지 않아 느리고, 문장 시각은 어림값이에요.",
+      desc: "다른 공개 모델을 시험해 보는 거예요. 문장 시각은 어림값이에요.",
       gpu: { device: "webgpu", dtype: "q4", sizeMB: 350 },
       cpu: { device: "wasm", dtype: "q4", sizeMB: 350 },
       cpuFirst: true,
@@ -61,7 +61,7 @@
     if (!lv) return null;
     var hasGpu = !!(gpu && gpu.ok), f16 = hasGpu && !!gpu.f16;
     var pick = null;
-    // cpuFirst 인 것은 opts.tryGpu 를 줄 때만 그래픽 가속으로 돌려 봅니다 (시험용).
+    // cpuFirst 인 것은 opts.tryGpu 를 줄 때만 그래픽 가속으로 돌립니다.
     if (lv.cpuFirst && !(opts && opts.tryGpu)) pick = lv.cpu;
     else if (hasGpu && (!lv.gpu.needsF16 || f16)) pick = lv.gpu;
     else if (hasGpu && lv.gpuNoF16) pick = lv.gpuNoF16;
