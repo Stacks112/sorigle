@@ -370,6 +370,15 @@ class TasksFromFollowUps(unittest.TestCase):
         self.assertIn("[메모]\n- 뚜껑 두께는 아직 정해지지 않음 [01:30]\n[메모 끝]", p)
         self.assertIn("담당자 | 할 일 | 기한 | 시각", p)
 
+    def test_due_keeps_only_words_that_point_to_a_time(self):
+        for due in ("다음 주", "금요일", "12월 20일", "23일 전", "2주 이내", "내일", "월말"):
+            self.assertTrue(s.looks_like_due(due), due)
+        for due in ("", "-", "3만원", "일정에 맞춰", "둘째 주보다 셋째 주가 맞다는 내용"):
+            self.assertFalse(s.looks_like_due(due), due)
+        out = s.clean_tasks("이바다 | 견본 값 확인 | 3만원 | [01:02]\n이바다 | 문구 고쳐 보내기 | 금요일 | [04:00]")
+        self.assertEqual(out.splitlines()[0].split(" | ")[2], "-")
+        self.assertEqual(out.splitlines()[1].split(" | ")[2], "금요일")
+
     def test_owner_is_read_from_the_talk_around_the_stamp(self):
         rec = {"segments": [{"start": 50, "end": 58, "text": "수량은 누가 확인하죠", "spk": 1},
                             {"start": 60, "end": 66, "text": "제가 인쇄소에 물어볼게요", "spk": 2},
