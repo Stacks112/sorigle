@@ -2973,6 +2973,18 @@ def _task_key(t):
     return re.sub(r"[^0-9A-Za-z가-힣]", "", t or "")
 
 
+DUE_RE = re.compile(
+    r"\d\s*(?:일|월|주|시|분|차|분기|/|\.)|[월화수목금토일]요일|(?:다음|이번|금|차|내|매)\s?(?:주|달|월)|주말|월말|연말|연내|분기|"
+    r"상반기|하반기|내일|모레|오늘|금일|익일|즉시|바로|당일|까지|이내|ASAP", re.I)
+DUE_NOT_RE = re.compile(r"내용|다는|라는|보다|원$|만\s?원")
+
+
+def looks_like_due(due):
+    """기한 칸에 적힌 말이 때를 가리키는지 본다. 금액이나 설명이 잘못 들어온 것은 기한으로 치지 않는다."""
+    due = (due or "").strip()
+    return bool(due) and len(due) <= 24 and bool(DUE_RE.search(due)) and not DUE_NOT_RE.search(due)
+
+
 def clean_tasks(text):
     """AI가 쓴 할 일 줄을 다듬는다: 같은 일은 한 번만, 할 일을 되풀이한 근거는 빼고, '미정'은 맨 뒤로.
     형식에 맞는 줄이 하나도 없으면 글을 그대로 돌려준다."""
@@ -2995,7 +3007,7 @@ def clean_tasks(text):
         if key in _TASK_EMPTY or is_talk(what):
             continue
         due = cells[2] if len(cells) > 2 else ""
-        if _task_key(due) in _TASK_EMPTY:
+        if _task_key(due) in _TASK_EMPTY or not looks_like_due(due):
             due = "-"
         why = " | ".join(c for c in cells[3:] if c)
         wkey = _task_key(STAMP_RE.sub("", why))
