@@ -379,6 +379,31 @@ class TasksFromFollowUps(unittest.TestCase):
         self.assertEqual(out.splitlines()[0].split(" | ")[2], "-")
         self.assertEqual(out.splitlines()[1].split(" | ")[2], "금요일")
 
+    def test_key_tasks_are_marked_and_put_first(self):
+        rows = [("미정", "상자 색 확인", "", "[01:00]"), ("이바다", "견본 보내기", "금요일", "[02:00]"),
+                ("이바다", "문구 고치기", "", "[03:00]"), ("미정", "뚜껑 두께 정하기", "", "[04:00]"),
+                ("한솔", "인쇄소 견적 받기", "", "[05:00]")]
+        self.assertEqual(s.read_key("4, 1, 9, 4번", 5, 5), [])            # 셋도 못 읽으면 고르지 않은 것
+        self.assertEqual(s.read_key("답: 4, 1, 5, 9, 4", 5, 5), [4, 1, 5])
+        self.assertEqual(s.read_key("1, 2, 3, 4, 5", 5, 3), [1, 2, 3])
+        self.assertEqual(s.mark_key(rows, []), rows)
+        out = s.mark_key(rows, [4, 1, 5])
+        self.assertEqual([r[1] for r in out], ["★ 상자 색 확인", "★ 견본 보내기", "★ 뚜껑 두께 정하기", "★ 인쇄소 견적 받기", "문구 고치기"])
+        text = s.clean_tasks("\n".join(" | ".join([w, t, d or "-", st]) for w, t, d, st in out))
+        back = s.task_rows(text)
+        self.assertEqual(len(back), 5)
+        use, more = s.key_rows(back)
+        self.assertEqual((len(use), more), (4, 1))
+        self.assertTrue(all(not t.startswith("★") for _w, t, _d, _s in use))
+        self.assertEqual(s.key_rows(rows), (rows, 0))
+        p = s.prompt_key({"title": "상자 회의"}, rows)
+        self.assertIn("2. 견본 보내기 (기한: 금요일)", p)
+        self.assertIn("%d개 고르세요" % s.key_count(5), p)
+        summary = s.build_summary([], [], back)
+        self.assertIn("그 밖의 할 일 1가지", summary)
+        self.assertNotIn("★", summary)
+        self.assertNotIn("★", s.build_minutes({"title": "상자 회의"}, [], back))
+
     def test_owner_is_read_from_the_talk_around_the_stamp(self):
         rec = {"segments": [{"start": 50, "end": 58, "text": "수량은 누가 확인하죠", "spk": 1},
                             {"start": 60, "end": 66, "text": "제가 인쇄소에 물어볼게요", "spk": 2},
