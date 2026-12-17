@@ -132,6 +132,10 @@
   /**
    * embs: 길이를 1로 맞춘 지문들, weights: 각 지문의 무게(말한 길이).
    * opts: { count } 면 그 수로, 아니면 { threshold } (거리 = 1 - 코사인) 를 넘지 않는 동안 합칩니다.
+   * opts.adapt 가 있으면({ ratio, cap, minMembers }) 그 뒤에 한 번 더 봅니다: 울림이 많은 녹음은 한 사람의 지문끼리도
+   * 멀리 흩어져서 한 사람이 둘로 갈리기 쉽습니다. 그래서 두 묶음이 저마다 넉넉히 크고, 둘 사이 거리가
+   * "더 촘촘한 쪽 묶음 안의 흩어짐 × ratio" 와 cap 을 모두 넘지 않으면 같은 사람으로 보고 합칩니다.
+   * 깨끗한 녹음은 묶음 안이 촘촘해서 이 단계에서 달라지는 것이 없습니다.
    * 돌려주는 값: 지문마다 묶음 번호(0부터).
    */
   function cluster(embs, weights, opts) {
@@ -141,6 +145,19 @@
     var D = new Float32Array(n * n), size = new Float64Array(n), alive = new Uint8Array(n), parent = new Int32Array(n);
     for (i = 0; i < n; i++) { size[i] = Math.max(1e-3, weights ? weights[i] : 1); alive[i] = 1; parent[i] = i; }
     for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) { var d = 1 - dot(embs[i], embs[j]); D[i * n + j] = d; D[j * n + i] = d; }
+    // 묶음 안의 흩어짐: 묶음 안 지문 둘씩의 거리를 무게로 고르게 낸 값 (inS / inP)
+    var inS = new Float64Array(n), inP = new Float64Array(n), members = new Int32Array(n);
+    for (i = 0; i < n; i++) members[i] = 1;
+    function join(bi, bj) {
+      var si = size[bi], sj = size[bj], d = D[bi * n + bj];
+      for (var k = 0; k < n; k++) {
+        if (!alive[k] || k === bi || k === bj) continue;
+        var nd = (D[bi * n + k] * si + D[bj * n + k] * sj) / (si + sj);
+        D[bi * n + k] = nd; D[k * n + bi] = nd;
+      }
+      inS[bi] += inS[bj] + si * sj * d; inP[bi] += inP[bj] + si * sj; members[bi] += members[bj];
+      size[bi] = si + sj; alive[bj] = 0; parent[bj] = bi;
+    }
     var left = n;
     while (left > Math.max(1, want)) {
       var bi = -1, bj = -1, bd = Infinity;
@@ -149,18 +166,34 @@
         for (j = i + 1; j < n; j++) if (alive[j] && D[i * n + j] < bd) { bd = D[i * n + j]; bi = i; bj = j; }
       }
       if (bi < 0 || (!want && bd > thr)) break;
-      var si = size[bi], sj = size[bj];
-      for (var k = 0; k < n; k++) {
-        if (!alive[k] || k === bi || k === bj) continue;
-        var nd = (D[bi * n + k] * si + D[bj * n + k] * sj) / (si + sj);
-        D[bi * n + k] = nd; D[k * n + bi] = nd;
+      join(bi, bj); left--;
+    }
+    var ad = !want && opts && opts.adapt;
+    if (ad) {
+      var ratio = ad.ratio || 1.6, cap = ad.cap || 0.72, minM = ad.minMembers || 5;
+      while (left > 1) {
+        var ai = -1, aj = -1, adist = Infinity;
+        for (i = 0; i < n; i++) {
+          if (!alive[i] || members[i] < minM) continue;
+          for (j = i + 1; j < n; j++) {
+            if (!alive[j] || members[j] < minM) continue;
+            var dd = D[i * n + j];
+            if (dd >= adist || dd > cap) continue;
+            var tight = Math.min(inS[i] / inP[i], inS[j] / inP[j]);
+            if (dd <= tight * ratio) { adist = dd; ai = i; aj = j; }
+          }
+        }
+        if (ai < 0) break;
+        join(ai, aj); left--;
       }
-      size[bi] = si + sj; alive[bj] = 0; parent[bj] = bi; left--;
     }
     var ids = {}, next = 0, out = new Array(n);
     for (i = 0; i < n; i++) { var r = i; while (parent[r] !== r) r = parent[r]; if (!(r in ids)) ids[r] = next++; out[i] = ids[r]; }
     return out;
   }
+
+  // 한 사람이 둘로 갈린 묶음을 다시 합칠 때의 기준 (cluster 의 설명을 보세요)
+  var ADAPT = { ratio: 1.6, cap: 0.72, minMembers: 5 };
 
   function centroids(embs, weights, labels, k) {
     var dim = embs[0].length, sums = [], i;
@@ -213,7 +246,7 @@
     if (strong.length > CAP) core = strong.slice().sort(function (a, b) { return b.weight - a.weight; }).slice(0, CAP);
     var want = opts.speakers > 0 ? opts.speakers : 0;
     var labels = cluster(core.map(function (it) { return it.emb; }), core.map(function (it) { return it.weight; }),
-      want ? { count: want } : { threshold: opts.threshold != null ? opts.threshold : 0.55 });
+      want ? { count: want } : { threshold: opts.threshold != null ? opts.threshold : 0.55, adapt: opts.adapt === false ? null : (opts.adapt || ADAPT) });
     var k = 0; labels.forEach(function (x) { if (x + 1 > k) k = x + 1; });
     var cents = centroids(core.map(function (it) { return it.emb; }), core.map(function (it) { return it.weight; }), labels, k);
     if (!want && k > 1) {
