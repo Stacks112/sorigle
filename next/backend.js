@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261217f";
+  var V = "20261217g";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -605,7 +605,7 @@
       });
       web.configure(JSON.stringify({
         models: models, model_mb: mb, ai_ok: true, ai_models: lsGet("ai_models", []),
-        ai_choices: gpu.ok && gpu.f16 ? AI_CHOICES_GPU : gpu.ok ? [AI_CHOICES_GPU[1]] : AI_CHOICES_CPU
+        ai_choices: gpu.ok && gpu.f16 ? AI_CHOICES_GPU : gpu.ok ? AI_CHOICES_GPU.filter(function (c) { return c.tag === "gemma-3-1b"; }) : AI_CHOICES_CPU
       }));
       log("소리글", version, "web backend ready");
       stage = "old";
