@@ -170,7 +170,7 @@ const done2 = await until(() => { const s = req("GET", "/api/state").json; retur
 await until(() => req("GET", "/api/state").json.ai_job.status === "done", "long ai done", 15000);
 const rec2 = req("GET", "/api/record?id=" + done2.job.record_id).json;
 ok(rec2.docs.summary && rec2.docs.minutes && rec2.docs.tasks, "all three documents for a long script");
-ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 460), "notes were taken in pieces first (fast mode)");
+ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 560), "notes were taken in pieces first (fast mode)");
 const taskCall = calls.chat.find((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각"));
 ok(taskCall && taskCall.maxTokens === 1100 && taskCall.prompt.includes("[할 일 메모]\n- 김하늘이 화요일까지 시안 보내기 [00:10]") && !taskCall.prompt.includes("- 시안은 화요일까지"),
   "tasks are written from the marked task lines of the notes only");

@@ -10,6 +10,8 @@ const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_
 
 const MODELS = {
   "gemma-4-e2b": { kind: "gemma4", repo: "onnx-community/gemma-4-E2B-it-ONNX", dtype: "q4f16" },
+  // 더 큰 모델: 처음에 5GB쯤 내려받고, 그래픽 메모리를 더 씁니다.
+  "gemma-4-e4b": { kind: "gemma4", repo: "onnx-community/gemma-4-E4B-it-ONNX", dtype: "q4f16" },
   "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4" },
   // 시험용(?ai_test=1): 같은 길로 도는 아주 작은 모델. 글의 질은 보지 않고 흐름만 확인합니다.
   "test": { kind: "pipeline", repo: "onnx-community/gemma-3-270m-it-ONNX", dtype: "fp32" },
@@ -28,11 +30,12 @@ function errDetail(e) {
   return (name + (e.message || String(e))).slice(0, 2000);
 }
 
-function makeProgress() {
+function makeProgress(watch) {
   const files = {};
   let lastSent = 0;
   return (x) => {
     if (!x || typeof x !== "object" || !x.file) return;
+    if (watch) watch(x);
     if (x.status === "progress") files[x.file] = { loaded: Number(x.loaded) || 0, total: Number(x.total) || 0 };
     else if (x.status === "done" && files[x.file]) files[x.file].loaded = files[x.file].total;
     else return;
@@ -55,12 +58,71 @@ async function dispose() {
   } catch (_) { /* 무시 */ }
 }
 
-async function load(key, device) {
+// 큰 파일 두 개를 차례로 읽기
+// 이 모델은 1.5GB 안팎인 자료 파일이 둘(낱말 표, 글 쓰는 부분)입니다. 도구는 넷으로 나뉜 부분의 파일을 한꺼번에 읽어 들이는데,
+// 큰 둘이 같은 때에 메모리에 올라와 있으면 브라우저가 "memory copy" 오류로 모델을 만들지 못하는 일이 있습니다 (실제 PC 크롬에서 봄).
+// 그래서 받아 둔 둘째 큰 파일은 첫째를 다 읽고 조금 지난 뒤에야 읽히게 합니다. 다시 해 보는 번째(attempt)가 늘수록 더 오래 기다립니다.
+// 도구가 파일을 찾을 때 쓰는 저장소(Cache)를 감싸서 하는 일이라, 받아 둔 파일과 새로 받는 파일 모두 그대로 같은 곳에 있습니다.
+// 도구는 읽기 전에 파일 크기부터 알아보는데(머리글만 봄), 그때는 막지 않도록 '내용을 읽는 순간'에만 기다리게 합니다.
+const BIG_FIRST = /embed_tokens[^/]*\.onnx_data$/;
+const BIG_SECOND = /decoder_model_merged[^/]*\.onnx_data$/;
+const TURN_GAP_MS = [3000, 12000, 30000];
+const TURN_QUIET_MS = 90000;   // 첫째 파일 소식이 이만큼 끊기면 더 기다리지 않습니다 (파일 이름이 달라졌을 때의 안전판)
+
+function takeTurns(attempt) {
+  if (typeof caches === "undefined" || typeof ReadableStream === "undefined") return null;
+  const gap = TURN_GAP_MS[Math.max(0, Math.min(TURN_GAP_MS.length - 1, attempt | 0))];
+  let firstDone = false, lastNews = Date.now(), opened = false, real = null, wait = null;
+  const name = (key) => String(key || "").split("?")[0];
+  const store = () => real || (real = caches.open(tjs.env.cacheKey || "transformers-cache"));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const turn = () => wait || (wait = (async () => {
+    lastNews = Date.now();
+    while (!firstDone && Date.now() - lastNews < TURN_QUIET_MS) await sleep(200);
+    if (firstDone) await sleep(gap);
+    opened = true;
+    post({ type: "note", detail: "second big file after " + (firstDone ? "the first" : "a quiet wait") });
+  })());
+  // 내용을 읽기 시작할 때에야 차례를 기다리는 응답으로 바꿉니다. 머리글(크기)은 바로 볼 수 있습니다.
+  const inTurn = (res) => {
+    const body = res.body;
+    let reader = null;
+    const stream = new ReadableStream({
+      async pull(controller) {
+        if (!reader) { await turn(); reader = body.getReader(); }
+        const { done, value } = await reader.read();
+        if (done) controller.close(); else controller.enqueue(value);
+      },
+      cancel(reason) { return reader ? reader.cancel(reason) : body.cancel(reason); },
+    }, { highWaterMark: 0 });
+    return new Response(stream, { status: res.status, statusText: res.statusText, headers: res.headers });
+  };
+  tjs.env.useCustomCache = true;
+  tjs.env.customCache = {
+    async match(key) {
+      const res = await (await store()).match(key);
+      if (!res || opened || !res.body || !BIG_SECOND.test(name(key))) return res;
+      return inTurn(res);
+    },
+    async put(key, response) { return (await store()).put(key, response); },
+    async delete(key) { return (await store()).delete(key); },
+  };
+  return {
+    watch(x) {
+      if (!BIG_FIRST.test(name(x.file))) return;
+      lastNews = Date.now();
+      if (x.status === "done") firstDone = true;
+    },
+  };
+}
+
+async function load(key, device, attempt) {
   if (loaded && loaded.key === key && loaded.device === device) return loaded;
   await dispose();
   const spec = MODELS[key];
   if (!spec) throw new Error("unknown model " + key);
-  const progress = makeProgress();
+  const turns = spec.kind === "gemma4" ? takeTurns(attempt) : null;
+  const progress = makeProgress(turns && turns.watch);
   if (spec.kind === "gemma4") {
     if (device !== "webgpu") throw new Error("this model needs WebGPU");
     const processor = await tjs.AutoProcessor.from_pretrained(spec.repo, { progress_callback: progress });
@@ -109,7 +171,10 @@ async function chat(job) {
     const key = job.test ? "test" : job.model;
     const device = job.test ? "wasm" : "webgpu";
     if (!job.test && job.device !== "webgpu") throw new Error("this model needs WebGPU");
-    const rt = await load(key, device);
+    const tLoad = performance.now();
+    const fresh = !(loaded && loaded.key === key && loaded.device === device);
+    const rt = await load(key, device, job.attempt | 0);
+    if (fresh) post({ type: "note", detail: "model ready in " + Math.round((performance.now() - tLoad) / 1000) + " s, try " + ((job.attempt | 0) + 1) });
     post({ type: "ready", device: rt.device, dtype: rt.dtype });
     stage = "write";
     const t0 = performance.now();

@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261216c";
+import "./lib.js?v=20261217h";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -139,7 +139,10 @@ async function loadVad() {
 async function detectSpeech(samples) {
   if (!vad) return null;
   try {
-    return L.speechSpanFromProbs(await vadProbs(samples), L.VAD.threshold, L.VAD.frameSec);
+    const probs = await vadProbs(samples);
+    const span = L.speechSpanFromProbs(probs, L.VAD.threshold, L.VAD.frameSec);
+    span.probs = probs;   // 받아쓴 조각 사이 빈 곳에 말소리가 있는지 볼 때 씁니다
+    return span;
   } catch (e) {
     vadOff(e);
     return null;
@@ -263,6 +266,8 @@ async function run(job) {
   const cohere = job.engine === "cohere";
   try {
     await loadLibrary();
+    // 시험용: 말소리 찾기 기준을 바꿔서 돌려 볼 수 있게 합니다 (화면은 보내지 않습니다).
+    if (job.vad && typeof job.vad === "object") Object.assign(L.VAD, job.vad);
     stage = "download";
     let fellBack = false;
     // 불러오기. 그래픽 가속으로 안 되면 CPU 로 한 번 바꿔 봅니다.
@@ -320,13 +325,16 @@ async function run(job) {
     for (let i = 0; i < job.windows.length; i++) {
       const w = job.windows[i];
       const piece = audio.subarray(w.start, w.end);
+      // 또렷한 말소리가 있는 조각은 작게 말한 소리를 키워서 받아씁니다 (Cohere는 아직 확인하지 못해 그대로 둠)
+      const level = (cohere && job.level !== true) || job.level === false ? null : (x) => L.evenLoudness(x, sr);
       const t0 = performance.now();
-      const res = await L.transcribeWindow(piece, { sampleRate: sr, detectSpeech, transcribe });
+      const res = await L.transcribeWindow(piece, { sampleRate: sr, detectSpeech, transcribe, level });
       post({
         type: "window", index: i, start: w.start, end: w.end,
         startSec: w.start / sr, durSec: (w.end - w.start) / sr,
         chunks: res.chunks, ms: Math.round(performance.now() - t0),
         speechSec: res.speechSec, vad: res.vad, noSpeech: res.noSpeech, retried: res.retried, retryUsed: res.retryUsed,
+        gaps: res.gaps, gapFilled: res.gapFilled, holes: res.holes, levelled: res.levelled,
         wordTimes: cohere ? false : undefined, cohere: cohere && lastCohere ? lastCohere : undefined,
       });
     }

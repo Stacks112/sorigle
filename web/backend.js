@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261216c";
+  var V = "20261217h";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -256,6 +256,7 @@
         w.postMessage({
           type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
+          level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
           language: language
         }, [audio.buffer]);
@@ -326,6 +327,7 @@
   // ------------------------------------------------------------------ AI 글 만들기 (요약, 회의록, 할 일)
   var AI_CHOICES_GPU = [
     { tag: "gemma-4-e2b", name: "기본", gb: null, ram: null, note: "그래픽 가속(WebGPU)으로 이 브라우저 안에서 돌아요" },
+    { tag: "gemma-4-e4b", name: "더 꼼꼼하게", gb: 5.2, ram: null, note: "더 큰 모델이라 처음에 5GB쯤 내려받고 시간도 더 걸려요. 그래픽 메모리가 넉넉한 PC에 맞아요" },
     { tag: "gemma-3-1b", name: "가볍게", gb: null, ram: null, note: "더 작은 모델이라 빨리 끝나지만 정리가 덜 꼼꼼할 수 있어요" }
   ];
   var NO_GPU_AI = "이 브라우저에는 그래픽 가속(WebGPU)이 없어서 요약·회의록·할 일을 만들 수 없어요. 그래픽 가속이 되는 PC의 크롬이나 엣지에서 열면 쓸 수 있어요";
@@ -356,40 +358,53 @@
       };
       aiCall = call;
       if (!gpu.ok && SEARCH.get("ai_test") !== "1") { log("ai: no WebGPU"); finish({ ok: false, error: NO_GPU_AI + "." }); return; }
-      if (!aiWorker) {
-        try { aiWorker = new Worker("ai-worker.js?v=" + V, { type: "module" }); } catch (e) {
-          finish({ ok: false, error: "AI를 시작하지 못했어요. 브라우저를 최신으로 바꾸고 다시 해 주세요." }); return;
-        }
-      }
-      var w = aiWorker;
-      w.onerror = function (ev) {
-        if (ev && ev.preventDefault) ev.preventDefault();
-        log("ai worker error:", ev && (ev.message || ev.filename) || "unknown");
-        finish({ ok: false, error: "AI를 시작하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요." }, true);
-      };
-      w.onmessage = function (ev) {
+      // 모델을 준비하다 실패하면(메모리가 잠깐 모자란 때가 있음) 일꾼을 새로 띄워 두 번까지 다시 해 봅니다.
+      var LOAD_TRIES = 3;
+      function begin(attempt) {
         if (call.done) return;
-        var m = ev.data || {};
-        if (m.type === "pull") cb("pull", "", m.loaded, m.total);
-        else if (m.type === "note") log("ai note:", m.detail);
-        else if (m.type === "ready") {
-          call.ready = true;
-          log("ai ready:", model, m.device, m.dtype || "");
-          cb("ready", m.device === "webgpu" ? "gpu" : "cpu", 0, 0);
-        } else if (m.type === "piece") cb("piece", m.text, 0, 0);
-        else if (m.type === "done") { log("ai done:", m.tokens, "tokens,", m.ms, "ms"); finish(m.cancelled ? { ok: false, cancelled: true } : { ok: true, text: m.text || "" }); }
-        else if (m.type === "error") {
-          log("ai error:", m.stage, m.detail);
-          finish({ ok: false, retry: m.stage === "write", error: m.stage === "write"
-            ? "AI가 글을 만드는 중에 문제가 생겼어요. 글이 너무 길거나 메모리가 모자랄 수 있어요. ‘가볍게’ 모델로 다시 해 보세요."
-            : "AI 모델을 내려받거나 준비하지 못했어요. 인터넷 연결과 남은 저장 공간을 확인하고 다시 해 주세요." }, true);
+        if (!aiWorker) {
+          try { aiWorker = new Worker("ai-worker.js?v=" + V, { type: "module" }); } catch (e) {
+            finish({ ok: false, error: "AI를 시작하지 못했어요. 브라우저를 최신으로 바꾸고 다시 해 주세요." }); return;
+          }
         }
-      };
-      w.postMessage({
-        type: "chat", model: model, device: gpu.ok ? "webgpu" : "wasm", f16: !!gpu.f16,
-        system: String(system || ""), prompt: String(prompt || ""), maxTokens: Number(maxTokens) || 700,
-        test: SEARCH.get("ai_test") === "1"
-      });
+        var w = aiWorker;
+        w.onerror = function (ev) {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          if (w !== aiWorker) return;
+          log("ai worker error:", ev && (ev.message || ev.filename) || "unknown");
+          finish({ ok: false, error: "AI를 시작하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요." }, true);
+        };
+        w.onmessage = function (ev) {
+          if (call.done || w !== aiWorker) return;
+          var m = ev.data || {};
+          if (m.type === "pull") cb("pull", "", m.loaded, m.total);
+          else if (m.type === "note") log("ai note:", m.detail);
+          else if (m.type === "ready") {
+            call.ready = true;
+            log("ai ready:", model, m.device, m.dtype || "");
+            cb("ready", m.device === "webgpu" ? "gpu" : "cpu", 0, 0);
+          } else if (m.type === "piece") cb("piece", m.text, 0, 0);
+          else if (m.type === "done") { log("ai done:", m.tokens, "tokens,", m.ms, "ms"); finish(m.cancelled ? { ok: false, cancelled: true } : { ok: true, text: m.text || "" }); }
+          else if (m.type === "error") {
+            log("ai error:", m.stage, m.detail);
+            if (m.stage === "load" && attempt + 1 < LOAD_TRIES) {
+              log("ai: loading again, try", attempt + 2);
+              killAi();
+              begin(attempt + 1);
+              return;
+            }
+            finish({ ok: false, retry: m.stage === "write", error: m.stage === "write"
+              ? "AI가 글을 만드는 중에 문제가 생겼어요. 글이 너무 길거나 메모리가 모자랄 수 있어요. ‘가볍게’ 모델로 다시 해 보세요."
+              : "AI 모델을 내려받거나 준비하지 못했어요. 인터넷 연결과 남은 저장 공간을 확인하고 다시 해 주세요." }, true);
+          }
+        };
+        w.postMessage({
+          type: "chat", model: model, device: gpu.ok ? "webgpu" : "wasm", f16: !!gpu.f16,
+          system: String(system || ""), prompt: String(prompt || ""), maxTokens: Number(maxTokens) || 700,
+          test: SEARCH.get("ai_test") === "1", attempt: attempt
+        });
+      }
+      begin(0);
     });
   }
 
@@ -591,7 +606,7 @@
       });
       web.configure(JSON.stringify({
         models: models, model_mb: mb, ai_ok: true, ai_models: lsGet("ai_models", []),
-        ai_choices: gpu.ok && gpu.f16 ? AI_CHOICES_GPU : gpu.ok ? [AI_CHOICES_GPU[1]] : AI_CHOICES_CPU
+        ai_choices: gpu.ok && gpu.f16 ? AI_CHOICES_GPU : gpu.ok ? AI_CHOICES_GPU.filter(function (c) { return c.tag === "gemma-3-1b"; }) : AI_CHOICES_CPU
       }));
       log("소리글", version, "web backend ready");
       stage = "old";

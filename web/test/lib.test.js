@@ -71,6 +71,20 @@ function covers(ws, total) {
   const a = new Float32Array([1, 0, -1]), b = new Float32Array([0, 1, 1]);
   const m = L.mixDown([a, b]);
   check("mixDown averages channels", m.length === 3 && m[0] === 0.5 && m[1] === 0.5 && m[2] === 0);
+  // 작은 말소리 키우기: 큰 소리 2초, 잡음 2초, 작은 소리 2초, 잡음 2초
+  {
+    const sr = 16000, tone = (amp, sec) => Float32Array.from({ length: sr * sec }, (_, i) => amp * Math.sin(i * 0.3));
+    const noise = sec => Float32Array.from({ length: sr * sec }, (_, i) => 0.001 * Math.sin(i * 1.7));
+    const parts = [tone(0.5, 2), noise(2), tone(0.02, 2), noise(2)], x = new Float32Array(sr * 8);
+    parts.reduce((off, p) => { x.set(p, off); return off + p.length; }, 0);
+    const before = Float32Array.from(x), y = L.evenLoudness(x, sr), r = (v, a, b) => { const part = v.subarray(a * sr, b * sr); let sum = 0; for (let i = 0; i < part.length; i++) sum += part[i] * part[i]; return Math.sqrt(sum / part.length); };
+    check("evenLoudness: same length, input untouched, nothing past full scale", y.length === x.length && x.every((v, i) => v === before[i]) && y.every(v => v >= -1 && v <= 1));
+    check("evenLoudness: loud speech stays as it is", Math.abs(r(y, 0.5, 1.5) / r(x, 0.5, 1.5) - 1) < 0.05, r(y, 0.5, 1.5) / r(x, 0.5, 1.5));
+    check("evenLoudness: quiet speech is lifted, at most eight times", r(y, 4.6, 5.4) / r(x, 4.6, 5.4) > 4 && r(y, 4.6, 5.4) / r(x, 4.6, 5.4) <= 8.01, r(y, 4.6, 5.4) / r(x, 4.6, 5.4));
+    check("evenLoudness: background noise far from speech is not lifted", r(y, 7.2, 7.9) / r(x, 7.2, 7.9) < 1.05, r(y, 7.2, 7.9) / r(x, 7.2, 7.9));
+    const flat = noise(4), fy = L.evenLoudness(flat, sr);
+    check("evenLoudness: a piece with only noise, silence or almost nothing is returned unchanged", fy.every((v, i) => Math.abs(v - flat[i]) < 1e-9) && L.evenLoudness(new Float32Array(sr), sr).every(v => v === 0) && L.evenLoudness(new Float32Array(10), sr).length === 10 && L.evenLoudness(null, sr).length === 0);
+  }
   const one = L.mixDown([a]);
   check("mixDown mono makes a copy", one !== a && one[2] === -1 && one.buffer !== a.buffer);
 }
@@ -397,6 +411,60 @@ function covers(ws, total) {
   f = fake(null, [[]]);
   r = await L.transcribeWindow(new Float32Array(20 * sr), f.deps);
   check("window: detector off never skips (old behaviour)", !r.noSpeech && f.calls.length === 1 && r.speechSec === 0, r);
+  // 받아쓴 조각 사이 빈 곳에 말소리가 들리면 그 자리만 따로 한 번 더 받아씀 (지어낸 글로 시험)
+  const frames = Math.floor(20 / 0.032);
+  const probsFor = spans => { const p = new Float32Array(frames); spans.forEach(([a, b]) => { for (let i = Math.floor(a / 0.032); i < Math.min(frames, Math.ceil(b / 0.032)); i++) p[i] = 0.9; }); return p; };
+  const span = spans => { const p = probsFor(spans); const sp = L.speechSpanFromProbs(p); sp.probs = p; return sp; };
+  const g1 = L.speechGaps([{ text: " 처음 말", timestamp: [0, 4] }, { text: " 끝 말", timestamp: [15, 19] }], probsFor([[0, 4], [7, 11], [15, 19]]), 20);
+  check("gaps: a hole with speech between two pieces is found (padded)", g1.length === 1 && g1[0].from >= 6.6 && g1[0].from <= 7 && g1[0].to >= 11 && g1[0].to <= 11.4 && g1[0].speechSec >= 3.9, g1);
+  check("gaps: quiet holes and short holes are left alone", L.speechGaps([{ text: " 처음 말", timestamp: [0, 4] }, { text: " 끝 말", timestamp: [15, 19] }], probsFor([[0, 4], [15, 19]]), 20).length === 0 &&
+    L.speechGaps([{ text: " 처음 말", timestamp: [0, 9] }, { text: " 끝 말", timestamp: [11, 19] }], probsFor([[0, 20]]), 20).length === 0 && L.speechGaps([], null, 20).length === 0);
+  // 작게 말한 소리 (확률이 낮게 나오는 곳)도 넉넉히 길면 빈 곳으로 잡힘
+  const softProbs = (loud, soft) => { const p = probsFor(loud); soft.forEach(([a, b]) => { for (let i = Math.floor(a / 0.032); i < Math.min(frames, Math.ceil(b / 0.032)); i++) p[i] = 0.15; }); return p; };
+  const two = [{ text: " 처음 말", timestamp: [0, 4] }, { text: " 끝 말", timestamp: [15, 19] }];
+  const gq = L.speechGaps(two, softProbs([[0, 4], [15, 19]], [[7, 11]]), 20);
+  check("gaps: a hole with quiet speech is found from its first to its last quiet frame", gq.length === 1 && gq[0].from >= 6.6 && gq[0].from <= 7 && gq[0].to >= 11 && gq[0].to <= 11.4 && gq[0].speechSec === 0 && gq[0].softSec >= 3.9, gq);
+  check("gaps: a hole with only a moment of quiet sound is left alone", L.speechGaps(two, softProbs([[0, 4], [15, 19]], [[7, 8]]), 20).length === 0);
+  const hs = L.holeStats(two, softProbs([[0, 4], [15, 19]], [[7, 11]]), 20);
+  check("gaps: hole stats count the seconds at each level", hs.length === 1 && hs[0][0] === 4 && hs[0][1] === 15 && hs[0][2] === 0 && hs[0][3] === 0 && hs[0][4] >= 3.9 && hs[0][5] >= 3.9 && L.holeStats(two, null, 20).length === 0, hs);
+  check("gaps: at most three per window, in time order", (() => { const g = L.speechGaps([{ text: " 가", timestamp: [0, 0.5] }, { text: " 나", timestamp: [4, 4.5] }, { text: " 다", timestamp: [8, 8.5] }, { text: " 라", timestamp: [12, 12.5] }, { text: " 마", timestamp: [16, 16.5] }], probsFor([[0, 20]]), 20); return g.length === 3 && g[0].from < g[1].from && g[1].from < g[2].from; })());
+  check("echo: repeated text is recognised, new text is not", L.isEchoOf("예산은 다음 주에 봐요", "오늘은 예산은 다음 주에 봐요 그리고 끝") && L.isEchoOf("예산은 다음주에 봐요!", "예산은 다음 주에 봐요") && !L.isEchoOf("자료는 제가 보낼게요", "예산은 다음 주에 봐요") && L.isEchoOf("네", "아무 글"));
+  // 작은 소리 키우기는 또렷한 말소리가 넉넉한 조각에서만
+  {
+    const seen = [], heard = [];
+    const mk = (rawSec, liftedSec) => ({ sampleRate: sr, level: x => { seen.push("level"); const y = new Float32Array(x.length); y.fill(0.5); return y; },
+      detectSpeech: x => { seen.push(x[0] === 0.5 ? "vad-lifted" : "vad-raw"); return Promise.resolve(x[0] === 0.5 ? liftedSec : rawSec); },
+      transcribe: x => { heard.push(x[0]); return Promise.resolve([{ text: " 충분히 긴 글을 받아쓴 조각입니다 정말로요", timestamp: [0, 5] }]); } });
+    let lr = await L.transcribeWindow(new Float32Array(sr * 6), mk(0.1, 9));
+    check("level: a window without speech is skipped and never lifted", lr.noSpeech === true && lr.levelled === false && seen.join() === "vad-raw" && heard.length === 0, seen);
+    seen.length = 0;
+    lr = await L.transcribeWindow(new Float32Array(sr * 6), mk(1.5, 9));
+    check("level: a window with only a little clear speech is transcribed as it is", lr.levelled === false && seen.join() === "vad-raw" && heard.length >= 1 && heard[0] === 0, [seen, heard]);
+    seen.length = 0; heard.length = 0;
+    lr = await L.transcribeWindow(new Float32Array(sr * 6), mk(4, 5));
+    check("level: a window with clear speech is lifted, checked for speech again and then transcribed", lr.levelled === true && seen.join() === "vad-raw,level,vad-lifted" && heard[0] === 0.5 && lr.speechSec === 5, [seen, heard, lr.speechSec]);
+    seen.length = 0; heard.length = 0;
+    const noLevel = mk(4, 5); delete noLevel.level;
+    lr = await L.transcribeWindow(new Float32Array(sr * 6), noLevel);
+    check("level: without a lifting step nothing changes", lr.levelled === false && seen.join() === "vad-raw" && heard[0] === 0);
+  }
+  const gapFake = (sp, answers) => { const calls = []; return { calls, deps: { sampleRate: sr, detectSpeech: () => Promise.resolve(sp), transcribe: x => { calls.push(x.length); return Promise.resolve(answers[calls.length - 1] || []); } } }; };
+  const firstPass = [{ text: " 오늘 회의는 예산 이야기부터 할게요.", timestamp: [0, 4] }, { text: " 일정은 다음 주에 정해요.", timestamp: [15, 19] }];
+  f = gapFake(span([[0, 4], [7, 11], [15, 19]]), [firstPass, [{ text: " 자료는 제가 내일 보낼게요.", timestamp: [0.5, 3.5] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("gap fill: the skipped stretch is transcribed alone and put in time order", r.gaps === 1 && r.gapFilled === 1 && f.calls.length === 2 && f.calls[1] < 6 * sr && r.chunks.length === 3 && /자료는/.test(r.chunks[1].text) && r.chunks[1].timestamp[0] >= 7 && r.chunks[1].timestamp[1] <= 11.5, [f.calls, r.chunks]);
+  f = gapFake(span([[0, 4], [7, 11], [15, 19]]), [firstPass, [{ text: " 오늘 회의는 예산 이야기부터 할게요", timestamp: [0, 3] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("gap fill: text that only repeats what is there is not added", r.gaps === 1 && r.gapFilled === 0 && r.chunks.length === 2, r.chunks);
+  f = gapFake(span([[0, 4], [7, 11], [15, 19]]), [firstPass, [{ text: " " + "같은 말이 계속 되풀이돼요 ".repeat(12), timestamp: [0, 4] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("gap fill: runaway repeated text (far too many letters per second) is dropped", r.gapFilled === 0 && r.chunks.length === 2, r.chunks);
+  f = gapFake(span([[0, 4], [7, 11], [15, 19]]), [firstPass, [{ text: " 감사합니다.", timestamp: [0, 2] }]]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("gap fill: a lone stock greeting is not added", r.gapFilled === 0 && r.chunks.length === 2, r.chunks);
+  f = gapFake(12, [firstPass]);
+  r = await L.transcribeWindow(win, f.deps);
+  check("gap fill: without per-frame speech values nothing extra is run", r.gaps === 0 && f.calls.length === 1 && r.chunks.length === 2);
   f = fake(NaN, [[{ text: " 네", timestamp: [0, 1] }]]);
   r = await L.transcribeWindow(win, f.deps);
   check("window: non-finite speech value treated as detector off", !r.vad && !r.noSpeech && f.calls.length >= 1 && f.calls[0] === win.length, r);
@@ -569,7 +637,8 @@ async function workerTests() {
   // 상태: 창마다 0 에서 시작하고, 칸마다 앞 칸의 stateN 이 들어감 (가짜는 state[0] 을 하나씩 늘림)
   const perWin = Math.ceil(10 * SR / 512);
   check("worker: state threaded frame to frame and reset per window", log.states[1].data[0] === 0 && log.states[2].data[0] === 1 && log.states[perWin].data[0] === perWin - 1 && log.states[1 + perWin].data[0] === 0, [log.states[1].data[0], log.states[2].data[0], log.states[1 + perWin].data[0]]);
-  check("worker: quiet window skipped as noSpeech, not transcribed", wins[0].noSpeech === true && wins[0].chunks.length === 0 && wins[0].speechSec === 0 && wins[0].vad === true && log.asr.length === 1 && log.asr[0].len === 20 * SR);
+  check("worker: quiet window skipped as noSpeech, not transcribed", wins[0].noSpeech === true && wins[0].chunks.length === 0 && wins[0].speechSec === 0 && wins[0].vad === true && log.asr.length === 2 && log.asr[0].len === 20 * SR && log.asr[1].len < 20 * SR);
+  check("worker: speech after the last piece gets one more pass, repeated text is not added twice", wins[1].gaps === 1 && wins[1].gapFilled === 0, wins[1]);
   check("worker: speech window transcribed with speechSec", !wins[1].noSpeech && wins[1].chunks.length === 1 && wins[1].speechSec >= 19.9 && wins[1].retried === false && wins[1].startSec === 10 && wins[1].durSec === 20, wins[1]);
   check("worker: transcribe options unchanged", log.asr[0].o.task === "transcribe" && log.asr[0].o.return_timestamps === true && log.asr[0].o.language === "ko");
   check("worker: finishes with done", msgs[msgs.length - 1].type === "done");
@@ -577,7 +646,7 @@ async function workerTests() {
   // 말소리가 많은데 "아 아" 만 나옴 → 반으로 나눠 다시
   ({ msgs, log } = await runWorker({ asr: [{ text: " 아 아", chunks: [{ text: " 아 아", timestamp: [0, 20] }] }] }, audio, windows));
   let w1 = msgs.filter(m => m.type === "window")[1];
-  check("worker: retry for dropped speech (two halves, more text used)", w1.retried && w1.retryUsed && log.asr.length === 3 && log.asr[1].len + log.asr[2].len === 20 * SR && w1.chunks.length === 2, w1);
+  check("worker: retry for dropped speech (two halves, more text used)", w1.retried && w1.retryUsed && log.asr.length >= 3 && log.asr[1].len + log.asr[2].len === 20 * SR && w1.chunks.length === 2, w1);
 
   // 모양이 틀린 결과 → 말소리 찾기를 끄고 예전처럼 계속
   ({ msgs, log } = await runWorker({ vadBadAt: 3 }, audio, windows));
