@@ -39,6 +39,8 @@ with tempfile.TemporaryDirectory() as d:
     for name in ["index.html", "backend.js", "sorigul_web.py", "ai-worker.js", "spk-worker.js", "speakers.js"]:
         text = (out / name).read_text(encoding="utf-8")
         check("다글로" not in text and "daglo" not in text.lower(), name + ": 남의 이름 없음")
+    worker = (out / "worker.js").read_text(encoding="utf-8")
+    check("const level = job.level === false ? null : (x) => L.evenLoudness(x, sr);" in worker, "작은 소리 키우기는 엔진과 상관없이 켜 둠")
 
 print("RESULT: %d passed, %d failed" % (ok, bad))
 sys.exit(1 if bad else 0)
