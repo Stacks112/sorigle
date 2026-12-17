@@ -10,6 +10,8 @@ const TJS_URL = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@" + TJS_
 
 const MODELS = {
   "gemma-4-e2b": { kind: "gemma4", repo: "onnx-community/gemma-4-E2B-it-ONNX", dtype: "q4f16" },
+  // 더 큰 모델: 처음에 5GB쯤 내려받고, 그래픽 메모리를 더 씁니다.
+  "gemma-4-e4b": { kind: "gemma4", repo: "onnx-community/gemma-4-E4B-it-ONNX", dtype: "q4f16" },
   "gemma-3-1b": { kind: "pipeline", repo: "onnx-community/gemma-3-1b-it-ONNX", dtype: "q4" },
   // 시험용(?ai_test=1): 같은 길로 도는 아주 작은 모델. 글의 질은 보지 않고 흐름만 확인합니다.
   "test": { kind: "pipeline", repo: "onnx-community/gemma-3-270m-it-ONNX", dtype: "fp32" },

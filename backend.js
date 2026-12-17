@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261217d";
+  var V = "20261217h";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -256,6 +256,7 @@
         w.postMessage({
           type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
+          level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
           language: language
         }, [audio.buffer]);
@@ -326,6 +327,7 @@
   // ------------------------------------------------------------------ AI 글 만들기 (요약, 회의록, 할 일)
   var AI_CHOICES_GPU = [
     { tag: "gemma-4-e2b", name: "기본", gb: null, ram: null, note: "그래픽 가속(WebGPU)으로 이 브라우저 안에서 돌아요" },
+    { tag: "gemma-4-e4b", name: "더 꼼꼼하게", gb: 5.2, ram: null, note: "더 큰 모델이라 처음에 5GB쯤 내려받고 시간도 더 걸려요. 그래픽 메모리가 넉넉한 PC에 맞아요" },
     { tag: "gemma-3-1b", name: "가볍게", gb: null, ram: null, note: "더 작은 모델이라 빨리 끝나지만 정리가 덜 꼼꼼할 수 있어요" }
   ];
   var NO_GPU_AI = "이 브라우저에는 그래픽 가속(WebGPU)이 없어서 요약·회의록·할 일을 만들 수 없어요. 그래픽 가속이 되는 PC의 크롬이나 엣지에서 열면 쓸 수 있어요";
@@ -604,7 +606,7 @@
       });
       web.configure(JSON.stringify({
         models: models, model_mb: mb, ai_ok: true, ai_models: lsGet("ai_models", []),
-        ai_choices: gpu.ok && gpu.f16 ? AI_CHOICES_GPU : gpu.ok ? [AI_CHOICES_GPU[1]] : AI_CHOICES_CPU
+        ai_choices: gpu.ok && gpu.f16 ? AI_CHOICES_GPU : gpu.ok ? AI_CHOICES_GPU.filter(function (c) { return c.tag === "gemma-3-1b"; }) : AI_CHOICES_CPU
       }));
       log("소리글", version, "web backend ready");
       stage = "old";

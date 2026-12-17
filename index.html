@@ -299,6 +299,7 @@
   .person h4 button { min-height: 32px; font-size: 13px; padding: 0 10px; font-weight: 600; }
   .person ul { margin: 0; padding-left: 18px; font-size: 14.5px; }
   .person li { margin-bottom: 6px; }
+  .person li.key { font-weight: 600; }
   .person .due { color: var(--clay-ink); font-size: 13px; white-space: nowrap; }
   .person .why { display: block; color: var(--muted); font-size: 12.5px; }
   .person .why .stamp { min-height: 20px; height: 20px; font-size: 11.5px; padding: 0 6px; }
@@ -1043,8 +1044,8 @@
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261217d"></script>
-<script src="backend.js?v=20261217d"></script>
+<script src="lib.js?v=20261217h"></script>
+<script src="backend.js?v=20261217h"></script>
 <script>
 (function () {
   "use strict";
@@ -2439,6 +2440,7 @@
       var ul = el("ul");
       p.items.forEach(function (it) {
         var li = el("li"); li.appendChild(document.createTextNode(it.what));
+        if (it.what.charAt(0) === "★") li.className = "key";   // 꼭 챙길 일
         if (it.due) li.appendChild(el("span", "due", " · " + it.due));
         if (it.why) { var w = el("span", "why"); inline(w, it.why); li.appendChild(w); }
         ul.appendChild(li);
