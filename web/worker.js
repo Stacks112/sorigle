@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261217i";
+import "./lib.js?v=20261217k";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -310,7 +310,8 @@ async function run(job) {
         chunks = await attempt(piece);
       } catch (e) {
         // 그래픽 가속으로 처음 받아쓰다 실패하면 한 번만 CPU 로 바꿔 다시 해 봅니다.
-        if (usedDevice !== "webgpu" || fellBack || transcribedOnce) throw e;
+        // Cohere 는 도중에 실패해도 CPU 로 바꿔 그 조각부터 이어 갑니다 (느려지지만 끝까지 받아씁니다).
+        if (usedDevice !== "webgpu" || fellBack || (transcribedOnce && !cohere)) throw e;
         fellBack = true;
         stage = "download";
         await toWasm(e);
