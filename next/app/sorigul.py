@@ -3368,6 +3368,68 @@ def drop_cut_row(text):
     return "\n".join(lines)
 
 
+KEY_MARK = "★"              # 꼭 챙길 일 앞에 붙이는 표시
+AI_KEY_MIN = 12             # 할 일이 이보다 많을 때만 꼭 챙길 일을 따로 고른다
+AI_KEY_CAP = 12             # 꼭 챙길 일은 여기까지
+AI_KEY_TOKENS = 48          # 번호를 답하는 길이(토큰)
+
+
+def key_count(n):
+    """할 일 n개 가운데 꼭 챙길 일로 고르게 할 개수."""
+    return max(5, min(10, n // 3))
+
+
+def prompt_key(rec, rows):
+    listing = "\n".join("%d. %s%s" % (i, what, " (기한: %s)" % due if due else "") for i, (_who, what, due, _s) in enumerate(rows, 1))
+    return (
+        "회의에서 나온 할 일 목록입니다.\n%s\n\n[할 일]\n%s\n[할 일 끝]\n\n"
+        "이 가운데 회의가 끝난 뒤 꼭 챙겨야 하는 가장 중요한 일을 %d개 고르세요. "
+        "기한이 있는 일, 다른 일이 그 결과를 기다리는 확인이나 결정, 만들어 내야 하는 결과물이 중요합니다. "
+        "뜻이 흐릿한 일, 사소한 일, 다른 줄과 겹치는 일은 고르지 마세요.\n"
+        "고른 번호만 쉼표로 나눠 한 줄로 쓰세요. 예: 2, 5, 9"
+    ) % (meeting_header(rec), listing, key_count(len(rows)))
+
+
+def read_key(reply, n_rows, want):
+    """AI의 답에서 고른 번호를 읽는다. 목록에 있는 번호만, 처음 나온 차례대로. 셋도 못 읽으면 고르지 않은 것으로 친다."""
+    out = []
+    for m in re.findall(r"\d+", reply or ""):
+        k = int(m)
+        if 1 <= k <= n_rows and k not in out:
+            out.append(k)
+    out = out[:want]
+    return out if len(out) >= 3 else []
+
+
+def mark_key(rows, picks):
+    """고른 번호의 할 일에 표시를 붙여 앞에 둔다. 기한이 있는 일도 자리가 남으면 함께 표시한다."""
+    if not picks:
+        return rows
+    keys = set(picks)
+    for i, r in enumerate(rows, 1):
+        if len(keys) >= AI_KEY_CAP:
+            break
+        if r[2]:
+            keys.add(i)
+    first = [(who, KEY_MARK + " " + what, due, stamp) for i, (who, what, due, stamp) in enumerate(rows, 1) if i in keys]
+    return first + [r for i, r in enumerate(rows, 1) if i not in keys]
+
+
+def is_key(what):
+    return (what or "").lstrip().startswith(KEY_MARK)
+
+
+def unkey(what):
+    return (what or "").lstrip().lstrip(KEY_MARK).strip()
+
+
+def key_rows(rows):
+    """요약에 넣을 할 일: 꼭 챙길 일로 표시한 줄이 있으면 그것만 (표시는 뗀다). 뒤의 수는 넣지 않은 줄의 개수."""
+    star = [r for r in rows if is_key(r[1])]
+    use = star or rows
+    return [(who, unkey(what), due, stamp) for who, what, due, stamp in use], len(rows) - len(use)
+
+
 def make_follow_tasks(job, rec, lines):
     """메모에서 고른 '챙길 일' 줄을 몇 줄씩 읽혀 할 일로 바꾸고, 맡은 사람이 없는 일은 그 말이 나온 곳을 보여 주고 묻는다."""
     lines = lines[:AI_FOLLOW_MAX]
@@ -3396,6 +3458,12 @@ def make_follow_tasks(job, rec, lines):
             job.set(step=len(batches) + (k * len(batches)) // max(1, len(rows)) + 1, steps=total)
             reply = ai_chat(job, prompt_owner(what, ctx), max_tokens=AI_OWNER_TOKENS, live=False)
             rows[k] = (read_owner(reply, allowed), what, due, stamp)
+    if len(rows) > AI_KEY_MIN:      # 할 일이 많으면 꼭 챙길 일을 골라 앞에 둔다
+        if job.cancel.is_set():
+            raise Cancelled()
+        job.set(step=total, steps=total)
+        reply = ai_chat(job, prompt_key(rec, rows), max_tokens=AI_KEY_TOKENS, live=False)
+        rows = mark_key(rows, read_key(reply, len(rows), key_count(len(rows))))
     job.set(step=0, steps=0)
     if not rows:
         return "없음"
@@ -3444,8 +3512,11 @@ def build_summary(topics, lead, rows):
     for t in topics:
         out += ["## " + t["title"]] + ["- " + body for _k, body in t["points"]] + [""]
     out += ["## 결정된 것"] + (_decisions(topics, "결정")[:12] or ["- 없음"]) + [""]
+    rows, more = key_rows(rows)
     out += ["## 다음에 할 일"] + ([("- %s: %s (기한: %s) %s" % (who, what, due or "미정", stamp)).rstrip()
                                for who, what, due, stamp in rows] or ["- 없음"])
+    if more:
+        out.append("- 그 밖의 할 일 %d가지는 '할 일'에 있어요" % more)
     return "\n".join(out).strip()
 
 
@@ -3464,7 +3535,7 @@ def build_minutes(rec, topics, rows):
         if talk:
             out += ["### %d. %s" % (i, t["title"])] + talk
     out += ["", "## 결정 사항"] + (_decisions(topics, "결정") or ["- 확인 필요"])
-    out += ["", "## 할 일"] + ([("- %s / %s / %s %s" % (who, what, due or "미정", stamp)).rstrip()
+    out += ["", "## 할 일"] + ([("- %s / %s / %s %s" % (who, unkey(what), due or "미정", stamp)).rstrip()
                              for who, what, due, stamp in rows] or ["- 확인 필요"])
     out += ["", "## 다음 일정과 기타"] + (_decisions(topics, "일정") or ["- 확인 필요"])
     return "\n".join(out).strip()
