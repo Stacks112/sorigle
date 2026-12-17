@@ -352,6 +352,88 @@ class ByParts(unittest.TestCase):
         self.assertTrue(minutes.endswith("## 할 일\n- 참석자 3 / 견본 주문하기 / 금요일 [59:30]\n- 미정 / 색 정하기 / 미정\n\n## 다음 일정과 기타\n- 확인 필요"))
 
 
+class TasksFromFollowUps(unittest.TestCase):
+    """메모에 적힌 '챙길 일' 줄로 할 일을 만든다. 글은 모두 지어낸 것이다."""
+
+    NOTES = ("(1/2)\n- 상자는 초록색으로 하기로 함 [00:40]\n- 인쇄소에 수량을 다시 확인해야 함 [01:02]\n"
+             "- 뚜껑 두께는 아직 정해지지 않음 [01:30]\n- 상자에 손잡이를 다는 방식을 설명함 [02:10]\n\n"
+             "(2/2)\n- 견본은 다음 주까지 받아 보기로 함 [03:05]\n- 인쇄소에 수량을 다시 확인해야 함 [03:40]\n"
+             "- 할 일: 참석자 2가 문구 고쳐 보내기 [04:00]")
+
+    def test_follow_up_lines_are_picked_out_of_the_notes(self):
+        self.assertEqual(s.follow_lines(self.NOTES), [
+            "인쇄소에 수량을 다시 확인해야 함 [01:02]",
+            "뚜껑 두께는 아직 정해지지 않음 [01:30]",
+            "견본은 다음 주까지 받아 보기로 함 [03:05]"])
+        self.assertEqual(s.follow_lines("- 상자는 초록색으로 하기로 함 [00:40]\n- 할 일: 참석자 2가 수량 확인 요청하기"), [])
+        p = s.prompt_follow({"title": "상자 회의"}, ["뚜껑 두께는 아직 정해지지 않음 [01:30]"])
+        self.assertIn("[메모]\n- 뚜껑 두께는 아직 정해지지 않음 [01:30]\n[메모 끝]", p)
+        self.assertIn("담당자 | 할 일 | 기한 | 시각", p)
+
+    def test_owner_is_read_from_the_talk_around_the_stamp(self):
+        rec = {"segments": [{"start": 50, "end": 58, "text": "수량은 누가 확인하죠", "spk": 1},
+                            {"start": 60, "end": 66, "text": "제가 인쇄소에 물어볼게요", "spk": 2},
+                            {"start": 67, "end": 70, "text": "내일 오전에요", "spk": 2},
+                            {"start": 400, "end": 405, "text": "다른 이야기", "spk": 3}],
+               "spk_names": {"2": "이바다"}}
+        ctx, who = s.owner_context(rec, s.stamp_seconds("[01:02]"))
+        self.assertEqual(ctx, "참석자 1: 수량은 누가 확인하죠\n이바다: 제가 인쇄소에 물어볼게요 내일 오전에요")
+        self.assertEqual(who, ["참석자 1", "이바다"])
+        self.assertEqual(s.owner_context({"segments": [{"start": 60, "end": 66, "text": "말"}]}, 62), ("", []))
+        self.assertEqual(s.stamp_seconds("끝 [1:02:03]"), 3723)
+        self.assertIsNone(s.stamp_seconds("시각 없음"))
+        self.assertIn("이 부분에서 나온 할 일: 수량 확인", s.prompt_owner("수량 확인", ctx))
+        self.assertEqual(s.read_owner("**맡을 사람:** 이바다", who), "이바다")
+        self.assertEqual(s.read_owner("참석자 12", ["참석자 1"]), "미정")          # 보여 준 글에 없는 사람
+        self.assertEqual(s.read_owner("참석자 1이 부탁했고 이바다가 맡음", ["이바다", "참석자 1"]), "참석자 1")
+        self.assertEqual(s.read_owner("미정", who), "미정")
+
+    def test_like_rows_are_merged_and_a_cut_row_is_dropped(self):
+        rows = [("미정", "인쇄소에 수량 다시 확인", "", "[01:02]"), ("참석자 2", "인쇄소 수량 다시 확인", "금요일", "[03:40]"),
+                ("미정", "뚜껑 두께 결정", "", "[01:30]")]
+        self.assertEqual(s.drop_like_rows(rows), [("참석자 2", "인쇄소에 수량 다시 확인", "금요일", "[01:02]"),
+                                                  ("미정", "뚜껑 두께 결정", "", "[01:30]")])
+        cut = "미정 | 수량 확인 | - | [01:02]\n미정 | 뚜껑 두께 결정 | - | [01:30]\n미정 | 견본"
+        self.assertEqual(s.drop_cut_row(cut), "미정 | 수량 확인 | - | [01:02]\n미정 | 뚜껑 두께 결정 | - | [01:30]")
+        self.assertEqual(s.drop_cut_row("미정 | 견본"), "미정 | 견본")
+
+    def test_follow_ups_become_tasks_with_owners(self):
+        asked = []
+
+        def fake_chat(job, prompt, max_tokens=0, live=True):
+            asked.append((max_tokens, prompt))
+            if "이 일을 맡은 사람을 고르세요" in prompt:
+                return "**참석자 2**" if "수량" in prompt.split("이 부분에서 나온 할 일:")[1].split("\n")[0] else "미정"
+            return "미정 | 인쇄소 수량 확인 | - | [01:02]\n미정 | 뚜껑 두께 결정 | - | [01:30]\n미정 | 견본 받기 | 다음 주 | [03:05]\n미정 | 견"
+
+        class Job:
+            cancel = threading.Event()
+            model = "m"
+            def set(self, **kw):
+                pass
+
+        rec = {"title": "상자 회의", "segments": [{"start": 60, "end": 66, "text": "제가 인쇄소에 물어볼게요", "spk": 2},
+                                                {"start": 88, "end": 95, "text": "두께는 더 봐야 해요", "spk": 1}]}
+        real = s.ai_chat
+        s.ai_chat = fake_chat
+        try:
+            rows = s.make_follow_tasks(Job(), rec, s.follow_lines(self.NOTES))
+            plain = s.make_follow_tasks(Job(), {"title": "상자 회의"}, s.follow_lines(self.NOTES))
+        finally:
+            s.ai_chat = real
+        self.assertEqual(rows, "참석자 2 | 인쇄소 수량 확인 | - | [01:02]\n미정 | 뚜껑 두께 결정 | - | [01:30]\n미정 | 견본 받기 | 다음 주 | [03:05]")
+        self.assertEqual([m for m, _p in asked[:3]], [s.AI_FOLLOW_TOKENS, s.AI_OWNER_TOKENS, s.AI_OWNER_TOKENS])
+        self.assertEqual(len(asked), 4)                                    # 견본 [03:05]에는 보여 줄 말이 없어 묻지 않는다. 넷째는 plain
+        self.assertTrue(plain.startswith("미정 | 인쇄소 수량 확인"))          # 말한 사람을 나누지 않은 기록은 맡은 사람을 묻지 않는다
+
+    def test_job_skips_the_extra_reading_when_the_notes_hold_follow_ups(self):
+        import inspect
+        src = inspect.getsource(s.run_ai_job)
+        self.assertIn("elif len(follow_lines(notes)) >= AI_FOLLOW_MIN:", src)
+        self.assertIn("rows = make_follow_tasks(job, rec, follow)", src)
+        self.assertIn("not (use_follow or task_lines(source))", src)
+
+
 class TasksWithoutMarks(unittest.TestCase):
     """메모에 '할 일' 줄이 하나도 없을 때: 정리한 것을 나눠 읽혀서 할 일을 찾는다. 글은 모두 지어낸 것이다."""
 
