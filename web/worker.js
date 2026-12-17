@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261217g";
+import "./lib.js?v=20261217h";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -326,7 +326,7 @@ async function run(job) {
       const w = job.windows[i];
       const piece = audio.subarray(w.start, w.end);
       // 또렷한 말소리가 있는 조각은 작게 말한 소리를 키워서 받아씁니다 (Cohere는 아직 확인하지 못해 그대로 둠)
-      const level = cohere || job.level === false ? null : (x) => L.evenLoudness(x, sr);
+      const level = (cohere && job.level !== true) || job.level === false ? null : (x) => L.evenLoudness(x, sr);
       const t0 = performance.now();
       const res = await L.transcribeWindow(piece, { sampleRate: sr, detectSpeech, transcribe, level });
       post({
