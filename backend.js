@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261218a";
+  var V = "20261218b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -258,6 +258,7 @@
           type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
           level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
+          cmode: SEARCH.get("cmode") === "clean" ? "clean" : undefined,   // 시험용: Cohere 가 군말을 빼고 다듬어 적게 하기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
           language: language
         }, [audio.buffer]);
