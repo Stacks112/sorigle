@@ -978,6 +978,42 @@
     unknownLanguage: 21
   };
 
+  /** 그래픽 메모리에 그대로 둘 출력 이름들 (인코더: 디코더에 넘기는 값, 디코더: 다음 글자로 넘기는 값). 글자 점수(logits)는 넣지 않습니다. */
+  function cohereGpuOutputs(name) {
+    var keys = name === "encoder" ? ["cross_key.", "cross_value."] : name === "decoder" ? ["present_key.", "present_value."] : [], out = {};
+    for (var i = 0; i < COHERE.layers; i++) for (var k = 0; k < keys.length; k++) out[keys[k] + i] = "gpu-buffer";
+    return out;
+  }
+
+  // ---------------------------------------------------------------- 탭이 잠들어 끊긴 일을 다시 시작하기
+  var RESUME = { maxAgeMs: 6 * 3600 * 1000, maxRecent: 2, recentMs: 2 * 3600 * 1000 };
+  /**
+   * 브라우저가 메모리를 아끼려고 탭을 재웠다가 다시 열었을 때, 하던 일을 어디서부터 다시 할지 정합니다.
+   * job: 받아쓰기를 시작할 때 적어 둔 표시 { q, name, t }, ai: 글 만들기를 시작할 때 적어 둔 표시 { rid, kinds, model, t },
+   * slept: 이번에 열린 것이 잠들었다 깬 것인지, resumes: 요즘 알아서 다시 시작한 시각들.
+   * 돌려주는 값: null(아무것도 안 함) | { do: "docs", rid, kinds, model } | { do: "transcribe", q, name }
+   */
+  function resumePlan(o) {
+    o = o || {};
+    if (!o.slept) return null;
+    var now = Number(o.now) || 0;
+    var recent = (Array.isArray(o.resumes) ? o.resumes : []).filter(function (t) { return Number(t) > 0 && now - Number(t) < RESUME.recentMs; });
+    if (recent.length >= RESUME.maxRecent) return null;     // 다시 시작한 일이 또 끊기기를 되풀이하지 않게
+    var fresh = function (m) { return !!m && typeof m === "object" && Number(m.t) > 0 && now - Number(m.t) >= 0 && now - Number(m.t) < RESUME.maxAgeMs; };
+    var ai = o.ai, job = o.job;
+    if (fresh(ai) && typeof ai.rid === "string" && /^[A-Za-z0-9-]{1,80}$/.test(ai.rid) && Array.isArray(ai.kinds)) {
+      var kinds = ai.kinds.filter(function (k) { return k === "summary" || k === "minutes" || k === "tasks"; });
+      if (kinds.length) return { do: "docs", rid: ai.rid, kinds: kinds, model: typeof ai.model === "string" ? ai.model : "" };
+    }
+    if (fresh(job) && typeof job.q === "string" && job.q) return { do: "transcribe", q: job.q, name: typeof job.name === "string" ? job.name : "" };
+    return null;
+  }
+  /** 기록에서 아직 비어 있는 글 종류만 고릅니다. */
+  function missingDocs(record, kinds) {
+    var docs = (record && record.docs) || {};
+    return (kinds || []).filter(function (k) { return !(docs[k] && String(docs[k].text || "").trim()); });
+  }
+
   /** 처음에 넣는 토큰들. 언어를 모르거나 비우면 모델이 스스로 알아내는 토큰을 넣습니다. */
   function coherePrompt(language, mode) {
     var lang = Object.prototype.hasOwnProperty.call(COHERE.languages, String(language || "")) ? COHERE.languages[language] : COHERE.unknownLanguage;
@@ -1277,6 +1313,7 @@
     classifyDecodeError: classifyDecodeError, topWords: topWords,
     COHERE: COHERE, coherePrompt: coherePrompt, cohereMelFilters: cohereMelFilters, cohereFeatures: cohereFeatures,
     fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
-    cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode
+    cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
+    RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs
   };
 });

@@ -288,6 +288,28 @@ function covers(ws, total) {
   const tm = L.cohereTokenTable({ model: { type: "BPE", vocab: { "<unk>": 0, "\u2581회의": 5, "를": 6, "\u2581시작": 7 } }, added_tokens: [{ id: 0, content: "<unk>", special: true }, { id: 8, content: "<|x|>", special: true }, { id: 9, content: "!", special: false }] });
   check("token table from a piece→id map, added tokens marked", tm.size === 10 && tm.kind === "BPE" && tm.pieces[5] === "\u2581회의" && tm.special[0] === 1 && tm.special[8] === 1 && tm.special[9] === 0 && tm.pieces[3] === "");
   check("decode: specials and out-of-range ids skipped, ▁ becomes a space, edges trimmed", L.cohereDecode(tm, [0, 5, 6, 8, 7, 9, 99, -1]) === "회의를 시작!" && L.cohereDecode(tm, []) === "" && L.cohereDecode(L.cohereTokenTable(null), [1, 2]) === "");
+
+  // ---- 그래픽 메모리에 둘 출력 이름
+  const go = L.cohereGpuOutputs("encoder"), gd = L.cohereGpuOutputs("decoder");
+  check("gpu outputs: encoder keeps cross_*, decoder keeps present_*, one per layer, never logits",
+    Object.keys(go).length === 2 * L.COHERE.layers && go["cross_key.0"] === "gpu-buffer" && go["cross_value." + (L.COHERE.layers - 1)] === "gpu-buffer" &&
+    Object.keys(gd).length === 2 * L.COHERE.layers && gd["present_key.0"] === "gpu-buffer" && gd["present_value." + (L.COHERE.layers - 1)] === "gpu-buffer" &&
+    !("logits" in gd) && Object.keys(L.cohereGpuOutputs("other")).length === 0, [go, gd]);
+
+  // ---- 탭이 잠들어 끊긴 일을 어디서부터 다시 할지
+  const NOW = 1e12, H = 3600 * 1000;
+  const mj = { q: "name=a&quality=cohere", name: "a", t: NOW - 10 * 60 * 1000 }, ma = { rid: "20261218-183759-67a109", kinds: ["summary", "minutes", "tasks"], model: "m1", t: NOW - 5 * 60 * 1000 };
+  const rp = o => L.resumePlan(Object.assign({ now: NOW, slept: true, resumes: [] }, o));
+  check("resume: nothing unless the tab really slept", L.resumePlan({ job: mj, ai: ma, now: NOW, slept: false, resumes: [] }) === null && L.resumePlan() === null && rp({}) === null);
+  const pj = rp({ job: mj });
+  check("resume: an interrupted transcription restarts with the same settings", pj && pj.do === "transcribe" && pj.q === mj.q && pj.name === "a", pj);
+  const pa = rp({ ai: ma, job: mj });
+  check("resume: interrupted documents come first and keep record, kinds and model", pa && pa.do === "docs" && pa.rid === ma.rid && pa.kinds.join() === "summary,minutes,tasks" && pa.model === "m1", pa);
+  check("resume: unknown kinds dropped, no known kind → not a documents plan", rp({ ai: Object.assign({}, ma, { kinds: ["tasks", "x"] }) }).kinds.join() === "tasks" && rp({ ai: Object.assign({}, ma, { kinds: ["x"] }) }) === null);
+  check("resume: a record id with odd characters is refused", rp({ ai: Object.assign({}, ma, { rid: "a/b?c" }) }) === null && rp({ ai: Object.assign({}, ma, { rid: 5 }) }) === null && rp({ ai: Object.assign({}, ma, { rid: "../x" }), job: mj }).do === "transcribe");
+  check("resume: marks older than six hours or from the future are ignored", rp({ job: Object.assign({}, mj, { t: NOW - 7 * H }) }) === null && rp({ ai: Object.assign({}, ma, { t: NOW + 1000 }) }) === null && rp({ job: { q: "", t: NOW - 1 } }) === null && rp({ job: { q: "x", t: 0 } }) === null);
+  check("resume: stops after two automatic restarts within two hours", rp({ job: mj, resumes: [NOW - 60 * 60 * 1000, NOW - 30 * 60 * 1000] }) === null && rp({ job: mj, resumes: [NOW - 3 * H, NOW - 30 * 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: "x" }).do === "transcribe");
+  check("missing docs: only kinds with no text yet", L.missingDocs({ docs: { summary: { text: "가" }, minutes: { text: "  " } } }, ["summary", "minutes", "tasks"]).join() === "minutes,tasks" && L.missingDocs(null, ["summary"]).join() === "summary" && L.missingDocs({ docs: {} }, null).length === 0);
   check("tokenLoop: repeats of one token or a short group", L.tokenLoop(Array(16).fill(7)) === 1 && L.tokenLoop(Array(15).fill(7)) === 0 && L.tokenLoop([1, 2, 3].concat(Array(8).fill([4, 5]).flat())) === 2 && L.tokenLoop([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) === 0 && L.tokenLoop([]) === 0);
 }
 
@@ -571,19 +593,30 @@ async function workerTests() {
       return Promise.resolve({ output: new Tensor("float32", new Float32Array([loud ? 0.9 : 0.05]), [1, 1]), stateN: new Tensor("float32", st, [2, 1, 128]) });
     };
     // 가짜 Cohere 그래프: encoder 는 cross_* 를, decoder 는 정해 둔 토큰을 차례로 가장 높은 점수로 돌려줍니다.
-    log.graphs = []; log.enc = []; log.dec = [];
+    log.graphs = []; log.enc = []; log.dec = []; log.made = 0; log.disposed = 0; log.twice = 0; log.usedGone = 0;
     function cohereGraph(id, o) {
       log.graphs.push({ id, o });
       if (opts.cohereGpuFail && o.device === "webgpu") return Promise.reject(new Error("no webgpu here"));
+      // 그래픽 메모리에 두라고 한 출력은 location 이 "gpu-buffer" 이고 dispose 로 치워야 하는 값으로 흉내 냅니다.
+      const loc = o.session_options && o.session_options.preferredOutputLocation;
+      if (opts.gpuStateFail && loc) return Promise.reject(new Error("no gpu state here"));
+      const place = (out) => {
+        for (const k in out) if (loc && loc[k] === "gpu-buffer") { const t = out[k]; t.location = "gpu-buffer"; log.made++; t.dispose = () => { if (t.gone) log.twice++; t.gone = true; log.disposed++; }; }
+        return out;
+      };
+      const stale = (feeds) => { for (const k in feeds) if (feeds[k] && feeds[k].gone) log.usedGone++; };
       if (o.progress_callback) { o.progress_callback({ status: "progress", file: "q4/" + o.model_file_name + ".onnx", loaded: 1000, total: 0 }); o.progress_callback({ status: "done", file: "q4/" + o.model_file_name + ".onnx" }); }
       if (o.model_file_name === "encoder") return Promise.resolve(function (feeds) {
         log.enc.push(feeds);
+        if (opts.gpuEncFail && loc) return Promise.reject(new Error("gpu state run failed"));
+        if (opts.cohereGpuRunFail && o.device === "webgpu" && !loc) return Promise.reject(new Error("plain gpu run failed"));
         const pos = Math.ceil(feeds.input_features.dims[1] / 8), out = {};
         for (let i = 0; i < 4; i++) { out["cross_key." + i] = new Tensor("float32", new Float32Array(8 * pos * 128), [1, 8, pos, 128]); out["cross_value." + i] = new Tensor("float32", new Float32Array(8 * pos * 128), [1, 8, pos, 128]); }
-        return Promise.resolve(out);
+        return Promise.resolve(place(out));
       });
       return Promise.resolve(function (feeds) {
-        log.dec.push(feeds);
+        log.dec.push(feeds); stale(feeds);
+        if (opts.gpuDecFailAt && loc && log.dec.length === opts.gpuDecFailAt) return Promise.reject(new Error("gpu state decode failed"));
         const T = feeds.input_ids.dims[1], past = feeds["past_key.0"].dims[2], V = 1000;
         const script = opts.cohereScript || [255, 256, 257, 258, 259, 257, 3];
         const made = past + T - 6;           // 지금까지 나온 토큰 수 (처음 토큰 6개 뒤)
@@ -591,7 +624,7 @@ async function workerTests() {
         logits[(T - 1) * V + (made < script.length ? script[made] : 3)] = 5;
         const out = { logits: new Tensor("float32", logits, [1, T, V]) };
         for (let i = 0; i < 4; i++) { out["present_key." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); out["present_value." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); }
-        return Promise.resolve(out);
+        return Promise.resolve(place(out));
       });
     }
     const lib = {
@@ -698,9 +731,43 @@ async function workerTests() {
   cw = msgs.filter(m => m.type === "window");
   check("cohere worker: a repeating token stops the loop early", cw[1].cohere.stopped === "loop" && log.dec.length < 40 && msgs[msgs.length - 1].type === "done", [cw[1].cohere, log.dec.length]);
 
-  // 그래픽 가속으로 불러오지 못하면 CPU 로 바꿔 계속
-  ({ msgs, log } = await runWorker({ cohereGpuFail: true }, caudio, cwindows, Object.assign({}, cjob, { device: "webgpu" })));
-  check("cohere worker: WebGPU load failure falls back to CPU and finishes", msgs.some(m => m.type === "fallback" && /no webgpu/.test(m.detail)) && log.graphs.map(x => x.o.device).join() === "webgpu,wasm,wasm" && msgs.find(m => m.type === "ready").device === "wasm" && msgs[msgs.length - 1].type === "done", log.graphs.map(x => x.o.device));
+  check("cohere worker: on CPU nothing is asked to stay in graphics memory", g.every(x => !x.o.session_options) && cw[1].cohere.gpuState === false && cw[1].cohere.freed === 0 && log.made === 0, cw[1].cohere);
+
+  // 그래픽 가속: 그래프끼리 주고받는 상태 값을 그래픽 메모리에 두고, 다 쓴 값은 모두 한 번씩 치움
+  const gjob = Object.assign({}, cjob, { device: "webgpu" });
+  ({ msgs, log } = await runWorker({}, caudio, cwindows, gjob));
+  cw = msgs.filter(m => m.type === "window");
+  const want = n => JSON.stringify(L.cohereGpuOutputs(n));
+  check("cohere worker: on WebGPU both graphs keep their state outputs in graphics memory", log.graphs.length === 2 && log.graphs.every(x => x.o.device === "webgpu" && x.o.session_options && JSON.stringify(x.o.session_options.preferredOutputLocation) === want(x.o.model_file_name)) && / state=gpu$/.test(msgs.find(m => m.type === "ready").info), log.graphs.map(x => x.o.session_options));
+  check("cohere worker: every graphics-memory value is released exactly once and never reused after", log.made === 8 + 7 * 8 && log.disposed === log.made && log.twice === 0 && log.usedGone === 0 && cw[1].cohere.gpuState === true && cw[1].cohere.freed === log.made, [log.made, log.disposed, log.twice, log.usedGone, cw[1].cohere]);
+  check("cohere worker: same text with state kept in graphics memory", cw[1].chunks.map(c => c.text).join("|") === "Hello world.|안녕하세요." && msgs[msgs.length - 1].type === "done" && !msgs.some(m => m.type === "error" || m.type === "fallback" || m.type === "note"), cw[1].chunks);
+
+  // 끄는 스위치 (job.gpuState === false): 예전 방식의 그래픽 가속
+  ({ msgs, log } = await runWorker({}, caudio, cwindows, Object.assign({}, gjob, { gpuState: false })));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: gpuState false loads plain WebGPU graphs", log.graphs.length === 2 && log.graphs.every(x => x.o.device === "webgpu" && !x.o.session_options) && !/state=gpu/.test(msgs.find(m => m.type === "ready").info) && cw[1].cohere.gpuState === false && log.made === 0 && msgs[msgs.length - 1].type === "done", log.graphs.map(x => x.o.session_options));
+
+  // 그 방식으로 불러오지 못하면 예전 방식의 그래픽 가속으로 한 단계만 내려감 (CPU 로 가지 않음)
+  ({ msgs, log } = await runWorker({ gpuStateFail: true }, caudio, cwindows, gjob));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: state-in-graphics-memory load failure steps down to plain WebGPU", msgs.some(m => m.type === "note" && /gpu state off: .*no gpu state/.test(m.detail)) && !msgs.some(m => m.type === "fallback") &&
+    log.graphs.map(x => x.o.device + (x.o.session_options ? "+" : "")).join() === "webgpu+,webgpu,webgpu" && msgs.find(m => m.type === "ready").device === "webgpu" && !/state=gpu/.test(msgs.find(m => m.type === "ready").info) &&
+    cw[1].chunks.map(c => c.text).join("|") === "Hello world.|안녕하세요." && msgs[msgs.length - 1].type === "done", log.graphs.map(x => x.o.device + (x.o.session_options ? "+" : "")));
+
+  // 받아쓰는 도중에 실패해도 그 조각부터 예전 방식으로 다시 (치우지 않은 값이 남지 않음)
+  ({ msgs, log } = await runWorker({ gpuDecFailAt: 3 }, caudio, cwindows, gjob));
+  cw = msgs.filter(m => m.type === "window");
+  check("cohere worker: a failure while decoding steps down and redoes that piece", msgs.some(m => m.type === "note" && /gpu state decode failed/.test(m.detail)) && !msgs.some(m => m.type === "fallback" || m.type === "error") &&
+    msgs.filter(m => m.type === "ready").length === 2 && log.disposed === log.made && log.made === 8 + 2 * 8 && log.twice === 0 && log.usedGone === 0 &&
+    cw.length === 2 && cw[1].chunks.map(c => c.text).join("|") === "Hello world.|안녕하세요." && cw[1].cohere.gpuState === false && msgs[msgs.length - 1].type === "done", [log.made, log.disposed, msgs.filter(m => m.type === "ready").length, cw.length]);
+
+  // 그래픽 가속으로 아예 불러오지 못하면 두 방식을 다 해 본 뒤 CPU 로 바꿔 계속
+  ({ msgs, log } = await runWorker({ cohereGpuFail: true }, caudio, cwindows, gjob));
+  check("cohere worker: WebGPU load failure falls back to CPU and finishes", msgs.some(m => m.type === "fallback" && /no webgpu/.test(m.detail)) && msgs.some(m => m.type === "note") && log.graphs.map(x => x.o.device + (x.o.session_options ? "+" : "")).join() === "webgpu+,webgpu,wasm,wasm" && msgs.find(m => m.type === "ready").device === "wasm" && msgs[msgs.length - 1].type === "done", log.graphs.map(x => x.o.device));
+
+  // 예전 방식의 그래픽 가속으로 받아쓰다 실패하면 CPU 로
+  ({ msgs, log } = await runWorker({ gpuStateFail: true, cohereGpuRunFail: true }, caudio, cwindows, gjob));
+  check("cohere worker: plain WebGPU failing while transcribing falls back to CPU", msgs.some(m => m.type === "fallback" && /plain gpu run failed/.test(m.detail)) && msgs.filter(m => m.type === "ready").map(m => m.device).join() === "webgpu,wasm" && msgs[msgs.length - 1].type === "done" && !msgs.some(m => m.type === "error"), msgs.filter(m => m.type === "ready").map(m => m.device));
 
   // 토큰 표를 못 받으면 내려받기 단계의 오류로 끝남
   ({ msgs, log } = await runWorker({ tokFail: true }, caudio, cwindows, cjob));
