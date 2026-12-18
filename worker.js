@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261218b";
+import "./lib.js?v=20261218a";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -214,7 +214,7 @@ function int64Row(ids) {
 }
 
 // 한 조각(35초 이하)을 받아써 글을 돌려줍니다. 낱말 시각은 이 그래프에 없습니다.
-async function cohereText(piece, language, sr, mode) {
+async function cohereText(piece, language, sr) {
   const C = L.COHERE, rt = cohereRt;
   if (piece.length < C.minClipSec * sr) return { text: "", tokens: 0, stopped: "short" };
   const maxSamples = Math.floor(C.maxClipSec * sr);
@@ -254,7 +254,7 @@ async function cohereText(piece, language, sr, mode) {
   const t1 = performance.now();
   // 말이 아무리 빨라도 1초에 토큰 16개를 넘기 어렵습니다. 그보다 길어지면 지어내는 중이라 보고 멈춥니다.
   const maxNew = Math.ceil(piece.length / sr * 16) + 24;
-  const res = await L.cohereGreedy(L.coherePrompt(language, mode === "clean" ? "clean" : "verbatim"), step, { maxNew });
+  const res = await L.cohereGreedy(L.coherePrompt(language, "verbatim"), step, { maxNew });
   return {
     text: L.cohereDecode(rt.table, res.ids), tokens: res.ids.length, stopped: res.stopped,
     encMs: Math.round(encMs), decMs: Math.round(performance.now() - t1),
@@ -301,7 +301,7 @@ async function run(job) {
     // 한 번 받아쓰기. Cohere 는 글만 나와서, 문장으로 나눠 조각 길이에 고르게 펴 놓습니다.
     async function attempt(piece) {
       if (!cohere) return chunksOf(await transcriber(piece, options));
-      lastCohere = await cohereText(piece, job.language, sr, job.cmode);
+      lastCohere = await cohereText(piece, job.language, sr);
       return L.wordsToChunks(lastCohere.text, [], piece.length / sr);
     }
     async function transcribe(piece) {
