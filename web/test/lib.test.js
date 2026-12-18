@@ -210,7 +210,13 @@ function covers(ws, total) {
   check("tryGpu changes nothing for Whisper levels", JSON.stringify(L.levelPlan("normal", { ok: false }, { tryGpu: true })) === JSON.stringify(L.levelPlan("normal", { ok: false })) && JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true }, { tryGpu: true })) === JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true })));
   check("whisper plans carry engine whisper and q8 fallback", L.levelPlan("normal", { ok: false }).engine === "whisper" && L.levelPlan("accurate", { ok: true, f16: true }).wasmDtype === "q8");
   check("unknown level names give no plan", L.levelPlan("toString", { ok: true }) === null && L.levelPlan("", { ok: true }) === null);
-  check("level order ends with the trial", L.LEVEL_KEYS.join(",") === "fast,normal,accurate,cohere" && L.LEVELS.cohere.label === "Cohere (시험용)" && L.LEVELS.cohere.trial === true);
+  check("level order ends with Cohere", L.LEVEL_KEYS.join(",") === "fast,normal,accurate,cohere" && L.LEVELS.cohere.label === "Cohere" && L.LEVELS.cohere.trial === undefined);
+  const G = { ok: true, f16: true }, N = { ok: false };
+  check("default engine: Cohere with WebGPU, accurate without", L.defaultQuality(G) === "cohere" && L.defaultQuality(N) === "accurate" && L.defaultQuality(null) === "accurate");
+  check("pick: nothing remembered → the default", L.pickQuality({}, G) === "cohere" && L.pickQuality(null, G) === "cohere" && L.pickQuality({}, N) === "accurate" && L.pickQuality(undefined, null) === "accurate");
+  check("pick: a choice saved before the default changed moves to Cohere once (WebGPU only)", L.pickQuality({ quality: "accurate" }, G) === "cohere" && L.pickQuality({ quality: "fast" }, G) === "cohere" && L.pickQuality({ quality: "fast" }, N) === "fast" && L.pickQuality({ quality: "cohere" }, N) === "cohere");
+  check("pick: a choice made after the change is kept", L.pickQuality({ quality: "accurate", qset: L.QUALITY_SET }, G) === "accurate" && L.pickQuality({ quality: "fast", qset: L.QUALITY_SET }, G) === "fast" && L.pickQuality({ quality: "cohere", qset: L.QUALITY_SET }, N) === "cohere");
+  check("pick: unknown values fall back to the default", L.pickQuality({ quality: "toString", qset: L.QUALITY_SET }, G) === "cohere" && L.pickQuality({ quality: 3, qset: L.QUALITY_SET }, N) === "accurate" && L.pickQuality({ quality: "accurate", qset: 1 }, G) === "cohere");
 
   const W = (text, s, e) => ({ text, timestamp: [s, e] });
   const a = L.wordsToChunks("오늘 회의를 시작할게요. 예산부터 볼까요? 네", [W("오늘", 0.2, 0.6), W("회의를", 0.6, 1.1), W("시작할게요.", 1.1, 2.0), W("예산부터", 2.3, 2.9), W("볼까요?", 2.9, 3.4), W("네", 3.6, 3.8)], 5);

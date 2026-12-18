@@ -36,13 +36,14 @@
       gpu: { device: "webgpu", dtype: { encoder_model: "fp16", decoder_model_merged: "q4" }, sizeMB: 1600, needsF16: true },
       cpu: null
     },
-    // 시험용: Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 를 브라우저용으로 바꿔 둔 공개 버전, Apache 2.0).
+    // Whisper 가 아닌 다른 공개 모델 (Cohere Transcribe 2 Nano 를 브라우저용으로 바꿔 둔 공개 버전, Apache 2.0).
+    // 그래픽 가속이 있는 기기에서는 새 받아쓰기의 기본 엔진입니다 (아래 defaultQuality).
     // 받아쓰기 도구 4.3.2 는 이 모델 종류를 몰라서, 일꾼이 그래프 두 개를 직접 돌립니다 (아래 COHERE, worker.js).
     // cpuFirst: tryGpu 를 주지 않으면 그래픽 가속이 있어도 CPU(wasm) 로 돌립니다. 화면(backend.js)은 tryGpu 를 줘서 그래픽 가속을 먼저 씁니다.
     // 낱말 시각이 없어서 문장 시각은 조각(30초 이하) 안에서 글자 수대로 나눈 어림값입니다.
     cohere: {
-      key: "cohere", label: "Cohere (시험용)", model: "kaptionai/cohere-transcribe-2-nano-web", engine: "cohere", trial: true,
-      desc: "다른 공개 모델을 시험해 보는 거예요. 문장 시각은 어림값이에요.",
+      key: "cohere", label: "Cohere", model: "kaptionai/cohere-transcribe-2-nano-web", engine: "cohere",
+      desc: "회의 녹음에 권해요. 문장 시각은 어림값이에요.",
       gpu: { device: "webgpu", dtype: "q4", sizeMB: 350 },
       cpu: { device: "wasm", dtype: "q4", sizeMB: 350 },
       cpuFirst: true,
@@ -50,6 +51,23 @@
     }
   };
   var LEVEL_KEYS = ["fast", "normal", "accurate", "cohere"];
+
+  /**
+   * 새 받아쓰기 창에서 처음 골라 둘 엔진 (화면의 quality 값: "accurate" | "fast" | "cohere").
+   * 그래픽 가속이 있으면 Cohere, 없으면 예전처럼 "accurate" 입니다 (Cohere 는 CPU 로는 녹음 길이만큼 걸립니다).
+   */
+  var QUALITY_SET = 2;
+  function defaultQuality(gpu) { return gpu && gpu.ok ? "cohere" : "accurate"; }
+  /**
+   * 기억해 둔 선택(opts = {quality, qset})과 기기를 보고 고를 엔진.
+   * 기본이 Cohere 로 바뀌기 전에 저장된 선택(qset 이 없음)은 그래픽 가속이 있는 기기에서 한 번 새 기본으로 바꿉니다.
+   * 그 뒤에 직접 고른 값(qset 이 QUALITY_SET)은 그대로 따릅니다.
+   */
+  function pickQuality(opts, gpu) {
+    var q = opts && opts.quality, known = q === "fast" || q === "accurate" || q === "cohere";
+    if (known && (opts.qset === QUALITY_SET || !(gpu && gpu.ok))) return q;
+    return defaultQuality(gpu);
+  }
 
   /**
    * 이 PC 에서 그 정확도를 어떻게 돌릴지. gpu = {ok, f16}, opts = {tryGpu}
@@ -1240,7 +1258,7 @@
 
   return {
     TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS, LEVEL_KEYS: LEVEL_KEYS,
-    levelPlan: levelPlan, sizeText: sizeText,
+    levelPlan: levelPlan, sizeText: sizeText, QUALITY_SET: QUALITY_SET, defaultQuality: defaultQuality, pickQuality: pickQuality,
     wordsToChunks: wordsToChunks, splitSentences: splitSentences, isUnsupportedModelError: isUnsupportedModelError,
     mixDown: mixDown, LEVEL: LEVEL, evenLoudness: evenLoudness, rms: rms, planWindows: planWindows,
     offsetSegments: offsetSegments, collapseLoops: collapseLoops, guardSegments: guardSegments,

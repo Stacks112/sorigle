@@ -32,6 +32,12 @@ PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/b
 설치판 화면(`index.html`)을 고치면 `build.py` 의 바꿀 자리가 어긋날 수 있습니다. 그때는 `build.py` 가 멈추고 어느 자리인지 알려 줍니다.
 파일을 고치면 `backend.js` 의 `V` 와 `worker.js`·`spk-worker.js` 의 `?v=` 를 같은 값으로 올립니다 (브라우저가 옛 파일을 쓰지 않게).
 
+## 기본 엔진
+
+새 받아쓰기 창은 그래픽 가속(WebGPU)이 있는 기기에서 Cohere 를 먼저 골라 둡니다. 없는 기기에서는 예전처럼 ‘정확하게’입니다 (Cohere 는 CPU 로는 녹음 길이만큼 걸립니다).
+직접 고른 엔진은 기억합니다. 다만 기본이 바뀌기 전에 저장된 선택은 그래픽 가속이 있는 기기에서 한 번 Cohere 로 바뀝니다 (`lib.js` 의 `pickQuality`).
+설치판의 기본은 그대로 ‘정확하게’입니다.
+
 ## 시험용 주소 꼬리표
 
 - `?debug=1` 화면 아래에 일지 줄을 보입니다.

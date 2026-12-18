@@ -52,6 +52,22 @@ PATCHES = [
     # AI 모델 크기를 모를 때
     ('(c.ready ? "" : " · 처음에 약 " + c.gb + "GB 내려받기")',
      '(c.ready ? "" : c.gb ? " · 처음에 약 " + c.gb + "GB 내려받기" : " · 처음에 한 번 내려받기")', 1),
+    # 웹의 기본 엔진은 Cohere (그래픽 가속이 있을 때). 고른 값은 기억하되, 기본이 바뀌기 전에 저장된 값은 한 번 새 기본으로 바꾼다 (lib.js pickQuality)
+    ('              <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>권장 · 시간이 더 걸려요</span></label>\n'
+     '              <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>\n'
+     '              <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere (시험용)</b><span>다른 공개 음성 인식 모델로 받아써 봐요 · 한 번 따로 설치해야 해요 · 단어장은 쓰지 않아요</span></label>',
+     '              <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere</b><span>회의 녹음에 권해요 · 그래픽 가속이 없는 기기에서는 오래 걸려요</span></label>\n'
+     '              <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>다른 엔진 · 문장 시각이 더 정확해요</span></label>\n'
+     '              <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>', 1),
+    ('setQuality(qualityOf(o.quality));', 'setQuality(window.SORIGUL_WEB.pickQuality(o));', 1),
+    ('return { lang: $("lang").value, quality: quality(),', 'return { lang: $("lang").value, quality: quality(), qset: window.SORIGUL_WEB.qualitySet,', 1),
+    ('lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto:', 'lang: "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto:', 1),
+    ('if (q === "cohere") h.textContent += " 시험용이라 단어장은 쓰지 않아요.";',
+     'if (q === "cohere") h.textContent += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";', 1),
+    ('"시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."',
+     '"단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요. 문장 시각은 어림값이에요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."', 1),
+    ('return "Cohere(시험용)";', 'return "Cohere";', 1),
+    ('" Cohere(시험용)는 받아쓰는 동안에는 낱말을 쓰지 못해요.', '" Cohere는 받아쓰는 동안에는 낱말을 쓰지 못해요.', 1),
     # 말투: PC 가 아니라 브라우저
     ('창을 닫아도 계속해요.', '끝날 때까지 이 창을 닫지 말아 주세요.', 1),
     ('이 PC 안의 AI를 확인하는 중…', 'AI를 확인하는 중…', 1),
