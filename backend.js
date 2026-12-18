@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261217k";
+  var V = "20261218a";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -630,6 +630,9 @@
     version: V,
     audioUrl: audioUrl,
     gpu: function () { return gpu; },
+    // 새 받아쓰기 창이 처음 골라 둘 엔진 (그래픽 가속이 있으면 Cohere). 화면(build.py 가 바꿔 끼운 곳)이 부릅니다.
+    pickQuality: function (opts) { return L.pickQuality(opts, gpu); },
+    qualitySet: L.QUALITY_SET,
     logs: function () { return logs.slice(); },
     ready: ready
   };

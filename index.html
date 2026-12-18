@@ -741,9 +741,9 @@
           <div class="field" role="group" aria-labelledby="q-label">
             <span id="q-label">정확도</span>
             <div class="seg" id="quality">
-              <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>권장 · 시간이 더 걸려요</span></label>
+              <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere</b><span>회의 녹음에 권해요 · 그래픽 가속이 없는 기기에서는 오래 걸려요</span></label>
+              <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>다른 엔진 · 문장 시각이 더 정확해요</span></label>
               <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>
-              <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere (시험용)</b><span>다른 공개 음성 인식 모델로 받아써 봐요 · 한 번 따로 설치해야 해요 · 단어장은 쓰지 않아요</span></label>
             </div>
             <span class="optnote" id="model-hint"></span>
           </div>
@@ -1044,8 +1044,8 @@
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261217k"></script>
-<script src="backend.js?v=20261217k"></script>
+<script src="lib.js?v=20261218a"></script>
+<script src="backend.js?v=20261218a"></script>
 <script>
 (function () {
   "use strict";
@@ -1635,8 +1635,8 @@
     } else if (models[q] === false) {
       var mb = modelMb[q] || 0, size = mb >= 1000 ? (mb / 1000).toFixed(1) + "GB" : mb + "MB";
       h.textContent = "이 방식을 처음 쓸 때 한 번만 음성 인식 모델(약 " + size + ")을 내려받아요. 인터넷이 연결돼 있어야 해요.";
-      if (q === "cohere") h.textContent += " 시험용이라 단어장은 쓰지 않아요.";
-    } else h.textContent = q === "cohere" ? "시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요." : "";
+      if (q === "cohere") h.textContent += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";
+    } else h.textContent = q === "cohere" ? "단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요. 문장 시각은 어림값이에요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요." : "";
   }
   function qualityOf(v) { return v === "fast" || v === "cohere" ? v : "accurate"; }
   function renderVocabOption() {
@@ -1654,7 +1654,7 @@
     if (!keepTerms) newTerms = [];
     var o = loadOpts();
     $("lang").value = o.lang || "ko"; if (!$("lang").value) $("lang").value = "ko";
-    setQuality(qualityOf(o.quality));
+    setQuality(window.SORIGUL_WEB.pickQuality(o));
     $("auto").value = o.auto || (aiReady() ? "summary" : "none"); if (!$("auto").value) $("auto").value = "none";
     fillFolderSelect($("new-folder"), o.folder || "");
     $("use-vocab").checked = !!o.vocab;
@@ -1666,7 +1666,7 @@
     loadVocab(); schedule(0);
   }
   function currentOpts() {
-    return { lang: $("lang").value, quality: quality(), auto: $("auto").value, folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled,
+    return { lang: $("lang").value, quality: quality(), qset: window.SORIGUL_WEB.qualitySet, auto: $("auto").value, folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled,
              speakers: $("use-spk").checked && !$("use-spk").disabled ? (parseSpk($("spk-count").value) || "auto") : "" };
   }
   // 말한 사람 나누기 선택지: 부품이 준비돼 있어야 켤 수 있다. 준비가 끝나면 켜려던 스위치를 켜 준다.
@@ -1888,7 +1888,7 @@
     }).catch(function () { toast("기록을 열지 못했어요."); goHome(null); });
   }
   function engineLabel(r) {
-    if (r.engine === "cohere") return "Cohere(시험용)";
+    if (r.engine === "cohere") return "Cohere";
     if (r.engine === "whisper") return r.quality === "fast" ? "기본(빠르게)" : "기본(정확하게)";
     return "";
   }
@@ -2742,7 +2742,7 @@
     var n = newTerms.length, note;
     if (!n) note = "기획서나 안건 같은 자료를 넣으면 제품 이름·사람 이름 같은 낱말을 뽑아서, 이 녹음을 받아쓸 때 더 잘 알아듣게 해요.";
     else note = "낱말 " + n + "개를 이 녹음에 써요: " + newTerms.slice(0, 6).join(", ") + (n > 6 ? " 외 " + (n - 6) + "개" : "") + ".";
-    if (quality() === "cohere") note += " Cohere(시험용)는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
+    if (quality() === "cohere") note += " Cohere는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
     $("terms-note").textContent = note;
     $("btn-terms").lastChild.textContent = n ? "낱말 고치기" : "자료 넣기";
   }
@@ -3327,7 +3327,7 @@
     var blob = recState.blob; if (!blob) return;
     var o = loadOpts(), title = safeName($("recorder-title").value, isoToday() + " 녹음");
     startUpload(blob, title + ".webm", {
-      lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto: o.auto || (aiReady() ? "summary" : "none"),
+      lang: "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto: o.auto || (aiReady() ? "summary" : "none"),
       vocab: !!o.vocab && vocab.words.length > 0, folder: "", memo: $("recorder-memo").value.trim()
     }, function (msg) {
       show("recorder"); recMsg(msg + " 녹음한 내용은 사라지지 않았어요.");
