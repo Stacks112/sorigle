@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261218lab2";
+  var V = "20261218b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -96,13 +96,14 @@
   function audioGet(id) { return audioTx("readonly", function (s) { return s.get(id); }); }
   function audioKeys() { return audioTx("readonly", function (s) { return s.getAllKeys(); }); }
   function audioDelete(id) { return audioTx("readwrite", function (s) { return s.delete(id); }); }
+  var STASH = "__inflight__";      // 받아쓰는 동안만 따로 맡아 두는 녹음 (탭이 잠들었다 깨면 여기서 다시 시작)
   // 기록을 지우면 그 녹음도 지웁니다. 기록 목록을 못 읽었을 때는 아무것도 지우지 않습니다.
   function reconcileAudio() {
     var keep;
     try { keep = JSON.parse(String(web.audio_ids())); } catch (e) { return; }
     if (!Array.isArray(keep)) return;
     audioKeys().then(function (keys) {
-      (keys || []).forEach(function (k) { if (keep.indexOf(String(k)) < 0) { audioDelete(k); dropUrl(String(k)); } });
+      (keys || []).forEach(function (k) { if (String(k) !== STASH && keep.indexOf(String(k)) < 0) { audioDelete(k); dropUrl(String(k)); } });
     }).catch(function (e) { log("audio reconcile failed:", e); });
   }
   var urls = {};
@@ -173,14 +174,34 @@
       : "이 파일은 이 브라우저에서 열 수 없어요. 다른 형식(m4a, mp3, wav 등)으로 바꿔 보거나, 설치판 소리글을 써 주세요.";
   }
 
+  // ------------------------------------------------------------------ 오래 걸리는 일을 하는 동안
+  // 잠금(Web Lock)을 하나 쥐고 있습니다. 절전 모드의 크롬은 뒤에 있는 탭이 CPU 를 많이 쓰면 5분 뒤 멈춰 세우는데,
+  // 잠금을 쥔 탭은 멈추지 않습니다. 일이 끝나고 3초 뒤에 놓아서, 이어지는 일 사이에 틈이 생기지 않게 합니다.
+  function holdBusy() {
+    var release = null, freed = false;
+    try {
+      if (navigator.locks && navigator.locks.request) {
+        navigator.locks.request("sorigul-web-busy", { mode: "shared" }, function () {
+          return new Promise(function (res) { if (freed) res(); else release = res; });
+        }).catch(function () { /* 무시 */ });
+      }
+    } catch (e) { /* 무시 */ }
+    return function () {
+      if (freed) return;
+      freed = true;
+      setTimeout(function () { if (release) { release(); release = null; } }, 3000);
+    };
+  }
+
   // ------------------------------------------------------------------ 받아쓰기
   function transcribe(quality, lang, hotwords, cb) {
     quality = String(quality); lang = String(lang || "ko");
     return new Promise(function (resolve) {
-      var done = false, me = { worker: null, stop: null };
+      var done = false, me = { worker: null, stop: null }, unbusy = holdBusy();
       function finish(res) {
         if (done) return;
         done = true;
+        unbusy();
         if (me.worker) { try { me.worker.terminate(); } catch (e) { /* 무시 */ } }
         if (run === me) run = null;
         resolve(JSON.stringify(res));
@@ -198,12 +219,6 @@
         if (!audio.length) throw Object.assign(new Error("decoded audio is empty"), { name: "EncodingError" });
         var total = audio.length, duration = total / L.SAMPLE_RATE;
         var todo = L.planWindows(audio, { sampleRate: L.SAMPLE_RATE }).filter(function (w) { return !w.silent; });
-        // 시험용: 주소에 cfrom, cto (초)를 주면 그 사이의 조각만 받아씁니다
-        var labFrom = parseFloat(SEARCH.get("cfrom")), labTo = parseFloat(SEARCH.get("cto"));
-        if (isFinite(labFrom) || isFinite(labTo)) todo = todo.filter(function (x) {
-          return (!isFinite(labFrom) || x.start / L.SAMPLE_RATE >= labFrom) && (!isFinite(labTo) || x.end / L.SAMPLE_RATE <= labTo);
-        });
-        window.__lab = { segments: null, windows: todo.length, done: false, t0: Date.now(), enc: 0, dec: 0, tok: 0 };
         if (!todo.length) { finish({ ok: false, error: "녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요." }); return; }
         var w, segments = [], started = false, doneSamples = 0;
         try { w = new Worker("worker.js?v=" + V, { type: "module" }); } catch (e) {
@@ -229,6 +244,9 @@
             case "fallback":
               log("gpu fallback:", m.detail);
               break;
+            case "note":
+              log("worker note:", m.detail);
+              break;
             case "vad":
               if (!m.ok) log("speech detector off:", m.detail);
               break;
@@ -240,7 +258,6 @@
               if (!started) { started = true; cb("start", duration, 0, ""); }
               break;
             case "window":
-              if (m.cohere && window.__lab) { window.__lab.enc += m.cohere.encMs || 0; window.__lab.dec += m.cohere.decMs || 0; window.__lab.tok += m.cohere.tokens || 0; }
               var segs = L.dropWindowNoise(L.offsetSegments(m.chunks, m.startSec, m.durSec), m.durSec);
               var kept = L.guardSegments(segments, segs);
               Array.prototype.push.apply(segments, kept);
@@ -249,9 +266,6 @@
               cb("segments", doneSamples / total, 0, JSON.stringify(kept.map(function (s) { return { start: s.start, end: s.end, text: s.text }; })));
               break;
             case "done":
-              window.__lab.segments = segments.map(function (x) { return { start: x.start, end: x.end, text: x.text }; });
-              window.__lab.done = true; window.__lab.ms = Date.now() - window.__lab.t0;
-              if (SEARCH.get("cdry") === "1") { log("lab: dry run done", segments.length); finish({ ok: false, cancelled: true }); break; }
               finish({ ok: true, duration: duration });
               break;
             case "error":
@@ -268,8 +282,8 @@
           type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
           level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
+          gpuState: SEARCH.get("cstate") === "0" ? false : undefined,   // 시험용: 상태 값을 그래픽 메모리에 두는 방식 끄기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
-          cohereSub: SEARCH.get("csub") || undefined, beam: parseInt(SEARCH.get("cbeam"), 10) || 0, gpuKv: SEARCH.get("ckv") === "1",
           language: language
         }, [audio.buffer]);
       }).catch(function (e) {
@@ -283,10 +297,11 @@
   function diarize(rid, speakers, cb) {
     rid = String(rid || ""); speakers = String(speakers || "");
     return new Promise(function (resolve) {
-      var done = false, me = { worker: null, stop: null };
+      var done = false, me = { worker: null, stop: null }, unbusy = holdBusy();
       function finish(res) {
         if (done) return;
         done = true;
+        unbusy();
         if (me.worker) { try { me.worker.terminate(); } catch (e) { /* 무시 */ } }
         if (spkRun === me) spkRun = null;
         resolve(JSON.stringify(res));
@@ -354,10 +369,11 @@
   function chat(model, system, prompt, maxTokens, cb) {
     model = String(model);
     return new Promise(function (resolve) {
-      var call = { done: false, ready: false, stop: null };
+      var call = { done: false, ready: false, stop: null }, unbusy = holdBusy();
       function finish(res, kill) {
         if (call.done) return;
         call.done = true;
+        unbusy();
         if (aiCall === call) aiCall = null;
         if (kill) killAi();
         resolve(JSON.stringify(res));
@@ -431,10 +447,54 @@
       if (!keep || !item || !item.blob) return;
       audioPut(String(rid), { blob: item.blob, name: item.name || "" }).catch(function (e) { log("keep audio failed:", e); });
     },
+    // 받아쓰기 일이 (잘 끝났든 아니든) 끝나면 파이썬이 부릅니다: 다시 시작하려고 맡아 둔 것을 치웁니다.
+    jobEnded: function () { clearStash(); },
     transcribe: transcribe,
     diarize: diarize,
     chat: chat
   };
+
+  // ------------------------------------------------------------------ 탭이 잠들어 끊긴 일을 다시 시작하기
+  // 크롬은 메모리가 모자라면 뒤에 있는 탭을 재웁니다(내용을 버리고, 다시 누르면 새로 엽니다). 그러면 하던 받아쓰기나
+  // 글 만들기가 사라지므로, 시작할 때 표시를 적어 두고 잠들었다 깬 것이면(document.wasDiscarded) 알아서 다시 시작합니다.
+  function clearStash() {
+    lsSet("job_inflight", null);
+    audioDelete(STASH).catch(function () { /* 무시 */ });
+  }
+  function stashStart(path, staged) {
+    var q = path.indexOf("?") >= 0 ? path.slice(path.indexOf("?") + 1) : "";
+    audioPut(STASH, { blob: staged.blob, name: staged.name || "" }).then(function () {
+      if (pending === staged) lsSet("job_inflight", { q: q, name: staged.name || "", t: Date.now() });
+      else audioDelete(STASH).catch(function () { /* 무시 */ });      // 맡기는 사이에 일이 벌써 끝났으면 바로 치움
+    }).catch(function (e) { log("stash for resume failed:", e); });
+  }
+  function resumeAfterSleep() {
+    var job = lsGet("job_inflight", null), ai = lsGet("ai_inflight", null), resumes = lsGet("resumes", []);
+    lsSet("job_inflight", null); lsSet("ai_inflight", null);
+    var slept = document.wasDiscarded === true || SEARCH.get("resume_test") === "1";
+    var plan = L.resumePlan({ job: job, ai: ai, slept: slept, resumes: resumes, now: Date.now() });
+    if (!plan) { audioDelete(STASH).catch(function () { /* 무시 */ }); return Promise.resolve(null); }
+    var noted = function () {
+      lsSet("resumes", (Array.isArray(resumes) ? resumes : []).concat([Date.now()]).slice(-5));
+      showBanner("브라우저가 이 탭을 쉬게 해서 끊긴 일을 다시 시작했어요.");
+      setTimeout(hideBanner, 6000);
+    };
+    if (plan.do === "docs") {
+      audioDelete(STASH).catch(function () { /* 무시 */ });
+      return window.fetch("/api/record?id=" + encodeURIComponent(plan.rid)).then(function (r) { return r.ok ? r.json() : null; }).then(function (rec) {
+        var kinds = rec ? L.missingDocs(rec.record || rec, plan.kinds) : [];
+        if (!kinds.length) return null;
+        log("resume after sleep: documents", kinds.join(","));
+        return window.fetch("/api/ai/start?id=" + encodeURIComponent(plan.rid) + "&kinds=" + encodeURIComponent(kinds.join(",")) +
+          (plan.model ? "&model=" + encodeURIComponent(plan.model) : ""), { method: "POST" }).then(function (r) { if (r.ok) noted(); return plan; });
+      }).catch(function (e) { log("resume (documents) failed:", e); return null; });
+    }
+    return audioGet(STASH).then(function (item) {
+      if (!item || !item.blob) return null;
+      log("resume after sleep: transcription");
+      return window.fetch("/api/start?" + plan.q, { method: "POST", body: item.blob }).then(function (r) { if (r.ok) noted(); else clearStash(); return plan; });
+    }).catch(function (e) { log("resume (transcription) failed:", e); return null; });
+  }
 
   // ------------------------------------------------------------------ 요청 가로채기
   function apiPath(url) {
@@ -484,7 +544,7 @@
     else bytes = Promise.resolve(EMPTY);
     return bytes.then(function (b) {
       var res = routeSync(method, path, b, ctype);
-      if (staged && res.code === 200) pending = staged;
+      if (staged && res.code === 200) { pending = staged; stashStart(path, staged); }
       return new Response(res.data, { status: res.code, headers: { "Content-Type": res.ct } });
     });
   }
@@ -628,6 +688,7 @@
       bootResolve();
       hideBanner();
       runSample();
+      try { resumeAfterSleep(); } catch (e) { log("resume check failed:", e); }
     }).catch(function (e) {
       log("boot failed at", stage + ":", e && (e.stack || e.message) || e);
       showBanner(stage === "pyodide" || stage === "app"

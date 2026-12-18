@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261218lab2";
+import "./lib.js?v=20261218b";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -159,23 +159,20 @@ function chunksOf(out) {
 }
 
 // ---------------------------------------------------------------- 시험용 Cohere 모델 직접 돌리기
-let cohereRt = null;     // { encoder, decoder, table, device }
+let cohereRt = null;     // { encoder, decoder, table, device, gpuState }
 let cohereInfo = "";
 
-let cohereSub = null;    // 시험용: 다른 정밀도 묶음
-let cohereBeamN = 0;     // 시험용: 후보 수
-let cohereGpuKv = false; // 시험용: 주고받는 상태 값을 그래픽 메모리에 그대로 두기
-async function cohereGraph(name, device, progress) {
+// gpuState: 그래픽 가속일 때, 그래프끼리 주고받는 상태 값(인코더가 내는 값, 디코더가 다음 글자로 넘기는 값)을
+// 그래픽 메모리에 그대로 둡니다. 글자 하나를 풀 때마다 이 값들을 메모리로 내렸다 다시 올리던 시간이 없어져
+// 같은 글이 두 배 넘게 빨리 나옵니다. 다 쓴 값은 cohereText 가 바로 치웁니다.
+async function cohereGraph(name, device, progress, gpuState) {
   const C = L.COHERE;
   const opts = {
-    config: { model_type: "custom" }, revision: C.revision, subfolder: cohereSub || C.subfolder,
+    config: { model_type: "custom" }, revision: C.revision, subfolder: C.subfolder,
     model_file_name: name, dtype: "fp32", device, progress_callback: progress,
   };
-  if (cohereGpuKv && device === "webgpu") {
-    const loc = {};
-    const keys = name === "encoder" ? ["cross_key.", "cross_value."] : ["present_key.", "present_value."];
-    for (let i = 0; i < C.layers; i++) for (const k of keys) loc[k + i] = "gpu-buffer";
-    opts.session_options = { preferredOutputLocation: loc };
+  if (gpuState && device === "webgpu") {
+    opts.session_options = { preferredOutputLocation: L.cohereGpuOutputs(name) };
   }
   const m = await tjs.AutoModel.from_pretrained(C.repo, opts);
   if (typeof m !== "function") throw new Error("cohere " + name + " graph is not callable");
@@ -203,21 +200,21 @@ async function disposeCohere() {
   for (const m of [rt.encoder, rt.decoder]) { try { if (m && m.dispose) await m.dispose(); } catch (_) { /* 무시 */ } }
 }
 
-async function loadCohere(device) {
+async function loadCohere(device, gpuState) {
+  gpuState = !!gpuState && device === "webgpu";
   const C = L.COHERE;
   post({ type: "stage", stage: "download", device });
   const known = {};
-  if (cohereSub && C.variants[cohereSub]) { known[cohereSub + "/encoder.onnx"] = C.variants[cohereSub][0]; known[cohereSub + "/decoder.onnx"] = C.variants[cohereSub][1]; }
-  else C.files.forEach((f) => { known[f.path] = f.bytes; });
+  C.files.forEach((f) => { known[f.path] = f.bytes; });
   const progress = makeProgress(known);
   const table = L.cohereTokenTable(await cohereTokenizerJson());
   if (table.size < 1000) throw new Error("cohere tokenizer looks wrong: " + table.size + " tokens");
-  const encoder = await cohereGraph("encoder", device, progress);
-  const decoder = await cohereGraph("decoder", device, progress);
-  cohereRt = { encoder, decoder, table, device };
-  cohereInfo = "tokens=" + table.size + " kind=" + table.kind + " decoder=" + (table.decoder || "?");
+  const encoder = await cohereGraph("encoder", device, progress, gpuState);
+  const decoder = await cohereGraph("decoder", device, progress, gpuState);
+  cohereRt = { encoder, decoder, table, device, gpuState };
+  cohereInfo = "tokens=" + table.size + " kind=" + table.kind + " decoder=" + (table.decoder || "?") + (gpuState ? " state=gpu" : "");
   usedDevice = device;
-  usedDtype = cohereSub || C.subfolder;
+  usedDtype = C.subfolder;
 }
 
 function int64Row(ids) {
@@ -249,11 +246,18 @@ async function cohereText(piece, language, sr) {
     }
     return p;
   };
-  const free = (o) => { if (!o) return; for (const k in o) { const t = o[k]; try { if (t && t.location === "gpu-buffer") t.dispose(); } catch (_) { /* 무시 */ } } };
-  let lastPast = null;
+  // 그래픽 메모리에 둔 값은 알아서 치워지지 않으므로, 다 쓴 것은 바로 돌려줍니다.
+  let freed = 0, lastPast = null;
+  const free = (o) => {
+    if (!o) return;
+    for (const k in o) {
+      const t = o[k];
+      try { if (t && t.location === "gpu-buffer") { t.dispose(); freed++; } } catch (_) { /* 무시 */ }
+    }
+  };
   const step = async (ids, past) => {
     const out = await rt.decoder(Object.assign({ input_ids: int64Row(ids) }, cross, past || emptyPast()));
-    if (cohereBeamN <= 1) { free(past); }
+    free(past);
     const lg = out && out.logits;
     if (!lg || !lg.dims || lg.dims.length !== 3) throw new Error("cohere decoder returned no logits");
     const T = lg.dims[1], V = lg.dims[2];
@@ -269,43 +273,55 @@ async function cohereText(piece, language, sr) {
   const t1 = performance.now();
   // 말이 아무리 빨라도 1초에 토큰 16개를 넘기 어렵습니다. 그보다 길어지면 지어내는 중이라 보고 멈춥니다.
   const maxNew = Math.ceil(piece.length / sr * 16) + 24;
-  const res = cohereBeamN > 1
-    ? await L.cohereBeam(L.coherePrompt(language, "verbatim"), step, { maxNew, beam: cohereBeamN })
-    : await L.cohereGreedy(L.coherePrompt(language, "verbatim"), step, { maxNew });
-  if (cohereBeamN <= 1) free(lastPast);
-  free(cross);
+  let res;
+  try {
+    res = await L.cohereGreedy(L.coherePrompt(language, "verbatim"), step, { maxNew });
+  } finally {
+    free(lastPast);
+    free(cross);
+  }
   return {
     text: L.cohereDecode(rt.table, res.ids), tokens: res.ids.length, stopped: res.stopped,
     encMs: Math.round(encMs), decMs: Math.round(performance.now() - t1),
+    gpuState: !!rt.gpuState, freed,
   };
 }
 
 async function run(job) {
   let stage = "library";
   const cohere = job.engine === "cohere";
-  cohereSub = cohere && job.cohereSub && L.COHERE.variants[job.cohereSub] ? job.cohereSub : null;
-  cohereBeamN = cohere ? (job.beam | 0) : 0;
-  cohereGpuKv = !!(cohere && job.gpuKv);
   try {
     await loadLibrary();
     // 시험용: 말소리 찾기 기준을 바꿔서 돌려 볼 수 있게 합니다 (화면은 보내지 않습니다).
     if (job.vad && typeof job.vad === "object") Object.assign(L.VAD, job.vad);
     stage = "download";
     let fellBack = false;
-    // 불러오기. 그래픽 가속으로 안 되면 CPU 로 한 번 바꿔 봅니다.
-    const load = (device) => cohere ? loadCohere(device) : createTranscriber(job.model, device, job.dtype).then((p) => { transcriber = p; });
+    // Cohere 를 그래픽 가속으로 돌릴 때는 상태 값을 그래픽 메모리에 둡니다 (주소에 cstate=0 을 붙이면 끔).
+    let gpuState = cohere && job.device === "webgpu" && job.gpuState !== false;
+    // 불러오기. 그래픽 가속으로 안 되면 한 단계씩 내려갑니다.
+    const load = (device) => cohere ? loadCohere(device, gpuState) : createTranscriber(job.model, device, job.dtype).then((p) => { transcriber = p; });
     const toWasm = async (e) => {
       if (!cohere) return fallbackToWasm(job, e);
       post({ type: "fallback", detail: errDetail(e) });
       await disposeCohere();
       await loadCohere("wasm");
     };
+    // 한 단계 내려가기: 먼저 상태 값을 그래픽 메모리에 두는 방식만 끄고(예전 방식의 그래픽 가속), 그래도 안 되면 CPU.
+    const stepDown = async (e) => {
+      if (cohere && gpuState) {
+        gpuState = false;
+        post({ type: "note", detail: "gpu state off: " + errDetail(e) });
+        await disposeCohere();
+        try { await loadCohere("webgpu", false); return; } catch (e2) { e = e2; }
+      }
+      fellBack = true;
+      await toWasm(e);
+    };
     try {
       await load(job.device);
     } catch (e) {
       if (job.device !== "webgpu") throw e;
-      fellBack = true;
-      await toWasm(e);
+      await stepDown(e);
     }
     // 말소리 찾기 모델은 작아서(몇 MB) 진행 막대에 넣지 않습니다. 실패해도 받아쓰기는 그대로 합니다.
     await loadVad();
@@ -327,22 +343,21 @@ async function run(job) {
       return L.wordsToChunks(lastCohere.text, [], piece.length / sr);
     }
     async function transcribe(piece) {
-      let chunks;
-      try {
-        chunks = await attempt(piece);
-      } catch (e) {
-        // 그래픽 가속으로 처음 받아쓰다 실패하면 한 번만 CPU 로 바꿔 다시 해 봅니다.
-        // Cohere 는 도중에 실패해도 CPU 로 바꿔 그 조각부터 이어 갑니다 (느려지지만 끝까지 받아씁니다).
-        if (usedDevice !== "webgpu" || fellBack || (transcribedOnce && !cohere)) throw e;
-        fellBack = true;
-        stage = "download";
-        await toWasm(e);
-        post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad, info: cohere ? cohereInfo : undefined });
-        stage = "transcribe";
-        chunks = await attempt(piece);
+      for (;;) {
+        try {
+          const chunks = await attempt(piece);
+          transcribedOnce = true;
+          return chunks;
+        } catch (e) {
+          // 그래픽 가속으로 처음 받아쓰다 실패하면 한 단계 내려가 다시 해 봅니다.
+          // Cohere 는 도중에 실패해도 한 단계씩 내려가 그 조각부터 이어 갑니다 (느려지지만 끝까지 받아씁니다).
+          if (usedDevice !== "webgpu" || fellBack || (transcribedOnce && !cohere)) throw e;
+          stage = "download";
+          await stepDown(e);
+          post({ type: "ready", device: usedDevice, dtype: usedDtype, version: version(), vad: !!vad, info: cohere ? cohereInfo : undefined });
+          stage = "transcribe";
+        }
       }
-      transcribedOnce = true;
-      return chunks;
     }
 
     for (let i = 0; i < job.windows.length; i++) {
