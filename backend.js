@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261218a";
+  var V = "20261218c";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -144,7 +144,16 @@
   // 설치판의 받아쓰기 품질 이름 → 이 브라우저에서 돌릴 모델
   function planFor(quality) {
     // Cohere 도 그래픽 가속이 있으면 그것으로 돌립니다 (안 되면 일꾼이 CPU 로 바꿉니다). 주소에 cgpu=0 을 붙이면 처음부터 CPU 로 돌립니다.
-    if (quality === "cohere") return L.levelPlan("cohere", gpu, { tryGpu: SEARCH.get("cgpu") !== "0" });
+    if (quality === "cohere") {
+      // 시험용: 주소에 cbig=1 을 붙이면 더 큰 Cohere 모델(약 2GB, 그래픽 가속 필요)로 받아씁니다. cdtype 으로 파일 형식을 바꿔 볼 수 있습니다.
+      if (SEARCH.get("cbig") === "1") {
+        var big = L.levelPlan("cohereLarge", gpu);
+        var dt = SEARCH.get("cdtype");
+        if (big && (dt === "q4" || dt === "q4f16" || dt === "fp16")) big.dtype = dt;
+        if (big) return big;
+      }
+      return L.levelPlan("cohere", gpu, { tryGpu: SEARCH.get("cgpu") !== "0" });
+    }
     if (quality === "fast") return L.levelPlan(gpu.ok ? "normal" : "fast", gpu) || L.levelPlan("fast", gpu);
     return L.levelPlan("accurate", gpu) || L.levelPlan("normal", gpu);
   }

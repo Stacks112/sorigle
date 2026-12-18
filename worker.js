@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261218a";
+import "./lib.js?v=20261218c";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -264,6 +264,9 @@ async function cohereText(piece, language, sr) {
 async function run(job) {
   let stage = "library";
   const cohere = job.engine === "cohere";
+  // 더 큰 Cohere 모델(시험용): 받아쓰기 도구가 아는 종류라 Whisper 처럼 도구로 돌리지만, 글만 나오고 CPU 로는 돌리지 않습니다.
+  const big = job.engine === "cohere-large";
+  const textOnly = cohere || big;
   try {
     await loadLibrary();
     // 시험용: 말소리 찾기 기준을 바꿔서 돌려 볼 수 있게 합니다 (화면은 보내지 않습니다).
@@ -273,6 +276,7 @@ async function run(job) {
     // 불러오기. 그래픽 가속으로 안 되면 CPU 로 한 번 바꿔 봅니다.
     const load = (device) => cohere ? loadCohere(device) : createTranscriber(job.model, device, job.dtype).then((p) => { transcriber = p; });
     const toWasm = async (e) => {
+      if (big) throw e;
       if (!cohere) return fallbackToWasm(job, e);
       post({ type: "fallback", detail: errDetail(e) });
       await disposeCohere();
@@ -300,6 +304,19 @@ async function run(job) {
     let lastCohere = null;   // 마지막으로 Cohere 로 받아쓴 조각의 걸린 시간 등 (진단용)
     // 한 번 받아쓰기. Cohere 는 글만 나와서, 문장으로 나눠 조각 길이에 고르게 펴 놓습니다.
     async function attempt(piece) {
+      if (big) {
+        const dur = piece.length / sr;
+        if (dur < 0.3) return [];
+        const t0 = performance.now();
+        // 말이 아무리 빨라도 1초에 토큰 16개를 넘기 어렵습니다. 그보다 길어지면 지어내는 중이라 보고 멈춥니다.
+        const opt = { max_new_tokens: Math.ceil(dur * 16) + 24 };
+        if (job.language) opt.language = job.language;
+        const out = await transcriber(piece, opt);
+        const one = Array.isArray(out) ? out[0] : out;
+        const text = String(one && one.text != null ? one.text : "").trim();
+        lastCohere = { text, tokens: 0, stopped: "", encMs: 0, decMs: Math.round(performance.now() - t0) };
+        return L.wordsToChunks(text, [], dur);
+      }
       if (!cohere) return chunksOf(await transcriber(piece, options));
       lastCohere = await cohereText(piece, job.language, sr);
       return L.wordsToChunks(lastCohere.text, [], piece.length / sr);
@@ -311,7 +328,7 @@ async function run(job) {
       } catch (e) {
         // 그래픽 가속으로 처음 받아쓰다 실패하면 한 번만 CPU 로 바꿔 다시 해 봅니다.
         // Cohere 는 도중에 실패해도 CPU 로 바꿔 그 조각부터 이어 갑니다 (느려지지만 끝까지 받아씁니다).
-        if (usedDevice !== "webgpu" || fellBack || (transcribedOnce && !cohere)) throw e;
+        if (big || usedDevice !== "webgpu" || fellBack || (transcribedOnce && !cohere)) throw e;
         fellBack = true;
         stage = "download";
         await toWasm(e);
@@ -336,12 +353,12 @@ async function run(job) {
         chunks: res.chunks, ms: Math.round(performance.now() - t0),
         speechSec: res.speechSec, vad: res.vad, noSpeech: res.noSpeech, retried: res.retried, retryUsed: res.retryUsed,
         gaps: res.gaps, gapFilled: res.gapFilled, holes: res.holes, levelled: res.levelled,
-        wordTimes: cohere ? false : undefined, cohere: cohere && lastCohere ? lastCohere : undefined,
+        wordTimes: textOnly ? false : undefined, cohere: textOnly && lastCohere ? lastCohere : undefined,
       });
     }
     post({ type: "done" });
   } catch (e) {
-    post({ type: "error", stage, detail: errDetail(e), engine: cohere ? "cohere" : "whisper", device: usedDevice, dtype: usedDtype });
+    post({ type: "error", stage, detail: errDetail(e), engine: big ? "cohere-large" : cohere ? "cohere" : "whisper", device: usedDevice, dtype: usedDtype });
   }
 }
 
