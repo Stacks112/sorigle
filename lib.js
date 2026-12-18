@@ -48,15 +48,6 @@
       cpu: { device: "wasm", dtype: "q4", sizeMB: 350 },
       cpuFirst: true,
       wasmDtype: "q4"
-    },
-    // 시험용: 더 큰 Cohere 모델 (Cohere Transcribe 03-2026, 20억 매개변수, Apache 2.0) 을 브라우저용으로 바꿔 둔 공개 버전.
-    // 받아쓰기 도구가 아는 종류(cohere_asr)라 도구로 돌립니다. 내려받기가 2GB 쯤이고 그래픽 가속이 있어야 합니다.
-    // 화면에는 아직 없고, 주소에 cbig=1 을 붙이면 Cohere 를 고를 때 이 모델로 받아씁니다 (backend.js planFor).
-    cohereLarge: {
-      key: "cohereLarge", label: "Cohere 큰 모델", model: "onnx-community/cohere-transcribe-03-2026-ONNX", engine: "cohere-large",
-      desc: "더 큰 모델이에요. 내려받기가 크고 그래픽 가속이 있어야 해요. 문장 시각은 어림값이에요.",
-      gpu: { device: "webgpu", dtype: "q4", sizeMB: 2130 },
-      cpu: null
     }
   };
   var LEVEL_KEYS = ["fast", "normal", "accurate", "cohere"];
