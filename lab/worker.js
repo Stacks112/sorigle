@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261218lab1";
+import "./lib.js?v=20261218lab2";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -164,12 +164,20 @@ let cohereInfo = "";
 
 let cohereSub = null;    // 시험용: 다른 정밀도 묶음
 let cohereBeamN = 0;     // 시험용: 후보 수
+let cohereGpuKv = false; // 시험용: 주고받는 상태 값을 그래픽 메모리에 그대로 두기
 async function cohereGraph(name, device, progress) {
   const C = L.COHERE;
-  const m = await tjs.AutoModel.from_pretrained(C.repo, {
+  const opts = {
     config: { model_type: "custom" }, revision: C.revision, subfolder: cohereSub || C.subfolder,
     model_file_name: name, dtype: "fp32", device, progress_callback: progress,
-  });
+  };
+  if (cohereGpuKv && device === "webgpu") {
+    const loc = {};
+    const keys = name === "encoder" ? ["cross_key.", "cross_value."] : ["present_key.", "present_value."];
+    for (let i = 0; i < C.layers; i++) for (const k of keys) loc[k + i] = "gpu-buffer";
+    opts.session_options = { preferredOutputLocation: loc };
+  }
+  const m = await tjs.AutoModel.from_pretrained(C.repo, opts);
   if (typeof m !== "function") throw new Error("cohere " + name + " graph is not callable");
   return m;
 }
@@ -241,8 +249,11 @@ async function cohereText(piece, language, sr) {
     }
     return p;
   };
+  const free = (o) => { if (!o) return; for (const k in o) { const t = o[k]; try { if (t && t.location === "gpu-buffer") t.dispose(); } catch (_) { /* 무시 */ } } };
+  let lastPast = null;
   const step = async (ids, past) => {
     const out = await rt.decoder(Object.assign({ input_ids: int64Row(ids) }, cross, past || emptyPast()));
+    if (cohereBeamN <= 1) { free(past); }
     const lg = out && out.logits;
     if (!lg || !lg.dims || lg.dims.length !== 3) throw new Error("cohere decoder returned no logits");
     const T = lg.dims[1], V = lg.dims[2];
@@ -252,6 +263,7 @@ async function cohereText(piece, language, sr) {
       next["past_key." + i] = out["present_key." + i];
       next["past_value." + i] = out["present_value." + i];
     }
+    lastPast = next;
     return { logits: lg.data.subarray((T - 1) * V, T * V), past: next };
   };
   const t1 = performance.now();
@@ -260,6 +272,8 @@ async function cohereText(piece, language, sr) {
   const res = cohereBeamN > 1
     ? await L.cohereBeam(L.coherePrompt(language, "verbatim"), step, { maxNew, beam: cohereBeamN })
     : await L.cohereGreedy(L.coherePrompt(language, "verbatim"), step, { maxNew });
+  if (cohereBeamN <= 1) free(lastPast);
+  free(cross);
   return {
     text: L.cohereDecode(rt.table, res.ids), tokens: res.ids.length, stopped: res.stopped,
     encMs: Math.round(encMs), decMs: Math.round(performance.now() - t1),
@@ -271,6 +285,7 @@ async function run(job) {
   const cohere = job.engine === "cohere";
   cohereSub = cohere && job.cohereSub && L.COHERE.variants[job.cohereSub] ? job.cohereSub : null;
   cohereBeamN = cohere ? (job.beam | 0) : 0;
+  cohereGpuKv = !!(cohere && job.gpuKv);
   try {
     await loadLibrary();
     // 시험용: 말소리 찾기 기준을 바꿔서 돌려 볼 수 있게 합니다 (화면은 보내지 않습니다).

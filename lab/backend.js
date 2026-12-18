@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261218lab1";
+  var V = "20261218lab2";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -203,7 +203,7 @@
         if (isFinite(labFrom) || isFinite(labTo)) todo = todo.filter(function (x) {
           return (!isFinite(labFrom) || x.start / L.SAMPLE_RATE >= labFrom) && (!isFinite(labTo) || x.end / L.SAMPLE_RATE <= labTo);
         });
-        window.__lab = { segments: null, windows: todo.length, done: false, t0: Date.now() };
+        window.__lab = { segments: null, windows: todo.length, done: false, t0: Date.now(), enc: 0, dec: 0, tok: 0 };
         if (!todo.length) { finish({ ok: false, error: "녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요." }); return; }
         var w, segments = [], started = false, doneSamples = 0;
         try { w = new Worker("worker.js?v=" + V, { type: "module" }); } catch (e) {
@@ -240,6 +240,7 @@
               if (!started) { started = true; cb("start", duration, 0, ""); }
               break;
             case "window":
+              if (m.cohere && window.__lab) { window.__lab.enc += m.cohere.encMs || 0; window.__lab.dec += m.cohere.decMs || 0; window.__lab.tok += m.cohere.tokens || 0; }
               var segs = L.dropWindowNoise(L.offsetSegments(m.chunks, m.startSec, m.durSec), m.durSec);
               var kept = L.guardSegments(segments, segs);
               Array.prototype.push.apply(segments, kept);
@@ -268,7 +269,7 @@
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
           level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
-          cohereSub: SEARCH.get("csub") || undefined, beam: parseInt(SEARCH.get("cbeam"), 10) || 0,
+          cohereSub: SEARCH.get("csub") || undefined, beam: parseInt(SEARCH.get("cbeam"), 10) || 0, gpuKv: SEARCH.get("ckv") === "1",
           language: language
         }, [audio.buffer]);
       }).catch(function (e) {
