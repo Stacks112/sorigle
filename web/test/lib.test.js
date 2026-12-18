@@ -206,6 +206,9 @@ function covers(ws, total) {
   check("cohere: usable without WebGPU (wasm q4)", c0 && c0.device === "wasm" && c0.dtype === "q4" && c0.engine === "cohere" && c0.model === "kaptionai/cohere-transcribe-2-nano-web" && c0.model === L.COHERE.repo, c0);
   check("cohere: CPU even when WebGPU is there (only the CPU path was checked in a real browser)", c1 && c1.device === "wasm" && c2 && c2.device === "wasm" && c2.dtype === "q4" && c2.sizeMB === c0.sizeMB, [c1, c2]);
   const c3 = L.levelPlan("cohere", { ok: true, f16: true }, { tryGpu: true }), c4 = L.levelPlan("cohere", { ok: false }, { tryGpu: true });
+  // 더 큰 Cohere 모델(시험용)은 그래픽 가속이 있을 때만 쓸 수 있고, 받아쓰기 도구로 돌립니다.
+  const big0 = L.levelPlan("cohereLarge", { ok: false }), big1 = L.levelPlan("cohereLarge", { ok: true, f16: false });
+  check("larger cohere: needs WebGPU, runs through the library, not offered in the dialog yet", big0 === null && big1 && big1.engine === "cohere-large" && big1.device === "webgpu" && big1.dtype === "q4" && big1.sizeMB > 2000 && L.LEVEL_KEYS.indexOf("cohereLarge") < 0, [big0, big1]);
   check("cohere: tryGpu switches to WebGPU only when there is one", c3 && c3.device === "webgpu" && c3.dtype === "q4" && c3.wasmDtype === "q4" && c4 && c4.device === "wasm", [c3, c4]);
   check("tryGpu changes nothing for Whisper levels", JSON.stringify(L.levelPlan("normal", { ok: false }, { tryGpu: true })) === JSON.stringify(L.levelPlan("normal", { ok: false })) && JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true }, { tryGpu: true })) === JSON.stringify(L.levelPlan("accurate", { ok: true, f16: true })));
   check("whisper plans carry engine whisper and q8 fallback", L.levelPlan("normal", { ok: false }).engine === "whisper" && L.levelPlan("accurate", { ok: true, f16: true }).wasmDtype === "q8");
