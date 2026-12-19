@@ -148,7 +148,8 @@ const MOCK = `
     return { id: r.id, title: r.title, filename: r.filename, created: c.getTime() / 1000, date: c.toISOString().slice(0, 10),
              people: r.people || "", duration: r.duration, script: script, docs: docs, has_segments: true,
              folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio,
-             speakers: main ? D.speakers.length : 0, speaker_names: main ? D.speakers.map(function (s) { return { n: s.n, name: s.name }; }) : [] };
+             speakers: main ? D.speakers.length : 0, speaker_names: main ? D.speakers.map(function (s) { return { n: s.n, name: s.name }; }) : [],
+             marks: main ? (D.script.match(/^\\[[0-9:]+\\]/mg) || []).slice(1, 3).map(function (x) { return x.slice(1, -1).split(":").reduce(function (a, b) { return a * 60 + Number(b); }, 0); }) : [] };
   });
   function brief(r) {
     return { id: r.id, title: r.title, created: r.created, date: r.date, duration: r.duration,
@@ -192,6 +193,13 @@ const MOCK = `
         return line.slice(m.length).indexOf(who.name + ": ") === 0 ? m + nm + ": " + line.slice(m.length + who.name.length + 2) : line;
       }).join("\\n");
       who.name = nm; return json(r);
+    }
+    if (p === "/api/record/mark" && r) {
+      var mt = Number(q.get("t")), on = q.get("on") === "1";
+      r.marks = r.marks.filter(function (x) { return Math.abs(x - mt) > 0.6; });
+      if (on) r.marks.push(mt);
+      r.marks.sort(function (a, b) { return a - b; });
+      return json({ ok: true, marks: r.marks });
     }
     if (p === "/api/record/speakers" && r) return json({ error: "미리보기에서는 말한 사람을 다시 나눌 수 없어요." }, 400);
     if (p === "/api/record/delete" && r) { recs.splice(recs.indexOf(r), 1); return json({ ok: true }); }

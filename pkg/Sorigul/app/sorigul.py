@@ -1123,6 +1123,8 @@ def rec_defaults(rec):
 def save_record(rec):
     p = rec_path(rec["id"])
     rec["updated"] = time.time()
+    if "marks" in rec:
+        rec["marks"] = record_marks(rec)   # 글이 바뀌어 맞는 줄이 없어진 책갈피는 버린다
     with _rec_lock:
         RECORDS_DIR.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".tmp")
@@ -1284,7 +1286,66 @@ def record_view(rec):
     v["terms"] = record_terms(rec)                         # 자료 낱말 (1.4.1 부터)
     v["can_undo_fix"] = isinstance(rec.get("fix_undo"), dict)
     v["asks"] = record_asks(rec)                           # 이 녹음에 물어본 것과 답 (오래된 것부터)
+    v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
     return v
+
+
+# 책갈피: 스크립트 줄의 시작 시각(초)으로 적어 둔다. 줄 번호가 아니라 시각이라 글을 고치거나 이름을 바꿔도 남는다.
+MAX_MARKS = 500
+MARK_TOL = 0.6          # 줄 시작 시각과 이만큼(초) 안에 있으면 같은 줄로 본다
+_LINE_STAMP_RE = re.compile(r"(?m)^[ \t]*\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\]")
+
+
+def script_starts(script):
+    """스크립트에서 줄 앞 시각 표시를 초로 읽어 차례대로 돌려준다."""
+    out = []
+    for m in _LINE_STAMP_RE.finditer(script or ""):
+        out.append(int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)))
+    return sorted(set(out))
+
+
+def near_start(t, starts):
+    """t 와 가장 가까운 줄 시작 시각 (MARK_TOL 안에 없으면 None)."""
+    best = None
+    for s in starts:
+        if abs(s - t) <= MARK_TOL and (best is None or abs(s - t) < abs(best - t)):
+            best = s
+    return best
+
+
+def record_marks(rec):
+    """지금 스크립트의 줄과 맞는 책갈피만, 시각 순서로, 겹치지 않게 (최대 MAX_MARKS)."""
+    raw = rec.get("marks")
+    if not isinstance(raw, list) or not raw:
+        return []
+    starts = script_starts(rec.get("script") or "")
+    out = set()
+    for x in raw:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x:
+            continue
+        s = near_start(float(x), starts)
+        if s is not None:
+            out.add(s)
+    return sorted(out)[:MAX_MARKS]
+
+
+def set_mark(rid, t, on):
+    """책갈피 하나를 켜거나 끈다. 켤 때는 그 시각에 시작하는 줄이 있어야 한다."""
+    def change(rec):
+        marks = record_marks(rec)
+        starts = script_starts(rec.get("script") or "")
+        s = near_start(t, starts)
+        if on:
+            if s is None:
+                raise UserError("그 줄을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요.")
+            if s not in marks:
+                if len(marks) >= MAX_MARKS:
+                    raise UserError("책갈피는 %d개까지 둘 수 있어요." % MAX_MARKS)
+                marks.append(s)
+        else:
+            marks = [m for m in marks if abs(m - t) > MARK_TOL]
+        rec["marks"] = sorted(marks)
+    return update_record(rid, change)
 
 
 def delete_audio(rec):
@@ -4981,6 +5042,21 @@ class Handler(BaseHTTPRequestHandler):
                 except UserError as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, record_view(rec))
+            if path == "/api/record/mark":
+                try:
+                    t = float(q.get("t", ""))
+                except ValueError:
+                    t = -1.0
+                on = q.get("on", "")
+                if not (0 <= t <= 360000) or on not in ("0", "1"):
+                    return self._send(400, {"error": "책갈피 설정이 올바르지 않아요."})
+                try:
+                    rec = set_mark(q.get("id", ""), t, on == "1")
+                except KeyError:
+                    return self._send(404, {"error": "기록을 찾지 못했어요."})
+                except UserError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, {"ok": True, "marks": record_marks(rec)})
             if path == "/api/speakers/cancel":
                 sj = _spk_job
                 if sj is not None and sj.active:

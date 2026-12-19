@@ -1,5 +1,5 @@
 #!/bin/bash
-# 소리글 1.4.1 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용), 1.3.1 에서 AI 프로그램 설치, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를, 1.4.1 에서 자료 낱말(t/test_terms.py)과 요약 속도(t/test_speed.py) 검사를 더했다.
+# 소리글 1.4.1 API 시험 (가짜 Whisper + 가짜 Ollama). 1.2.0 때 만들고 1.3.0 에서 Cohere(시험용), 1.3.1 에서 AI 프로그램 설치, 1.4.0 에서 말한 사람 나누기와 회의록 말투 검사를, 1.4.1 에서 자료 낱말(t/test_terms.py)과 요약 속도(t/test_speed.py) 검사를, 그 뒤 책갈피(t/test_marks.py) 검사를 더했다.
 # 패키지를 임시 폴더에 복사해서 돌리므로 pkg/Sorigul/기록 에는 아무것도 남지 않는다.
 # 쓰는 법: bash t/api_test2.sh            (포트 47721, 가짜 Ollama 11471)
 #          PORT=47722 OPORT=11472 CPORT=47725 bash t/api_test2.sh   (CPORT: Cohere 가 설치된 것처럼 띄우는 두 번째 서버)
@@ -296,6 +296,11 @@ echo "== asking a recording (t/test_ask.py, fake AI)"
 TQ=$($PY -I -B "$ROOT/t/test_ask.py" 2>&1)
 echo "$TQ" | grep -E '(FAIL|ERROR)' | head -5
 check "test_ask.py all passed" "$(echo "$TQ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== bookmarks on script lines (t/test_marks.py)"
+TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
+echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
+check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '
