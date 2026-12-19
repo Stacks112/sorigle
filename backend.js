@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261219a";
+  var V = "20261219b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -283,6 +283,7 @@
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
           level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
           gpuState: SEARCH.get("cstate") === "0" ? false : undefined,   // 시험용: 상태 값을 그래픽 메모리에 두는 방식 끄기
+          rescue: SEARCH.get("rescue") === "0" ? false : undefined,   // 시험용: 통째로 작게 녹음된 조각을 키워 다시 찾아보기 끄기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
           language: language
         }, [audio.buffer]);
