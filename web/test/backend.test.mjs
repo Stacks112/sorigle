@@ -23,14 +23,15 @@ py.runPython('import sys; sys.path.insert(0, "/sorigul/app"); import sorigul, so
 const W = py.pyimport("sorigul_web");
 
 // ---- 흉내 낸 엔진
-const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0 };
-let longScript = false, chatFail = false, chatHiccup = 0, hold = null;
+const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
+let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null;
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
   log(t) { calls.logs.push(String(t)); },
   persist() { calls.persist++; },
   remember(key, json) { calls.marks.push([String(key), JSON.parse(String(json))]); },
   jobEnded() { calls.ended++; },
+  working(on) { calls.work.push(!!on); },
   keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); },
   async transcribe(quality, lang, hotwords, cb) {
     calls.transcribe.push({ quality: String(quality), lang: String(lang), hotwords: String(hotwords) });
@@ -55,6 +56,11 @@ const bridge = {
     if (chatFail) return JSON.stringify({ ok: false, error: "" });
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
+    if (chatHold) await chatHold;
+    if (String(prompt).includes("[질문]")) {   // 녹음에 물어보기: 뽑은 부분의 시각 하나와 녹음보다 늦은 엉터리 시각
+      cb("piece", "시안은 다음 주 화요일까지 드리기로 했어요. [00:04]", 0, 0); await sleep(2); cb("piece", " [9:59:59]", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("담당자 | 할 일 | 기한 | 시각") && longScript) {   // 할 일: 같은 일을 두 번 쓰고, 근거에 할 일을 되풀이하는 작은 모델 흉내
       cb("piece", "김하늘 | 시안 보내기 | 화요일 | 시안 보내기 [00:10]\n미정 | 시안 보내기 | - | -", 0, 0);
       return JSON.stringify({ ok: true });
@@ -192,6 +198,48 @@ ok(rec2.docs.tasks.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]"
 ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
 longScript = false;
 
+// ---- 녹음에 물어보기 (질문 탭): 같은 AI 자리를 쓰고, 잠들었다 깨도 다시 묻거나 문서를 다시 만들지 않는다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, nChat = calls.chat.length, persist0 = calls.persist;
+  req("POST", "/api/ai/reset");
+  let a = req("POST", "/api/ask", J({ id: rid, q: "시안은 언제까지 주나요?" }), "application/json");
+  ok(a.code === 200 && a.json.ok, "ask starts (model left out: the chosen one is used)");
+  ok(req("POST", "/api/ask", J({ id: rid, q: "또 물어봐요" }), "application/json").code === 409, "a second question while answering is refused");
+  let job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "ask done");
+  ok(job.kinds.join() === "ask" && job.question === "시안은 언제까지 주나요?", "the job is a question");
+  ok(/화요일까지/.test(job.answer) && /\[00:04\]/.test(job.answer) && !/9:59:59/.test(job.answer), "answer keeps the excerpt's time and drops the late one: " + job.answer);
+  const c = calls.chat[calls.chat.length - 1];
+  ok(calls.chat.length === nChat + 1 && c.maxTokens === 400 && c.prompt.includes("[뽑은 부분]") && c.prompt.includes("[질문]\n시안은 언제까지 주나요?"), "the question went through the twin of run_ask_job");
+  let rv = req("GET", "/api/record?id=" + rid).json;
+  ok(rv.asks.length === 1 && rv.asks[0].a === job.answer, "the answer is stored in the record");
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "a question leaves no resume mark (no documents or question restart after sleep)");
+  ok(calls.work.join() === "true,false", "the keep-the-tab-open hint is shown while answering");
+  ok(calls.persist > persist0, "storage is saved after the answer");
+  req("POST", "/api/ai/reset");
+  // 도중에 그만두기: 목록은 그대로
+  let release2; chatHold = new Promise((res) => { release2 = res; });
+  ok(req("POST", "/api/ask", J({ id: rid, q: "예산은 누가 보나요?" }), "application/json").code === 200, "second question starts");
+  await sleep(20);
+  ok(req("POST", "/api/ask/clear", J({ id: rid }), "application/json").code === 409, "clearing while answering is refused");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX")).code === 409, "documents wait while a question is answered");
+  req("POST", "/api/ai/cancel");
+  release2(); chatHold = null;
+  job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled" ? s : null; }, "ask cancelled");
+  ok(req("GET", "/api/record?id=" + rid).json.asks.length === 1, "a cancelled question is not stored");
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0 && calls.work.join() === "true,false,true,false", "cancelled question: no resume mark, hint taken down");
+  req("POST", "/api/ai/reset");
+  // 문서를 만드는 동안에는 묻지 못한다
+  let release3; chatHold = new Promise((res) => { release3 = res; });
+  req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
+  a = req("POST", "/api/ask", J({ id: rid, q: "무엇이 결정됐나요?" }), "application/json");
+  ok(a.code === 409 && /끝난 뒤에 물어봐 주세요/.test(a.json.error), "questions wait while documents are written");
+  req("POST", "/api/ai/cancel"); release3(); chatHold = null;
+  await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "docs cancelled");
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ask/clear", J({ id: rid }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.asks.length === 0, "clear empties the list");
+}
+
 // ---- 그만두기
 let release; hold = new Promise((res) => { release = res; });
 req("POST", "/api/start?name=c.wav&lang=ko&quality=fast", new Uint8Array([120]));
@@ -207,6 +255,22 @@ const imp = String(W.import_record(JSON.stringify({ title: "예전 기록", crea
 ok(/^\d{8}-\d{6}-[0-9a-f]{6}$/.test(imp), "old record imported");
 const ir = req("GET", "/api/record?id=" + imp).json;
 ok(ir.title === "예전 기록" && ir.times.length === 2 && ir.has_audio === true && ir.created === 1765500000, "imported record keeps title, time and audio flag");
+
+// ---- 책갈피 (줄 시작 시각으로 저장)
+const txt0 = req("GET", "/api/record/text?id=" + imp + "&ts=1").text;
+ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[]", "record has an empty bookmark list");
+req("POST", "/api/record/save?id=" + imp, new TextEncoder().encode(JSON.stringify({ script: "[00:00] 첫 문장입니다.\n\n[00:04] 둘째 문장입니다." })), "application/json");
+let mk = req("POST", "/api/record/mark?id=" + imp + "&t=4&on=1");
+ok(mk.code === 200 && JSON.stringify(mk.json.marks) === "[4]", "bookmark set through the installed route " + mk.text);
+ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[4]", "bookmark read back");
+ok(req("GET", "/api/record/text?id=" + imp + "&ts=1").text === txt0, "text export unchanged by bookmarks");
+mk = req("POST", "/api/record/mark?id=" + imp + "&t=2&on=1");
+ok(mk.code === 400 && /그 줄을 찾지 못했어요/.test(mk.json.error), "bookmark on a time with no line is refused");
+ok(req("POST", "/api/record/mark?id=" + imp + "&t=x&on=1").code === 400, "bad bookmark time is refused");
+req("POST", "/api/record/save?id=" + imp, new TextEncoder().encode(JSON.stringify({ script: "[00:00] 첫 문장입니다. 둘째 문장입니다." })), "application/json");
+ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[]", "bookmark dropped when the script loses its line");
+req("POST", "/api/record/mark?id=" + imp + "&t=0&on=1");
+ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length === 0, "bookmark unset");
 
 // ---- 지우기, 내보내기
 ok(/첫 문장입니다/.test(req("GET", "/api/record/text?id=" + imp).text), "text export");

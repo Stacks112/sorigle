@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """시험용 가짜 Ollama. 진짜 AI 대신 정해진 글을 조금씩 흘려보낸다."""
 import json
+import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,6 +12,10 @@ LOG = []
 
 
 def answer_for(prompt):
+    if "[질문]" in prompt and "[뽑은 부분]" in prompt:     # 녹음에 물어보기: 뽑은 부분(없으면 요약)의 첫 시각과, 녹음보다 늦은 엉터리 시각을 붙인다
+        part = prompt.split("[뽑은 부분]", 1)[1].split("[뽑은 부분 끝]", 1)[0]
+        m = re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", part) or re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", prompt)
+        return "견적서는 금요일까지 다시 보내기로 했어요. %s\n- 다음 회의는 월요일이에요. [9:59:59]\n" % (m.group(0) if m else "")
     if "주제별로 묶어 정리하세요" in prompt:      # 긴 녹음: 메모의 한 부분을 정리 (마지막 줄은 쓰다 만 것처럼 시각이 없다)
         return "## 견적과 일정\n- 견적서를 다시 보내기로 함 [00:12]\n- 결정: 금요일까지 견적서 발송 [00:12]\n- 다음 회의는 다음 주 월요일 [9:59:59]\n- 회의실 예약은 박준호가 맡음 [00:22]\n- 쓰다 만 줄\n"
     if "누군가 해야 하는 일만 찾으세요" in prompt:      # 할 일만 따로 찾는 단계
