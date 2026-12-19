@@ -190,6 +190,10 @@ async def web_run_job(job):
             os.remove(job.path)
         except OSError:
             pass
+        try:
+            BRIDGE.jobEnded()      # 탭이 잠들었다 깼을 때 다시 시작하려고 맡아 둔 녹음을 치운다
+        except Exception:
+            pass
         _persist()
 
 
@@ -283,7 +287,17 @@ def _async_twin(fn, swaps):
     return ns["web_" + fn.__name__]
 
 
+def _ai_mark(job):
+    """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다."""
+    try:
+        BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
+            "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "t": int(time.time() * 1000)}))
+    except Exception:
+        pass
+
+
 async def _ai_job_wrap(job):
+    _ai_mark(job)
     try:
         await S.web_run_ai_job(job)
     except Exception:
@@ -291,6 +305,7 @@ async def _ai_job_wrap(job):
         if job.active:
             job.set(status="error", t_end=time.time(), error="AI가 글을 만드는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
+        _ai_mark(None)
         _persist()
 
 
