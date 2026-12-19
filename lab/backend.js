@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261219lab1";
+  var V = "20261219lab2";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -274,7 +274,7 @@
               var kept = L.guardSegments(segments, segs);
               Array.prototype.push.apply(segments, kept);
               var labLen = function (a, k) { return (a || []).reduce(function (n, x) { return n + String(x[k] || "").replace(/\s/g, "").length; }, 0); };
-              window.__lab.wins.push({ s: Math.round(m.startSec * 10) / 10, d: Math.round(m.durSec * 10) / 10, ns: m.noSpeech ? 1 : 0, sp: Math.round((m.speechSec || 0) * 10) / 10, rt: m.retried ? 1 : 0, ru: m.retryUsed ? 1 : 0, lv: m.levelled ? 1 : 0, gp: m.gaps || 0, gf: m.gapFilled || 0, ho: m.holes || 0,
+              window.__lab.wins.push({ s: Math.round(m.startSec * 10) / 10, d: Math.round(m.durSec * 10) / 10, ns: m.noSpeech ? 1 : 0, sp: Math.round((m.speechSec || 0) * 10) / 10, rt: m.retried ? 1 : 0, ru: m.retryUsed ? 1 : 0, lv: m.levelled ? 1 : 0, rs: m.rescue ? [m.rescue.gain, m.rescue.before, m.rescue.after, m.rescued ? 1 : 0] : 0, gp: m.gaps || 0, gf: m.gapFilled || 0, ho: m.holes || 0,
                 tk: m.cohere && m.cohere.tokens, st: m.cohere && m.cohere.stopped, raw: labLen(m.chunks, "text"), seg: labLen(segs, "text"), kept: labLen(kept, "text") });
               doneSamples = Math.max(doneSamples, m.end || 0);
               if (!started) { started = true; cb("start", duration, 0, ""); }
@@ -300,7 +300,8 @@
           type: "start", audio: audio, sampleRate: L.SAMPLE_RATE,
           windows: todo.map(function (x) { return { start: x.start, end: x.end }; }),
           level: SEARCH.get("level") === "1" ? true : SEARCH.get("level") === "0" ? false : undefined,   // 시험용: 작은 소리 키우기를 켜고 끄기
-          gpuState: SEARCH.get("cstate") === "0" ? false : undefined,   // 시험용: 상태 값을 그래픽 메모리에 두는 방식 끄기
+          gpuState: SEARCH.get("cstate") === "0" ? false : undefined,
+          rescue: SEARCH.get("crescue") === "1",   // 시험용: 상태 값을 그래픽 메모리에 두는 방식 끄기
           model: plan.model, engine: plan.engine, device: plan.device, dtype: plan.dtype, wasmDtype: plan.wasmDtype,
           language: language
         }, [audio.buffer]);

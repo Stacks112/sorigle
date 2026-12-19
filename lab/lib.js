@@ -155,6 +155,35 @@
     return y;
   }
 
+  // 조각 전체가 작게 녹음된 경우(마이크에서 먼 사람만 말한 조각): 말소리 찾기가 말을 못 알아봐 통째로 건너뛰는 일이 있습니다.
+  // 그런 조각은 소리를 통째로 키운 뒤 말소리를 다시 찾아보고, 그때 말이 넉넉히 잡히면 키운 소리로 받아씁니다.
+  var RESCUE = {
+    target: 0.08,     // 조각에서 큰 쪽 90% 자리의 크기를 이만큼으로 맞춤
+    maxGain: 30,      // 가장 많이 키워도 30배
+    minGain: 1.5,     // 이보다 덜 키워도 되는 조각은 이미 충분히 큰 것이라 그대로 둠
+    minSpeechSec: 3   // 키운 소리에서 말소리가 이만큼은 잡혀야 받아씀 (잡음만 있는 조각을 받아쓰지 않게)
+  };
+  /** 조각을 통째로 키운 새 소리와 키운 배수를 돌려줍니다. 키울 필요가 없으면 null. */
+  function liftQuiet(samples, sampleRate) {
+    var x = samples || new Float32Array(0), sr = sampleRate || SAMPLE_RATE;
+    var hop = Math.max(1, Math.round(LEVEL.hopSec * sr)), n = Math.floor(x.length / hop);
+    if (n < 4) return null;
+    var level = new Float32Array(n), i, j;
+    for (i = 0; i < n; i++) {
+      var sum = 0;
+      for (j = i * hop; j < (i + 1) * hop; j++) sum += x[j] * x[j];
+      level[i] = Math.sqrt(sum / hop);
+    }
+    level.sort();
+    var ref = level[Math.min(n - 1, Math.floor(n * LEVEL.targetPct))];
+    if (!(ref > 1e-5)) return null;
+    var gain = Math.min(RESCUE.maxGain, RESCUE.target / ref);
+    if (gain < RESCUE.minGain) return null;
+    var y = new Float32Array(x.length);
+    for (j = 0; j < x.length; j++) { var v = x[j] * gain; y[j] = v > 1 ? 1 : v < -1 ? -1 : v; }
+    return { samples: y, gain: Math.round(gain * 100) / 100, ref: ref };
+  }
+
   function rms(samples, from, to) {
     from = Math.max(0, from | 0); to = Math.min(samples.length, to | 0);
     if (to <= from) return 0;
@@ -611,6 +640,20 @@
       });
     }
     return Promise.resolve().then(function () { return deps.detectSpeech ? deps.detectSpeech(samples) : null; })
+      .then(function (sp) {
+        // 말소리가 거의 안 잡힌 조각: 통째로 작게 녹음된 것일 수 있으니 키워서 한 번 더 찾아봅니다.
+        var rawSec = sp && typeof sp === "object" ? sp.speechSec : sp;
+        if (!deps.rescue || !deps.detectSpeech || typeof rawSec !== "number" || !isFinite(rawSec) || rawSec >= LEVEL.minSpeechSec) return sp;
+        var lifted = deps.rescue(samples);
+        if (!lifted || !lifted.samples) return sp;
+        return Promise.resolve(deps.detectSpeech(lifted.samples)).then(function (sp2) {
+          var sec2 = sp2 && typeof sp2 === "object" ? sp2.speechSec : sp2;
+          res.rescue = { gain: lifted.gain, before: r2(rawSec), after: typeof sec2 === "number" && isFinite(sec2) ? r2(sec2) : null };
+          if (typeof sec2 !== "number" || !isFinite(sec2) || sec2 < RESCUE.minSpeechSec) return sp;
+          samples = lifted.samples; res.rescued = true;
+          return sp2;
+        });
+      })
       .then(function (sp) {
         // 또렷한 말소리가 넉넉한 조각만 작은 소리를 키우고, 키운 소리로 말소리를 다시 찾습니다.
         var rawSec = sp && typeof sp === "object" ? sp.speechSec : sp;
@@ -1314,6 +1357,7 @@
     COHERE: COHERE, coherePrompt: coherePrompt, cohereMelFilters: cohereMelFilters, cohereFeatures: cohereFeatures,
     fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
+    RESCUE: RESCUE, liftQuiet: liftQuiet,
     RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs
   };
 });

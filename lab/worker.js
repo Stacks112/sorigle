@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261219lab1";
+import "./lib.js?v=20261219lab2";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";
@@ -366,13 +366,14 @@ async function run(job) {
       // 또렷한 말소리가 있는 조각은 작게 말한 소리를 키워서 받아씁니다 (엔진과 상관없이 켜 둠; 주소에 level=0을 붙이면 끔)
       const level = job.level === false ? null : (x) => L.evenLoudness(x, sr);
       const t0 = performance.now();
-      const res = await L.transcribeWindow(piece, { sampleRate: sr, detectSpeech, transcribe, level });
+      const rescue = job.rescue ? (x) => L.liftQuiet(x, sr) : null;
+      const res = await L.transcribeWindow(piece, { sampleRate: sr, detectSpeech, transcribe, level, rescue });
       post({
         type: "window", index: i, start: w.start, end: w.end,
         startSec: w.start / sr, durSec: (w.end - w.start) / sr,
         chunks: res.chunks, ms: Math.round(performance.now() - t0),
         speechSec: res.speechSec, vad: res.vad, noSpeech: res.noSpeech, retried: res.retried, retryUsed: res.retryUsed,
-        gaps: res.gaps, gapFilled: res.gapFilled, holes: res.holes, levelled: res.levelled,
+        gaps: res.gaps, gapFilled: res.gapFilled, holes: res.holes, levelled: res.levelled, rescue: res.rescue, rescued: !!res.rescued,
         wordTimes: cohere ? false : undefined, cohere: cohere && lastCohere ? lastCohere : undefined,
       });
     }
