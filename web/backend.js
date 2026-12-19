@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261218b";
+  var V = "20261219a";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -476,8 +476,8 @@
     if (!plan) { audioDelete(STASH).catch(function () { /* 무시 */ }); return Promise.resolve(null); }
     var noted = function () {
       lsSet("resumes", (Array.isArray(resumes) ? resumes : []).concat([Date.now()]).slice(-5));
-      showBanner("브라우저가 이 탭을 쉬게 해서 끊긴 일을 다시 시작했어요.");
-      setTimeout(hideBanner, 6000);
+      showBanner("브라우저가 이 탭을 쉬게 해서 끊긴 일을 다시 시작했어요.\n끝날 때까지 이 탭을 화면에 열어 두면 끊기지 않아요.");
+      setTimeout(hideBanner, 9000);
     };
     if (plan.do === "docs") {
       audioDelete(STASH).catch(function () { /* 무시 */ });
