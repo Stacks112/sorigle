@@ -1051,6 +1051,24 @@
     if (fresh(job) && typeof job.q === "string" && job.q) return { do: "transcribe", q: job.q, name: typeof job.name === "string" ? job.name : "" };
     return null;
   }
+  // ---------------------------------------------------------------- 오래 걸리는 일을 하는 동안의 안내
+  var WORK = { showAfterMs: 3000, endAfterMs: 5000, notifyMinMs: 20000 };
+  /**
+   * 일하는 동안 화면 아래에 띄우는 안내. permission 은 브라우저 알림 허용 상태("default" | "granted" | "denied" | 없음).
+   * 돌려주는 값: { text, button } (button 이 있으면 '끝나면 알림 받기' 단추를 함께 보여 줌)
+   */
+  function workHint(permission) {
+    var text = "끝날 때까지 이 탭을 화면에 열어 두세요. 다른 탭으로 옮기면 브라우저가 이 탭을 쉬게 해서 끊길 수 있어요.";
+    if (permission === "granted") return { text: text + " 끝나면 알림으로 알려 드려요.", button: "" };
+    if (permission === "default") return { text: text, button: "끝나면 알림 받기" };
+    return { text: text, button: "" };
+  }
+  /** 일이 끝났을 때 알림을 보낼지: 알림을 허용했고, 탭이 보이지 않고, 일이 20초 넘게 걸렸을 때만. */
+  function shouldNotifyDone(o) {
+    o = o || {};
+    return o.permission === "granted" && o.hidden === true && Number(o.ms) >= WORK.notifyMinMs;
+  }
+
   /** 기록에서 아직 비어 있는 글 종류만 고릅니다. */
   function missingDocs(record, kinds) {
     var docs = (record && record.docs) || {};
@@ -1358,6 +1376,7 @@
     fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
     RESCUE: RESCUE, liftQuiet: liftQuiet,
-    RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs
+    RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs,
+    WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };
 });

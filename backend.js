@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261219b";
+  var V = "20261219c";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -191,6 +191,64 @@
       freed = true;
       setTimeout(function () { if (release) { release(); release = null; } }, 3000);
     };
+  }
+
+  // ------------------------------------------------------------------ 일하는 동안의 안내와 끝났다는 알림
+  // 받아쓰기(참석자 구분까지)와 글 만들기가 도는 동안 화면 아래에 '이 탭을 열어 두세요'를 띄웁니다.
+  // 글을 쓰는 AI 는 메모리를 많이 써서, 탭이 뒤로 가면 브라우저가 탭을 재워 일이 끊기는 것을 실제로 겪었기 때문입니다.
+  // 알림을 허용해 두면 탭이 보이지 않을 때 일이 끝났다고 알려 줍니다.
+  var work = { n: 0, since: 0, endTimer: null, chipTimer: null, chip: null };
+  function notifyState() { try { return typeof Notification === "function" ? Notification.permission : ""; } catch (e) { return ""; } }
+  function drawChip() {
+    whenBody(function () {
+      var hint = L.workHint(notifyState());
+      if (!work.chip) {
+        work.chip = document.createElement("div");
+        work.chip.id = "web-work";
+        work.chip.setAttribute("role", "status");
+        work.chip.style.cssText = "position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9990;max-width:min(92vw,560px);" +
+          "background:#111;color:#fff;font-size:13px;line-height:1.5;padding:10px 14px;border-radius:10px;box-shadow:0 4px 16px rgba(0,0,0,.25);" +
+          "display:flex;gap:10px;align-items:center";
+        document.body.appendChild(work.chip);
+      }
+      work.chip.textContent = "";
+      var span = document.createElement("span");
+      span.textContent = hint.text;
+      work.chip.appendChild(span);
+      if (hint.button) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.textContent = hint.button;
+        b.style.cssText = "flex:none;background:#fff;color:#111;border:0;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer";
+        b.onclick = function () {
+          try { Promise.resolve(Notification.requestPermission()).then(function () { if (work.chip) drawChip(); }).catch(function () { /* 무시 */ }); } catch (e) { /* 무시 */ }
+        };
+        work.chip.appendChild(b);
+      }
+    });
+  }
+  function hideChip() { if (work.chip) { work.chip.remove(); work.chip = null; } }
+  function workStart() {
+    if (work.endTimer) { clearTimeout(work.endTimer); work.endTimer = null; }
+    work.n++;
+    if (!work.since) { work.since = Date.now(); work.chipTimer = setTimeout(function () { work.chipTimer = null; drawChip(); }, L.WORK.showAfterMs); }
+  }
+  function workEnd() {
+    if (work.n > 0) work.n--;
+    if (work.n > 0 || work.endTimer || !work.since) return;
+    // 받아쓰기가 끝나고 글 만들기가 이어 시작되는 사이에 '끝났다'고 하지 않도록 잠깐 기다립니다.
+    work.endTimer = setTimeout(function () {
+      work.endTimer = null;
+      var ms = Date.now() - work.since;
+      work.since = 0;
+      if (work.chipTimer) { clearTimeout(work.chipTimer); work.chipTimer = null; }
+      hideChip();
+      try {
+        if (L.shouldNotifyDone({ permission: notifyState(), hidden: document.hidden === true, ms: ms })) {
+          new Notification("소리글", { body: "하던 일이 끝났어요. 탭으로 돌아와 확인해 보세요." });
+        }
+      } catch (e) { log("notify failed:", e); }
+    }, L.WORK.endAfterMs);
   }
 
   // ------------------------------------------------------------------ 받아쓰기
@@ -441,7 +499,13 @@
   var bridge = {
     log: function (t) { log(String(t)); },
     persist: function () { persistSoon(); },
-    remember: function (key, json) { try { lsSet(String(key), JSON.parse(String(json))); } catch (e) { /* 무시 */ } },
+    remember: function (key, json) {
+      try {
+        var v = JSON.parse(String(json));
+        lsSet(String(key), v);
+        if (String(key) === "ai_inflight") { if (v) workStart(); else workEnd(); }     // 글 만들기가 시작되고 끝날 때
+      } catch (e) { /* 무시 */ }
+    },
     keepAudio: function (rid, keep) {
       var item = pending;
       pending = null;
@@ -449,7 +513,7 @@
       audioPut(String(rid), { blob: item.blob, name: item.name || "" }).catch(function (e) { log("keep audio failed:", e); });
     },
     // 받아쓰기 일이 (잘 끝났든 아니든) 끝나면 파이썬이 부릅니다: 다시 시작하려고 맡아 둔 것을 치웁니다.
-    jobEnded: function () { clearStash(); },
+    jobEnded: function () { clearStash(); workEnd(); },
     transcribe: transcribe,
     diarize: diarize,
     chat: chat
@@ -545,7 +609,7 @@
     else bytes = Promise.resolve(EMPTY);
     return bytes.then(function (b) {
       var res = routeSync(method, path, b, ctype);
-      if (staged && res.code === 200) { pending = staged; stashStart(path, staged); }
+      if (staged && res.code === 200) { pending = staged; stashStart(path, staged); workStart(); }
       return new Response(res.data, { status: res.code, headers: { "Content-Type": res.ct } });
     });
   }
