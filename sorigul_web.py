@@ -309,6 +309,28 @@ async def _ai_job_wrap(job):
         _persist()
 
 
+def _working(on):
+    """질문에 답을 쓰는 동안 화면 아래 '이 탭을 열어 두세요' 안내를 띄운다. 탭이 잠들어 끊겨도 다시 묻지는 않는다
+    (ai_inflight 표시를 적지 않으므로 문서를 다시 만들지도 않는다)."""
+    try:
+        BRIDGE.working(bool(on))
+    except Exception:
+        pass
+
+
+async def _ask_job_wrap(job):
+    _working(True)
+    try:
+        await S.web_run_ask_job(job)
+    except Exception:
+        S.log("web ask job failed:", traceback.format_exc())
+        if job.active:
+            job.set(status="error", t_end=time.time(), error="AI가 답을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
+    finally:
+        _working(False)
+        _persist()
+
+
 def web_refresh_ai_status():
     st = {"running": bool(FLAGS["ai_ok"]), "installed": bool(FLAGS["ai_ok"]), "version": "web",
           "models": sorted(FLAGS["ai_models"]), "checked": time.time()}
@@ -477,7 +499,8 @@ def install(bridge):
         ("make_digest(job, rec, source)", "await web_make_digest(job, rec, source)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
-    _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap)
+    S.web_run_ask_job = _async_twin(S.run_ask_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap)
     web_refresh_ai_status()
     return S.VERSION
 

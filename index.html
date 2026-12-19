@@ -256,6 +256,22 @@
   .inline-field select { width: auto; min-width: 150px; }
   #set-style { width: 100%; min-height: 120px; font-size: 13.5px; line-height: 1.55; }
   .srow.flash { animation: flash 1.6s ease-out; }
+  /* 책갈피: 줄 오른쪽 끝의 작은 표시. 마우스를 올리거나 꽂았을 때만 보이고, 터치 화면에서는 늘 보인다 */
+  .srows .srow { position: relative; padding-right: 40px; }
+  button.mark-btn {
+    position: absolute; top: 5px; right: 4px; width: 30px; min-height: 30px; height: 30px; padding: 0;
+    border: 0; border-radius: 8px; background: none; color: var(--muted); opacity: 0;
+  }
+  button.mark-btn svg.ic { width: 18px; height: 18px; }
+  .srow:hover button.mark-btn, button.mark-btn:focus-visible, button.mark-btn.on { opacity: 1; }
+  button.mark-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+  button.mark-btn.on, button.mark-btn.on:hover:not(:disabled) { color: var(--leaf-strong); }
+  button.mark-btn.on svg.ic path { fill: currentColor; }
+  @media (hover: none), (max-width: 760px) { button.mark-btn { opacity: 1; } }
+  button.marks-toggle { min-height: 32px; padding: 0 10px; font-size: 13px; gap: 5px; }
+  button.marks-toggle svg.ic { width: 16px; height: 16px; }
+  button.marks-toggle .mcount { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 18px; }
+  button.marks-toggle[aria-pressed="true"], button.marks-toggle[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-strong); color: var(--leaf-strong); }
   @keyframes flash { 0%, 30% { background: var(--mark); } 100% { background: transparent; } }
   .stamp {
     min-height: 26px; height: 26px; padding: 0 8px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
@@ -304,6 +320,18 @@
   .person .why { display: block; color: var(--muted); font-size: 12.5px; }
   .person .why .stamp { min-height: 20px; height: 20px; font-size: 11.5px; padding: 0 6px; }
   .memo-panel { display: flex; flex-direction: column; gap: 8px; }
+  .askbox { display: flex; flex-direction: column; gap: 12px; }
+  .asklist { display: flex; flex-direction: column; gap: 14px; }
+  .askq { align-self: flex-end; max-width: 88%; background: var(--leaf-pale); border: 1px solid var(--leaf-line); border-radius: 14px 14px 4px 14px; padding: 8px 12px; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .aska { max-width: 100%; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: 10px 14px; background: var(--surface-2); overflow-wrap: anywhere; }
+  .aska.live { border-style: dashed; }
+  .aska .docview p:last-child, .aska .docview ul:last-child { margin-bottom: 0; }
+  .askempty .note { display: block; margin-bottom: 10px; }
+  .askstart { display: flex; flex-wrap: wrap; gap: 8px; }
+  .askstart button { border-radius: 999px; min-height: 36px; font-size: 14px; }
+  .askform { display: flex; gap: 8px; }
+  .askform input { flex: 1; min-width: 0; }
+  .askfoot { gap: 10px; flex-wrap: wrap; }
 
   /* ---------- 단어장, 녹음 ---------- */
   .narrow { max-width: 760px; }
@@ -419,9 +447,34 @@
     .records { grid-template-columns: minmax(0, 1fr); }
     .fcol { border-right: 0; border-bottom: 1px solid var(--line); padding: 20px 12px 12px; }
     .drop { min-height: 180px; }
+    .tabs { overflow-x: auto; }
+    .tab { padding: 0 10px; white-space: nowrap; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+
+  /* ---------- PDF로 저장 (브라우저 인쇄): 인쇄할 때는 앱 화면을 숨기고 #print-view 만 흰 바탕에 검은 글씨로 ---------- */
+  #print-view { display: none; }
+  @media print {
+    @page { margin: 16mm 15mm; }
+    html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #000 !important; }
+    body > *:not(#print-view) { display: none !important; }
+    #print-view { display: block !important; background: #fff; color: #000; font-size: 11pt; line-height: 1.65; word-break: keep-all; overflow-wrap: anywhere; }
+    #print-view * { color: #000 !important; background: transparent !important; box-shadow: none !important; }
+    #print-view h1 { font-size: 18pt; line-height: 1.35; margin: 0 0 6pt; }
+    #print-view .p-meta { font-size: 10pt; margin: 0 0 2pt; }
+    #print-view .p-kind { font-size: 13pt; margin: 16pt 0 8pt; padding-bottom: 4pt; border-bottom: 1px solid #000; break-after: avoid; page-break-after: avoid; }
+    #print-view .p-row { display: grid; grid-template-columns: 54pt minmax(0, 1fr); gap: 8pt; padding: 3pt 0; break-inside: avoid; page-break-inside: avoid; }
+    #print-view .p-time { font-size: 9.5pt; font-variant-numeric: tabular-nums; padding-top: 1pt; }
+    #print-view .p-who { display: block; font-weight: 700; font-size: 10pt; }
+    #print-view .p-text { white-space: pre-wrap; }
+    #print-view h3, #print-view h4, #print-view h5 { margin: 12pt 0 4pt; break-after: avoid; page-break-after: avoid; }
+    #print-view p { margin: 0 0 6pt; }
+    #print-view ul, #print-view ol { margin: 0 0 8pt; padding-left: 18pt; }
+    #print-view li, #print-view p { break-inside: avoid; page-break-inside: avoid; }
+    #print-view .stamp { display: inline; border: 0; padding: 0; margin: 0 2pt; min-height: 0; height: auto; font: inherit; font-size: 9pt; }
+    #print-view .p-person { break-inside: avoid; page-break-inside: avoid; margin-bottom: 8pt; }
   }
 </style>
 <style>#btn-open-folder, #gone { display: none !important; }</style>
@@ -559,6 +612,7 @@
               <button type="button" class="icon-btn ghost" id="script-prev" aria-label="앞에서 찾은 곳"><i data-icon="up"></i></button>
               <button type="button" class="icon-btn ghost" id="script-next" aria-label="다음 찾은 곳"><i data-icon="down"></i></button>
             </div>
+            <button type="button" class="marks-toggle" id="script-marks" aria-pressed="false"><i data-icon="bookmark"></i><span>책갈피만 보기</span><span class="mcount" id="script-marks-count" aria-label="책갈피 0개">0</span></button>
             <button type="button" id="btn-edit-script"><i data-icon="pencil"></i><span>고치기</span></button>
           </div>
           <div class="kw-row" id="script-kw" hidden>
@@ -574,6 +628,7 @@
           <p class="audio-note hidden" id="audio-note">이 녹음 파일은 여기서 다시 들을 수 없는 형식이에요. 글은 그대로 볼 수 있어요.</p>
           <div class="pane-body" id="script-body">
             <div class="srows" id="script-rows"></div>
+            <p class="empty hidden" id="marks-empty">아직 꽂아 둔 책갈피가 없어요. 다시 볼 줄의 오른쪽 끝에 있는 책갈피 표시를 누르면 여기에 모여요.</p>
             <p class="empty hidden" id="script-empty">받아쓴 글이 비어 있어요. ‘고치기’를 눌러 직접 적을 수도 있어요.</p>
             <textarea id="text" class="editor hidden" spellcheck="false" aria-label="스크립트 고치기"></textarea>
           </div>
@@ -593,6 +648,7 @@
               <button type="button" class="tab" role="tab" id="tab-summary" data-tab="summary" aria-selected="true" aria-controls="doc-panel">요약</button>
               <button type="button" class="tab" role="tab" id="tab-minutes" data-tab="minutes" aria-selected="false" aria-controls="doc-panel">회의록</button>
               <button type="button" class="tab" role="tab" id="tab-tasks" data-tab="tasks" aria-selected="false" aria-controls="doc-panel">할 일</button>
+              <button type="button" class="tab" role="tab" id="tab-ask" data-tab="ask" aria-selected="false" aria-controls="doc-panel">질문</button>
               <button type="button" class="tab" role="tab" id="tab-memo" data-tab="memo" aria-selected="false" aria-controls="memo-panel">메모</button>
             </div>
           </div>
@@ -648,6 +704,27 @@
             <div id="doc-view" class="docview"></div>
             <p id="doc-empty" class="empty hidden"></p>
             <textarea id="doc" class="editor hidden" spellcheck="false" aria-label="만든 글 고치기"></textarea>
+            <div id="ask-box" class="askbox hidden">
+              <div id="ask-list" class="asklist" aria-live="polite"></div>
+              <div id="ask-empty" class="askempty">
+                <p class="note">이 녹음에 궁금한 것을 물어보세요. AI가 받아쓴 글에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 시각을 알려 줘요.</p>
+                <div class="askstart" id="ask-starts">
+                  <button type="button" class="js-ask-start">무엇이 결정됐나요?</button>
+                  <button type="button" class="js-ask-start">누가 무엇을 맡았나요?</button>
+                  <button type="button" class="js-ask-start">다음 일정은 언제인가요?</button>
+                </div>
+              </div>
+              <form id="ask-form" class="askform" autocomplete="off">
+                <label class="sr-only" for="ask-input">질문</label>
+                <input id="ask-input" maxlength="300" placeholder="예: 견적서는 언제까지 보내기로 했나요?">
+                <button type="submit" id="btn-ask" class="primary">묻기</button>
+              </form>
+              <div class="row askfoot">
+                <span class="note" id="ask-note">답은 녹음에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 시각을 눌러 직접 들어 보세요.</span>
+                <span class="spacer"></span>
+                <button type="button" id="btn-ask-clear" class="link">지우기</button>
+              </div>
+            </div>
           </div>
           <div class="pane-foot" id="doc-foot">
             <button type="button" id="btn-doc-edit"><i data-icon="pencil"></i><span>고치기</span></button>
@@ -1041,11 +1118,12 @@
 </div>
 
 <div id="menu" class="menu hidden" role="menu"></div>
+<div id="print-view" aria-hidden="true"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261219c"></script>
-<script src="backend.js?v=20261219c"></script>
+<script src="lib.js?v=20261219d"></script>
+<script src="backend.js?v=20261219d"></script>
 <script>
 (function () {
   "use strict";
@@ -1070,6 +1148,8 @@
     upload: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 17.5v-6M9.5 14 12 11.5 14.5 14",
     mic: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6",
     star: "M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6L12 16.6l-5.1 2.6 1-5.6-4-3.9 5.6-.8z",
+    bookmark: "M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z",
+    print: "M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z",
     left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6",
     search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16.2 16.2 20 20",
     more: "M6 12h.01M12 12h.01M18 12h.01",
@@ -1109,6 +1189,7 @@
   var dirty = {}, saveTimer = null;
   var ai = null, aiJob = null, handledAi = null, aiBusyHere = false, aiSelectSig = "";
   var rows = [], matches = [], matchCur = -1, userScrollAt = 0, progScroll = false;
+  var marksOnly = false;   // 책갈피만 보기
 
   // ---------------------------------------------------------------- 작은 도우미
   function el(tag, cls, text) {
@@ -1878,6 +1959,7 @@
       $("save-state").textContent = "";
       $("ai-error").classList.add("hidden");
       $("script-q").value = "";
+      rec.marks = Array.isArray(rec.marks) ? rec.marks : []; marksOnly = false;
       renderSpkButton(); renderFixButton();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
@@ -1938,7 +2020,12 @@
   $("btn-export").addEventListener("click", function () {
     openMenu($("btn-export"), [
       { text: "스크립트 글 파일 (.txt)", icon: "download", id: "btn-save", run: function () { download($("text").value, fileStem() + "_" + FILE_NAME.script + ".txt"); } },
-      { text: "자막 파일 (.srt)", icon: "download", id: "btn-srt", run: saveSrt }
+      { text: "자막 파일 (.srt)", icon: "download", id: "btn-srt", run: saveSrt },
+      { sep: true },
+      { text: "스크립트를 PDF로 저장", icon: "print", id: "btn-pdf-script", disabled: !(rec && (rec.script || "").trim()), run: function () { printDoc("script"); } },
+      { text: "요약을 PDF로 저장", icon: "print", id: "btn-pdf-summary", disabled: !docText("summary").trim(), run: function () { printDoc("summary"); } },
+      { text: "회의록을 PDF로 저장", icon: "print", id: "btn-pdf-minutes", disabled: !docText("minutes").trim(), run: function () { printDoc("minutes"); } },
+      { text: "할 일을 PDF로 저장", icon: "print", id: "btn-pdf-tasks", disabled: !docText("tasks").trim(), run: function () { printDoc("tasks"); } }
     ]);
   });
   function saveSrt() {
@@ -2017,8 +2104,13 @@
       if (who) wrap.appendChild(makeSpk(who));
       var tx = el("div", "stext", body);
       wrap.appendChild(tx); row.appendChild(wrap); box.appendChild(row);
-      rows.push({ t: t, el: row, textEl: tx, text: tx.textContent, sents: [] });
+      var r = { t: t, el: row, textEl: tx, text: tx.textContent, sents: [] };
+      if (t != null) row.appendChild(makeMarkBtn(r));
+      rows.push(r);
     });
+    // 글이 바뀌어 맞는 줄이 없어진 책갈피는 버린다 (서버도 저장할 때 똑같이 버린다)
+    if (rec) rec.marks = (rec.marks || []).filter(function (m) { return rows.some(function (x) { return x.t != null && Math.abs(x.t - m) <= MARK_TOL; }); });
+    paintMarks();
     timeSentences();
     $("script-empty").classList.toggle("hidden", rows.length > 0 || scriptEditing);
     renderKeywords();
@@ -2143,8 +2235,8 @@
     var b = $("btn-edit-script");
     b.lastChild.textContent = on ? "다 고쳤어요" : "고치기";
     b.classList.toggle("primary", on);
-    ["script-q", "script-prev", "script-next"].forEach(function (id) { $(id).disabled = on; });
-    if (on) { $("script-empty").classList.add("hidden"); $("script-kw").hidden = true; $("script-count").textContent = ""; $("text").focus(); }
+    ["script-q", "script-prev", "script-next", "script-marks"].forEach(function (id) { $(id).disabled = on; });
+    if (on) { $("script-empty").classList.add("hidden"); $("marks-empty").classList.add("hidden"); $("script-kw").hidden = true; $("script-count").textContent = ""; $("text").focus(); }
     else renderRows();
   }
   $("btn-edit-script").addEventListener("click", function () {
@@ -2161,14 +2253,137 @@
   });
   $("btn-copy").addEventListener("click", function () { copyText($("text").value, scriptEditing ? $("text") : null); });
 
+  // 책갈피: 줄의 시작 시각(초)으로 저장한다
+  var MARK_TOL = 0.6;
+  function isMarked(t) { return t != null && !!rec && (rec.marks || []).some(function (m) { return Math.abs(m - t) <= MARK_TOL; }); }
+  function makeMarkBtn(r) {
+    var b = el("button", "mark-btn"); b.type = "button";
+    b.appendChild(icon("bookmark"));
+    b.addEventListener("click", function (e) { e.stopPropagation(); toggleMark(r); });
+    r.markEl = b;
+    return b;
+  }
+  function paintMark(r) {
+    if (!r.markEl) return;
+    var on = isMarked(r.t), b = r.markEl;
+    r.el.classList.toggle("marked", on); b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.setAttribute("aria-label", fmtClock(r.t) + (on ? " 줄의 책갈피 빼기" : " 줄에 책갈피 꽂기"));
+    b.title = on ? "책갈피 빼기" : "책갈피 꽂기";
+  }
+  function renderMarksToggle() {
+    var n = rec ? (rec.marks || []).length : 0, b = $("script-marks");
+    b.setAttribute("aria-pressed", marksOnly ? "true" : "false");
+    $("script-marks-count").textContent = String(n);
+    $("script-marks-count").setAttribute("aria-label", "책갈피 " + n + "개");
+  }
+  function paintMarks() { rows.forEach(paintMark); renderMarksToggle(); }
+  function applyMarkFilter() {
+    rows.forEach(function (r) { r.el.classList.toggle("hidden", marksOnly && !isMarked(r.t)); });
+    var none = marksOnly && rows.length > 0 && !rows.some(function (r) { return !r.el.classList.contains("hidden"); });
+    $("marks-empty").classList.toggle("hidden", !none || scriptEditing);
+  }
+  function toggleMark(r) {
+    if (!rec || scriptEditing || r.t == null) return;
+    var id = rec.id, on = !isMarked(r.t), before = (rec.marks || []).slice();
+    rec.marks = on ? before.concat([r.t]).sort(function (a, b) { return a - b; }) : before.filter(function (m) { return Math.abs(m - r.t) > MARK_TOL; });
+    paintMarks();
+    if (marksOnly) applySearch();
+    var undo = function (msg) {
+      if (!rec || rec.id !== id) return;
+      rec.marks = before; paintMarks(); if (marksOnly) applySearch();
+      toast(msg || "책갈피를 저장하지 못했어요.");
+    };
+    flushSave().then(function () {
+      return api("POST", "/api/record/mark?id=" + enc(id) + "&t=" + r.t + "&on=" + (on ? "1" : "0"));
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (j) {
+        if (!res.ok || !Array.isArray(j.marks)) return undo(j && j.error);
+        if (rec && rec.id === id) { rec.marks = j.marks; paintMarks(); }
+      });
+    }).catch(function () { undo(); });
+  }
+  $("script-marks").addEventListener("click", function () {
+    if (scriptEditing) return;
+    marksOnly = !marksOnly; renderMarksToggle(); applySearch();
+  });
+
+  // PDF로 저장: 숨겨 둔 인쇄 상자를 채우고 브라우저의 인쇄 창을 연다 (인쇄할 때는 이 상자만 보인다)
+  function scriptForPrint() {
+    var names = ((rec && rec.speaker_names) || []).slice().sort(function (a, b) { return b.name.length - a.name.length; }), out = [];
+    (rec && rec.script || "").split(/\r?\n/).forEach(function (line) {
+      if (!line.trim()) return;
+      var m = STAMP_LINE.exec(line), body = m ? m[2] : line, who = "";
+      for (var i = 0; i < names.length; i++) {
+        if (body.indexOf(names[i].name + ": ") === 0) { who = names[i].name; body = body.slice(names[i].name.length + 2); break; }
+      }
+      out.push({ t: m ? parseClock(m[1]) : null, who: who, text: body });
+    });
+    return out;
+  }
+  function printPeople() {
+    var people = (rec && (rec.people || "").trim()) || "";
+    if (!people && rec && rec.speakers) people = (rec.speaker_names || []).map(function (x) { return x.name; }).join(", ");
+    return people;
+  }
+  function fillPrint(kind) {
+    var box = $("print-view"); clear(box);
+    box.appendChild(el("h1", null, (rec.title || "").trim() || "기록"));
+    var day = /^\d{4}-\d{2}-\d{2}$/.test(rec.date || "") ? rec.date.replace(/-/g, ".") : (rec.date || "").trim() || fmtDate(rec.created || 0).slice(0, 10);
+    box.appendChild(el("p", "p-meta", "날짜 " + day + (rec.duration ? " · 녹음 길이 " + fmtDur(rec.duration) : "")));
+    var people = printPeople();
+    if (people) box.appendChild(el("p", "p-meta", "참석자 " + people));
+    box.appendChild(el("h2", "p-kind", kind === "script" ? "스크립트" : KIND_NAME[kind]));
+    var body = el("div", "p-body"); box.appendChild(body);
+    if (kind === "script") {
+      scriptForPrint().forEach(function (x) {
+        var row = el("div", "p-row");
+        row.appendChild(el("span", "p-time", x.t != null ? fmtClock(x.t) : ""));
+        var tx = el("div");
+        if (x.who) tx.appendChild(el("span", "p-who", x.who));
+        tx.appendChild(el("span", "p-text", x.text));
+        row.appendChild(tx); body.appendChild(row);
+      });
+      return;
+    }
+    var text = docText(kind), people_ = kind === "tasks" ? parseTasks(text) : [];
+    if (!people_.length) { renderMarkdown(body, text); return; }
+    people_.forEach(function (p) {
+      var card = el("div", "p-person");
+      card.appendChild(el("h4", null, p.who + " (" + p.items.length + ")"));
+      var ul = el("ul");
+      p.items.forEach(function (it) {
+        var li = el("li"); li.appendChild(document.createTextNode(it.what));
+        if (it.due) li.appendChild(document.createTextNode(" · " + it.due));
+        if (it.why) { li.appendChild(document.createTextNode(" ")); inline(li, it.why); }
+        ul.appendChild(li);
+      });
+      card.appendChild(ul); body.appendChild(card);
+    });
+  }
+  function printDoc(kind) {
+    if (!rec) return;
+    flushSave();
+    fillPrint(kind);
+    var box = $("print-view");
+    var done = function () { window.removeEventListener("afterprint", done); clear(box); };
+    window.addEventListener("afterprint", done);
+    toast("인쇄 창이 열리면 프린터(대상)를 ‘PDF로 저장’으로 골라 주세요.");
+    // 안내가 먼저 그려지도록 조금 뒤에 연다
+    setTimeout(function () {
+      try { window.print(); } catch (e) { done(); toast("인쇄 창을 열지 못했어요."); }
+    }, 60);
+  }
+
   // 찾기
   function applySearch() {
     var q = $("script-q").value.trim().toLowerCase();
     matches = [];
+    applyMarkFilter();
     rows.forEach(function (r) {
       clear(r.textEl);
       var lower = r.text.toLowerCase(), hits = [];
-      if (q && lower.length === r.text.length) {
+      if (q && lower.length === r.text.length && !r.el.classList.contains("hidden")) {
         var i = 0, pos;
         while ((pos = lower.indexOf(q, i)) >= 0) { hits.push(pos); i = pos + q.length; }
       }
@@ -2222,7 +2437,7 @@
   sb.addEventListener("keydown", function () { userScrollAt = Date.now(); });
   sb.addEventListener("scroll", function () { if (!progScroll) userScrollAt = Date.now(); }, { passive: true });
   function scrollRowIntoView(rowEl) {
-    if (!rowEl) return;
+    if (!rowEl || !shown(rowEl)) return;
     var box = sb;
     progScroll = true;
     if (box.scrollHeight > box.clientHeight + 4) {
@@ -2342,7 +2557,7 @@
       b.tabIndex = b.getAttribute("data-tab") === name ? 0 : -1;
     });
     var memo = name === "memo";
-    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo);
+    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask");
     $("memo-panel").classList.toggle("hidden", !memo);
     if (!memo) { $("doc-panel").setAttribute("aria-labelledby", "tab-" + name); $("doc-panel").scrollTop = 0; renderAi(); }
     renderDots();
@@ -2350,7 +2565,7 @@
   function renderDots() {
     Array.prototype.forEach.call(document.querySelectorAll("#tabs .tab"), function (b) {
       var k = b.getAttribute("data-tab"), dot = b.querySelector(".dot");
-      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : !!docText(k);
+      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : k === "ask" ? !!(rec && rec.asks && rec.asks.length) : !!docText(k);
       if (has && !dot) { dot = el("span", "dot"); dot.title = "적힌 내용이 있어요"; b.appendChild(dot); }
       if (!has && dot) dot.remove();
     });
@@ -2450,7 +2665,7 @@
     return people.length;
   }
   function renderDocBody(writingThis, liveText) {
-    if (docTab === "memo" || !rec) return;
+    if (docTab === "memo" || docTab === "ask" || !rec) return;
     var text = writingThis ? liveText : docText(docTab);
     var sig = docTab + "|" + (writingThis ? "w" : docEditing ? "e" : "r") + "|" + text;
     if (sig === docSig) return;
@@ -2492,7 +2707,7 @@
   function aiActive() { return !!aiJob && ["done", "error", "cancelled"].indexOf(aiJob.status) < 0; }
   function chosenModel() { return $("ai-model").value || (ai && ai.chosen) || ""; }
   function renderMakeLabel() {
-    if (docTab === "memo") return;
+    if (docTab === "memo" || docTab === "ask") return;
     $("btn-make-label").textContent = KIND_NAME[docTab] + (docText(docTab) ? " 다시 만들기" : " 만들기");
   }
   function renderModelSelect() {
@@ -2552,6 +2767,7 @@
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
     if (showing.ready) {
       renderModelSelect(); renderMakeLabel();
+      $("btn-make").classList.toggle("hidden", docTab === "ask"); $("btn-make-all").classList.toggle("hidden", docTab === "ask");
       $("btn-make").disabled = active; $("btn-make-all").disabled = active;
       if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
       else renderHint();
@@ -2565,7 +2781,7 @@
         s = "글을 나눠 읽는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
         if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
       } else if (aiJob.status === "writing") {
-        s = KIND_NAME[aiJob.kind] + " 쓰는 중…";
+        s = aiJob.kind === "ask" ? "답을 쓰는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
         if (aiJob.kinds.length > 1) s += " (" + (aiJob.done_kinds.length + 1) + "/" + aiJob.kinds.length + ")";
       }
       if ($("btn-ai-cancel").disabled) s = "멈추는 중…";
@@ -2583,8 +2799,69 @@
     $("btn-doc-copy").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : docText(docTab));
     $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : "";
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
+    renderAsk();
     aiBusyHere = here;
   }
+  // ---------------------------------------------------------------- 질문: 이 녹음에 물어보기
+  var askSig = "";
+  function askJobHere() { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "ask" ? aiJob : null; }
+  function askItem(q, a, live) {
+    var item = el("div", "askitem"), qb = el("div", "askq", q), ab = el("div", "aska" + (live ? " live" : "")), body = el("div", "docview");
+    if (a) renderMarkdown(body, a);
+    else body.appendChild(el("p", "note", "녹음에서 답을 찾는 중…"));
+    ab.appendChild(body); item.appendChild(qb); item.appendChild(ab);
+    return item;
+  }
+  function renderAsk() {
+    var on = view === "rec" && !!rec && docTab === "ask";
+    $("ask-box").classList.toggle("hidden", !on);
+    if (!on) return;
+    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    $("doc-panel").classList.remove("editing");
+    var job = askJobHere(), asks = rec.asks || [];
+    var sig = rec.id + "|" + JSON.stringify(asks) + "|" + (job ? job.question + "|" + (job.status === "writing" ? job.text : "") : "");
+    if (sig !== askSig) {
+      askSig = sig;
+      var box = $("ask-list"); clear(box);
+      asks.forEach(function (x) { box.appendChild(askItem(x.q, x.a, false)); });
+      if (job) box.appendChild(askItem(job.question, job.status === "writing" ? job.text : "", true));
+      if (job) { var p = $("doc-panel"); p.scrollTop = p.scrollHeight; }
+      renderDots();
+    }
+    $("ask-empty").classList.toggle("hidden", asks.length > 0 || !!job);
+    var can = aiReady() && !aiActive();
+    $("btn-ask").disabled = !can;
+    eachEl(".js-ask-start", function (b) { b.disabled = !can; });
+    $("btn-ask-clear").disabled = !asks.length || !!job;
+  }
+  function askSend(q) {
+    q = String(q || "").replace(/\s+/g, " ").trim();
+    if (!rec) return;
+    if (!q) { $("ask-input").focus(); return; }
+    if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."); return; }
+    if (!aiReady()) { renderAi(); return; }
+    flushSave();
+    $("ai-error").classList.add("hidden");
+    $("btn-ask").disabled = true;
+    eachEl(".js-ask-start", function (b) { b.disabled = true; });
+    postJSON("/api/ask", { id: rec.id, q: q, model: chosenModel() }).then(function (res) {
+      if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "물어보지 못했어요."; e.classList.remove("hidden"); }
+      else $("ask-input").value = "";
+      schedule(0);
+    }).catch(function () { toast("물어보지 못했어요."); schedule(0); });
+  }
+  $("ask-form").addEventListener("submit", function (e) { e.preventDefault(); askSend($("ask-input").value); });
+  eachEl(".js-ask-start", function (b) { b.addEventListener("click", function () { askSend(b.textContent); }); });
+  $("btn-ask-clear").addEventListener("click", function () {
+    if (!rec || !(rec.asks || []).length) return;
+    if (!confirm("이 녹음에 물어본 질문과 답을 모두 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+    var id = rec.id;
+    postJSON("/api/ask/clear", { id: id }).then(function (res) {
+      if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
+      if (rec && rec.id === id) { rec.asks = []; renderDots(); renderAi(); }
+      toast("질문과 답을 지웠어요.");
+    }).catch(function () { toast("지우지 못했어요."); });
+  });
   function handleAi() {
     if (aiJob && !aiActive() && handledAi !== aiJob.id) {
       handledAi = aiJob.id; $("btn-ai-cancel").disabled = false;
@@ -2592,12 +2869,19 @@
       api("POST", "/api/ai/reset").catch(function () {});
       aiJob = null;
       if (rec && job.rid === rec.id) {
+        if (job.kinds[0] === "ask" && job.status === "done" && job.answer) rec.asks = (rec.asks || []).concat([{ q: job.question, a: job.answer, at: Date.now() / 1000 }]);
         getJSON("/api/record?id=" + enc(rec.id)).then(function (j) {
           if (!rec || rec.id !== j.id) return;
           KINDS.forEach(function (k) { if (!(dirty.docs && k in dirty.docs)) rec.docs[k] = j.docs[k]; });
+          rec.asks = j.asks || [];
           docSig = ""; renderDots(); renderAi();
         }).catch(function () {});
-        if (job.status === "done") toast(job.kinds.length > 1 ? "요약, 회의록, 할 일을 다 만들었어요." : KIND_NAME[job.kinds[0]] + "을(를) 다 만들었어요.");
+        if (job.kinds[0] === "ask") {
+          if (job.status === "done" && docTab !== "ask") toast("질문에 답했어요. ‘질문’ 탭에서 볼 수 있어요.");
+          else if (job.status === "cancelled") toast("답 쓰기를 멈췄어요.");
+          else if (job.status === "error") { var ea = $("ai-error"); ea.textContent = job.error || "문제가 생겼어요."; ea.classList.remove("hidden"); }
+        }
+        else if (job.status === "done") toast(job.kinds.length > 1 ? "요약, 회의록, 할 일을 다 만들었어요." : KIND_NAME[job.kinds[0]] + "을(를) 다 만들었어요.");
         else if (job.status === "cancelled") toast("만들기를 멈췄어요. 전에 있던 글은 그대로예요.");
         else { var e = $("ai-error"); e.textContent = job.error || "문제가 생겼어요."; e.classList.remove("hidden"); }
       } else if (job.status === "done") loadRecords();
