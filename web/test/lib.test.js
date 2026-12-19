@@ -476,6 +476,36 @@ function covers(ws, total) {
     lr = await L.transcribeWindow(new Float32Array(sr * 6), noLevel);
     check("level: without a lifting step nothing changes", lr.levelled === false && seen.join() === "vad-raw" && heard[0] === 0);
   }
+  // 통째로 작게 녹음된 조각: 키워서 말소리를 다시 찾아봄
+  {
+    const tone = (amp, sec) => { const x = new Float32Array(sr * sec); for (let i = 0; i < x.length; i++) x[i] = amp * Math.sin(i * 0.3); return x; };
+    const q = L.liftQuiet(tone(0.01, 6), sr);
+    check("rescue: a wholly quiet piece is scaled up to the target level", q && q.gain > 10 && q.gain < 12 && q.samples.length === sr * 6 && Math.abs(L.rms(q.samples, 0, sr) - 0.08) < 0.01, q && q.gain);
+    check("rescue: loud enough, far too quiet or too short pieces are left alone", L.liftQuiet(tone(0.2, 6), sr) === null && L.liftQuiet(tone(0.0005, 6), sr) === null && L.liftQuiet(new Float32Array(sr * 6), sr) === null && L.liftQuiet(tone(0.01, 0.1), sr) === null);
+    const big = L.liftQuiet(Float32Array.from(tone(0.02, 6), (v, i) => i === 5 ? 0.9 : v), sr);
+    check("rescue: scaled samples never leave the -1..1 range", big && big.samples[5] === 1 && big.samples.every(v => v >= -1 && v <= 1));
+    const seen = [], heard = [];
+    const mk = (rawSec, rescuedSec, liftedSec) => ({ sampleRate: sr,
+      rescue: x => { seen.push("rescue"); const y = new Float32Array(x.length); y.fill(0.25); return { samples: y, gain: 5 }; },
+      level: x => { seen.push("level"); const y = new Float32Array(x.length); y.fill(0.5); return y; },
+      detectSpeech: x => { const k = x[0] === 0.5 ? "vad-lifted" : x[0] === 0.25 ? "vad-rescued" : "vad-raw"; seen.push(k); return Promise.resolve(k === "vad-lifted" ? liftedSec : k === "vad-rescued" ? rescuedSec : rawSec); },
+      transcribe: x => { heard.push(x[0]); return Promise.resolve([{ text: " 충분히 긴 글을 받아쓴 조각입니다 정말로요", timestamp: [0, 5] }]); } });
+    let rr = await L.transcribeWindow(new Float32Array(sr * 6), mk(0.2, 5, 5.5));
+    check("rescue: speech found only after scaling up → that piece is transcribed from the louder sound", rr.rescued === true && rr.noSpeech === false && seen.join() === "vad-raw,rescue,vad-rescued,level,vad-lifted" && heard[0] === 0.5 && rr.rescue.gain === 5 && rr.rescue.before === 0.2 && rr.rescue.after === 5 && rr.speechSec === 5.5, [seen, heard, rr.rescue]);
+    seen.length = 0; heard.length = 0;
+    rr = await L.transcribeWindow(new Float32Array(sr * 6), mk(0.2, 2.5, 9));
+    check("rescue: too little speech even after scaling → skipped as before", !rr.rescued && rr.noSpeech === true && seen.join() === "vad-raw,rescue,vad-rescued" && heard.length === 0, seen);
+    seen.length = 0; heard.length = 0;
+    rr = await L.transcribeWindow(new Float32Array(sr * 6), mk(1.5, 2.9, 9));
+    check("rescue: a piece with a little speech that scaling does not improve is transcribed as it was", !rr.rescued && rr.noSpeech === false && heard[0] === 0 && rr.speechSec === 1.5, [seen, heard]);
+    seen.length = 0; heard.length = 0;
+    rr = await L.transcribeWindow(new Float32Array(sr * 6), mk(4, 9, 5));
+    check("rescue: a piece with clear speech is never scaled", !rr.rescued && seen.join() === "vad-raw,level,vad-lifted" && heard[0] === 0.5, seen);
+    seen.length = 0; heard.length = 0;
+    const none = mk(0.2, 5, 5.5); none.rescue = () => null;
+    rr = await L.transcribeWindow(new Float32Array(sr * 6), none);
+    check("rescue: nothing to scale → skipped as before", !rr.rescued && rr.noSpeech === true && seen.join() === "vad-raw" && heard.length === 0, seen);
+  }
   const gapFake = (sp, answers) => { const calls = []; return { calls, deps: { sampleRate: sr, detectSpeech: () => Promise.resolve(sp), transcribe: x => { calls.push(x.length); return Promise.resolve(answers[calls.length - 1] || []); } } }; };
   const firstPass = [{ text: " 오늘 회의는 예산 이야기부터 할게요.", timestamp: [0, 4] }, { text: " 일정은 다음 주에 정해요.", timestamp: [15, 19] }];
   f = gapFake(span([[0, 4], [7, 11], [15, 19]]), [firstPass, [{ text: " 자료는 제가 내일 보낼게요.", timestamp: [0.5, 3.5] }]]);
@@ -698,6 +728,17 @@ async function workerTests() {
   ({ msgs, log } = await runWorker({ vadLoadFail: true }, audio, windows));
   ws = msgs.filter(m => m.type === "window");
   check("worker: detector load failure → off, everything transcribed", msgs.some(m => m.type === "vad" && !m.ok && /no vad/.test(m.detail)) && msgs.find(m => m.type === "ready").vad === false && ws.length === 2 && log.asr.length === 2 && msgs[msgs.length - 1].type === "done");
+
+  // 통째로 작게 녹음된 조각: 일꾼이 키워서 말소리를 다시 찾아보고 받아씀 (rescue: false 면 예전처럼 건너뜀)
+  {
+    const quiet = noise(12 * SR, 0.008, 5), qw = [{ start: 0, end: 12 * SR }];
+    let q = await runWorker({}, quiet, qw);
+    let qm = q.msgs.find(m => m.type === "window");
+    check("worker: a wholly quiet piece with speech in it is scaled up and transcribed", qm && qm.rescued === true && !qm.noSpeech && q.log.asr.length >= 1 && qm.chunks.length >= 1 && q.msgs[q.msgs.length - 1].type === "done", qm && [qm.rescued, qm.noSpeech, qm.speechSec]);
+    q = await runWorker({}, quiet, qw, { rescue: false });
+    qm = q.msgs.find(m => m.type === "window");
+    check("worker: with rescue switched off the same piece is skipped as before", qm && qm.rescued === false && qm.noSpeech === true && q.log.asr.length === 0, qm && [qm.rescued, qm.noSpeech]);
+  }
 
   // ---- 시험용 Cohere: 그래프 두 개를 직접 불러와 돌림
   // 말소리가 6초뿐인 소리로 (8초가 넘으면 글이 적을 때 반으로 나눠 다시 받아쓰는 규칙이 끼어듦)
