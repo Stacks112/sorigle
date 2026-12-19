@@ -14,6 +14,8 @@
 - (1.3.1) **AI 프로그램 설치하기** 단추: Ollama 공식 설치 파일을 내려받아 서명을 확인하고 조용히 설치한 뒤 기본 모델까지 받음. 안 되면 "직접 설치하기"로 안내. **윈도우에서 한 번도 돌려 보지 못했음** (`t/test_install.py` 와 화면 시험은 가짜 설치로 흐름만 확인)
 - 내 기록 표(검색, 별표, 폴더), 단어장(이름·전문 용어를 더 잘 알아듣게), 밝은/어두운 화면 (1.3.1 부터 흑백 테마, 밝은 화면이 기본)
 - 내보내기: `.txt`, `.srt`
+- (1.4.1 뒤) **PDF로 저장**: 내보내기 메뉴에서 스크립트·요약·회의록·할 일을 브라우저의 인쇄 창으로 저장(프린터를 ‘PDF로 저장’으로 고름). 숨겨 둔 인쇄용 상자(`#print-view`)를 채우고 `@media print` 로 그것만 흰 바탕에 검은 글씨로 찍음. 라이브러리 없음
+- (1.4.1 뒤) **책갈피**: 스크립트 줄 오른쪽 끝의 표시로 줄에 책갈피를 꽂고, ‘책갈피만 보기’로 그 줄만 봄. 줄의 시작 시각(초)으로 기록에 저장(`/api/record/mark`, 최대 500개). 글을 고쳐 그 시각의 줄이 없어지면 책갈피도 지워짐
 - (1.4.0) **말한 사람 나누기**: 목소리로 화자를 가려 스크립트 문단 앞에 `참석자 1:` 처럼 표시. 표시를 누르면 이름 바꾸기, 이미 받아쓴 기록(녹음을 보관한 것)에도 실행 가능. sherpa-onnx + 공개 모델 2개(약 33MB)를 화면의 **준비하기** 단추로 한 번 설치. 화자 분리는 따로 띄운 파이썬 프로세스에서 돎. 아래 "말한 사람 나누기" 참고.
 - (1.4.0) **회의록 말투 따라 쓰기**: 설정에 예전 회의록을 넣어 두면 그 짜임새(뼈대만 추림)와 말투를 따라 회의록을 씀. (1.4.1) 새 받아쓰기 창에서도 넣을 수 있고 .docx/.hwpx 에서 불러옴
 - (1.4.1) **기획서·자료 넣기**: 새 받아쓰기 창에서 기획서(.txt .md .docx .pptx .xlsx .hwpx 또는 붙여 넣은 글)를 넣으면 규칙으로(AI 없이) 제품 이름·사람 이름·줄임말을 뽑아 그 녹음의 Whisper hotwords 로 씀(녹음마다 30개까지). 받아쓴 뒤에는 **낱말 바로잡기**로 비슷하게 잘못 적힌 말을 찾아 고른 것만 바꾸고 되돌릴 수 있음(Cohere 로 받아쓴 글에도 됨)
@@ -55,8 +57,8 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 143개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py 도 안에서 돌림)
-node uitest/run3.js                                   # 화면 흐름: 278개 통과가 기준
+bash t/api_test2.sh                                   # 서버 API: 144개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
+node uitest/run3.js                                   # 화면 흐름: 299개 중 298개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
 venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (25개)
@@ -136,6 +138,7 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
     낱말 바로잡기가 엉뚱한 말을 후보로 내지 않는지는 모릅니다. .hwpx/.pptx/.xlsx 는 표준 구조의 작은 시험 파일로만 읽어 봤습니다.
 17. (1.4.1) 말한 사람 다듬기(`smooth_speakers`, `split_mixed_segments`)는 지어낸 글과 시각으로만 시험했습니다. 진짜 회의 녹음에서
     짧게 묻고 답하는 대목이 나아지는지, 맞게 나뉜 짧은 맞장구를 잘못 붙이지 않는지는 모릅니다.
+18. (1.4.1 뒤) PDF로 저장: 실제 브라우저의 인쇄 창과 찍힌 PDF(쪽 여백, 줄이 쪽 사이에서 잘리지 않는지, 어두운 화면에서도 흰 바탕인지, 한글이 잘리지 않는지)는 본 적이 없습니다. jsdom 에서 인쇄 상자가 채워지고 `window.print` 가 불리는 것만 확인했습니다. 책갈피 표시의 모양(마우스를 올릴 때, 터치 화면)도 실제 브라우저에서 보지 못했습니다.
 
 ## 지켜야 할 것
 

@@ -208,6 +208,22 @@ ok(/^\d{8}-\d{6}-[0-9a-f]{6}$/.test(imp), "old record imported");
 const ir = req("GET", "/api/record?id=" + imp).json;
 ok(ir.title === "예전 기록" && ir.times.length === 2 && ir.has_audio === true && ir.created === 1765500000, "imported record keeps title, time and audio flag");
 
+// ---- 책갈피 (줄 시작 시각으로 저장)
+const txt0 = req("GET", "/api/record/text?id=" + imp + "&ts=1").text;
+ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[]", "record has an empty bookmark list");
+req("POST", "/api/record/save?id=" + imp, new TextEncoder().encode(JSON.stringify({ script: "[00:00] 첫 문장입니다.\n\n[00:04] 둘째 문장입니다." })), "application/json");
+let mk = req("POST", "/api/record/mark?id=" + imp + "&t=4&on=1");
+ok(mk.code === 200 && JSON.stringify(mk.json.marks) === "[4]", "bookmark set through the installed route " + mk.text);
+ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[4]", "bookmark read back");
+ok(req("GET", "/api/record/text?id=" + imp + "&ts=1").text === txt0, "text export unchanged by bookmarks");
+mk = req("POST", "/api/record/mark?id=" + imp + "&t=2&on=1");
+ok(mk.code === 400 && /그 줄을 찾지 못했어요/.test(mk.json.error), "bookmark on a time with no line is refused");
+ok(req("POST", "/api/record/mark?id=" + imp + "&t=x&on=1").code === 400, "bad bookmark time is refused");
+req("POST", "/api/record/save?id=" + imp, new TextEncoder().encode(JSON.stringify({ script: "[00:00] 첫 문장입니다. 둘째 문장입니다." })), "application/json");
+ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[]", "bookmark dropped when the script loses its line");
+req("POST", "/api/record/mark?id=" + imp + "&t=0&on=1");
+ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length === 0, "bookmark unset");
+
 // ---- 지우기, 내보내기
 ok(/첫 문장입니다/.test(req("GET", "/api/record/text?id=" + imp).text), "text export");
 ok(/-->/.test(req("GET", "/api/record/srt?id=" + rid).text), "srt export");

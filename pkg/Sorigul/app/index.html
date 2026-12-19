@@ -256,6 +256,22 @@
   .inline-field select { width: auto; min-width: 150px; }
   #set-style { width: 100%; min-height: 120px; font-size: 13.5px; line-height: 1.55; }
   .srow.flash { animation: flash 1.6s ease-out; }
+  /* 책갈피: 줄 오른쪽 끝의 작은 표시. 마우스를 올리거나 꽂았을 때만 보이고, 터치 화면에서는 늘 보인다 */
+  .srows .srow { position: relative; padding-right: 40px; }
+  button.mark-btn {
+    position: absolute; top: 5px; right: 4px; width: 30px; min-height: 30px; height: 30px; padding: 0;
+    border: 0; border-radius: 8px; background: none; color: var(--muted); opacity: 0;
+  }
+  button.mark-btn svg.ic { width: 18px; height: 18px; }
+  .srow:hover button.mark-btn, button.mark-btn:focus-visible, button.mark-btn.on { opacity: 1; }
+  button.mark-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--ink); }
+  button.mark-btn.on, button.mark-btn.on:hover:not(:disabled) { color: var(--leaf-strong); }
+  button.mark-btn.on svg.ic path { fill: currentColor; }
+  @media (hover: none), (max-width: 760px) { button.mark-btn { opacity: 1; } }
+  button.marks-toggle { min-height: 32px; padding: 0 10px; font-size: 13px; gap: 5px; }
+  button.marks-toggle svg.ic { width: 16px; height: 16px; }
+  button.marks-toggle .mcount { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 18px; }
+  button.marks-toggle[aria-pressed="true"], button.marks-toggle[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-strong); color: var(--leaf-strong); }
   @keyframes flash { 0%, 30% { background: var(--mark); } 100% { background: transparent; } }
   .stamp {
     min-height: 26px; height: 26px; padding: 0 8px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
@@ -423,6 +439,29 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
   }
+
+  /* ---------- PDF로 저장 (브라우저 인쇄): 인쇄할 때는 앱 화면을 숨기고 #print-view 만 흰 바탕에 검은 글씨로 ---------- */
+  #print-view { display: none; }
+  @media print {
+    @page { margin: 16mm 15mm; }
+    html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #000 !important; }
+    body > *:not(#print-view) { display: none !important; }
+    #print-view { display: block !important; background: #fff; color: #000; font-size: 11pt; line-height: 1.65; word-break: keep-all; overflow-wrap: anywhere; }
+    #print-view * { color: #000 !important; background: transparent !important; box-shadow: none !important; }
+    #print-view h1 { font-size: 18pt; line-height: 1.35; margin: 0 0 6pt; }
+    #print-view .p-meta { font-size: 10pt; margin: 0 0 2pt; }
+    #print-view .p-kind { font-size: 13pt; margin: 16pt 0 8pt; padding-bottom: 4pt; border-bottom: 1px solid #000; break-after: avoid; page-break-after: avoid; }
+    #print-view .p-row { display: grid; grid-template-columns: 54pt minmax(0, 1fr); gap: 8pt; padding: 3pt 0; break-inside: avoid; page-break-inside: avoid; }
+    #print-view .p-time { font-size: 9.5pt; font-variant-numeric: tabular-nums; padding-top: 1pt; }
+    #print-view .p-who { display: block; font-weight: 700; font-size: 10pt; }
+    #print-view .p-text { white-space: pre-wrap; }
+    #print-view h3, #print-view h4, #print-view h5 { margin: 12pt 0 4pt; break-after: avoid; page-break-after: avoid; }
+    #print-view p { margin: 0 0 6pt; }
+    #print-view ul, #print-view ol { margin: 0 0 8pt; padding-left: 18pt; }
+    #print-view li, #print-view p { break-inside: avoid; page-break-inside: avoid; }
+    #print-view .stamp { display: inline; border: 0; padding: 0; margin: 0 2pt; min-height: 0; height: auto; font: inherit; font-size: 9pt; }
+    #print-view .p-person { break-inside: avoid; page-break-inside: avoid; margin-bottom: 8pt; }
+  }
 </style>
 </head>
 <body>
@@ -558,6 +597,7 @@
               <button type="button" class="icon-btn ghost" id="script-prev" aria-label="앞에서 찾은 곳"><i data-icon="up"></i></button>
               <button type="button" class="icon-btn ghost" id="script-next" aria-label="다음 찾은 곳"><i data-icon="down"></i></button>
             </div>
+            <button type="button" class="marks-toggle" id="script-marks" aria-pressed="false"><i data-icon="bookmark"></i><span>책갈피만 보기</span><span class="mcount" id="script-marks-count" aria-label="책갈피 0개">0</span></button>
             <button type="button" id="btn-edit-script"><i data-icon="pencil"></i><span>고치기</span></button>
           </div>
           <div class="kw-row" id="script-kw" hidden>
@@ -573,6 +613,7 @@
           <p class="audio-note hidden" id="audio-note">이 녹음 파일은 여기서 다시 들을 수 없는 형식이에요. 글은 그대로 볼 수 있어요.</p>
           <div class="pane-body" id="script-body">
             <div class="srows" id="script-rows"></div>
+            <p class="empty hidden" id="marks-empty">아직 꽂아 둔 책갈피가 없어요. 다시 볼 줄의 오른쪽 끝에 있는 책갈피 표시를 누르면 여기에 모여요.</p>
             <p class="empty hidden" id="script-empty">받아쓴 글이 비어 있어요. ‘고치기’를 눌러 직접 적을 수도 있어요.</p>
             <textarea id="text" class="editor hidden" spellcheck="false" aria-label="스크립트 고치기"></textarea>
           </div>
@@ -1040,6 +1081,7 @@
 </div>
 
 <div id="menu" class="menu hidden" role="menu"></div>
+<div id="print-view" aria-hidden="true"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
@@ -1067,6 +1109,8 @@
     upload: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M12 17.5v-6M9.5 14 12 11.5 14.5 14",
     mic: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6",
     star: "M12 3.8l2.5 5.1 5.6.8-4 3.9 1 5.6L12 16.6l-5.1 2.6 1-5.6-4-3.9 5.6-.8z",
+    bookmark: "M7 4h10a1 1 0 0 1 1 1v15l-6-4.2L6 20V5a1 1 0 0 1 1-1z",
+    print: "M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z",
     left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6",
     search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16.2 16.2 20 20",
     more: "M6 12h.01M12 12h.01M18 12h.01",
@@ -1106,6 +1150,7 @@
   var dirty = {}, saveTimer = null;
   var ai = null, aiJob = null, handledAi = null, aiBusyHere = false, aiSelectSig = "";
   var rows = [], matches = [], matchCur = -1, userScrollAt = 0, progScroll = false;
+  var marksOnly = false;   // 책갈피만 보기
 
   // ---------------------------------------------------------------- 작은 도우미
   function el(tag, cls, text) {
@@ -1875,6 +1920,7 @@
       $("save-state").textContent = "";
       $("ai-error").classList.add("hidden");
       $("script-q").value = "";
+      rec.marks = Array.isArray(rec.marks) ? rec.marks : []; marksOnly = false;
       renderSpkButton(); renderFixButton();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
@@ -1936,6 +1982,11 @@
     openMenu($("btn-export"), [
       { text: "스크립트 글 파일 (.txt)", icon: "download", id: "btn-save", run: function () { download($("text").value, fileStem() + "_" + FILE_NAME.script + ".txt"); } },
       { text: "자막 파일 (.srt)", icon: "download", id: "btn-srt", run: saveSrt },
+      { sep: true },
+      { text: "스크립트를 PDF로 저장", icon: "print", id: "btn-pdf-script", disabled: !(rec && (rec.script || "").trim()), run: function () { printDoc("script"); } },
+      { text: "요약을 PDF로 저장", icon: "print", id: "btn-pdf-summary", disabled: !docText("summary").trim(), run: function () { printDoc("summary"); } },
+      { text: "회의록을 PDF로 저장", icon: "print", id: "btn-pdf-minutes", disabled: !docText("minutes").trim(), run: function () { printDoc("minutes"); } },
+      { text: "할 일을 PDF로 저장", icon: "print", id: "btn-pdf-tasks", disabled: !docText("tasks").trim(), run: function () { printDoc("tasks"); } },
       { sep: true },
       { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }
     ]);
@@ -2016,8 +2067,13 @@
       if (who) wrap.appendChild(makeSpk(who));
       var tx = el("div", "stext", body);
       wrap.appendChild(tx); row.appendChild(wrap); box.appendChild(row);
-      rows.push({ t: t, el: row, textEl: tx, text: tx.textContent, sents: [] });
+      var r = { t: t, el: row, textEl: tx, text: tx.textContent, sents: [] };
+      if (t != null) row.appendChild(makeMarkBtn(r));
+      rows.push(r);
     });
+    // 글이 바뀌어 맞는 줄이 없어진 책갈피는 버린다 (서버도 저장할 때 똑같이 버린다)
+    if (rec) rec.marks = (rec.marks || []).filter(function (m) { return rows.some(function (x) { return x.t != null && Math.abs(x.t - m) <= MARK_TOL; }); });
+    paintMarks();
     timeSentences();
     $("script-empty").classList.toggle("hidden", rows.length > 0 || scriptEditing);
     renderKeywords();
@@ -2142,8 +2198,8 @@
     var b = $("btn-edit-script");
     b.lastChild.textContent = on ? "다 고쳤어요" : "고치기";
     b.classList.toggle("primary", on);
-    ["script-q", "script-prev", "script-next"].forEach(function (id) { $(id).disabled = on; });
-    if (on) { $("script-empty").classList.add("hidden"); $("script-kw").hidden = true; $("script-count").textContent = ""; $("text").focus(); }
+    ["script-q", "script-prev", "script-next", "script-marks"].forEach(function (id) { $(id).disabled = on; });
+    if (on) { $("script-empty").classList.add("hidden"); $("marks-empty").classList.add("hidden"); $("script-kw").hidden = true; $("script-count").textContent = ""; $("text").focus(); }
     else renderRows();
   }
   $("btn-edit-script").addEventListener("click", function () {
@@ -2160,14 +2216,137 @@
   });
   $("btn-copy").addEventListener("click", function () { copyText($("text").value, scriptEditing ? $("text") : null); });
 
+  // 책갈피: 줄의 시작 시각(초)으로 저장한다
+  var MARK_TOL = 0.6;
+  function isMarked(t) { return t != null && !!rec && (rec.marks || []).some(function (m) { return Math.abs(m - t) <= MARK_TOL; }); }
+  function makeMarkBtn(r) {
+    var b = el("button", "mark-btn"); b.type = "button";
+    b.appendChild(icon("bookmark"));
+    b.addEventListener("click", function (e) { e.stopPropagation(); toggleMark(r); });
+    r.markEl = b;
+    return b;
+  }
+  function paintMark(r) {
+    if (!r.markEl) return;
+    var on = isMarked(r.t), b = r.markEl;
+    r.el.classList.toggle("marked", on); b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+    b.setAttribute("aria-label", fmtClock(r.t) + (on ? " 줄의 책갈피 빼기" : " 줄에 책갈피 꽂기"));
+    b.title = on ? "책갈피 빼기" : "책갈피 꽂기";
+  }
+  function renderMarksToggle() {
+    var n = rec ? (rec.marks || []).length : 0, b = $("script-marks");
+    b.setAttribute("aria-pressed", marksOnly ? "true" : "false");
+    $("script-marks-count").textContent = String(n);
+    $("script-marks-count").setAttribute("aria-label", "책갈피 " + n + "개");
+  }
+  function paintMarks() { rows.forEach(paintMark); renderMarksToggle(); }
+  function applyMarkFilter() {
+    rows.forEach(function (r) { r.el.classList.toggle("hidden", marksOnly && !isMarked(r.t)); });
+    var none = marksOnly && rows.length > 0 && !rows.some(function (r) { return !r.el.classList.contains("hidden"); });
+    $("marks-empty").classList.toggle("hidden", !none || scriptEditing);
+  }
+  function toggleMark(r) {
+    if (!rec || scriptEditing || r.t == null) return;
+    var id = rec.id, on = !isMarked(r.t), before = (rec.marks || []).slice();
+    rec.marks = on ? before.concat([r.t]).sort(function (a, b) { return a - b; }) : before.filter(function (m) { return Math.abs(m - r.t) > MARK_TOL; });
+    paintMarks();
+    if (marksOnly) applySearch();
+    var undo = function (msg) {
+      if (!rec || rec.id !== id) return;
+      rec.marks = before; paintMarks(); if (marksOnly) applySearch();
+      toast(msg || "책갈피를 저장하지 못했어요.");
+    };
+    flushSave().then(function () {
+      return api("POST", "/api/record/mark?id=" + enc(id) + "&t=" + r.t + "&on=" + (on ? "1" : "0"));
+    }).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (j) {
+        if (!res.ok || !Array.isArray(j.marks)) return undo(j && j.error);
+        if (rec && rec.id === id) { rec.marks = j.marks; paintMarks(); }
+      });
+    }).catch(function () { undo(); });
+  }
+  $("script-marks").addEventListener("click", function () {
+    if (scriptEditing) return;
+    marksOnly = !marksOnly; renderMarksToggle(); applySearch();
+  });
+
+  // PDF로 저장: 숨겨 둔 인쇄 상자를 채우고 브라우저의 인쇄 창을 연다 (인쇄할 때는 이 상자만 보인다)
+  function scriptForPrint() {
+    var names = ((rec && rec.speaker_names) || []).slice().sort(function (a, b) { return b.name.length - a.name.length; }), out = [];
+    (rec && rec.script || "").split(/\r?\n/).forEach(function (line) {
+      if (!line.trim()) return;
+      var m = STAMP_LINE.exec(line), body = m ? m[2] : line, who = "";
+      for (var i = 0; i < names.length; i++) {
+        if (body.indexOf(names[i].name + ": ") === 0) { who = names[i].name; body = body.slice(names[i].name.length + 2); break; }
+      }
+      out.push({ t: m ? parseClock(m[1]) : null, who: who, text: body });
+    });
+    return out;
+  }
+  function printPeople() {
+    var people = (rec && (rec.people || "").trim()) || "";
+    if (!people && rec && rec.speakers) people = (rec.speaker_names || []).map(function (x) { return x.name; }).join(", ");
+    return people;
+  }
+  function fillPrint(kind) {
+    var box = $("print-view"); clear(box);
+    box.appendChild(el("h1", null, (rec.title || "").trim() || "기록"));
+    var day = /^\d{4}-\d{2}-\d{2}$/.test(rec.date || "") ? rec.date.replace(/-/g, ".") : (rec.date || "").trim() || fmtDate(rec.created || 0).slice(0, 10);
+    box.appendChild(el("p", "p-meta", "날짜 " + day + (rec.duration ? " · 녹음 길이 " + fmtDur(rec.duration) : "")));
+    var people = printPeople();
+    if (people) box.appendChild(el("p", "p-meta", "참석자 " + people));
+    box.appendChild(el("h2", "p-kind", kind === "script" ? "스크립트" : KIND_NAME[kind]));
+    var body = el("div", "p-body"); box.appendChild(body);
+    if (kind === "script") {
+      scriptForPrint().forEach(function (x) {
+        var row = el("div", "p-row");
+        row.appendChild(el("span", "p-time", x.t != null ? fmtClock(x.t) : ""));
+        var tx = el("div");
+        if (x.who) tx.appendChild(el("span", "p-who", x.who));
+        tx.appendChild(el("span", "p-text", x.text));
+        row.appendChild(tx); body.appendChild(row);
+      });
+      return;
+    }
+    var text = docText(kind), people_ = kind === "tasks" ? parseTasks(text) : [];
+    if (!people_.length) { renderMarkdown(body, text); return; }
+    people_.forEach(function (p) {
+      var card = el("div", "p-person");
+      card.appendChild(el("h4", null, p.who + " (" + p.items.length + ")"));
+      var ul = el("ul");
+      p.items.forEach(function (it) {
+        var li = el("li"); li.appendChild(document.createTextNode(it.what));
+        if (it.due) li.appendChild(document.createTextNode(" · " + it.due));
+        if (it.why) { li.appendChild(document.createTextNode(" ")); inline(li, it.why); }
+        ul.appendChild(li);
+      });
+      card.appendChild(ul); body.appendChild(card);
+    });
+  }
+  function printDoc(kind) {
+    if (!rec) return;
+    flushSave();
+    fillPrint(kind);
+    var box = $("print-view");
+    var done = function () { window.removeEventListener("afterprint", done); clear(box); };
+    window.addEventListener("afterprint", done);
+    toast("인쇄 창이 열리면 프린터(대상)를 ‘PDF로 저장’으로 골라 주세요.");
+    // 안내가 먼저 그려지도록 조금 뒤에 연다
+    setTimeout(function () {
+      try { window.print(); } catch (e) { done(); toast("인쇄 창을 열지 못했어요."); }
+    }, 60);
+  }
+
   // 찾기
   function applySearch() {
     var q = $("script-q").value.trim().toLowerCase();
     matches = [];
+    applyMarkFilter();
     rows.forEach(function (r) {
       clear(r.textEl);
       var lower = r.text.toLowerCase(), hits = [];
-      if (q && lower.length === r.text.length) {
+      if (q && lower.length === r.text.length && !r.el.classList.contains("hidden")) {
         var i = 0, pos;
         while ((pos = lower.indexOf(q, i)) >= 0) { hits.push(pos); i = pos + q.length; }
       }
@@ -2221,7 +2400,7 @@
   sb.addEventListener("keydown", function () { userScrollAt = Date.now(); });
   sb.addEventListener("scroll", function () { if (!progScroll) userScrollAt = Date.now(); }, { passive: true });
   function scrollRowIntoView(rowEl) {
-    if (!rowEl) return;
+    if (!rowEl || !shown(rowEl)) return;
     var box = sb;
     progScroll = true;
     if (box.scrollHeight > box.clientHeight + 4) {
