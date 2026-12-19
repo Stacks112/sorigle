@@ -22,7 +22,9 @@
 - (1.4.1 뒤, 2026-12-15: 웹판에는 들어갔고 설치판은 다음 버전부터) **할 일 고르기**: 긴 녹음은 메모를 뽑을 때 할 일을 `- 할 일:` 줄로 따로 적게 하고, 할 일 문서는 그 줄만 모아 만듭니다(`task_note_rule`, `task_lines`, `doc_source`). 담당자에는 이름이 없으면 `참석자 2` 같은 표시를 쓰고, 넷째 칸은 근거 대신 시각 표시입니다. AI가 쓴 줄은 `clean_tasks` 가 다듬습니다(같은 일 한 번만, 되풀이한 설명 빼기, `미정`은 맨 뒤). 웹판의 작은 모델(gemma-4-e2b)에 지어낸 회의 글을 읽혀 글귀를 정했습니다.
 - (1.3.0, 시험용) 두 번째 받아쓰기 엔진 **Cohere Transcribe 2 Nano** (transformers + torch, CPU). 따로 설치(`Cohere 엔진 설치.bat`)해야 쓸 수 있으며, 단어장은 쓰지 않습니다. 아래 "Cohere(시험용) 엔진" 참고.
 
-아직 없는 것: 유튜브 링크 받아쓰기, 받아쓴 글을 두고 묻는 AI 채팅.
+- (1.4.1 뒤, 버전은 그대로) **질문**: 기록 화면의 `질문` 탭에서 그 녹음에 물어보면 PC 안의 AI가 받아쓴 글에서 질문과 맞는 부분만 골라 읽고(`ask_chunks`, `ask_pick`: 두 글자 묶음 겹침, 새 패키지 없음) 짧게 답하며 근거 시각을 붙입니다. 질문과 답은 기록의 `asks`에 새것 30개까지 남고 `지우기`로 비웁니다. 가짜 AI로만 시험했습니다(`t/test_ask.py`, `uitest/run_ask.js`). **진짜 모델의 답 품질과, 고른 부분이 실제 회의에서 맞는지는 확인하지 못했습니다.**
+
+아직 없는 것: 유튜브 링크 받아쓰기, 여러 기록을 한꺼번에 두고 묻기.
 
 ## 폴더 구성
 
@@ -61,6 +63,8 @@ venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 �
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
 venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (25개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 11개
+node uitest/run_ask.js                                # 질문 탭 화면(기록 파일을 직접 만들어 엶, 가짜 AI)
+venv/bin/python -I t/test_ask.py                      # 질문 탭: 조각 고르기, 프롬프트, 시각 다듬기, 저장, API (api_test2.sh 안에서도 돎)
 bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(출력을 읽어서 확인)
 ```
 

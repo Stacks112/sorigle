@@ -304,6 +304,18 @@
   .person .why { display: block; color: var(--muted); font-size: 12.5px; }
   .person .why .stamp { min-height: 20px; height: 20px; font-size: 11.5px; padding: 0 6px; }
   .memo-panel { display: flex; flex-direction: column; gap: 8px; }
+  .askbox { display: flex; flex-direction: column; gap: 12px; }
+  .asklist { display: flex; flex-direction: column; gap: 14px; }
+  .askq { align-self: flex-end; max-width: 88%; background: var(--leaf-pale); border: 1px solid var(--leaf-line); border-radius: 14px 14px 4px 14px; padding: 8px 12px; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .aska { max-width: 100%; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: 10px 14px; background: var(--surface-2); overflow-wrap: anywhere; }
+  .aska.live { border-style: dashed; }
+  .aska .docview p:last-child, .aska .docview ul:last-child { margin-bottom: 0; }
+  .askempty .note { display: block; margin-bottom: 10px; }
+  .askstart { display: flex; flex-wrap: wrap; gap: 8px; }
+  .askstart button { border-radius: 999px; min-height: 36px; font-size: 14px; }
+  .askform { display: flex; gap: 8px; }
+  .askform input { flex: 1; min-width: 0; }
+  .askfoot { gap: 10px; flex-wrap: wrap; }
 
   /* ---------- 단어장, 녹음 ---------- */
   .narrow { max-width: 760px; }
@@ -419,6 +431,8 @@
     .records { grid-template-columns: minmax(0, 1fr); }
     .fcol { border-right: 0; border-bottom: 1px solid var(--line); padding: 20px 12px 12px; }
     .drop { min-height: 180px; }
+    .tabs { overflow-x: auto; }
+    .tab { padding: 0 10px; white-space: nowrap; }
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
@@ -592,6 +606,7 @@
               <button type="button" class="tab" role="tab" id="tab-summary" data-tab="summary" aria-selected="true" aria-controls="doc-panel">요약</button>
               <button type="button" class="tab" role="tab" id="tab-minutes" data-tab="minutes" aria-selected="false" aria-controls="doc-panel">회의록</button>
               <button type="button" class="tab" role="tab" id="tab-tasks" data-tab="tasks" aria-selected="false" aria-controls="doc-panel">할 일</button>
+              <button type="button" class="tab" role="tab" id="tab-ask" data-tab="ask" aria-selected="false" aria-controls="doc-panel">질문</button>
               <button type="button" class="tab" role="tab" id="tab-memo" data-tab="memo" aria-selected="false" aria-controls="memo-panel">메모</button>
             </div>
           </div>
@@ -647,6 +662,27 @@
             <div id="doc-view" class="docview"></div>
             <p id="doc-empty" class="empty hidden"></p>
             <textarea id="doc" class="editor hidden" spellcheck="false" aria-label="만든 글 고치기"></textarea>
+            <div id="ask-box" class="askbox hidden">
+              <div id="ask-list" class="asklist" aria-live="polite"></div>
+              <div id="ask-empty" class="askempty">
+                <p class="note">이 녹음에 궁금한 것을 물어보세요. AI가 받아쓴 글에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 시각을 알려 줘요.</p>
+                <div class="askstart" id="ask-starts">
+                  <button type="button" class="js-ask-start">무엇이 결정됐나요?</button>
+                  <button type="button" class="js-ask-start">누가 무엇을 맡았나요?</button>
+                  <button type="button" class="js-ask-start">다음 일정은 언제인가요?</button>
+                </div>
+              </div>
+              <form id="ask-form" class="askform" autocomplete="off">
+                <label class="sr-only" for="ask-input">질문</label>
+                <input id="ask-input" maxlength="300" placeholder="예: 견적서는 언제까지 보내기로 했나요?">
+                <button type="submit" id="btn-ask" class="primary">묻기</button>
+              </form>
+              <div class="row askfoot">
+                <span class="note" id="ask-note">답은 녹음에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 시각을 눌러 직접 들어 보세요.</span>
+                <span class="spacer"></span>
+                <button type="button" id="btn-ask-clear" class="link">지우기</button>
+              </div>
+            </div>
           </div>
           <div class="pane-foot" id="doc-foot">
             <button type="button" id="btn-doc-edit"><i data-icon="pencil"></i><span>고치기</span></button>
@@ -2341,7 +2377,7 @@
       b.tabIndex = b.getAttribute("data-tab") === name ? 0 : -1;
     });
     var memo = name === "memo";
-    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo);
+    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask");
     $("memo-panel").classList.toggle("hidden", !memo);
     if (!memo) { $("doc-panel").setAttribute("aria-labelledby", "tab-" + name); $("doc-panel").scrollTop = 0; renderAi(); }
     renderDots();
@@ -2349,7 +2385,7 @@
   function renderDots() {
     Array.prototype.forEach.call(document.querySelectorAll("#tabs .tab"), function (b) {
       var k = b.getAttribute("data-tab"), dot = b.querySelector(".dot");
-      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : !!docText(k);
+      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : k === "ask" ? !!(rec && rec.asks && rec.asks.length) : !!docText(k);
       if (has && !dot) { dot = el("span", "dot"); dot.title = "적힌 내용이 있어요"; b.appendChild(dot); }
       if (!has && dot) dot.remove();
     });
@@ -2449,7 +2485,7 @@
     return people.length;
   }
   function renderDocBody(writingThis, liveText) {
-    if (docTab === "memo" || !rec) return;
+    if (docTab === "memo" || docTab === "ask" || !rec) return;
     var text = writingThis ? liveText : docText(docTab);
     var sig = docTab + "|" + (writingThis ? "w" : docEditing ? "e" : "r") + "|" + text;
     if (sig === docSig) return;
@@ -2491,7 +2527,7 @@
   function aiActive() { return !!aiJob && ["done", "error", "cancelled"].indexOf(aiJob.status) < 0; }
   function chosenModel() { return $("ai-model").value || (ai && ai.chosen) || ""; }
   function renderMakeLabel() {
-    if (docTab === "memo") return;
+    if (docTab === "memo" || docTab === "ask") return;
     $("btn-make-label").textContent = KIND_NAME[docTab] + (docText(docTab) ? " 다시 만들기" : " 만들기");
   }
   function renderModelSelect() {
@@ -2551,6 +2587,7 @@
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
     if (showing.ready) {
       renderModelSelect(); renderMakeLabel();
+      $("btn-make").classList.toggle("hidden", docTab === "ask"); $("btn-make-all").classList.toggle("hidden", docTab === "ask");
       $("btn-make").disabled = active; $("btn-make-all").disabled = active;
       if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
       else renderHint();
@@ -2564,7 +2601,7 @@
         s = "글을 나눠 읽는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
         if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
       } else if (aiJob.status === "writing") {
-        s = KIND_NAME[aiJob.kind] + " 쓰는 중…";
+        s = aiJob.kind === "ask" ? "답을 쓰는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
         if (aiJob.kinds.length > 1) s += " (" + (aiJob.done_kinds.length + 1) + "/" + aiJob.kinds.length + ")";
       }
       if ($("btn-ai-cancel").disabled) s = "멈추는 중…";
@@ -2582,8 +2619,69 @@
     $("btn-doc-copy").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : docText(docTab));
     $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : "";
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
+    renderAsk();
     aiBusyHere = here;
   }
+  // ---------------------------------------------------------------- 질문: 이 녹음에 물어보기
+  var askSig = "";
+  function askJobHere() { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "ask" ? aiJob : null; }
+  function askItem(q, a, live) {
+    var item = el("div", "askitem"), qb = el("div", "askq", q), ab = el("div", "aska" + (live ? " live" : "")), body = el("div", "docview");
+    if (a) renderMarkdown(body, a);
+    else body.appendChild(el("p", "note", "녹음에서 답을 찾는 중…"));
+    ab.appendChild(body); item.appendChild(qb); item.appendChild(ab);
+    return item;
+  }
+  function renderAsk() {
+    var on = view === "rec" && !!rec && docTab === "ask";
+    $("ask-box").classList.toggle("hidden", !on);
+    if (!on) return;
+    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    $("doc-panel").classList.remove("editing");
+    var job = askJobHere(), asks = rec.asks || [];
+    var sig = rec.id + "|" + JSON.stringify(asks) + "|" + (job ? job.question + "|" + (job.status === "writing" ? job.text : "") : "");
+    if (sig !== askSig) {
+      askSig = sig;
+      var box = $("ask-list"); clear(box);
+      asks.forEach(function (x) { box.appendChild(askItem(x.q, x.a, false)); });
+      if (job) box.appendChild(askItem(job.question, job.status === "writing" ? job.text : "", true));
+      if (job) { var p = $("doc-panel"); p.scrollTop = p.scrollHeight; }
+      renderDots();
+    }
+    $("ask-empty").classList.toggle("hidden", asks.length > 0 || !!job);
+    var can = aiReady() && !aiActive();
+    $("btn-ask").disabled = !can;
+    eachEl(".js-ask-start", function (b) { b.disabled = !can; });
+    $("btn-ask-clear").disabled = !asks.length || !!job;
+  }
+  function askSend(q) {
+    q = String(q || "").replace(/\s+/g, " ").trim();
+    if (!rec) return;
+    if (!q) { $("ask-input").focus(); return; }
+    if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."); return; }
+    if (!aiReady()) { renderAi(); return; }
+    flushSave();
+    $("ai-error").classList.add("hidden");
+    $("btn-ask").disabled = true;
+    eachEl(".js-ask-start", function (b) { b.disabled = true; });
+    postJSON("/api/ask", { id: rec.id, q: q, model: chosenModel() }).then(function (res) {
+      if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "물어보지 못했어요."; e.classList.remove("hidden"); }
+      else $("ask-input").value = "";
+      schedule(0);
+    }).catch(function () { toast("물어보지 못했어요."); schedule(0); });
+  }
+  $("ask-form").addEventListener("submit", function (e) { e.preventDefault(); askSend($("ask-input").value); });
+  eachEl(".js-ask-start", function (b) { b.addEventListener("click", function () { askSend(b.textContent); }); });
+  $("btn-ask-clear").addEventListener("click", function () {
+    if (!rec || !(rec.asks || []).length) return;
+    if (!confirm("이 녹음에 물어본 질문과 답을 모두 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+    var id = rec.id;
+    postJSON("/api/ask/clear", { id: id }).then(function (res) {
+      if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
+      if (rec && rec.id === id) { rec.asks = []; renderDots(); renderAi(); }
+      toast("질문과 답을 지웠어요.");
+    }).catch(function () { toast("지우지 못했어요."); });
+  });
   function handleAi() {
     if (aiJob && !aiActive() && handledAi !== aiJob.id) {
       handledAi = aiJob.id; $("btn-ai-cancel").disabled = false;
@@ -2591,12 +2689,19 @@
       api("POST", "/api/ai/reset").catch(function () {});
       aiJob = null;
       if (rec && job.rid === rec.id) {
+        if (job.kinds[0] === "ask" && job.status === "done" && job.answer) rec.asks = (rec.asks || []).concat([{ q: job.question, a: job.answer, at: Date.now() / 1000 }]);
         getJSON("/api/record?id=" + enc(rec.id)).then(function (j) {
           if (!rec || rec.id !== j.id) return;
           KINDS.forEach(function (k) { if (!(dirty.docs && k in dirty.docs)) rec.docs[k] = j.docs[k]; });
+          rec.asks = j.asks || [];
           docSig = ""; renderDots(); renderAi();
         }).catch(function () {});
-        if (job.status === "done") toast(job.kinds.length > 1 ? "요약, 회의록, 할 일을 다 만들었어요." : KIND_NAME[job.kinds[0]] + "을(를) 다 만들었어요.");
+        if (job.kinds[0] === "ask") {
+          if (job.status === "done" && docTab !== "ask") toast("질문에 답했어요. ‘질문’ 탭에서 볼 수 있어요.");
+          else if (job.status === "cancelled") toast("답 쓰기를 멈췄어요.");
+          else if (job.status === "error") { var ea = $("ai-error"); ea.textContent = job.error || "문제가 생겼어요."; ea.classList.remove("hidden"); }
+        }
+        else if (job.status === "done") toast(job.kinds.length > 1 ? "요약, 회의록, 할 일을 다 만들었어요." : KIND_NAME[job.kinds[0]] + "을(를) 다 만들었어요.");
         else if (job.status === "cancelled") toast("만들기를 멈췄어요. 전에 있던 글은 그대로예요.");
         else { var e = $("ai-error"); e.textContent = job.error || "문제가 생겼어요."; e.classList.remove("hidden"); }
       } else if (job.status === "done") loadRecords();

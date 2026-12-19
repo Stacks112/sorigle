@@ -514,6 +514,8 @@
     },
     // 받아쓰기 일이 (잘 끝났든 아니든) 끝나면 파이썬이 부릅니다: 다시 시작하려고 맡아 둔 것을 치웁니다.
     jobEnded: function () { clearStash(); workEnd(); },
+    // 질문에 답을 쓰는 동안: 안내만 띄웁니다. 끊겨도 다시 시작하지 않으므로 ai_inflight 에는 적지 않습니다.
+    working: function (on) { if (on) workStart(); else workEnd(); },
     transcribe: transcribe,
     diarize: diarize,
     chat: chat

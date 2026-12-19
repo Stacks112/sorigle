@@ -12,6 +12,7 @@ import inspect
 import io
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -1282,6 +1283,7 @@ def record_view(rec):
     v["quality"] = rec.get("quality") if isinstance(rec.get("quality"), str) else ""
     v["terms"] = record_terms(rec)                         # 자료 낱말 (1.4.1 부터)
     v["can_undo_fix"] = isinstance(rec.get("fix_undo"), dict)
+    v["asks"] = record_asks(rec)                           # 이 녹음에 물어본 것과 답 (오래된 것부터)
     return v
 
 
@@ -3754,6 +3756,281 @@ def auto_ai(job, rec):
 
 
 # ----------------------------------------------------------------------------
+# 녹음에 물어보기 (질문 탭)
+# 작은 AI 모델에 1시간 반 녹음(2만 5천 자 넘게)을 통째로 읽힐 수는 없다. 그래서 받아쓴 글을 말한 사람과 시각이 붙은
+# 조각으로 나누고, 질문과 겹치는 두 글자 묶음이 많은 조각만 골라(드문 글자 묶음일수록 무겁게) 시간 순서대로 읽힌다.
+# 요약이 있으면 '무엇을 정했나' 같은 넓은 질문을 위해 함께 읽힌다. 새 패키지는 쓰지 않는다.
+# ----------------------------------------------------------------------------
+ASK_Q_MAX = 300             # 질문 하나의 글자 수
+ASK_KEEP = 30               # 기록에 남겨 두는 질문과 답의 수 (새것부터)
+ASK_CHUNK = 600             # 조각 하나의 글자 수 (문단을 이어 붙여 이 안쪽으로)
+ASK_BUDGET = 3000           # 질문 하나에 읽히는 받아쓴 글의 글자 수 (요약과 합쳐도 AI_DIRECT_MAX 안쪽)
+ASK_SUMMARY_CHARS = 900     # 함께 읽히는 요약의 글자 수
+ASK_TOKENS = 400            # 답의 길이(토큰)
+ASK_NEAR = 30               # 답의 시각 표시가 읽힌 부분에서 이만큼(초) 넘게 벗어나면 뗀다
+ASK_NOT_FOUND = "이 녹음에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
+ASK_BUSY = "AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."
+
+_ASK_HEAD = re.compile(r"^\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]\s?(.*)$", re.S)
+_ASK_SPK = re.compile(r"^([^:\[\]\n]{1,20}): ")
+_ASK_STOP = frozenset((
+    "무엇", "엇이", "엇을", "누가", "누구", "구가", "언제", "어디", "디서", "어떻", "떻게", "어떤", "얼마", "왜요",
+    "나요", "았나", "었나", "했나", "인가", "가요", "까요", "습니", "니까", "는지", "은지", "었는", "했는", "는가",
+))
+# 넓은 질문에서 함께 찾을 말: 질문에 앞의 말이 있으면 뒤의 글자 묶음을 가볍게 더한다
+_ASK_HINTS = (
+    (re.compile(r"결정|정했|정한|정해|확정|합의|결론"), "결정 확정 하기로 기로 정했 정하 합의 결론"),
+    (re.compile(r"맡|담당|누가|할\s?일|역할"), "맡아 맡기 맡을 담당 제가 할게 하겠 드릴게 부탁"),
+    (re.compile(r"일정|언제|날짜|마감|기한|다음"), "다음 주에 요일 까지 일정 회의 오전 오후 마감"),
+)
+
+
+def _clock(text):
+    p = [int(x) for x in text.split(":")]
+    return p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1]
+
+
+def ask_grams(text):
+    """두 글자 묶음 모음. 띄어쓰기와 문장 부호를 넘지 않는다. 한 글자 낱말은 뺀다."""
+    out = set()
+    for tok in _FIX_TOKEN_RE.findall((text or "").lower()):
+        for i in range(len(tok) - 1):
+            out.add(tok[i:i + 2])
+    return out
+
+
+def _ask_pieces(text, size):
+    """긴 문단을 문장 사이에서 size 안쪽으로 나눈다. 한 문장이 더 길면 그냥 자른다."""
+    out, cur = [], ""
+    for sent in _SENT_SPLIT.split(text):
+        while len(sent) > size:
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(sent[:size])
+            sent = sent[size:]
+        if cur and len(cur) + 1 + len(sent) > size:
+            out.append(cur)
+            cur = sent
+        else:
+            cur = (cur + " " + sent) if cur else sent
+    if cur:
+        out.append(cur)
+    return out
+
+
+def ask_chunks(script, duration=0, size=ASK_CHUNK):
+    """받아쓴 글을 조각으로: [{"start": 초|None, "end": 초|None, "text": "[시각] 이름: 말\\n…"}].
+    문단마다 시각 표시와 말한 사람을 그대로 두고, 긴 문단을 나눈 조각에도 같은 시각과 이름을 붙인다."""
+    lines = []          # (초 | None, 한 줄)
+    last = None
+    for para in re.split(r"\n\s*\n", script or ""):
+        para = " ".join(para.split())
+        if not para:
+            continue
+        m = _ASK_HEAD.match(para)
+        stamp, body = (m.group(1), m.group(2)) if m else ("", para)
+        t = _clock(stamp) if stamp else last
+        last = t
+        sm = _ASK_SPK.match(body)
+        who, body = (sm.group(1), body[sm.end():]) if sm else ("", body)
+        head = ("[%s] " % stamp if stamp else "") + (who + ": " if who else "")
+        for piece in _ask_pieces(body, max(80, size - len(head))):
+            lines.append((t, head + piece))
+    chunks, cur = [], None
+    for t, line in lines:
+        if cur is not None and len(cur["text"]) + 1 + len(line) <= size:
+            cur["text"] += "\n" + line
+            continue
+        cur = {"start": t, "end": None, "text": line}
+        chunks.append(cur)
+    try:
+        dur = float(duration or 0)
+    except (TypeError, ValueError):
+        dur = 0.0
+    for i, c in enumerate(chunks):
+        nxt = next((x["start"] for x in chunks[i + 1:] if x["start"] is not None and c["start"] is not None
+                    and x["start"] > c["start"]), None)
+        if c["start"] is not None:
+            c["end"] = nxt if nxt is not None else max(c["start"], dur or c["start"] + 60)
+    return chunks
+
+
+def ask_query(question):
+    """질문의 글자 묶음과 그 무게 배수. 질문하는 말(무엇, 언제 …)은 빼고, 넓은 질문에는 찾을 말을 가볍게 더한다."""
+    weights = {g: 1.0 for g in ask_grams(question) if g not in _ASK_STOP}
+    for pat, words in _ASK_HINTS:
+        if pat.search(question or ""):
+            for g in ask_grams(words):
+                weights.setdefault(g, 0.5)
+    return weights
+
+
+def ask_scores(chunks, question):
+    """조각마다 점수: 질문과 겹치는 글자 묶음의 무게 × 드문 정도(조각 수에 비해 적게 나올수록 크다)."""
+    q = ask_query(question)
+    grams = [ask_grams(c["text"]) for c in chunks]
+    n = len(chunks)
+    df = {}
+    for gs in grams:
+        for g in gs & q.keys():
+            df[g] = df.get(g, 0) + 1
+    idf = {g: math.log(1.0 + n / df[g]) for g in df}
+    return [sum(q[g] * idf[g] for g in gs & q.keys()) for gs in grams]
+
+
+def ask_pick(chunks, question, budget=ASK_BUDGET):
+    """점수가 높은 조각부터 글자 수 한도까지 골라 시간 순서대로 돌려준다. 겹치는 것이 없으면 빈 목록."""
+    scores = ask_scores(chunks, question)
+    order = sorted((i for i, sc in enumerate(scores) if sc > 0), key=lambda i: (-scores[i], i))
+    picked, used = [], 0
+    for i in order:
+        size = len(chunks[i]["text"]) + 2
+        if used + size > budget:
+            continue
+        picked.append(i)
+        used += size
+    return [chunks[i] for i in sorted(picked)]
+
+
+def ask_summary(rec, limit=ASK_SUMMARY_CHARS):
+    """함께 읽힐 요약: 줄 단위로 limit 안쪽까지."""
+    text = (((rec.get("docs") or {}).get("summary") or {}).get("text") or "").strip()
+    out, used = [], 0
+    for line in text.split("\n"):
+        if used + len(line) + 1 > limit:
+            break
+        out.append(line)
+        used += len(line) + 1
+    return "\n".join(out).strip()
+
+
+def ask_context(rec, question):
+    script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or [], timestamps=True).strip()
+    chunks = ask_chunks(script, rec.get("duration"))
+    return {"chunks": ask_pick(chunks, question), "summary": ask_summary(rec)}
+
+
+def prompt_ask(rec, question, ctx):
+    p = ("아래는 녹음을 받아쓴 글에서 질문과 관련 있어 보이는 부분만 시간 순서대로 뽑은 것입니다. "
+         "부분과 부분 사이에는 빠진 이야기가 있을 수 있습니다.\n%s\n\n" % meeting_header(rec))
+    p += spk_rule(rec)
+    if ctx.get("summary"):
+        p += "[이미 만든 요약]\n%s\n[요약 끝]\n\n" % ctx["summary"]
+    p += "[뽑은 부분]\n%s\n[뽑은 부분 끝]\n\n" % "\n…\n".join(c["text"] for c in ctx.get("chunks") or [])
+    p += "[질문]\n%s\n\n" % question
+    p += ("위 [뽑은 부분]%s에 있는 내용만으로 [질문]에 답하세요.\n"
+          "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
+          "- 근거가 된 부분의 시각 표시를 [12:40] 이나 [1:02:03] 처럼 대괄호째 문장 끝에 붙이세요. "
+          "시각 표시는 [뽑은 부분]에 실제로 있는 것만 적힌 모양 그대로 쓰고, 새로 만들거나 바꾸지 마세요.\n"
+          "- 답이 들어 있지 않으면 지어내지 말고 '녹음에서 이 내용은 찾지 못했어요.'라고만 쓰세요."
+          % ("과 [이미 만든 요약]" if ctx.get("summary") else ""))
+    return p
+
+
+def ask_spans(ctx):
+    """답에 남겨도 되는 시각의 범위: 읽힌 조각의 앞뒤, 그리고 읽힌 요약에 적힌 시각 언저리."""
+    spans = [(c["start"] - ASK_NEAR, (c["end"] if c["end"] is not None else c["start"]) + ASK_NEAR)
+             for c in ctx.get("chunks") or [] if c["start"] is not None]
+    for m in STAMP_RE.finditer(ctx.get("summary") or ""):
+        t = _clock(m.group(0)[1:-1])
+        spans.append((t - ASK_NEAR, t + ASK_NEAR))
+    return spans
+
+
+def clean_ask_answer(text, duration, spans):
+    """녹음 길이를 넘거나 읽힌 부분 언저리가 아닌 시각 표시는 AI가 지어낸 것이므로 뗀다."""
+    text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text or "", flags=re.M)   # 닫히지 않은 시각 표시
+    text = drop_late_stamps(text, duration)
+
+    def fix(m):
+        t = _clock(m.group(0)[1:-1])
+        return m.group(0) if any(lo <= t <= hi for lo, hi in spans) else ""
+    text = "\n".join(re.sub(r"[ \t]{2,}", " ", STAMP_RE.sub(fix, line)).rstrip() for line in text.split("\n"))
+    text = re.sub(r"\s+([.,!?])", r"\1", text).strip()
+    return text or ASK_NOT_FOUND
+
+
+def clean_question(q):
+    """질문 다듬기: 줄바꿈과 겹친 빈칸을 한 칸으로. 비었거나 너무 길면 UserError."""
+    q = " ".join(CTRL_RE.sub(" ", q if isinstance(q, str) else "").split())
+    if not q:
+        raise UserError("물어볼 내용을 적어 주세요.")
+    if len(q) > ASK_Q_MAX:
+        raise UserError("질문은 %d자까지 쓸 수 있어요." % ASK_Q_MAX)
+    return q
+
+
+def record_asks(rec):
+    """기록에 남은 질문과 답 (오래된 것부터). 모양이 이상한 것은 뺀다."""
+    out = []
+    items = rec.get("asks") if isinstance(rec.get("asks"), list) else []
+    for a in items:
+        if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str):
+            at = a.get("at")
+            out.append({"q": a["q"], "a": a["a"], "at": at if isinstance(at, (int, float)) else 0})
+    return out[-ASK_KEEP:]
+
+
+def add_ask(rid, q, a):
+    def change(rec):
+        rec["asks"] = (record_asks(rec) + [{"q": q, "a": a, "at": time.time()}])[-ASK_KEEP:]
+    return update_record(rid, change)
+
+
+def clear_asks(rid):
+    return update_record(rid, lambda rec: rec.__setitem__("asks", []))
+
+
+class AskJob(AiJob):
+    """질문 하나에 답을 쓰는 AI 일. 문서를 만드는 일과 같은 자리(_ai_job)를 쓰므로 둘이 같이 돌지 않는다."""
+    def __init__(self, rid, question, model):
+        AiJob.__init__(self, rid, ["ask"], model)
+        self.question = question
+        self.answer = ""
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        with self.lock:
+            d["question"] = self.question
+            d["answer"] = self.answer
+        return d
+
+
+def run_ask_job(job):
+    try:
+        rec = load_record(job.rid)
+        script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
+        if len(script) < 20:
+            raise UserError("물어볼 글이 너무 짧아요.")
+        ctx = ask_context(rec, job.question)
+        if not ctx["chunks"] and not ctx["summary"]:
+            answer = ASK_NOT_FOUND       # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
+        else:
+            if not start_ollama():
+                raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+            if not model_present(job.model, set(refresh_ai_status()["models"])):
+                ai_pull(job)
+            job.set(status="writing", kind="ask", text="", step=0, steps=0)
+            reply = ai_chat(job, prompt_ask(rec, job.question, ctx), max_tokens=ASK_TOKENS)
+            answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
+        add_ask(job.rid, job.question, answer)
+        job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
+        log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("ask cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("ask failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 답을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
 # 창이 닫히면 프로그램도 끝내기
 # ----------------------------------------------------------------------------
 _last_seen = time.time()
@@ -4637,6 +4914,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._terms_extract(q)
             if path in ("/api/record/fix-suggest", "/api/record/fix-apply", "/api/record/fix-undo"):
                 return self._fix_post(path)
+            if path in ("/api/ask", "/api/ask/clear"):
+                return self._ask_post(path)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
@@ -5070,6 +5349,49 @@ class Handler(BaseHTTPRequestHandler):
         with _state_lock:
             if _ai_job is not None and not _ai_job.active:
                 _ai_job = None
+
+    def _ask_post(self, path):
+        """녹음에 물어보기: 질문 하나에 답 쓰기 시작 (/api/ask), 질문과 답 모두 지우기 (/api/ask/clear)."""
+        global _ai_job
+        data = self._read_json(64 * 1024, "요청이 올바르지 않아요.")
+        if data is None:
+            return None
+        rid = data.get("id") if isinstance(data.get("id"), str) else ""
+        try:
+            load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        if path == "/api/ask/clear":
+            with _state_lock:
+                ai = _ai_job
+                if ai is not None and ai.active and isinstance(ai, AskJob) and ai.rid == rid:
+                    return self._send(409, {"error": "답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."})
+                try:
+                    clear_asks(rid)
+                except KeyError:
+                    return self._send(404, {"error": "기록을 찾지 못했어요."})
+            return self._send(200, {"ok": True, "asks": []})
+        try:
+            question = clean_question(data.get("q"))
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        model = data.get("model") if isinstance(data.get("model"), str) else ""
+        model = model.strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": ASK_BUSY})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 물어봐 주세요."})
+            job = AskJob(rid, question, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("ask start:", rid, model)
+        threading.Thread(target=run_ask_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
 
     def _ai_start(self, q):
         global _ai_job

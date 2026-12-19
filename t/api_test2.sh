@@ -292,6 +292,11 @@ TS=$($PY -I -B "$ROOT/t/test_speed.py" 2>&1)
 echo "$TS" | grep -E '(FAIL|ERROR)' | head -5
 check "test_speed.py all passed" "$(echo "$TS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== asking a recording (t/test_ask.py, fake AI)"
+TQ=$($PY -I -B "$ROOT/t/test_ask.py" 2>&1)
+echo "$TQ" | grep -E '(FAIL|ERROR)' | head -5
+check "test_ask.py all passed" "$(echo "$TQ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '
 import sys; sys.path.insert(0, ".")

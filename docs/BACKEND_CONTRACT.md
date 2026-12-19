@@ -315,3 +315,51 @@ with `POST /api/settings {"minutes_style": ...}`).
   `smooth_speakers` (a run of at most 3 s / 30 chars between two runs of the same speaker is given to that speaker
   when the cut falls mid-sentence and the gap is under 1 s; skipped when fewer than half of the segments end with
   sentence punctuation). Both are rules on text and times; they were tested on made-up text only.
+
+## Asking a recording (질문 탭) — added after 1.4.1, VERSION not bumped
+
+The page can ask a question about one record; the local AI answers from the transcript. Nothing leaves the device.
+
+### POST /api/ask   (JSON body)
+`{"id": "<record id>", "q": "<question>", "model"?: "<tag>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+- `q`: white space (newlines, tabs, repeated spaces) is collapsed to one space; empty -> 400
+  `"물어볼 내용을 적어 주세요."`; longer than `ASK_Q_MAX` = 300 chars -> 400 `"질문은 300자까지 쓸 수 있어요."`.
+- `model`: same rule as `/api/ai/start` (bad -> 400 `"AI 모델 이름이 올바르지 않아요."`); missing/empty -> `ai.chosen`.
+  The tag is remembered as `ai_model` like `/api/ai/start` does.
+- Unknown/bad id -> 404. Bad JSON -> 400 `"요청이 올바르지 않아요."`.
+- 409 while a transcription (`"지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."`), any AI job — documents or another
+  question — (`"AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."`) or a speaker split runs. The reverse also holds:
+  `/api/ai/start` and `/api/start` answer 409 while a question is being answered (their existing texts).
+- The work is an ordinary `ai_job` in `/api/state` (one AI job at a time): `kinds` = `["ask"]`, `kind` = `"ask"` while
+  writing, `text` grows as the answer streams, plus `"question"` and `"answer"` (the cleaned answer once `done`). Statuses
+  `starting|pulling|writing|done|error|cancelled`. Cancel with `POST /api/ai/cancel`, forget with `POST /api/ai/reset`.
+  On `done` the pair is already stored in the record; on `error`/`cancelled` nothing is stored.
+
+### POST /api/ask/clear   (JSON body `{"id"}`)
+-> 200 `{"ok": true, "asks": []}`. 404 unknown id; 409 `"답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."` while this record's
+question is being answered.
+
+### Record
+`GET /api/record` adds `"asks": [{"q", "a", "at" (unix s)}, ...]`, oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
+Stored on disk under the same key; records without it give `[]`; malformed entries are skipped.
+
+### How an answer is made (`run_ask_job`)
+- The script (or, if empty, the stored segments with stamps) is cut into chunks of at most `ASK_CHUNK` = 600 chars
+  (`ask_chunks`): paragraphs are joined in order; a longer paragraph is split between sentences and every piece keeps the
+  paragraph's `[stamp] name: ` head. Each chunk knows its start and end (next chunk's start, or the duration).
+- Chunks are scored against the question (`ask_scores`): character bigrams inside words (no packages), each matching bigram
+  weighted by `log(1 + chunks / chunks_with_it)`. Question words (무엇, 언제, 누가, …나요) are ignored; broad questions about
+  decisions / who does what / schedule add related bigrams at half weight (`ask_query`).
+- The best chunks are taken until `ASK_BUDGET` = 3000 chars and given in time order (`ask_pick`). The record's 요약, if any,
+  goes along cut by lines to `ASK_SUMMARY_CHARS` = 900. Together with the instructions this stays near `AI_DIRECT_MAX`
+  (4000), the amount the documents already hand the model in one go on both the installed and the web model.
+- No chunk matches and no summary -> the answer is `ASK_NOT_FOUND` without asking the AI.
+- Prompt (`prompt_ask`): answer only from the excerpts (and summary), in Korean, briefly, cite `[mm:ss]`/`[h:mm:ss]` copied from
+  the excerpts, say plainly when the recording does not contain the answer. `num_predict` = `ASK_TOKENS` = 400.
+- Cleanup (`clean_ask_answer`): unclosed stamps are closed, stamps past the duration are dropped (`drop_late_stamps`), and
+  stamps further than `ASK_NEAR` = 30 s from every supplied chunk or summary stamp are dropped.
+
+### Web version
+`sorigul_web.py` runs an awaited twin of `run_ask_job` through `web_ai_chat`. It writes no `ai_inflight` mark, so a tab that
+was put to sleep while answering never restarts documents or re-asks the question. It calls `bridge.working(true/false)` so
+`backend.js` shows the "keep this tab open" hint while answering. Cancel goes through `/api/ai/cancel` as for documents.
