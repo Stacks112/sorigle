@@ -23,13 +23,14 @@ py.runPython('import sys; sys.path.insert(0, "/sorigul/app"); import sorigul, so
 const W = py.pyimport("sorigul_web");
 
 // ---- 흉내 낸 엔진
-const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [] };
+const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0 };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null;
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
   log(t) { calls.logs.push(String(t)); },
   persist() { calls.persist++; },
-  remember() {},
+  remember(key, json) { calls.marks.push([String(key), JSON.parse(String(json))]); },
+  jobEnded() { calls.ended++; },
   keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); },
   async transcribe(quality, lang, hotwords, cb) {
     calls.transcribe.push({ quality: String(quality), lang: String(lang), hotwords: String(hotwords) });
@@ -127,6 +128,10 @@ ok(rec.docs && rec.docs.summary && /시안은 화요일까지/.test(rec.docs.sum
 ok(calls.chat.length === 1 && /달빛보드 일정/.test(calls.chat[0].prompt) && calls.chat[0].maxTokens === 1800, "chat got the installed prompt");
 ok(req("GET", "/api/state?ai=1").json.ai.choices[0].ready === true, "model shows as ready after first use");
 ok(calls.persist >= 2, "storage is saved after jobs");
+// 탭이 잠들었다 깼을 때 다시 시작하려고 적어 두는 표시
+ok(calls.ended === 1, "the page is told when the transcription job has ended (to drop the stashed recording)");
+let am = calls.marks.filter(m => m[0] === "ai_inflight").map(m => m[1]);
+ok(am.length === 2 && am[0] && am[0].rid === rid && am[0].kinds.join() === "summary" && typeof am[0].model === "string" && am[0].model && am[0].t > 1.7e12 && am[1] === null, "documents job leaves a mark while it runs and clears it when it ends");
 
 // ---- 손으로 회의록 + 할 일
 r = req("POST", "/api/ai/start?id=" + rid + "&kinds=minutes,tasks&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
@@ -134,6 +139,8 @@ ok(r.code === 200, "ai start accepted");
 await until(() => req("GET", "/api/state").json.ai_job.status === "done", "ai job done");
 rec = req("GET", "/api/record?id=" + rid).json;
 ok(rec.docs.minutes && rec.docs.tasks, "minutes and tasks written");
+am = calls.marks.filter(m => m[0] === "ai_inflight").map(m => m[1]);
+ok(am.length === 4 && am[2].rid === rid && am[2].kinds.join() === "minutes,tasks" && am[2].model === "onnx-community/test-model-ONNX" && am[3] === null, "a documents job started by hand is marked with its kinds and model");
 
 // ---- AI 가 실패하면 설치판과 같은 문구
 chatFail = true;
