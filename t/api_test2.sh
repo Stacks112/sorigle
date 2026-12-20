@@ -52,14 +52,14 @@ check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folde
 check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
 
 echo "== settings"
-check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
-check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
+check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": []}'
+check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": []}'
 check "settings bad theme 400" "$(post_code /api/settings '{"theme":"blue"}')" "400"
 check "settings bad theme text" "$(body | J 'd["error"]')" "설정이 올바르지 않아요."
 check "settings bad keep_audio 400" "$(post_code /api/settings '{"keep_audio":"yes"}')" "400"
 check "settings not json 400" "$(post_code /api/settings 'xx')" "400"
 check "settings bad ai_speed 400" "$(post_code /api/settings '{"ai_speed":"turbo"}')" "400"
-check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast"}'
+check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": []}'
 
 echo "== folders"
 check "folders empty" "$(C "$B/api/folders" | J 'd')" '{"folders": []}'
@@ -301,6 +301,11 @@ echo "== bookmarks on script lines (t/test_marks.py)"
 TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
 check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== summary forms (t/test_forms.py, fake AI)"
+TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
+echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
+check "test_forms.py all passed" "$(echo "$TF" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '

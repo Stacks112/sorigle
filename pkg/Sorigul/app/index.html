@@ -298,6 +298,12 @@
   .aibar { margin-bottom: 14px; }
   .aibar select { width: auto; max-width: 220px; min-height: 36px; padding: 4px 10px; font-size: 13.5px; }
   .aibar .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .aibar .formrow { margin-top: 8px; }
+  .aibar .formrow label { font-size: 13.5px; color: var(--soft); }
+  .aibar .formrow .note { flex: 1 1 200px; min-width: 0; }
+  .headsbox { margin-top: 8px; }
+  .headsbox textarea { width: 100%; min-height: 96px; font-size: 13.5px; line-height: 1.5; }
+  .headsbox .row { margin-top: 6px; }
   #ai-error { margin-bottom: 14px; }
   .docview { font-size: 15px; line-height: 1.7; }
   .docview h3 { font-size: 17px; margin: 22px 0 8px; letter-spacing: -.2px; }
@@ -696,6 +702,25 @@
                 <span class="spacer"></span>
                 <label class="sr-only" for="ai-model">AI 모델</label>
                 <select id="ai-model" title="AI 모델"></select>
+              </div>
+              <div class="row formrow hidden" id="form-row">
+                <label for="sum-form">요약 틀</label>
+                <select id="sum-form" title="요약 틀">
+                  <option value="meeting">회의</option>
+                  <option value="lecture">강의·세미나</option>
+                  <option value="interview">면담·인터뷰</option>
+                  <option value="call">통화·상담</option>
+                  <option value="custom">내 틀</option>
+                </select>
+                <span class="note" id="sum-form-note"></span>
+              </div>
+              <div class="headsbox hidden" id="heads-box">
+                <label class="note" for="sum-heads">요약에 쓸 소제목을 한 줄에 하나씩 적어 주세요. 8줄까지, 줄마다 40자까지 쓸 수 있어요.</label>
+                <textarea id="sum-heads" rows="4" spellcheck="false" placeholder="예:&#10;오늘 배운 것&#10;헷갈렸던 점&#10;다음 시간까지 할 것"></textarea>
+                <div class="row">
+                  <button type="button" id="btn-heads-save">내 틀 저장</button>
+                  <span class="note" id="heads-state"></span>
+                </div>
               </div>
               <p class="hint" id="ai-hint"></p>
             </div>
@@ -2765,7 +2790,7 @@
     Object.keys(showing).forEach(function (k) { $("ai-" + k).classList.toggle("hidden", !showing[k]); });
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
     if (showing.ready) {
-      renderModelSelect(); renderMakeLabel();
+      renderModelSelect(); renderMakeLabel(); renderForm();
       $("btn-make").classList.toggle("hidden", docTab === "ask"); $("btn-make-all").classList.toggle("hidden", docTab === "ask");
       $("btn-make").disabled = active; $("btn-make-all").disabled = active;
       if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
@@ -2796,7 +2821,7 @@
     eb.lastChild.textContent = docEditing ? "다 고쳤어요" : "고치기";
     eb.classList.toggle("primary", docEditing);
     $("btn-doc-copy").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : docText(docTab));
-    $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : "";
+    $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : summaryFormNote();
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
     renderAsk();
     aiBusyHere = here;
@@ -2891,6 +2916,16 @@
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!ai || !ai.running) { renderAi(); return; }
+    var form = kinds.indexOf("summary") >= 0 ? chosenForm() : "";
+    if (form === "custom" && headsDirty) {      // 고친 소제목을 먼저 저장하고 만든다
+      saveHeads().then(function (ok) { if (ok) startAi(kinds); });
+      return;
+    }
+    if (form === "custom" && !savedHeads().length) {
+      if (docTab !== "summary") setDocTab("summary");
+      renderForm(); renderHeadsState("소제목을 적고 ‘내 틀 저장’을 누른 뒤에 만들어 주세요."); $("sum-heads").focus();
+      return;
+    }
     var existing = kinds.filter(function (k) { return !!docText(k); });
     if (existing.length) {
       var names = existing.map(function (k) { return KIND_NAME[k]; }).join(", ");
@@ -2900,12 +2935,65 @@
     flushSave();
     $("ai-error").classList.add("hidden");
     var url = "/api/ai/start?id=" + enc(rec.id) + "&kinds=" + enc(kinds.join(",")) + "&model=" + enc(chosenModel());
+    if (form) url += "&form=" + enc(form);
     $("btn-make").disabled = true; $("btn-make-all").disabled = true;
     postJSON(url).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
   }
+  // ---------------------------------------------------------------- 요약 틀: 회의가 아닌 녹음도 그에 맞게 요약한다
+  var FORM_NAME = { meeting: "회의", lecture: "강의·세미나", interview: "면담·인터뷰", call: "통화·상담", custom: "내 틀" };
+  var FORM_HINT = {
+    meeting: "이야기한 주제, 결정된 것, 다음에 할 일로 정리해요.",
+    lecture: "배운 내용을 차례대로, 설명과 예시, 나온 용어, 기억할 것으로 정리해요.",
+    interview: "물은 것과 답의 요지, 눈여겨볼 말, 더 알아볼 것으로 정리해요.",
+    call: "연락한 까닭, 서로 바란 것, 정한 것, 다음에 할 일로 정리해요.",
+    custom: "적어 둔 소제목 아래에 녹음에서 찾은 내용을 써요. 맞는 내용이 없으면 ‘녹음에 없음’이라고 적어요."
+  };
+  var headsDirty = false;
+  function chosenForm() { var v = $("sum-form").value; return FORM_NAME[v] ? v : "meeting"; }
+  function savedHeads() { return settings && Array.isArray(settings.summary_heads) ? settings.summary_heads : []; }
+  function summaryFormNote() {
+    if (typeof FORM_NAME === "undefined" || docTab !== "summary" || !rec || !docText("summary")) return "";
+    var f = (rec.docs.summary && rec.docs.summary.form) || "meeting";
+    return f === "custom" ? "‘내 틀’로 만든 요약이에요." : "‘" + (FORM_NAME[f] || FORM_NAME.meeting) + "’ 틀로 만든 요약이에요.";
+  }
+  function renderForm() {
+    if (typeof FORM_NAME === "undefined") return;
+    var f = chosenForm(), on = docTab === "summary";
+    $("form-row").classList.toggle("hidden", !on);
+    $("heads-box").classList.toggle("hidden", !on || f !== "custom");
+    $("sum-form-note").textContent = FORM_HINT[f];
+    if (!headsDirty && $("sum-heads").value !== savedHeads().join("\n")) $("sum-heads").value = savedHeads().join("\n");
+    if (!$("heads-state").getAttribute("data-msg")) renderHeadsState("");
+  }
+  function renderHeadsState(msg) {
+    var n = savedHeads().length;
+    $("heads-state").setAttribute("data-msg", msg ? "1" : "");
+    $("heads-state").textContent = msg || (headsDirty ? "아직 저장하지 않았어요." :
+      n ? "소제목 " + n + "개를 저장해 두었어요. 요약을 만들 때 이 차례대로 써요." : "아직 저장한 소제목이 없어요.");
+    $("btn-heads-save").disabled = !headsDirty;
+  }
+  function saveHeads() {
+    var lines = $("sum-heads").value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
+    if (lines.length > 8) { renderHeadsState("소제목은 8개까지 넣을 수 있어요."); return Promise.resolve(false); }
+    if (lines.some(function (x) { return x.length > 40; })) { renderHeadsState("소제목은 줄마다 40자까지 쓸 수 있어요."); return Promise.resolve(false); }
+    $("btn-heads-save").disabled = true;
+    return postJSON("/api/settings", { summary_heads: lines }).then(function (res) {
+      if (!res.ok) { renderHeadsState(res.j.error || "저장하지 못했어요."); $("btn-heads-save").disabled = false; return false; }
+      settings = res.j; headsDirty = false; $("sum-heads").value = savedHeads().join("\n");
+      renderHeadsState(savedHeads().length ? "저장했어요. 다음에 만드는 요약부터 이 소제목으로 써요." : "소제목을 모두 지웠어요.");
+      return true;
+    }).catch(function () { renderHeadsState("저장하지 못했어요."); $("btn-heads-save").disabled = false; return false; });
+  }
+  (function () { var f = loadOpts().sumForm; if (FORM_NAME[f]) $("sum-form").value = f; })();
+  $("sum-form").addEventListener("change", function () {
+    var o = loadOpts(); o.sumForm = chosenForm(); saveOpts(o);
+    $("heads-state").setAttribute("data-msg", ""); renderForm();
+  });
+  $("sum-heads").addEventListener("input", function () { headsDirty = true; renderHeadsState(""); });
+  $("btn-heads-save").addEventListener("click", function () { saveHeads(); });
   $("btn-make").addEventListener("click", function () { startAi([docTab]); });
   $("btn-make-all").addEventListener("click", function () { startAi(KINDS); });
   $("btn-ai-cancel").addEventListener("click", function () {
@@ -3429,6 +3517,7 @@
     syncSeg("ai-speed");
     if (typeof renderNewStyle === "function") renderNewStyle();
     if (!styleDirty) { $("set-style").value = settings.minutes_style || ""; renderStyleState(""); }
+    renderForm();
   }
   // 회의록 말투 따라 쓰기: 예전 회의록 하나를 넣어 둔다
   var styleDirty = false;

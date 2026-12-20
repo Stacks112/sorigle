@@ -40,7 +40,7 @@ process.on("exit", stopAll);
   if (!up) { console.log("FAIL server did not start"); process.exit(1); }
 
   const server = async p => (await fetch(base + p)).json();
-  const errors = [], starts = [];
+  const errors = [], starts = [], aiStarts = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(String(e.stack || e)));
   vc.on("error", e => errors.push(String(e)));
@@ -52,6 +52,7 @@ process.on("exit", stopAll);
         const opts = { method: o.method || "GET", headers: o.headers };
         if (typeof o.body === "string") opts.body = o.body; else if (o.body) opts.body = AUDIO;
         if (String(u).startsWith("/api/start")) starts.push(String(u));
+        if (String(u).startsWith("/api/ai/start")) aiStarts.push(String(u));
         return fetch(new URL(u, base), opts);
       };
       w.confirm = () => true;
@@ -950,6 +951,46 @@ process.on("exit", stopAll);
   check("summary: stop works", await until(() => /멈췄어요/.test($4("toast-text").textContent), 15000), $4("toast-text").textContent);
   check("no script errors (speakers page)", errors4.length === 0, errors4.slice(0, 3));
   w4.close();
+
+  // ================================================================ 요약 틀 (회의 / 강의·세미나 / 면담·인터뷰 / 통화·상담 / 내 틀)
+  await w.sorigul.openRecord(rid);
+  w.sorigul.setDocTab("summary");
+  check("form: chooser shown under the make button on the summary tab", await until(() => vis("ai-ready") && vis("form-row") && !$("btn-make").disabled, 15000) &&
+    Array.from($("sum-form").options).map(o => o.value).join() === "meeting,lecture,interview,call,custom" && $("sum-form").value === "meeting" &&
+    !vis("heads-box") && /결정된 것/.test($("sum-form-note").textContent));
+  check("form: existing summary says it was written as a meeting", $("doc-note").textContent === "‘회의’ 틀로 만든 요약이에요.", $("doc-note").textContent);
+  w.sorigul.setDocTab("minutes");
+  check("form: chooser hidden on other tabs", !vis("form-row") && !vis("heads-box") && $("doc-note").textContent === "");
+  w.sorigul.setDocTab("summary");
+  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
+  check("form: own headings editor shows for 내 틀", vis("heads-box") && $("heads-state").textContent === "아직 저장한 소제목이 없어요." && $("btn-heads-save").disabled);
+  const nStart = aiStarts.length;
+  $("btn-make").click(); await sleep(300);
+  check("form: 내 틀 without saved headings does not start", aiStarts.length === nStart && /내 틀 저장/.test($("heads-state").textContent) && (await server("/api/state")).ai_job === null, $("heads-state").textContent);
+  type("sum-heads", "오늘 배운 것\n\n궁금한 점\n");
+  check("form: unsaved headings noted", $("heads-state").textContent === "아직 저장하지 않았어요." && !$("btn-heads-save").disabled);
+  $("btn-heads-save").click();
+  check("form: headings saved in settings", await until(async () => JSON.stringify((await server("/api/settings")).summary_heads) === JSON.stringify(["오늘 배운 것", "궁금한 점"]), 4000) &&
+    await until(() => /저장했어요/.test($("heads-state").textContent), 2000) && $("sum-heads").value === "오늘 배운 것\n궁금한 점", $("heads-state").textContent);
+  $("sum-form").value = "lecture"; $("sum-form").dispatchEvent(new w.Event("change"));
+  check("form: editor hides again for a fixed form, choice remembered", !vis("heads-box") && /용어/.test($("sum-form-note").textContent) && JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}").sumForm === "lecture", w.localStorage.getItem("sorigul.newOptions"));
+  $("btn-make").click();
+  check("form: start call carries the form", await until(() => aiStarts.length === nStart + 1, 3000) && /&kinds=summary&.*&form=lecture$/.test(aiStarts[nStart]), aiStarts.slice(nStart));
+  check("form: lecture summary written and labelled", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "lecture"), 60000) &&
+    await until(() => $("doc-note").textContent === "‘강의·세미나’ 틀로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "한눈에 보기|핵심 내용|설명과 예시|나온 용어|기억하거나 찾아볼 것", 4000),
+    [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
+  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
+  type("sum-heads", "오늘 배운 것\n궁금한 점\n다음 준비");
+  $("btn-make").click();
+  check("form: unsaved 내 틀 headings are saved first, then the summary starts", await until(() => aiStarts.length === nStart + 2, 4000) && /&form=custom$/.test(aiStarts[nStart + 1]) &&
+    JSON.stringify((await server("/api/settings")).summary_heads) === JSON.stringify(["오늘 배운 것", "궁금한 점", "다음 준비"]), aiStarts.slice(nStart));
+  check("form: 내 틀 summary under exactly those headings", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "custom"), 60000) &&
+    await until(() => $("doc-note").textContent === "‘내 틀’로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "오늘 배운 것|궁금한 점|다음 준비", 4000),
+    [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
+  $("sum-form").value = "meeting"; $("sum-form").dispatchEvent(new w.Event("change"));
+  $("tab-minutes").click(); $("btn-make").click();
+  check("form: minutes start without a form", await until(() => aiStarts.length === nStart + 3, 3000) && !/form=/.test(aiStarts[nStart + 2]), aiStarts.slice(nStart));
+  await until(() => !vis("ai-run") && vis("ai-ready"), 60000);
 
   // ================================================================ 마무리
   const html2 = d.documentElement.outerHTML;

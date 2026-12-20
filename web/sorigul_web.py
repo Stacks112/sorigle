@@ -291,7 +291,8 @@ def _ai_mark(job):
     """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다."""
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
-            "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "t": int(time.time() * 1000)}))
+            "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
+            "t": int(time.time() * 1000)}))
     except Exception:
         pass
 

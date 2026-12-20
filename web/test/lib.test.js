@@ -309,6 +309,14 @@ function covers(ws, total) {
   check("resume: a record id with odd characters is refused", rp({ ai: Object.assign({}, ma, { rid: "a/b?c" }) }) === null && rp({ ai: Object.assign({}, ma, { rid: 5 }) }) === null && rp({ ai: Object.assign({}, ma, { rid: "../x" }), job: mj }).do === "transcribe");
   check("resume: marks older than six hours or from the future are ignored", rp({ job: Object.assign({}, mj, { t: NOW - 7 * H }) }) === null && rp({ ai: Object.assign({}, ma, { t: NOW + 1000 }) }) === null && rp({ job: { q: "", t: NOW - 1 } }) === null && rp({ job: { q: "x", t: 0 } }) === null);
   check("resume: stops after three automatic restarts within an hour", rp({ job: mj, resumes: [NOW - 50 * 60 * 1000, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }) === null && rp({ job: mj, resumes: [NOW - 3 * H, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: [NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: "x" }).do === "transcribe");
+  const pf = rp({ ai: Object.assign({}, ma, { kinds: ["summary"], form: "lecture" }) });
+  check("resume: an interrupted summary keeps its form; odd or missing forms fall back to meeting", pf && pf.form === "lecture" && pa.form === "meeting" &&
+    rp({ ai: Object.assign({}, ma, { form: "x<y" }) }).form === "meeting" && rp({ ai: Object.assign({}, ma, { form: "custom" }) }).form === "custom", [pf, pa]);
+  const rf = { docs: { summary: { text: "가", form: "lecture" }, minutes: { text: "나" } } }, rold = { docs: { summary: { text: "가" } } };
+  check("missing docs: a summary in another form counts as missing (re-make cut off), same form or no form given does not",
+    L.missingDocs(rf, ["summary", "minutes"], "interview").join() === "summary" && L.missingDocs(rf, ["summary", "minutes"], "lecture").join() === "" &&
+    L.missingDocs(rf, ["summary"]).join() === "" && L.missingDocs(rold, ["summary"], "meeting").join() === "" && L.missingDocs(rold, ["summary"], "call").join() === "summary" &&
+    L.missingDocs(rf, ["minutes"], "call").join() === "");
   check("missing docs: only kinds with no text yet", L.missingDocs({ docs: { summary: { text: "가" }, minutes: { text: "  " } } }, ["summary", "minutes", "tasks"]).join() === "minutes,tasks" && L.missingDocs(null, ["summary"]).join() === "summary" && L.missingDocs({ docs: {} }, null).length === 0);
   // ---- 일하는 동안의 안내와 끝났다는 알림
   const wh = L.workHint("default"), wg = L.workHint("granted");
