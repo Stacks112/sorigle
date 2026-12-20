@@ -181,6 +181,37 @@
   .list-empty { padding: 48px 16px; text-align: center; color: var(--muted); }
   .list-empty b { display: block; color: var(--ink); font-size: 16px; margin-bottom: 4px; }
   .list-empty button { margin-top: 14px; }
+  /* 목록 / 달력 보기 */
+  .viewsw { display: inline-flex; flex: none; border: 1px solid var(--line-strong); border-radius: 10px; padding: 2px; gap: 2px; background: var(--field); }
+  .viewsw button { border: 0; min-height: 32px; padding: 0 12px; border-radius: 8px; background: transparent; color: var(--soft); }
+  .viewsw button[aria-pressed="true"], .viewsw button[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf); color: var(--leaf-ink); }
+  .cal-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .cal-head h3 { font-size: 17px; min-width: 120px; text-align: center; font-variant-numeric: tabular-nums; }
+  .cal-head .cal-today { margin-left: auto; }
+  .cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .cal-week { font-size: 12.5px; font-weight: 600; color: var(--muted); text-align: center; padding: 4px 0; }
+  .cal-week span:first-child { color: var(--clay-ink); }
+  button.cal-cell {
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 3px; min-height: 86px; padding: 6px 7px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-weight: 400; text-align: left; white-space: normal; min-width: 0;
+  }
+  .cal-cell .cal-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .cal-cell .cal-d { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; min-width: 24px; height: 24px; line-height: 24px; text-align: center; border-radius: 999px; }
+  .cal-cell .cal-n { padding: 3px 7px; font-variant-numeric: tabular-nums; }
+  .cal-cell .cal-t { display: block; font-size: 12px; color: var(--soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cal-cell.out { opacity: .45; background: transparent; }
+  .cal-cell.today .cal-d { background: var(--leaf); color: var(--leaf-ink); }
+  .cal-cell[aria-pressed="true"] { border-color: var(--leaf); box-shadow: inset 0 0 0 1px var(--leaf); }
+  .cal-day { margin-top: 18px; }
+  .cal-day h3 { font-size: 15px; margin-bottom: 8px; }
+  .cal-day .note { display: block; padding: 6px 2px; }
+  @media (max-width: 560px) {
+    .cal-week, .cal-grid { gap: 2px; }
+    button.cal-cell { min-height: 52px; padding: 4px 2px; align-items: center; }
+    .cal-cell .cal-top { flex-direction: column; gap: 2px; }
+    .cal-cell .cal-t { display: none; }
+    .cal-cell .cal-n { padding: 2px 5px; font-size: 11px; }
+  }
 
   /* ---------- 진행 화면 ---------- */
   .run-wrap { max-width: 720px; margin: 0 auto; padding: 48px 32px; }
@@ -403,6 +434,8 @@
   .seg label.on { border-color: var(--leaf); background: var(--leaf-pale); }
   .seg label.on b { color: var(--leaf-strong); }
   #quality label.trial { grid-column: 1 / -1; }
+  .seg.seg3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  @media (max-width: 560px) { .seg.seg3 { grid-template-columns: 1fr; } }
   .seg label:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   .optnote { font-size: 12.5px; color: var(--muted); font-weight: 400; line-height: 1.5; }
   .toggle-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -554,6 +587,10 @@
           <div class="rtop">
             <h2 id="list-title">전체 기록</h2>
             <div class="searchbox"><i data-icon="search"></i><input id="rec-q" type="search" placeholder="제목이나 내용으로 찾기" aria-label="기록 찾기"></div>
+            <div class="viewsw" role="group" aria-label="기록 보는 방식">
+              <button type="button" id="vw-list" aria-pressed="true">목록</button>
+              <button type="button" id="vw-cal" aria-pressed="false">달력</button>
+            </div>
           </div>
           <table class="rtable" id="rec-table">
             <colgroup><col><col style="width:84px"><col style="width:100px"><col style="width:112px"><col style="width:48px"></colgroup>
@@ -569,6 +606,21 @@
             <button type="button" id="page-prev"><i data-icon="left"></i>이전</button>
             <span id="page-text"></span>
             <button type="button" id="page-next">다음<i data-icon="right"></i></button>
+          </div>
+          <div class="cal hidden" id="cal">
+            <div class="cal-head">
+              <button type="button" class="icon-btn" id="cal-prev" aria-label="이전 달"><i data-icon="left"></i></button>
+              <h3 id="cal-title" aria-live="polite"></h3>
+              <button type="button" class="icon-btn" id="cal-next" aria-label="다음 달"><i data-icon="right"></i></button>
+              <button type="button" class="cal-today" id="cal-today">오늘</button>
+            </div>
+            <div class="cal-week" aria-hidden="true"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
+            <div class="cal-grid" id="cal-grid" role="group" aria-labelledby="cal-title"></div>
+            <div class="cal-day" id="cal-day">
+              <h3 id="cal-day-title"></h3>
+              <div class="card rlist hidden" id="cal-day-list"></div>
+              <span class="note" id="cal-day-note"></span>
+            </div>
           </div>
         </div>
       </div>
@@ -792,6 +844,16 @@
         <div class="card recbox">
           <label class="field">제목<input id="recorder-title" maxlength="100"></label>
           <label class="field">메모 <span class="optnote">녹음하면서 적어 두고 싶은 내용 (선택)</span><textarea id="recorder-memo" maxlength="5000"></textarea></label>
+          <div class="field hidden" role="radiogroup" aria-labelledby="rec-src-label" id="rec-src-wrap">
+            <span id="rec-src-label">무엇을 녹음할까요</span>
+            <div class="seg seg3" id="rec-src">
+              <label class="on"><input type="radio" name="rec-src" value="mic" checked><b>마이크</b><span>내 앞에서 나는 소리</span></label>
+              <label><input type="radio" name="rec-src" value="screen"><b>화면 소리</b><span>온라인 회의에서 들리는 소리</span></label>
+              <label><input type="radio" name="rec-src" value="both"><b>마이크 + 화면 소리</b><span>내 목소리와 상대 목소리를 함께</span></label>
+            </div>
+            <span class="optnote hidden" id="rec-src-hint">시작을 누르면 브라우저가 어떤 탭이나 창을 공유할지 물어봐요. 회의가 열린 곳을 고르고, 그 창 아래쪽의 ‘소리도 공유’ 칸을 꼭 켜 주세요. 회의를 브라우저 탭으로 열었다면 그 탭을 고르는 게 소리가 가장 잘 담겨요. 화면은 남기지 않고 소리만 녹음해요.</span>
+            <span class="optnote hidden" id="rec-src-tell">녹음을 시작하기 전에 함께하는 분들께 녹음한다고 꼭 알려 주세요.</span>
+          </div>
           <div class="recbar">
             <span class="recdot" id="rec-dot"></span>
             <span class="timer" id="rec-timer" aria-live="off">00:00</span>
@@ -1578,6 +1640,7 @@
     $("pager").classList.toggle("hidden", pages <= 1);
     $("page-text").textContent = (page + 1) + " / " + pages;
     $("page-prev").disabled = page <= 0; $("page-next").disabled = page >= pages - 1;
+    applyListView(list);
   }
   function starButton(r, onChange) {
     var s = el("button", "icon-btn ghost star-btn"); s.type = "button";
@@ -1640,6 +1703,104 @@
   $("sort-created").addEventListener("click", function () { sortDesc = !sortDesc; page = 0; renderRecords(); });
   $("page-prev").addEventListener("click", function () { if (page > 0) { page--; renderRecords(); } });
   $("page-next").addEventListener("click", function () { page++; renderRecords(); });
+
+  // ---------------------------------------------------------------- 달력으로 보기 (목록과 같은 filtered() 결과를 날짜별로 나눠 보여 준다)
+  var LS_LISTVIEW = "sorigul.listView";
+  var listView = (function () { try { return localStorage.getItem(LS_LISTVIEW) === "cal" ? "cal" : "list"; } catch (e) { return "list"; } })();
+  var calMonth = null, calSel = "", calFocusKey = "";   // 보고 있는 달의 1일, 고른 날, 키보드로 옮겨 다니는 날 ("YYYY-MM-DD")
+  var WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
+  function dayKey(d) { return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); }
+  function keyDate(k) { var p = k.split("-").map(Number); return new Date(p[0], p[1] - 1, p[2], 12); }
+  function inCalMonth(k) { var d = keyDate(k); return d.getFullYear() === calMonth.getFullYear() && d.getMonth() === calMonth.getMonth(); }
+  function setListView(v) {
+    listView = v === "cal" ? "cal" : "list";
+    try { localStorage.setItem(LS_LISTVIEW, listView); } catch (e) {}
+    renderRecords();
+  }
+  function applyListView(list) {
+    var cal = listView === "cal";
+    $("vw-list").setAttribute("aria-pressed", cal ? "false" : "true");
+    $("vw-cal").setAttribute("aria-pressed", cal ? "true" : "false");
+    var showCal = cal && recordsLoaded && records.length > 0;   // 기록이 하나도 없으면 목록과 같은 빈 화면 안내만 보인다
+    $("cal").classList.toggle("hidden", !showCal);
+    if (!cal) return;
+    $("rec-table").classList.add("hidden"); $("pager").classList.add("hidden");
+    if (showCal) { $("list-empty").classList.add("hidden"); renderCal(list); }
+  }
+  function renderCal(list) {
+    if (!calMonth) { var t = new Date(); calMonth = new Date(t.getFullYear(), t.getMonth(), 1, 12); }
+    var y = calMonth.getFullYear(), m = calMonth.getMonth(), q = $("rec-q").value.trim();
+    $("cal-title").textContent = y + "년 " + (m + 1) + "월";
+    var byDay = {};
+    list.forEach(function (r) { var k = dayKey(new Date((r.created || 0) * 1000)); (byDay[k] = byDay[k] || []).push(r); });
+    Object.keys(byDay).forEach(function (k) { byDay[k].sort(function (a, b) { return (a.created || 0) - (b.created || 0); }); });
+    var lead = new Date(y, m, 1, 12).getDay(), days = new Date(y, m + 1, 0, 12).getDate(), cells = Math.ceil((lead + days) / 7) * 7;
+    var todayKey = dayKey(new Date()), monthCount = 0;
+    if (!calFocusKey || !inCalMonth(calFocusKey)) calFocusKey = calSel && inCalMonth(calSel) ? calSel : inCalMonth(todayKey) ? todayKey : dayKey(calMonth);
+    var grid = $("cal-grid"); clear(grid);
+    for (var i = 0; i < cells; i++) {
+      var d = new Date(y, m, 1 - lead + i, 12), k = dayKey(d), items = byDay[k] || [], inMonth = d.getMonth() === m;
+      if (inMonth) monthCount += items.length;
+      var b = el("button", "cal-cell" + (inMonth ? "" : " out") + (k === todayKey ? " today" : "")); b.type = "button";
+      b.setAttribute("data-day", k);
+      b.setAttribute("aria-pressed", k === calSel ? "true" : "false");
+      b.setAttribute("aria-label", (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + WEEKDAY[d.getDay()] + "요일" + (k === todayKey ? ", 오늘" : "") +
+        ", " + (items.length ? "기록 " + items.length + "개" : "기록 없음"));
+      b.tabIndex = k === calFocusKey ? 0 : -1;
+      var top = el("span", "cal-top"); top.setAttribute("aria-hidden", "true");
+      top.appendChild(el("span", "cal-d", String(d.getDate())));
+      if (items.length) top.appendChild(el("span", "badge cal-n", String(items.length)));
+      b.appendChild(top);
+      items.slice(0, 2).forEach(function (r) { var t = el("span", "cal-t", r.title || "녹음"); t.setAttribute("aria-hidden", "true"); b.appendChild(t); });
+      (function (key) { b.addEventListener("click", function () { selectCalDay(key); }); })(k);
+      grid.appendChild(b);
+    }
+    var dl = $("cal-day-list"), note = $("cal-day-note"), head = $("cal-day-title"); clear(dl);
+    if (calSel && inCalMonth(calSel)) {
+      var sd = keyDate(calSel), picked = byDay[calSel] || [];
+      head.textContent = (sd.getMonth() + 1) + "월 " + sd.getDate() + "일 " + WEEKDAY[sd.getDay()] + "요일" + (picked.length ? " · 기록 " + picked.length + "개" : "");
+      picked.forEach(function (r) {
+        var b = el("button", "rrow"); b.type = "button"; b.setAttribute("data-id", r.id);
+        b.appendChild(el("span", "ttlwrap")).appendChild(el("b", null, r.title || "녹음"));
+        b.appendChild(el("span", "when", fmtDate(r.created).slice(11)));
+        b.appendChild(el("span", "len", fmtLen(r.duration)));
+        b.addEventListener("click", function () { openRecord(r.id); });
+        dl.appendChild(b);
+      });
+      note.textContent = picked.length ? "" : q ? "이날은 ‘" + q + "’ 로 찾은 기록이 없어요." : "이날은 기록이 없어요.";
+    } else {
+      head.textContent = "";
+      note.textContent = monthCount ? "이 달에 기록이 " + monthCount + "개 있어요. 날짜를 누르면 그날 기록이 여기에 나와요."
+        : q ? "이 달에는 ‘" + q + "’ 로 찾은 기록이 없어요." : "이 달에는 기록이 없어요. 이전 달 단추로 지난 기록을 볼 수 있어요.";
+    }
+    head.classList.toggle("hidden", !head.textContent);
+    dl.classList.toggle("hidden", !dl.firstChild);
+    note.classList.toggle("hidden", !note.textContent);
+  }
+  function showCalMonth(d, focusKey) {
+    calMonth = new Date(d.getFullYear(), d.getMonth(), 1, 12);
+    calFocusKey = focusKey || "";
+    renderRecords();
+    if (focusKey) { var b = $("cal-grid").querySelector('[data-day="' + focusKey + '"]'); if (b) b.focus(); }
+  }
+  function selectCalDay(k) { calSel = k; showCalMonth(keyDate(k), k); }
+  $("vw-list").addEventListener("click", function () { setListView("list"); });
+  $("vw-cal").addEventListener("click", function () { setListView("cal"); });
+  $("cal-prev").addEventListener("click", function () { showCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() - 1, 1, 12)); });
+  $("cal-next").addEventListener("click", function () { showCalMonth(new Date(calMonth.getFullYear(), calMonth.getMonth() + 1, 1, 12)); });
+  $("cal-today").addEventListener("click", function () { var t = new Date(); selectCalDay(dayKey(t)); });
+  $("cal-grid").addEventListener("keydown", function (e) {
+    var k = e.target && e.target.getAttribute && e.target.getAttribute("data-day");
+    var step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+    if (!k || !step) return;
+    e.preventDefault();
+    var d = keyDate(k); d.setDate(d.getDate() + step);
+    var nk = dayKey(d);
+    if (!inCalMonth(nk)) { showCalMonth(d, nk); return; }
+    Array.prototype.forEach.call($("cal-grid").children, function (b) { b.tabIndex = b.getAttribute("data-day") === nk ? 0 : -1; });
+    calFocusKey = nk;
+    var nb = $("cal-grid").querySelector('[data-day="' + nk + '"]'); if (nb) nb.focus();
+  });
 
   // ---------------------------------------------------------------- 폴더
   var nameSubmit = null;
@@ -3603,6 +3764,7 @@
     $("btn-rec-pause").lastChild.textContent = recState.paused ? "이어서" : "잠깐 멈춤";
     $("rec-dot").classList.toggle("on", a && !recState.paused);
     $("rec-timer").textContent = fmtClock(recElapsed() / 1000);
+    renderRecSource();
   }
   function micError(err) {
     var n = err && err.name;
@@ -3614,40 +3776,110 @@
       return "다른 프로그램이 마이크를 쓰고 있는 것 같아요. 화상 회의 프로그램 등을 닫은 뒤 다시 눌러 주세요.";
     return "녹음을 시작하지 못했어요. 마이크 연결을 확인한 뒤 다시 눌러 주세요.";
   }
+  // 녹음할 소리: 마이크 / 화면 소리(공유한 탭·창·화면의 소리) / 둘을 섞은 소리. 화면 소리는 getDisplayMedia 가 있는 창에서만 고를 수 있다.
+  function canShareSound() { var md = navigator.mediaDevices; return !!(md && typeof md.getDisplayMedia === "function"); }
+  function recSource() {
+    if (!canShareSound()) return "mic";
+    var r = document.querySelector('input[name="rec-src"]:checked');
+    return r ? r.value : "mic";
+  }
+  function renderRecSource() {
+    var can = canShareSound(), src = recSource(), share = src !== "mic";
+    $("rec-src-wrap").classList.toggle("hidden", !can);
+    syncSeg("rec-src");
+    $("rec-src-hint").classList.toggle("hidden", !share);
+    $("rec-src-tell").classList.toggle("hidden", !share);
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="rec-src"]'), function (r) { r.disabled = recState.active; });
+  }
+  function shareError(err) {
+    var n = err && err.name;
+    if (n === "NoAudio") return "공유한 곳의 소리가 함께 오지 않았어요. 다시 시작을 누르고, 공유할 곳을 고르는 창에서 ‘소리도 공유’ 칸을 켠 뒤 공유해 주세요. 회의가 열린 브라우저 탭을 고르면 소리가 가장 잘 담겨요.";
+    if (n === "NoMix") return "이 창에서는 마이크와 화면 소리를 섞을 수 없어요. ‘마이크’나 ‘화면 소리’ 하나만 골라 녹음해 주세요.";
+    if (n === "NotAllowedError" || n === "AbortError" || n === "PermissionDeniedError")
+      return "공유할 곳을 고르지 않아서 녹음을 시작하지 않았어요. 다시 시작을 누르고 회의가 열린 탭이나 창을 골라 주세요.";
+    return "화면 소리를 가져오지 못했어요. 다시 시작을 눌러 주세요.";
+  }
+  function stopStream(s) { if (s) s.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); }
+  // 고른 소리를 열어 { stream: 녹음할 흐름, owned: 끝날 때 멈출 흐름들, ctx: 섞을 때 쓴 오디오 처리기, shared: 화면 소리 흐름 } 을 돌려준다
+  function openSource(src) {
+    var md = navigator.mediaDevices;
+    var mic = function () {
+      return md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
+        .catch(function (err) { err.mic = true; throw err; });
+    };
+    if (src === "mic") return mic().then(function (s) { return { stream: s, owned: [s], ctx: null, shared: null }; });
+    // 공유 창은 단추를 누른 바로 그때 열어야 해서 화면 소리를 먼저 묻는다
+    return md.getDisplayMedia({ video: true, audio: true }).then(function (disp) {
+      disp.getVideoTracks().forEach(function (t) { try { t.stop(); } catch (e) {} try { disp.removeTrack(t); } catch (e) {} });
+      if (!disp.getAudioTracks().length) { stopStream(disp); throw { name: "NoAudio" }; }
+      if (src === "screen") return { stream: disp, owned: [disp], ctx: null, shared: disp };
+      var AC = window.AudioContext || window.webkitAudioContext;
+      return mic().then(function (m) {
+        var ctx = null;
+        try {
+          if (!AC) throw 0;
+          ctx = new AC();
+          var dest = ctx.createMediaStreamDestination();
+          ctx.createMediaStreamSource(m).connect(dest);
+          ctx.createMediaStreamSource(disp).connect(dest);
+          return { stream: dest.stream, owned: [m, disp], ctx: ctx, shared: disp };
+        } catch (e) {
+          if (ctx) { try { ctx.close(); } catch (x) {} }
+          stopStream(m); stopStream(disp); throw { name: "NoMix" };
+        }
+      }, function (err) { stopStream(disp); throw err; });
+    });
+  }
   function startRecording() {
     recMsg(""); $("rec-save").classList.add("hidden");
-    var md = navigator.mediaDevices;
+    var md = navigator.mediaDevices, src = recSource();
     if (!md || !md.getUserMedia || typeof window.MediaRecorder !== "function") {
       recMsg("이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이나 녹음기로 녹음한 뒤 ‘파일 받아쓰기’로 올려 주세요.");
       return;
     }
     $("btn-rec-start").disabled = true;
-    md.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
-      var MR = window.MediaRecorder, mime = "";
+    openSource(src).then(function (got) {
+      var stream = got.stream, MR = window.MediaRecorder, mime = "";
       if (MR.isTypeSupported) {
         if (MR.isTypeSupported("audio/webm;codecs=opus")) mime = "audio/webm;codecs=opus";
         else if (MR.isTypeSupported("audio/webm")) mime = "audio/webm";
       }
       var mr;
       try { mr = mime ? new MR(stream, { mimeType: mime }) : new MR(stream); }
-      catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); throw e; }
-      recState = { active: true, paused: false, mr: mr, stream: stream, chunks: [], startAt: Date.now(), acc: 0, tick: null, ctx: null, raf: null, mime: mime || "audio/webm", discard: false, blob: null };
+      catch (e) { got.owned.forEach(stopStream); if (got.ctx) { try { got.ctx.close(); } catch (x) {} } throw e; }
+      recState = { active: true, paused: false, mr: mr, stream: stream, owned: got.owned, source: src, chunks: [], startAt: Date.now(), acc: 0, tick: null, ctx: got.ctx, raf: null, mime: mime || "audio/webm", discard: false, blob: null, done: false, shareEnded: false };
       mr.ondataavailable = function (e) { if (e.data && e.data.size) recState.chunks.push(e.data); };
       mr.onstop = finishRecording;
       mr.start(1000);
       recState.tick = setInterval(renderRecUI, 250);
-      startLevel(stream);
+      if (got.shared) {
+        // 브라우저의 ‘공유 중지’를 누르면 화면 소리가 끝난다: 그때까지 녹음한 것으로 마친다
+        var st = recState;
+        got.shared.getAudioTracks().forEach(function (t) {
+          t.addEventListener("ended", function () {
+            if (recState !== st || !st.active || st.done) return;
+            st.shareEnded = true;
+            if (st.mr.state === "inactive") finishRecording(); else stopRecording();
+          });
+        });
+      }
+      startLevel(stream, got.ctx);
       renderRecUI();
-    }).catch(function (err) { $("btn-rec-start").disabled = false; recMsg(micError(err)); });
+    }).catch(function (err) {
+      $("btn-rec-start").disabled = false;
+      recMsg(err && err.mic ? micError(err) : src === "mic" ? micError(err) : shareError(err));
+      renderRecUI();
+    });
   }
-  function startLevel(stream) {
+  function startLevel(stream, ctx) {
     var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
+    if (!AC && !ctx) return;
     try {
-      var ctx = new AC(), src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
+      ctx = ctx || new AC();
+      recState.ctx = ctx;
+      var src = ctx.createMediaStreamSource(stream), an = ctx.createAnalyser();
       an.fftSize = 512; src.connect(an);
       var buf = new Uint8Array(an.fftSize);
-      recState.ctx = ctx;
       var loop = function () {
         if (!recState.active) return;
         an.getByteTimeDomainData(buf);
@@ -3662,8 +3894,9 @@
   function cleanupRecording() {
     clearInterval(recState.tick);
     if (recState.raf) cancelAnimationFrame(recState.raf);
-    if (recState.stream) recState.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
-    if (recState.ctx) { try { recState.ctx.close(); } catch (e) {} }
+    if (recState.stream) stopStream(recState.stream);
+    (recState.owned || []).forEach(stopStream);
+    if (recState.ctx) { try { recState.ctx.close(); } catch (e) {} recState.ctx = null; }
     $("rec-level").style.width = "0%";
   }
   function pauseRecording() {
@@ -3685,14 +3918,17 @@
     recState.active = false; cleanupRecording(); renderRecUI();
   }
   function finishRecording() {
+    if (recState.done) return;
+    recState.done = true;
     var discard = recState.discard;
     recState.active = false; cleanupRecording();
     var blob = new Blob(recState.chunks, { type: recState.mime || "audio/webm" });
     recState.chunks = [];
     renderRecUI();
     if (discard) return;
-    if (!blob.size) { recMsg("녹음된 소리가 없어요. 마이크를 확인한 뒤 다시 녹음해 주세요."); return; }
+    if (!blob.size) { recMsg(recState.source && recState.source !== "mic" ? "녹음된 소리가 없어요. 공유할 곳의 소리가 함께 오는지 확인한 뒤 다시 녹음해 주세요." : "녹음된 소리가 없어요. 마이크를 확인한 뒤 다시 녹음해 주세요."); return; }
     recState.blob = blob;
+    if (recState.shareEnded) toast("화면 공유가 끝나서 녹음을 마쳤어요. 녹음한 데까지 받아쓸게요.");
     uploadRecording();
   }
   function uploadRecording() {
@@ -3707,6 +3943,7 @@
     });
   }
   $("btn-rec-start").addEventListener("click", startRecording);
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="rec-src"]'), function (r) { r.addEventListener("change", renderRecSource); });
   $("btn-rec-pause").addEventListener("click", pauseRecording);
   $("btn-rec-stop").addEventListener("click", stopRecording);
   $("btn-rec-retry").addEventListener("click", function () { recMsg(""); $("rec-save").classList.add("hidden"); uploadRecording(); });
