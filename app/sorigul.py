@@ -2135,7 +2135,12 @@ def get_settings():
     keep = d.get("keep_audio") if isinstance(d.get("keep_audio"), bool) else True
     style = d.get("minutes_style") if isinstance(d.get("minutes_style"), str) else ""
     speed = d.get("ai_speed") if d.get("ai_speed") in AI_SPEEDS else AI_SPEEDS[0]
-    return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX], "ai_speed": speed}
+    try:
+        heads = clean_heads(d.get("summary_heads") or [])
+    except UserError:
+        heads = []
+    return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX], "ai_speed": speed,
+            "summary_heads": heads}
 
 
 def update_settings(change):
@@ -2618,11 +2623,13 @@ def ai_install_run(job):
 
 
 class AiJob:
-    def __init__(self, rid, kinds, model):
+    def __init__(self, rid, kinds, model, form="meeting"):
         self.id = uuid.uuid4().hex
         self.rid = rid
         self.kinds = list(kinds)
         self.model = model
+        self.form = form if form in SUMMARY_FORMS else "meeting"     # 요약 틀 (요약에만 쓴다)
+        self.heads = get_settings()["summary_heads"] if self.form == "custom" else []   # 시작할 때의 '내 틀'로 끝까지 간다
         self.status = "starting"  # starting, pulling, notes, writing, done, error, cancelled
         self.kind = ""            # 지금 쓰고 있는 문서
         self.step = 0
@@ -2668,7 +2675,7 @@ class AiJob:
                 "done_kinds": list(self.done_kinds), "error": self.error,
                 "pull_done": self.pull_done, "pull_total": self.pull_total,
                 "elapsed": round((self.t_end or time.time()) - self.t_start, 1),
-                "speed": self.speed, "proc": self.proc,
+                "speed": self.speed, "proc": self.proc, "form": self.form,
                 "eta": None if (self.eta_at is None or self.t_end) else max(0, int(self.eta_at - time.time())),
             }
 
@@ -2965,7 +2972,170 @@ def condense_script(script):
     return "\n\n".join(out)
 
 
-def prompt_doc(kind, rec, source, label, style=""):
+# ---- 요약 틀: 회의 / 강의·세미나 / 면담·인터뷰 / 통화·상담 / 내 틀 ----
+# 녹음이 늘 회의는 아니다. 회의 틀은 예전과 똑같이 쓰고, 다른 틀은 정해 둔 소제목 아래에 녹음의 내용을 쓴다.
+# 메모와 부분 정리(make_notes, make_digest)는 틀과 상관없이 같으므로 그대로 다시 쓴다. 틀은 요약에만 쓰고 회의록과 할 일은 그대로다.
+SUMMARY_FORMS = ("meeting", "lecture", "interview", "call", "custom")
+SUMMARY_FORM_NAMES = {"meeting": "회의", "lecture": "강의·세미나", "interview": "면담·인터뷰", "call": "통화·상담", "custom": "내 틀"}
+SUMMARY_HEADS_MAX = 8       # '내 틀' 소제목 수
+SUMMARY_HEAD_CHARS = 40     # 소제목 하나의 글자 수
+SUMMARY_NONE = "녹음에 없음"  # 녹음에 그 소제목에 맞는 내용이 없을 때 그 아래에 쓰는 말
+AI_FORM_SRC_CHARS = 3600    # 긴 녹음을 회의 아닌 틀로 쓸 때 읽히는 정리의 글자 수 (회의록 말투 따라 쓰기와 같은 1800 토큰 안에서 쓴다)
+# 틀마다: (무슨 녹음인지, 어떻게 쓸지, [(소제목, 그 아래에 쓸 것)], 형식을 못 지켰을 때 정리를 넣을 소제목의 차례)
+FORM_SPECS = {
+    "lecture": ("강의나 세미나", "무엇을 배웠는지 다시 보며 복습할 수 있게", [
+        ("한눈에 보기", "이 강의에서 가장 중요한 내용 2~3개"),
+        ("핵심 내용", "다룬 내용을 나온 차례대로, 생각 하나에 한 줄"),
+        ("설명과 예시", "이해를 돕는 설명이나 예시 가운데 남겨 둘 만한 것"),
+        ("나온 용어", "'용어: 뜻' 꼴로. 글에서 뜻을 풀어 준 용어만"),
+        ("기억하거나 찾아볼 것", "꼭 기억하라고 한 것, 과제, 더 찾아보라고 한 것"),
+    ], 1),
+    "interview": ("면담이나 인터뷰", "무엇을 묻고 어떻게 답했는지 드러나게", [
+        ("한눈에 보기", "이 면담으로 알게 된 가장 중요한 것 2~3개"),
+        ("질문과 답", "'질문 → 답의 요지' 꼴로, 물은 차례대로"),
+        ("눈여겨볼 말", "그대로 옮겨 둘 만한 말. 누가 한 말인지 함께"),
+        ("더 알아볼 것", "다시 묻거나 확인해야 할 것"),
+    ], 1),
+    "call": ("통화나 상담", "왜 연락했고 무엇을 정했는지 드러나게", [
+        ("연락한 까닭", "이 통화나 상담을 한 까닭"),
+        ("서로 바란 것", "누가 무엇을 부탁하거나 바랐는지, 쪽마다 따로"),
+        ("정한 것", "서로 정하거나 합의한 것"),
+        ("다음에 할 일", "누가 무엇을 언제까지 하는지"),
+    ], 1),
+}
+
+
+def clean_heads(value):
+    """'내 틀' 소제목: 글자열 목록(또는 줄마다 하나씩 적은 글). 앞뒤 빈칸과 '#', '-'는 떼고 빈 줄은 뺀다. 틀리면 UserError."""
+    if isinstance(value, str):
+        value = value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not isinstance(value, list) or not all(isinstance(h, str) for h in value):
+        raise UserError("소제목이 올바르지 않아요.")
+    out = []
+    for raw in value:
+        h = re.sub(r"^[#\-*•\s]+", "", raw).strip()
+        if not h:
+            continue
+        if CTRL_RE.search(h):
+            raise UserError("소제목에 쓸 수 없는 글자가 있어요.")
+        if len(h) > SUMMARY_HEAD_CHARS:
+            raise UserError("소제목은 %d자까지 쓸 수 있어요." % SUMMARY_HEAD_CHARS)
+        if _task_key(h) in [_task_key(x) for x in out]:
+            raise UserError("같은 소제목이 두 번 있어요.")
+        out.append(h)
+    if len(out) > SUMMARY_HEADS_MAX:
+        raise UserError("소제목은 %d개까지 넣을 수 있어요." % SUMMARY_HEADS_MAX)
+    return out
+
+
+def form_spec(form, heads=None):
+    """틀의 (무슨 녹음인지, 어떻게 쓸지, [(소제목, 쓸 것)], 정리를 넣을 소제목의 차례). 회의 틀은 None."""
+    if form == "custom":
+        return ("", "", [(h, "") for h in (heads or [])], 0)
+    return FORM_SPECS.get(form)
+
+
+def form_ask(form, heads, stamps):
+    """회의가 아닌 틀의 요약 부탁. 소제목을 그 차례 그대로 쓰게 한다."""
+    what, aim, spec, _main = form_spec(form, heads)
+    lead = ("이 녹음은 %s입니다. 이 내용을 읽지 않은 사람도 %s 요약하세요." % (what, aim) if what
+            else "이 내용을 읽지 않은 사람이 바로 이해하도록, 아래 소제목마다 그에 맞는 내용을 찾아 요약하세요.")
+    body = "\n\n".join("## %s\n- (%s) [시각]" % (h, guide or "이 소제목에 맞는 내용") for h, guide in spec)
+    return (
+        lead + " 아래 형식을 그대로 지키세요.\n"
+        "소제목은 아래에 적힌 것만, 적힌 차례대로, 글자를 바꾸지 말고 '## '로 시작해 쓰세요. 다른 소제목은 만들지 마세요.\n"
+        "내용은 '- '로 시작하는 짧은 항목으로 씁니다. 글에 그 소제목에 맞는 내용이 없으면 그 아래에 '- %s'이라고만 쓰세요. "
+        "글에 없는 내용은 지어내지 마세요.\n" % SUMMARY_NONE + stamps + "\n" + body
+    )
+
+
+def digest_capped(topics, limit=AI_FORM_SRC_CHARS):
+    """부분마다 정리한 것을 limit 글자 안쪽으로: 주제마다 앞쪽 항목부터 남기고, 그래도 길면 줄 단위로 자른다."""
+    keep = AI_PART_POINTS
+    while True:
+        text = digest_text([{"title": t["title"], "points": t["points"][:keep]} for t in topics])
+        if len(text) <= limit or keep <= 2:
+            break
+        keep -= 1
+    if len(text) > limit:
+        text = text[:limit].rsplit("\n", 1)[0]
+    return text
+
+
+_FORM_HEAD = re.compile(r"^\s*(?:#{1,6}\s*(.+?)\s*#*|\*\*(.+?)\*\*\s*[:：]?)\s*$")
+_FORM_ITEM = re.compile(r"^(?:[-*•]\s*|\d{1,2}[.)]\s+)")
+_FORM_ECHO = re.compile(r"^\((?:[^()]*)\)$")          # 형식 보기의 '(…)'를 그대로 옮긴 줄
+_FORM_EMPTY = {"없음", "녹음에없음", "해당없음", "내용없음", "글에없음", "확인필요"}
+
+
+def fit_form(text, heads, main=0, fallback=None):
+    """AI가 쓴 요약을 틀의 소제목대로 다시 짠다: 소제목은 heads 그대로 그 차례로, 내용이 없는 소제목에는 '- 녹음에 없음'.
+    AI가 소제목을 조금 바꿔 썼으면 낱말이 겹치는 것으로 맞춘다. 첫 소제목 앞의 머리말과 틀에 없는 소제목은 버린다.
+    맞는 소제목이 하나도 없으면 AI가 쓴 항목을 모두 heads[main] 아래에 넣는다. 그래도 쓸 것이 없으면 fallback(정리한 항목 줄 목록)을 넣는다."""
+    sections, loose, cur = [], [], None
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        m = _FORM_HEAD.match(line)
+        if m:
+            cur = [(m.group(1) or m.group(2) or "").strip(" *:#"), []]
+            sections.append(cur)
+            continue
+        body = _FORM_ITEM.sub("", line).replace("[시각]", "").strip()
+        if not body or _FORM_ECHO.match(STAMP_RE.sub("", body).strip()):
+            continue
+        if _task_key(STAMP_RE.sub("", body)) in _FORM_EMPTY:
+            continue
+        (cur[1] if cur is not None else loose).append("- " + body)
+    keys = [_task_key(h) for h in heads]
+    got = [None] * len(heads)
+    used = set()
+    for exact in (True, False):
+        for i, k in enumerate(keys):
+            if got[i] is not None or not k:
+                continue
+            for j, (title, _lines) in enumerate(sections):
+                t = _task_key(title)
+                if j in used or not t:
+                    continue
+                if t == k if exact else (k in t or t in k):
+                    got[i] = j
+                    used.add(j)
+                    break
+    body = [[] for _ in heads]
+    if any(g is not None for g in got):
+        for i, j in enumerate(got):
+            if j is not None:
+                body[i] = sections[j][1]
+    elif heads:
+        body[main] = loose + [l for _t, lines in sections for l in lines]
+        if not body[main] and fallback:
+            body[main] = list(fallback)
+    out = []
+    for h, lines in zip(heads, body):
+        seen, keep = set(), []
+        for l in lines:
+            k = _task_key(STAMP_RE.sub("", l))
+            if k and k not in seen:
+                seen.add(k)
+                keep.append(l)
+        out.append("## %s\n%s" % (h, "\n".join(keep) if keep else "- " + SUMMARY_NONE))
+    return "\n\n".join(out)
+
+
+def form_summary(form, heads, reply, duration, topics=None):
+    """회의가 아닌 틀의 요약을 마무리한다: 닫히지 않은 시각 표시를 닫고, 녹음보다 늦은 시각 표시는 떼고, 소제목을 틀대로 맞춘다."""
+    _what, _aim, spec, main = form_spec(form, heads)
+    text = drop_late_stamps(clean_doc("summary", reply), duration)
+    fallback = None
+    if topics:
+        fallback = [drop_late_stamps("- %s: %s" % (t["title"], body), duration) if t.get("title") else
+                    drop_late_stamps("- " + body, duration) for t in topics for _k, body in t["points"]]
+    return fit_form(text, [h for h, _g in spec], main, fallback)
+
+
+def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
     head = "아래는 녹음을 %s입니다.\n%s\n\n" % (
         "받아쓴 글" if label == "받아쓴 글" else "받아쓴 글에서 차례대로 뽑은 메모", meeting_header(rec))
     if label == "받아쓴 글":
@@ -2974,7 +3144,9 @@ def prompt_doc(kind, rec, source, label, style=""):
     head += "[%s]\n%s\n[%s 끝]\n\n" % (label, source, label)
     stamps = STAMP_RULE.replace("받아쓴 글의 문단 앞에는", "%s에는" % ("받아쓴 글의 문단 앞" if label == "받아쓴 글"
                                                               else "메모의 줄 끝"))
-    if kind == "summary":
+    if kind == "summary" and form_spec(form, heads):
+        ask = form_ask(form, heads, stamps)
+    elif kind == "summary":
         ask = (
             "이 내용을 읽지 않은 사람이 바로 이해하도록 요약하세요. 아래 형식을 그대로 지키세요.\n"
             "소제목은 '## '로 시작하는 짧은 말(15자 안쪽)로, 내용은 '- '로 시작하는 짧은 항목으로 씁니다.\n"
@@ -3739,7 +3911,8 @@ def run_ai_job(job):
                 else:
                     topics = make_digest(job, rec, source)
                     update_record(job.rid, lambda r: r.__setitem__("digest", {"hash": h2, "topics": topics}))
-            if label == "메모" and rows is None:
+            form_doc = kind == "summary" and job.form != "meeting"     # 회의가 아닌 틀의 요약은 할 일 줄을 쓰지 않는다
+            if label == "메모" and rows is None and not form_doc:
                 had = ((rec.get("docs") or {}).get("tasks") or {}).get("text") or ""
                 if "tasks" not in job.kinds and task_rows(had):
                     rows = had          # 이미 만들어 둔(고쳤을 수도 있는) 할 일을 그대로 쓴다
@@ -3753,6 +3926,11 @@ def run_ai_job(job):
                     rows = tasks_by_parts(job, rec, topics)
             if kind == "tasks" and rows is not None:
                 text = rows
+            elif form_doc:      # 요약 틀: 긴 녹음은 정리한 것을 줄여 읽히고, 짧은 녹음은 받아쓴 글을 통째로 읽힌다
+                fsrc = digest_capped(topics) if by_parts else src
+                reply = ai_chat(job, prompt_doc(kind, rec, fsrc, lab, form=job.form, heads=job.heads), max_tokens=1800)
+                text = form_summary(job.form, job.heads, drop_cut_tail(reply) if by_parts else reply,
+                                    rec.get("duration"), topics if by_parts else None)
             elif by_parts and kind == "summary":
                 lead = ai_chat(job, prompt_lead(rec, digest_text(topics)), max_tokens=AI_LEAD_TOKENS, live=False)
                 text = build_summary(topics, lead_lines(lead, topics), task_rows(rows))
@@ -3765,6 +3943,10 @@ def run_ai_job(job):
                 text = ai_chat(job, prompt_doc(kind, rec, src, lab, style), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
             text = clean_doc(kind, text)
             doc = {"text": text, "made": time.time(), "model": job.model}
+            if kind == "summary":       # 어느 틀로 썼는지 남긴다 (예전 기록에는 없다: 회의)
+                doc["form"] = job.form
+                if job.form == "custom":
+                    doc["heads"] = list(job.heads)
             update_record(job.rid, lambda r, k=kind, d=doc: r.setdefault("docs", {}).__setitem__(k, d))
             with job.lock:
                 job.done_kinds.append(kind)
@@ -5144,6 +5326,11 @@ class Handler(BaseHTTPRequestHandler):
                 if data["ai_speed"] not in AI_SPEEDS:
                     return self._send(400, {"error": "설정이 올바르지 않아요."})
                 change["ai_speed"] = data["ai_speed"]
+            if "summary_heads" in data:
+                try:
+                    change["summary_heads"] = clean_heads(data["summary_heads"])
+                except UserError as e:
+                    return self._send(400, {"error": str(e)})
             if change:
                 update_settings(change)
             return self._send(200, get_settings())
@@ -5483,6 +5670,11 @@ class Handler(BaseHTTPRequestHandler):
         model = (q.get("model") or "").strip()
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
             return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        form = q.get("form") or "meeting"       # 요약 틀. 없으면 회의 (예전과 같다)
+        if form not in SUMMARY_FORMS:
+            return self._send(400, {"error": "요약 틀이 올바르지 않아요."})
+        if form == "custom" and "summary" in kinds and not get_settings()["summary_heads"]:
+            return self._send(400, {"error": "‘내 틀’의 소제목을 먼저 적고 저장해 주세요."})
         with _state_lock:
             if _current is not None and _current.active:
                 return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
@@ -5490,10 +5682,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
             if _spk_job is not None and _spk_job.active:
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
-            job = AiJob(rid, kinds, model)
+            job = AiJob(rid, kinds, model, form)
             _ai_job = job
         update_settings({"ai_model": model})
-        log("ai job start:", rid, ",".join(kinds), model)
+        log("ai job start:", rid, ",".join(kinds), model, form)
         threading.Thread(target=run_ai_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 
