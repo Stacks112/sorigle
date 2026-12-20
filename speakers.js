@@ -240,7 +240,7 @@
       if (opts.onProgress) opts.onProgress((w + 1) / nWin * 0.97);
     }
     var strong = items.filter(function (it) { return it.emb; });
-    if (!strong.length) return { turns: [], speakers: 0 };
+    if (!strong.length) return { turns: [], speakers: 0, voices: [] };
     // 묶을 지문이 너무 많으면 긴 것부터 고르고, 나머지는 가까운 묶음에 붙입니다.
     var CAP = 700, core = strong;
     if (strong.length > CAP) core = strong.slice().sort(function (a, b) { return b.weight - a.weight; }).slice(0, CAP);
@@ -277,8 +277,11 @@
     // 사람 번호는 처음 말한 차례대로
     var order = {}, nSpk = 0;
     turns.forEach(function (t) { if (!(t[2] in order)) order[t[2]] = nSpk++; t[2] = order[t[2]]; });
+    // 목소리 기억하기: 사람마다의 목소리 중심(길이 1)을 사람 번호 자리에 둡니다
+    var voices = [];
+    for (var c4 in order) voices[order[c4]] = Array.from(cents[c4]);
     if (opts.onProgress) opts.onProgress(1);
-    return { turns: turns, speakers: nSpk };
+    return { turns: turns, speakers: nSpk, voices: voices };
   }
 
   /** 칸마다의 사람 번호(-1 = 말 없음) → [[시작, 끝, 사람]]. 0.3초보다 짧은 조각은 버리고, 같은 사람의 0.5초 안쪽 틈은 잇습니다. */
@@ -304,6 +307,8 @@
     SR: SR, WIN: WIN, HOP: HOP, POWERSET: POWERSET,
     SEG_MODEL: "onnx-community/pyannote-segmentation-3.0",
     EMB_REPO: "Wespeaker/wespeaker-voxceleb-resnet34-LM", EMB_FILE: "voxceleb_resnet34_LM", EMB_MB: 27, SEG_MB: 6,
+    // 목소리 벡터를 만든 방식의 이름. 다른 이름의 벡터와는 견주지 않습니다 (설치판과도 따로). 만드는 방식을 바꾸면 v 를 올립니다.
+    VOICE_MODEL: "web/wespeaker-voxceleb-resnet34-LM/window-centroid/v1",
     fbank: fbank, readWindow: readWindow, gather: gather, normalize: normalize, cluster: cluster, smooth: smooth, diarize: diarize
   };
 })(typeof self !== "undefined" ? self : globalThis);
