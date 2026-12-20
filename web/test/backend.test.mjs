@@ -24,7 +24,7 @@ const W = py.pyimport("sorigul_web");
 
 // ---- 흉내 낸 엔진
 const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
-let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null;
+let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null;
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
   log(t) { calls.logs.push(String(t)); },
@@ -49,7 +49,7 @@ const bridge = {
   async diarize(rid, speakers, cb) {
     calls.diarize.push({ rid: String(rid), speakers: String(speakers) });
     cb("spk", 0.5, 0, ""); await sleep(5);
-    return JSON.stringify({ ok: true, duration: 16, turns: [[0, 3.6, 0], [4, 7.6, 1], [8, 11.6, 0], [12, 15.6, 1]] });
+    return JSON.stringify(Object.assign({ ok: true, duration: 16, turns: [[0, 3.6, 0], [4, 7.6, 1], [8, 11.6, 0], [12, 15.6, 1]] }, voiceStub || {}));
   },
   async chat(model, system, prompt, maxTokens, cb) {
     calls.chat.push({ model: String(model), prompt: String(prompt), maxTokens });
@@ -304,6 +304,44 @@ req("POST", "/api/record/save?id=" + imp, new TextEncoder().encode(JSON.stringif
 ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[]", "bookmark dropped when the script loses its line");
 req("POST", "/api/record/mark?id=" + imp + "&t=0&on=1");
 ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length === 0, "bookmark unset");
+
+// ---- 목소리 기억하기: 일꾼이 돌려준 목소리 벡터를 파이썬이 기록에 두고, 다음 녹음에서 이름을 붙인다 (지어낸 벡터)
+{
+  const v0 = req("GET", "/api/record?id=" + rid).json;
+  ok(JSON.stringify(v0.speaker_voices) === "[]" && JSON.stringify(v0.speaker_auto) === "[]", "voices: a split without voice vectors still works and has none");
+  ok(JSON.stringify(req("GET", "/api/voices").json) === JSON.stringify({ voices: [], max: 50, on: true }), "voices: empty list at first");
+  voiceStub = { voices: [[0.9, 0.1, 0, 0], [0, 0.1, 0.95, 0]], voice_model: "web/test/v1" };
+  const start = async () => {
+    ok(req("POST", "/api/start?name=v.m4a&lang=ko&quality=fast&speakers=auto", new Uint8Array([120])).code === 200, "voices: start");
+    const d = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "voices job");
+    req("POST", "/api/reset");
+    return d.job.record_id;
+  };
+  const r1 = await start();
+  let v = req("GET", "/api/record?id=" + r1);
+  ok(JSON.stringify(v.json.speaker_voices) === "[1,2]" && !/vecs|spk_voices|0\.9/.test(v.text), "voices: the record knows who has a voice, the vectors stay out of the response");
+  const disk = JSON.parse(new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + r1 + ".json")));
+  ok(disk.spk_voices && disk.spk_voices.model === "web/test/v1" && disk.spk_voices.vecs["2"].length === 4, "voices: the vectors are kept in the browser's records folder with the model name");
+  const rn = req("POST", "/api/record/speaker-name?id=" + r1 + "&n=2&name=" + encodeURIComponent("한빛나") + "&remember=1");
+  ok(rn.code === 200 && rn.json.voice_saved === "한빛나", "voices: remembered while renaming " + rn.text);
+  ok(py.FS.analyzePath("/sorigul/기록/_voices.json").exists, "voices: the list sits with the records (saved to browser storage)");
+  const lst = req("GET", "/api/voices");
+  ok(lst.json.voices.length === 1 && lst.json.voices[0].name === "한빛나" && !/0\.9|vec/.test(lst.text), "voices: list shows names only");
+  const r2 = await start();
+  v = req("GET", "/api/record?id=" + r2).json;
+  ok(JSON.stringify(v.speaker_auto) === JSON.stringify([{ n: 2, name: "한빛나" }]) && v.speaker_names[1].name === "한빛나" && /\] 한빛나: /.test(v.script), "voices: the second recording names the remembered voice");
+  ok(!/0\.9|vecs/.test(req("GET", "/api/record/srt?id=" + r2).text + req("GET", "/api/record/text?id=" + r2 + "&ts=1").text), "voices: exports carry names, not vectors");
+  ok(!calls.logs.some((l) => /0\.95|vecs/.test(l)), "voices: nothing about the vectors in the log");
+  const un = req("POST", "/api/record/speaker-unvoice?id=" + r2 + "&n=2");
+  ok(un.code === 200 && un.json.speaker_names[1].name === "참석자 2" && un.json.speaker_auto.length === 0, "voices: undo restores 참석자 2");
+  // 다른 모델의 벡터와는 견주지 않는다
+  voiceStub = { voices: [[0.9, 0.1, 0, 0], [0, 0.1, 0.95, 0]], voice_model: "web/other/v9" };
+  const r3 = await start();
+  ok(req("GET", "/api/record?id=" + r3).json.speaker_auto.length === 0, "voices: vectors from another model are not compared");
+  voiceStub = null;
+  ok(req("POST", "/api/voices/clear").json.voices.length === 0, "voices: clear");
+  [r1, r2, r3].forEach((x) => req("POST", "/api/record/delete?id=" + x));
+}
 
 // ---- 지우기, 내보내기
 ok(/첫 문장입니다/.test(req("GET", "/api/record/text?id=" + imp).text), "text export");

@@ -150,6 +150,38 @@ re-labelled, `spk_names` entry of `n` dropped, paragraph prefixes in `script` re
 Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
 `script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
 
+### Remembering voices (2026-12-20, version string unchanged)
+A speaker the user has named can be remembered; later splits label that voice by name instead of `참석자 N`.
+Vectors never leave the device: they are not logged, not sent by any route below, and not in any export (txt, srt, print/PDF, copy).
+- Record keys (on disk only): `spk_voices` = `{"model": "<embedding model id>", "vecs": {"<n>": [floats, length 1]}}`, written
+  whenever speakers are split (new transcription with speakers, or `/api/record/speakers`); a split without vectors removes it.
+  `spk_auto` = `{"<n>": "<name>"}`: names put on by voice. A manual rename of `n` drops its entry; a merge averages the two vectors.
+  Records split before this feature have no `spk_voices` and cannot be remembered from until split again.
+- `GET /api/record` adds `"speaker_voices": [n, ...]` (speakers that have a vector, no vector values) and
+  `"speaker_auto": [{"n", "name"}]` (names recognised by voice that are still shown).
+- `POST /api/record/speaker-name?...&remember=1`: after the rename, stores the voice of the speaker now showing `name`.
+  200 = the record view plus `"voice_saved": "<name>"`, or `"voice_error": "<Korean text>"` when it could not be stored (no vector:
+  `"이 참석자는 목소리 정보가 없어서 기억할 수 없어요. 말한 사람을 다시 나누면 기억할 수 있어요."`; default name `참석자 N`;
+  list full). The rename itself has happened either way.
+- `POST /api/record/speaker-unvoice?id=&n=` -> record view; speaker `n` shows `참석자 n` again in that record (script prefixes
+  rewritten, `spk_auto` entry dropped). 400 `"되돌릴 이름이 없어요."` when `n` has no recognised name, bad `n` 400, unknown record 404.
+- Store `기록/_voices.json` (web: the records folder in browser storage) `{"voices": [{"name","model","vec","updated","count","recs"}]}`,
+  at most `VOICE_MAX` = 50 names (400-style `voice_error` `"목소리는 50명까지 기억할 수 있어요. …"`). Remembering the same name
+  (same model) again updates the vector as a running average re-normalized to length 1, and `count` + 1 (the same record twice is not added twice).
+- `GET /api/voices` -> `{"voices": [{"name", "updated" (unix s), "count"}], "max": 50, "on": bool}` (no vectors, newest first).
+  `POST /api/voices/delete?name=` (400 `"그 이름의 목소리를 찾지 못했어요."`), `POST /api/voices/clear`,
+  `POST /api/voices/switch?on=0|1` (400 `"설정이 올바르지 않아요."`) -> the same shape. Deleting never changes names already in records.
+  The switch is stored as settings key `voice_match` (default true; `GET /api/settings` does not show it).
+- Matching (right after a split, `apply_voice_names`): cosine similarity between each speaker's vector and the remembered ones of the
+  **same model id** only. A name is given when the best is `>= VOICE_MATCH_MIN` (0.60) and ahead of the second-best name by
+  `>= VOICE_MATCH_MARGIN` (0.10); one name per speaker and one speaker per name (two speakers wanting the same name: only a winner
+  ahead by the margin gets it); a name another speaker already shows is skipped; switch off = nothing matched. Any error leaves the split as is.
+- Vectors: installed = `sorigul.py --diarize` computes one vector per speaker with `sherpa_onnx.SpeakerEmbeddingExtractor` on the same
+  `embedding.onnx`, from that speaker's longest turns (>= 1 s, pieces of at most 15 s, up to 30 s), duration-weighted mean; model id
+  `VOICE_MODEL`. The out file is then `{"turns", "voices": {"<label>": [...]}, "model"}`; on any failure it stays the old turn list.
+  Web = the clustering centroids from `web/speakers.js` (`voices[label]`), model id `SorigulSpk.VOICE_MODEL`, passed by `backend.js`
+  as `voices`/`voice_model` of the `diarize` result. FAKE mode: `fake_voices` (same vector for the same fake label, model `fake/v1`).
+
 ### 1.4.0 POST /api/record/speakers?id=&n=auto|2..8
 Splits an existing record by speaker (needs the kept audio and stored segments). 200 `{"ok": true, "id"}` and the
 work shows up as `speakers.job` in `/api/state`. 400: bad `n` (`"설정이 올바르지 않아요."`), parts not installed (`SPK_MISSING`

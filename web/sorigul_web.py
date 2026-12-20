@@ -115,7 +115,10 @@ def _ctx_diarize(audio, speakers, cancel, on_progress=None):
     turns = _CTX.get("turns")
     if turns is None:
         raise RuntimeError("no speaker turns")
-    return [(float(a), float(b), int(c)) for a, b, c in turns]
+    # 목소리 기억하기: 일꾼이 참석자마다의 목소리 벡터(번호가 자리인 목록)와 모델 이름을 함께 돌려준다
+    voices = _CTX.get("voices")
+    return S.with_voices([(float(a), float(b), int(c)) for a, b, c in turns],
+                         voices if isinstance(voices, (list, dict)) else None, str(_CTX.get("voice_model") or ""))
 
 
 # ----------------------------------------------------------------------------
@@ -154,7 +157,7 @@ async def web_run_job(job):
                     error=res.get("error") or "받아쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
             return
         duration = float(res.get("duration") or 0)
-        turns = None
+        turns, voices = None, None
         if job.speakers and job.segments:
             job.set(status="speakers")
             sp = await _call("diarize", "", job.speakers, cb)
@@ -163,9 +166,12 @@ async def web_run_job(job):
                 return
             if sp.get("ok"):
                 turns = sp.get("turns") or []
+                voices = (sp.get("voices"), sp.get("voice_model"))
         t_start = job.t_start
         _CTX.clear()
         _CTX.update(samples=int(duration * 16000), turns=turns)
+        if voices:
+            _CTX.update(voices=voices[0], voice_model=voices[1])
         try:
             _REAL["run_job"](job)       # 설치판의 마무리: 글 파일, 기록, '받아쓴 뒤 자동으로'
         finally:
@@ -216,7 +222,8 @@ async def web_run_spk_job(job):
                     error=sp.get("error") or "말한 사람을 나누는 중에 문제가 생겼어요. 다시 시도해 주세요.")
             return
         _CTX.clear()
-        _CTX.update(samples=int(float(sp.get("duration") or 1.0) * 16000), turns=sp.get("turns") or [])
+        _CTX.update(samples=int(float(sp.get("duration") or 1.0) * 16000), turns=sp.get("turns") or [],
+                    voices=sp.get("voices"), voice_model=sp.get("voice_model"))
         try:
             _REAL["run_spk_job"](job)
         finally:

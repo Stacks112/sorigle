@@ -302,6 +302,11 @@ TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
 check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== remembering voices (t/test_voices.py, fake diarizer and made-up vectors)"
+TV=$($PY -I -B "$ROOT/t/test_voices.py" 2>&1)
+echo "$TV" | grep -E '(FAIL|ERROR)' | head -5
+check "test_voices.py all passed" "$(echo "$TV" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5

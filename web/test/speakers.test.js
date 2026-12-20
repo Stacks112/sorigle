@@ -60,5 +60,25 @@ var fb = S.fbank(wave);
 ok(fb && fb.frames > 90 && fb.frames < 100 && fb.data.length === fb.frames * 80, "1초 소리의 틀 수");
 ok(Array.prototype.every.call(fb.data, Number.isFinite), "값이 모두 수");
 
-console.log("RESULT: " + pass + " passed, " + fail + " failed");
-process.exit(fail ? 1 : 0);
+// 목소리 기억하기: diarize 는 사람 번호 자리마다 목소리 중심(길이 1)과 모델 이름을 함께 돌려줍니다 (흉내 낸 모델, 지어낸 벡터)
+(async function () {
+  ok(typeof S.VOICE_MODEL === "string" && /^web\//.test(S.VOICE_MODEL), "목소리 모델 이름은 웹판 것");
+  var frames = Math.ceil(S.WIN / S.HOP), calls = 0;
+  var models = {
+    segment: async function () { var d = new Float32Array(frames * 7); for (var f = 0; f < frames; f++) d[f * 7 + 1] = 5; return { data: d, frames: frames }; },
+    // 창 차례대로 불리므로, 앞 네 창(0~20초)은 한 사람, 뒤 창은 다른 사람의 벡터를 돌려줍니다
+    embed: async function () { var w = calls++; return w < 4 ? Float32Array.from([3, 0.1, 0, 0]) : Float32Array.from([0, 0.2, 2, 0]); }
+  };
+  var res = await S.diarize(models, new Float32Array(S.SR * 40), { step: S.WIN / 2 });
+  ok(res.speakers === 2 && res.turns[0][2] === 0, "두 사람으로 나눔 (" + res.speakers + ")");
+  ok(Array.isArray(res.voices) && res.voices.length === 2, "사람마다 목소리 하나");
+  var a = res.voices[0], b = res.voices[1];
+  var len = function (v) { return Math.sqrt(v.reduce(function (s, x) { return s + x * x; }, 0)); };
+  ok(Math.abs(len(a) - 1) < 1e-5 && Math.abs(len(b) - 1) < 1e-5, "목소리 벡터는 길이 1");
+  ok(a[0] > 0.99 && b[2] > 0.99, "먼저 말한 사람(0번)의 목소리가 0번 자리에");
+  ok(Array.isArray(a) && !(a instanceof Float32Array), "JSON 으로 넘길 수 있는 보통 배열");
+  var empty = await S.diarize({ segment: async function () { return { data: new Float32Array(frames * 7), frames: frames }; }, embed: models.embed }, new Float32Array(S.SR * 12), {});
+  ok(empty.speakers === 0 && Array.isArray(empty.voices) && empty.voices.length === 0, "말소리가 없으면 목소리도 없음");
+  console.log("RESULT: " + pass + " passed, " + fail + " failed");
+  process.exit(fail ? 1 : 0);
+})();
