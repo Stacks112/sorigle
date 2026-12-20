@@ -3140,6 +3140,8 @@ def form_summary(form, heads, reply, duration, topics=None):
 AI_FORM_PIECE_CHARS = 3000  # 한 번에 보여 주는 줄 목록의 글자 수
 AI_FORM_PICKS = 8           # 소제목 하나가 목록 한 덩어리에서 고르는 줄 수
 AI_FORM_PICK_TOKENS = 64    # 번호를 답하는 길이(토큰)
+AI_FORM_HEAD_MAX = 12       # 소제목 하나에 AI가 골라 넣는 줄 수 (갈래가 붙어 바로 들어가는 줄은 세지 않는다)
+FORM_HEAD_MAX = {"연락한 까닭": 3}    # 한두 줄이면 되는 소제목
 FORM_LEAD = "한눈에 보기"    # 이 소제목은 줄을 고르지 않고 가장 중요한 세 가지를 따로 쓰게 한다
 FORM_WHAT = {"lecture": "강의", "interview": "면담", "call": "통화"}
 # 정리할 때 이미 갈래를 붙여 둔 줄('결정', '일정')은 묻지 않고 그 소제목에 넣는다
@@ -3151,12 +3153,12 @@ def form_lines(topics):
     return [(k, ("%s: %s" % (t["title"], body)) if t.get("title") else body) for t in topics for k, body in t["points"]]
 
 
-def prompt_pick(rec, listing, head, guide):
+def prompt_pick(rec, listing, head, guide, want=AI_FORM_PICKS):
     return (
         "녹음 내용을 정리한 줄의 목록입니다.\n%s\n\n[목록]\n%s\n[목록 끝]\n\n"
-        "이 가운데 '%s'에 넣을 줄을 고르세요.%s 딱 맞는 줄만 고르고, 맞는 줄이 없으면 0이라고만 쓰세요.\n"
+        "이 가운데 '%s'에 넣을 줄을 고르세요.%s 딱 맞는 줄만 %d개까지 고르고, 맞는 줄이 없으면 0이라고만 쓰세요.\n"
         "고른 번호만 쉼표로 나눠 한 줄로 쓰세요. 예: 2, 5, 9"
-    ) % (meeting_header(rec), listing, head, " '%s'에는 이런 것을 넣습니다: %s." % (head, guide) if guide else "")
+    ) % (meeting_header(rec), listing, head, " '%s'에는 이런 것을 넣습니다: %s." % (head, guide) if guide else "", want)
 
 
 def read_pick(reply, lo, hi, want=AI_FORM_PICKS):
@@ -3201,16 +3203,19 @@ def form_by_parts(job, rec, form, heads, topics):
     step = 0
     for j in ask:
         h, guide = spec[j]
-        picks = [i for i, (k, _b) in enumerate(lines, 1) if k and k in FORM_KINDS.get(h, ())]
+        typed = [i for i, (k, _b) in enumerate(lines, 1) if k and k in FORM_KINDS.get(h, ())]
+        most = FORM_HEAD_MAX.get(h, AI_FORM_HEAD_MAX)
+        want = min(AI_FORM_PICKS, most)
+        picks = []
         for piece in pieces:
             if job.cancel.is_set():
                 raise Cancelled()
             step += 1
             job.set(step=step, steps=total)
-            reply = ai_chat(job, prompt_pick(rec, "\n".join(row for _i, row in piece), h, guide),
+            reply = ai_chat(job, prompt_pick(rec, "\n".join(row for _i, row in piece), h, guide, want),
                             max_tokens=AI_FORM_PICK_TOKENS, live=False)
-            picks += read_pick(reply, piece[0][0], piece[-1][0])
-        for i in sorted(set(picks)):
+            picks += [i for i in read_pick(reply, piece[0][0], piece[-1][0], want) if i not in used and i not in typed]
+        for i in sorted(set(typed + picks[:most])):
             if i not in used:
                 used.add(i)
                 body[j].append("- " + lines[i - 1][1])
