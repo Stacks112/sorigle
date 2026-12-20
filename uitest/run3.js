@@ -799,6 +799,48 @@ process.on("exit", stopAll);
   check("speakers: off -> no speakers in request", !new URL(starts4[starts4.length - 1], base4).searchParams.get("speakers"), starts4.slice(-1));
   check("speakers: plain record has no tags, button offers first split", await until(() => vis4("view-rec") && rows4().length > 0 && $4("rec-title") && tags4().length === 0, 30000) && $4("btn-spk").textContent.trim() === "말한 사람 나누기", $4("btn-spk").textContent);
 
+  // ---------------------------------------------------------------- 목소리 기억하기 (가짜 화자 분리는 화자 번호마다 늘 같은 목소리를 낸다)
+  const optsBefore4 = w4.localStorage.getItem("sorigul.newOptions");
+  await w4.sorigul.openRecord(rid4);
+  await until(() => vis4("view-rec") && tags4().length > 0, 4000);
+  check("voice: no recognised note on a record with no remembered voices", !vis4("voice-note"));
+  tags4().find(b => b.textContent === "참석자 2").click();
+  check("voice: remember checkbox shown in the rename dialog, off by default", vis4("dlg-name") && vis4("name-voice-row") && !$4("name-voice").checked && !vis4("name-voice-none") &&
+    /다음 녹음에서도 이 이름으로/.test($4("name-voice-row").textContent) && /이 기기 안에만/.test($4("name-voice-row").textContent), $4("name-voice-row").textContent);
+  type4("name-input", "한빛나"); $4("name-voice").checked = true; $4("name-ok").click();
+  check("voice: rename with remember=1 and the voice is stored", await until(async () => !vis4("dlg-name") && (await server4("/api/voices")).voices.some(v => v.name === "한빛나"), 4000) &&
+    posts4.some(u => /speaker-name\?.*&remember=1$/.test(u)), posts4.slice(-2));
+  check("voice: toast says it was remembered", /목소리를 기억했어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
+  // 다음 녹음: 같은 목소리에 그 이름이 붙고, 참석자 줄 아래에 알림과 되돌리기
+  $4("btn-back").click();
+  w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "다음 회의.m4a"));
+  $4("use-spk").checked = true; $4("use-spk").dispatchEvent(new w4.Event("change", { bubbles: true }));
+  $4("btn-start").click();
+  check("voice: next recording names the remembered voice", await until(() => vis4("view-rec") && tags4().some(b => b.textContent === "한빛나"), 30000), tags4().map(b => b.textContent));
+  check("voice: recognised note with undo near the attendees line", vis4("voice-note") && /목소리로 알아본 이름이에요/.test($4("voice-note").textContent) &&
+    !!$4("voice-note").querySelector("button[data-unvoice]") && $4("voice-note").previousElementSibling.classList.contains("rec-meta"), $4("voice-note").textContent);
+  $4("voice-note").querySelector("button[data-unvoice]").click();
+  check("voice: undo restores 참석자 N in that record", await until(() => !vis4("voice-note") && !tags4().some(b => b.textContent === "한빛나") && tags4().some(b => b.textContent === "참석자 2"), 4000) &&
+    !$4("text").value.includes("한빛나") && /되돌렸어요/.test($4("toast-text").textContent), [tags4().map(b => b.textContent), $4("toast-text").textContent]);
+  // 설정: 기억한 목소리 목록, 지우기
+  w4.sorigul.openSettings();
+  const vitems4 = () => Array.from(d4.querySelectorAll("#voice-list li"));
+  check("voice: settings list the remembered names with a delete button and the main switch", await until(() => vis4("dlg-settings") && vitems4().length === 1, 3000) &&
+    vitems4()[0].querySelector("b").textContent === "한빛나" && vitems4()[0].querySelector("button").textContent === "지우기" && vis4("voice-switch-row") && $4("set-voice-match").checked &&
+    vis4("btn-voices-clear") && !vis4("voices-empty"), vitems4().map(li => li.textContent));
+  $4("set-voice-match").checked = false; $4("set-voice-match").dispatchEvent(new w4.Event("change", { bubbles: true }));
+  check("voice: switch saved", await until(async () => (await server4("/api/voices")).on === false, 3000));
+  $4("set-voice-match").checked = true; $4("set-voice-match").dispatchEvent(new w4.Event("change", { bubbles: true }));
+  await until(async () => (await server4("/api/voices")).on === true, 3000);
+  w4.__confirm = false; w4.__confirmMsg = "";
+  vitems4()[0].querySelector("button").click();
+  check("voice: delete asks first; 'no' keeps it", /목소리를 지울까요/.test(w4.__confirmMsg) && /그대로 남아요/.test(w4.__confirmMsg) && (await server4("/api/voices")).voices.length === 1, w4.__confirmMsg);
+  w4.__confirm = true;
+  vitems4()[0].querySelector("button").click();
+  check("voice: deleted -> empty list and note", await until(async () => vitems4().length === 0 && vis4("voices-empty") && !vis4("btn-voices-clear") && !vis4("voice-switch-row") && (await server4("/api/voices")).voices.length === 0, 3000));
+  $4("set-done").click();
+  if (optsBefore4 === null) w4.localStorage.removeItem("sorigul.newOptions"); else w4.localStorage.setItem("sorigul.newOptions", optsBefore4);
+
   // 회의록 말투: 설정에 넣고 저장
   w4.sorigul.openSettings();
   check("style: empty at first, save disabled", await until(() => vis4("dlg-settings") && $4("style-state").textContent.length > 0, 3000) && $4("set-style").value === "" && $4("btn-style-save").disabled, $4("style-state").textContent);

@@ -241,6 +241,12 @@
   .mfield.fold { width: 170px; }
   .mfield em { font-style: normal; font-weight: 400; }
   .mfield input, .mfield select { min-height: 36px; padding-top: 5px; padding-bottom: 5px; font-size: 14.5px; }
+  .voice-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--muted); margin-top: 6px; padding-left: 2px; }
+  .voice-note button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
+  .voice-list { list-style: none; margin: 8px 0 0; padding: 0; }
+  .voice-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .voice-list li b { font-weight: 600; }
+  .voice-list li .spacer { flex: 1; }
   .rec-sub { font-size: 12.5px; color: var(--muted); margin-top: 6px; padding-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); grid-template-rows: minmax(0, 1fr); }
   .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -657,6 +663,7 @@
           <label class="mfield grow"><span>참석자 <em>· 적어 두면 회의록과 할 일이 더 정확해져요</em></span><input id="rec-people" maxlength="300" placeholder="예: 김민지, 박준호, 이서연"></label>
           <label class="mfield fold">폴더<select id="rec-folder"></select></label>
         </div>
+        <p class="voice-note hidden" id="voice-note" aria-live="polite"></p>
         <p class="rec-sub" id="rec-sub"></p>
       </div>
       <div class="panes">
@@ -1018,6 +1025,21 @@
         </div>
         <p class="optnote" id="style-state" style="margin-top:8px" aria-live="polite"></p>
       </div>
+      <div class="set-sec" id="set-voices">
+        <h3 id="voices-label">기억한 목소리</h3>
+        <p class="optnote" style="margin-bottom:10px">참석자 이름을 바꿀 때 ‘이 목소리를 기억해서…’를 고르면 여기에 모여요. 다음에 말한 사람을 나눌 때 닮은 목소리에 그 이름을 붙여요. 목소리 정보는 이 기기 안에만 있고 밖으로 보내지 않아요.</p>
+        <div class="toggle-row" id="voice-switch-row">
+          <label for="set-voice-match"><b>목소리로 알아보기</b></label>
+          <span class="switch"><input type="checkbox" id="set-voice-match" role="switch"><span></span></span>
+        </div>
+        <p class="optnote" id="voices-empty">아직 기억한 목소리가 없어요.</p>
+        <ul class="voice-list" id="voice-list" aria-labelledby="voices-label"></ul>
+        <div class="row" style="margin-top:10px">
+          <span class="spacer"></span>
+          <button type="button" id="btn-voices-clear" class="hidden">모두 지우기</button>
+        </div>
+        <p class="notice hidden" id="voices-error" style="margin-top:10px" role="alert"></p>
+      </div>
       <div class="set-sec">
         <h3>저장 위치</h3>
         <p class="optnote" style="margin-bottom:10px">받아쓴 글은 ‘받아쓴 글’ 폴더에도 글 파일로 저장돼요.</p>
@@ -1160,6 +1182,11 @@
     <div class="dlg-body">
       <label class="field"><span id="name-label">폴더 이름</span><input id="name-input" maxlength="30" data-autofocus></label>
       <p class="optnote hidden" id="name-hint" style="margin-top:8px"></p>
+      <div class="hidden" id="name-voice-row" style="margin-top:10px">
+        <label class="check"><input type="checkbox" id="name-voice"> 이 목소리를 기억해서 다음 녹음에서도 이 이름으로 표시하기</label>
+        <p class="optnote">기억한 목소리는 이 기기 안에만 저장되고, 설정에서 언제든 지울 수 있어요.</p>
+      </div>
+      <p class="optnote hidden" id="name-voice-none" style="margin-top:8px">이 기록은 목소리 정보가 없어서 기억할 수 없어요. 말한 사람을 다시 나누면 기억할 수 있어요.</p>
       <p class="notice hidden" id="name-error" style="margin-top:12px" role="alert"></p>
     </div>
     <div class="dlg-foot"><button type="button" id="name-cancel">취소</button><button type="button" class="primary" id="name-ok">확인</button></div>
@@ -1811,6 +1838,10 @@
     $("name-label").textContent = o.label || "폴더 이름"; $("name-input").maxLength = o.max || 30;
     nameEmpty = o.empty || "폴더 이름을 적어 주세요.";
     $("name-hint").textContent = o.hint || ""; $("name-hint").classList.toggle("hidden", !o.hint);
+    // 목소리 기억하기: 참석자 이름을 바꿀 때만. 목소리 정보가 없는 기록이면 한 줄로 알린다
+    $("name-voice").checked = false;
+    $("name-voice-row").classList.toggle("hidden", o.voice !== "yes");
+    $("name-voice-none").classList.toggle("hidden", o.voice !== "none");
     $("name-error").classList.add("hidden"); $("name-ok").disabled = false;
     nameSubmit = submit; openDialog("dlg-name");
   }
@@ -2143,7 +2174,7 @@
       $("ai-error").classList.add("hidden");
       $("script-q").value = "";
       rec.marks = Array.isArray(rec.marks) ? rec.marks : []; marksOnly = false;
-      renderSpkButton(); renderFixButton();
+      renderSpkButton(); renderFixButton(); renderVoiceNote();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
       setupAudio();
@@ -2241,8 +2272,9 @@
   function renameSpk(who) {
     if (!rec || scriptEditing) return;
     var id = rec.id;
+    var hasVoice = (rec.speaker_voices || []).indexOf(who.n) >= 0, remember = false;
     function send(name, merge) {
-      return api("POST", "/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name) + (merge ? "&merge=1" : "")).then(function (r) {
+      return api("POST", "/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name) + (merge ? "&merge=1" : "") + (remember ? "&remember=1" : "")).then(function (r) {
         return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j || {} }; });
       });
     }
@@ -2251,14 +2283,19 @@
       var j = res.j;
       if (rec && rec.id === id) {
         rec.script = j.script || ""; rec.speaker_names = j.speaker_names || []; rec.speakers = j.speakers || 0;
+        rec.speaker_voices = j.speaker_voices || []; rec.speaker_auto = j.speaker_auto || [];
         if ("can_undo_fix" in j) rec.can_undo_fix = j.can_undo_fix;
-        $("text").value = rec.script; renderRows();
+        $("text").value = rec.script; renderRows(); renderVoiceNote();
       }
-      toast(merged ? "‘" + who.name + "’이(가) 한 말을 ‘" + name + "’에게 합쳤어요." : "‘" + who.name + "’을(를) ‘" + name + "’(으)로 바꿨어요.");
+      var msg = merged ? "‘" + who.name + "’이(가) 한 말을 ‘" + name + "’에게 합쳤어요." : who.name === name ? "" : "‘" + who.name + "’을(를) ‘" + name + "’(으)로 바꿨어요.";
+      if (j.voice_saved) msg += (msg ? " " : "") + "‘" + j.voice_saved + "’의 목소리를 기억했어요.";
+      if (j.voice_error) msg += (msg ? " " : "") + j.voice_error;
+      if (msg) toast(msg);
       return "";
     }
     var others = ((rec.speaker_names) || []).length > 1;
     askName("참석자 이름 바꾸기", who.name, function (name) {
+      remember = hasVoice && $("name-voice").checked;
       return flushSave().then(function () { return send(name, false); }).then(function (res) {
         // 다른 참석자가 쓰는 이름: 같은 사람의 목소리가 둘로 갈린 것이면 한 사람으로 합친다
         if (res.status === 409 && res.j.same_name) {
@@ -2269,8 +2306,37 @@
         }
         return done(res, name, false);
       }).catch(function () { return "이름을 바꾸지 못했어요."; });
-    }, { label: "이름", empty: "이름을 적어 주세요.", max: 20,
+    }, { label: "이름", empty: "이름을 적어 주세요.", max: 20, voice: hasVoice ? "yes" : "none",
          hint: others ? "같은 사람이 두 참석자로 나뉘어 있으면, 다른 참석자와 똑같은 이름을 적어서 한 사람으로 합칠 수 있어요." : "" });
+  }
+  // 목소리로 알아본 이름: 참석자 줄 아래에 알리고, 되돌리기(그 기록에서만 ‘참석자 N’으로)를 둔다
+  function renderVoiceNote() {
+    var box = $("voice-note"); clear(box);
+    var list = (rec && rec.speaker_auto) || [];
+    box.classList.toggle("hidden", !list.length);
+    if (!list.length) return;
+    box.appendChild(el("span", null, "목소리로 알아본 이름이에요. 틀렸으면 표시를 눌러 고치거나 되돌려 주세요."));
+    list.forEach(function (who) {
+      var b = el("button", null, "‘" + who.name + "’ 되돌리기"); b.type = "button";
+      b.setAttribute("data-unvoice", String(who.n));
+      b.addEventListener("click", function () { unvoiceSpk(who); });
+      box.appendChild(b);
+    });
+  }
+  function unvoiceSpk(who) {
+    if (!rec || scriptEditing) return;
+    var id = rec.id;
+    flushSave().then(function () { return postJSON("/api/record/speaker-unvoice?id=" + enc(id) + "&n=" + who.n); }).then(function (res) {
+      if (!res.ok) { toast(res.j.error || "되돌리지 못했어요."); return; }
+      var j = res.j;
+      if (rec && rec.id === id) {
+        rec.script = j.script || ""; rec.speaker_names = j.speaker_names || []; rec.speakers = j.speakers || 0;
+        rec.speaker_voices = j.speaker_voices || []; rec.speaker_auto = j.speaker_auto || [];
+        if ("can_undo_fix" in j) rec.can_undo_fix = j.can_undo_fix;
+        $("text").value = rec.script; renderRows(); renderVoiceNote();
+      }
+      toast("되돌렸어요. 이 기록에서는 다시 ‘참석자 " + who.n + "’ 표시를 써요.");
+    }).catch(function () { toast("되돌리지 못했어요."); });
   }
   function renderRows() {
     var box = $("script-rows"); clear(box); rows = [];
@@ -3730,7 +3796,47 @@
       settings = res.j; renderSettings();
     }).catch(function () { var e = $("set-error"); e.textContent = "설정을 저장하지 못했어요."; e.classList.remove("hidden"); });
   }
-  function openSettings() { styleDirty = false; renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); }
+  function openSettings() { styleDirty = false; renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); loadVoices(); }
+  // 기억한 목소리: 이름과 날짜만 받아 온다 (목소리 정보 자체는 화면에 오지 않는다)
+  var voices = { voices: [], max: 50, on: true };
+  function renderVoices() {
+    var list = $("voice-list"); clear(list);
+    var items = voices.voices || [];
+    $("voices-empty").classList.toggle("hidden", items.length > 0);
+    $("btn-voices-clear").classList.toggle("hidden", !items.length);
+    $("voice-switch-row").classList.toggle("hidden", !items.length);
+    $("set-voice-match").checked = voices.on !== false;
+    items.forEach(function (v) {
+      var li = el("li");
+      li.appendChild(el("b", null, v.name));
+      li.appendChild(el("span", "optnote", (v.updated ? fmtDay(v.updated) + "에 익힘" : "") + (v.count > 1 ? " · 녹음 " + v.count + "개" : "")));
+      li.appendChild(el("span", "spacer"));
+      var b = el("button", null, "지우기"); b.type = "button";
+      b.setAttribute("aria-label", "‘" + v.name + "’ 목소리 지우기");
+      b.addEventListener("click", function () {
+        if (!confirm("‘" + v.name + "’의 목소리를 지울까요? 이미 기록에 적힌 이름은 그대로 남아요.")) return;
+        voicePost("/api/voices/delete?name=" + enc(v.name));
+      });
+      li.appendChild(b); list.appendChild(li);
+    });
+  }
+  function voicesErr(m) { var e = $("voices-error"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
+  function loadVoices() {
+    voicesErr("");
+    return getJSON("/api/voices").then(function (j) { voices = j; renderVoices(); }).catch(function () { renderVoices(); });
+  }
+  function voicePost(url) {
+    voicesErr("");
+    return postJSON(url).then(function (res) {
+      if (!res.ok) { voicesErr(res.j.error || "저장하지 못했어요."); return loadVoices(); }
+      voices = res.j; renderVoices();
+    }).catch(function () { voicesErr("저장하지 못했어요."); });
+  }
+  $("btn-voices-clear").addEventListener("click", function () {
+    if (!confirm("기억한 목소리를 모두 지울까요? 이미 기록에 적힌 이름은 그대로 남아요. 지운 것은 되돌릴 수 없어요.")) return;
+    voicePost("/api/voices/clear");
+  });
+  $("set-voice-match").addEventListener("change", function () { voicePost("/api/voices/switch?on=" + ($("set-voice-match").checked ? "1" : "0")); });
   Array.prototype.forEach.call(document.querySelectorAll('input[name="theme"]'), function (r) {
     r.addEventListener("change", function () { syncSeg("theme"); settings.theme = r.value; applyTheme(r.value); saveSetting({ theme: r.value }); });
   });

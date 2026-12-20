@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261220c";
+  var V = "20261220d";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -391,7 +391,8 @@
           else if (m.type === "ready") log("speakers ready:", m.device);
           else if (m.type === "done") {
             log("speakers done:", m.speakers, "people,", m.turns.length, "turns,", m.ms, "ms,", m.device);
-            finish({ ok: true, duration: duration, turns: m.turns });
+            // 목소리 기억하기: 참석자마다의 목소리 벡터는 이 브라우저 안의 파이썬에만 넘깁니다 (일지에도 적지 않음)
+            finish({ ok: true, duration: duration, turns: m.turns, voices: m.voices || null, voice_model: m.voice_model || "" });
           } else if (m.type === "error") {
             log("speakers error:", m.stage, m.detail);
             finish({ ok: false, error: m.stage === "split"

@@ -915,6 +915,7 @@ class Job:
         self.spk_progress = 0.0
         self.spk_count = 0
         self.spk_error = ""
+        self.spk_voices = None    # 참석자마다의 목소리 벡터 (목소리 기억하기)
         self.filename = filename
         self.path = path
         self.lang = lang
@@ -1042,9 +1043,11 @@ def run_job(job):
                     with job.lock:
                         job.spk_progress = max(job.spk_progress, min(0.999, float(x)))
                 turns = diarize(audio, job.speakers, job.cancel, on_spk)
+                labels = {}
                 with job.lock:
-                    job.spk_count = assign_speakers(job.segments, turns, merge_small=job.speakers == "auto")
+                    job.spk_count = assign_speakers(job.segments, turns, merge_small=job.speakers == "auto", labels=labels)
                     job.spk_progress = 1.0
+                job.spk_voices = speaker_voice_map(turns, labels) if job.spk_count else None
             except Cancelled:
                 raise
             except Exception:
@@ -1054,8 +1057,9 @@ def run_job(job):
 
         RESULT_DIR.mkdir(parents=True, exist_ok=True)
         out = unique_path(RESULT_DIR, safe_stem(job.filename) + "_받아쓰기", ".txt")
-        out.write_text(to_text(job.segments), encoding="utf-8-sig")
         rec = new_record(job)
+        # 글 파일에도 목소리로 알아본 이름을 쓴다 (기록을 먼저 만든다)
+        out.write_text(to_text(job.segments, names=rec.get("spk_names")), encoding="utf-8-sig")
         auto_ai(job, rec)  # '받아쓴 뒤 자동으로' - 끝났다고 알리기 전에 AI 일을 걸어 둔다
         job.set(progress=1.0, status="done", t_end=time.time(), result_file=out.name, record_id=rec["id"])
         log("job done:", job.filename, job.quality, "%.0fs audio" % duration, "in %.0fs" % (job.t_end - job.t_start))
@@ -1217,6 +1221,11 @@ def new_record(job):
         "audio": keep_audio(job, rid),
         "terms": list(job.terms),
     }
+    voices = getattr(job, "spk_voices", None)
+    if voices and speaker_count(rec["segments"]):
+        rec["spk_voices"] = voices          # 참석자마다의 목소리 벡터 (이 기기 안에만, 화면에는 보내지 않음)
+        if apply_voice_names(rec):           # 기억한 목소리와 닮은 참석자에게 이름을 붙인다
+            rec["script"] = to_text(rec["segments"], timestamps=True, names=rec["spk_names"])
     save_record(rec)
     return rec
 
@@ -1271,6 +1280,9 @@ def record_view(rec):
     v["has_segments"] = bool(rec.get("segments"))
     v["speakers"] = speaker_count(rec.get("segments"))   # 말한 사람 수 (0 = 나누지 않은 기록)
     v["speaker_names"] = speaker_names(rec)                # 번호 순서대로의 이름 (바꾼 이름이 있으면 그것)
+    # 목소리 기억하기: 벡터는 보내지 않고, 목소리 정보가 있는 참석자 번호와 목소리로 알아본 이름만 보낸다
+    v["speaker_voices"] = sorted(record_voice_vecs(rec)[1])
+    v["speaker_auto"] = [{"n": n, "name": name} for n, name in sorted(record_auto_names(rec).items())]
     # 문장 단위로 따라 읽기: 조각마다 [시작, 끝, 띄어쓰기를 뺀 글자 수] 만 보낸다 (글은 script 에 있다)
     v["times"] = [[round(float(s.get("start") or 0), 2), round(float(s.get("end") or 0), 2),
                    len(re.sub(r"\s", "", s.get("text") or ""))]
@@ -4685,7 +4697,7 @@ def diarize(audio, speakers, cancel, on_progress=None):
             raise Cancelled()
         if on_progress:
             on_progress(1.0)
-        return turns
+        return with_voices(turns, fake_voices(turns), VOICE_FAKE_MODEL)
     import numpy as np
     WORK_DIR.mkdir(parents=True, exist_ok=True)
     stem = WORK_DIR / ("spk-" + uuid.uuid4().hex)
@@ -4729,7 +4741,12 @@ def diarize(audio, speakers, cancel, on_progress=None):
         if code != 0:
             raise RuntimeError("diarize exit %s: %s" % (code, b"".join(err_tail).decode("utf-8", "replace")[-1500:]))
         data = json.loads(out.read_text(encoding="utf-8"))
-        return [(float(a), float(b), int(c)) for a, b, c in data]
+        voices, vmodel = None, ""
+        if isinstance(data, dict):          # 목소리 벡터를 함께 뽑았을 때 (못 뽑으면 예전처럼 구간 목록만 온다)
+            voices, vmodel = data.get("voices"), data.get("model") or ""
+            data = data.get("turns") or []
+        turns = [(float(a), float(b), int(c)) for a, b, c in data]
+        return with_voices(turns, voices if isinstance(voices, dict) else None, vmodel)
     finally:
         if proc is not None and proc.poll() is None:
             try:
@@ -4769,8 +4786,18 @@ def diarize_main(argv):
         return 0
     result = sd.process(audio, callback=progress).sort_by_start_time()
     turns = [[round(float(r.start), 2), round(float(r.end), 2), int(r.speaker)] for r in result]
+    payload = turns
+    try:
+        # 목소리 기억하기: 같은 목소리 모델로 참석자마다 벡터를 하나씩 뽑는다. 안 되면 구간만 돌려준다 (참석자 나누기는 그대로).
+        ext = sherpa_onnx.SpeakerEmbeddingExtractor(
+            sherpa_onnx.SpeakerEmbeddingExtractorConfig(model=str(mdir / "embedding.onnx"), num_threads=threads))
+        voices = speaker_embeddings(ext, audio, turns)
+        if voices:
+            payload = {"turns": turns, "voices": voices, "model": VOICE_MODEL}
+    except Exception as e:
+        sys.stderr.write("voice prints skipped: %s\n" % type(e).__name__)
     with open(out, "w", encoding="utf-8") as f:
-        json.dump(turns, f)
+        json.dump(payload, f)
     return 0
 
 
@@ -4867,10 +4894,11 @@ def smooth_speakers(segs, raw):
     return raw
 
 
-def assign_speakers(segments, turns, merge_small=True):
+def assign_speakers(segments, turns, merge_small=True, labels=None):
     """받아쓴 조각마다 가장 많이 겹치는 화자를 붙인다 (seg['spk'] = 1, 2, ...). 사람 수를 돌려준다.
     번호는 처음 말한 차례대로 다시 매긴다. merge_small: 아주 잠깐만 나온 화자는 앞사람에게 합친다.
-    1.4.1: 한 조각에 두 사람 말이 들어 있으면 문장 사이에서 나누고, 문장 도중에 잠깐 갈린 조각은 다듬는다."""
+    1.4.1: 한 조각에 두 사람 말이 들어 있으면 문장 사이에서 나누고, 문장 도중에 잠깐 갈린 조각은 다듬는다.
+    labels: dict 를 주면 {새 번호: turns 의 화자 번호} 를 채운다 (목소리 기억하기에서 목소리 벡터를 찾을 때 쓴다)."""
     turns = sorted(turns)
     for s in segments:
         s.pop("spk", None)
@@ -4923,6 +4951,9 @@ def assign_speakers(segments, turns, merge_small=True):
         if x not in order:
             order[x] = len(order) + 1
         s["spk"] = order[x]
+    if labels is not None:
+        labels.clear()
+        labels.update({n: x for x, n in order.items()})
     return len(order)
 
 
@@ -4973,6 +5004,7 @@ def rename_speaker(rid, n, name, merge=False):
                     s["spk"] = same
             names.pop(str(n), None)
             rec["spk_names"] = names
+            _merge_voice(rec, n, same)
             pat = re.compile(r"(?m)^(\s*(?:%s\s?)?)%s: " % (STAMP_RE.pattern, re.escape(old)))
             rec["script"] = pat.sub(lambda m: m.group(1) + name + ": ", rec.get("script") or "")
             rec.pop("fix_undo", None)
@@ -4982,11 +5014,374 @@ def rename_speaker(rid, n, name, merge=False):
         else:
             names[str(n)] = name
         rec["spk_names"] = names
+        if isinstance(rec.get("spk_auto"), dict):
+            rec["spk_auto"].pop(str(n), None)   # 손으로 고친 이름은 더 이상 '목소리로 알아본 이름'이 아니다
         if old != name:
             pat = re.compile(r"(?m)^(\s*(?:%s\s?)?)%s: " % (STAMP_RE.pattern, re.escape(old)))
             rec["script"] = pat.sub(lambda m: m.group(1) + name + ": ", rec.get("script") or "")
             rec.pop("fix_undo", None)
     return update_record(rid, change)
+
+
+# ----------------------------------------------------------------------------
+# 목소리 기억하기 (2026-12-20): 이름을 붙이고 '기억하기'를 고른 참석자의 목소리를 이 기기 안에 두었다가,
+# 다음 녹음에서 말한 사람을 나눈 바로 뒤에 견줘 보고 그 이름을 붙인다.
+# 목소리 벡터는 이 기기 밖으로 나가지 않는다: 로그에 적지 않고, 내보내기(글·srt·PDF·복사)와 API 응답에 넣지 않는다.
+# ----------------------------------------------------------------------------
+VOICES_PATH = RECORDS_DIR / "_voices.json"
+VOICE_MAX = 50
+# 목소리 벡터를 만든 모델의 이름. 다른 모델이 만든 벡터끼리는 견주지 않는다 (같은 공개 모델이라도 소리를 다듬는 방식이
+# 다르면 벡터가 달라지므로 설치판과 웹판도 이름을 따로 쓴다). 만드는 방식을 바꾸면 끝의 v 를 올린다.
+VOICE_MODEL = "sherpa-onnx/wespeaker_en_voxceleb_resnet34_LM/longest-turns/v1"
+VOICE_FAKE_MODEL = "fake/v1"
+# 같은 사람으로 볼 기준 (코사인 유사도). 사람을 묶을 때 쓰는 기준보다 늘 엄격하게 잡는다:
+# - 설치판의 묶음(sherpa-onnx FastClustering)은 코사인 거리 SPK_THRESHOLD = 0.8 까지, 즉 유사도 0.2 만 넘어도 같은 사람으로 합친다.
+# - 웹판의 묶음(web/speakers.js 의 cluster)은 평균 연결 거리 0.55 까지(유사도 0.45), 다시 합치는 단계도 거리 0.72 를 넘지 않는다.
+# 둘 다 '한 녹음 안에서 같은 사람인지'를 보는 기준이다. 다른 날의 녹음은 마이크와 방 울림이 달라 같은 사람도 덜 닮게 나오지만,
+# 틀린 이름이 붙는 쪽이 '참석자 N'으로 남는 쪽보다 훨씬 나쁘므로 유사도 0.60(거리 0.40) 이상만 인정한다. 두 묶음 기준보다 엄격하다.
+# 또 가장 닮은 이름이 둘째로 닮은 이름보다 0.10 이상 앞서야 한다 (비슷한 목소리 둘 사이에서 고르지 않는다).
+VOICE_MATCH_MIN = 0.60
+VOICE_MATCH_MARGIN = 0.10
+VOICE_EMB_SECONDS = 30.0   # 설치판: 참석자마다 가장 길게 말한 구간부터 이만큼(초)까지 목소리 벡터를 뽑는다
+VOICE_EMB_MIN_TURN = 1.0   # 이보다 짧은 구간은 쓰지 않는다
+VOICE_EMB_MAX_TURN = 15.0  # 한 구간에서 쓰는 최대 길이
+VOICE_DIM_MAX = 4096
+_voice_lock = threading.RLock()   # 순서: _rec_lock 다음에 _voice_lock
+
+
+def _merge_voice(rec, n, same):
+    """참석자 n 을 same 에 합칠 때 목소리 벡터도 합친다 (둘 다 있으면 평균, 하나만 있으면 그것)."""
+    if isinstance(rec.get("spk_auto"), dict):
+        rec["spk_auto"].pop(str(n), None)
+    sv = rec.get("spk_voices")
+    if not isinstance(sv, dict) or not isinstance(sv.get("vecs"), dict):
+        return
+    a, b = unit_vec(sv["vecs"].pop(str(n), None)), unit_vec(sv["vecs"].get(str(same)))
+    if a and b and len(a) == len(b):
+        sv["vecs"][str(same)] = unit_vec([x + y for x, y in zip(a, b)]) or b
+    elif a and not b:
+        sv["vecs"][str(same)] = a
+
+
+class SpeakerTurns(list):
+    """diarize 가 돌려주는 화자 구간 [(시작, 끝, 화자)] 에 목소리 벡터를 곁들인 것.
+    voices: {화자: 벡터} 또는 [벡터, ...] (화자 번호가 자리), voice_model: 벡터를 만든 모델 이름. 없으면 None / ""."""
+    voices = None
+    voice_model = ""
+
+
+def with_voices(turns, voices, model):
+    out = SpeakerTurns(turns)
+    if voices and model:
+        out.voices = voices
+        out.voice_model = str(model)[:120]
+    return out
+
+
+def unit_vec(v):
+    """숫자 목록을 길이 1로 맞춘다. 이상한 값이면 None."""
+    if not isinstance(v, (list, tuple)) and not hasattr(v, "tolist"):
+        return None
+    try:
+        x = [float(a) for a in (v.tolist() if hasattr(v, "tolist") else v)]
+    except (TypeError, ValueError):
+        return None
+    if not x or len(x) > VOICE_DIM_MAX or not all(math.isfinite(a) for a in x):
+        return None
+    n = math.sqrt(sum(a * a for a in x))
+    if n <= 1e-9:
+        return None
+    return [round(a / n, 6) for a in x]
+
+
+def _cos(a, b):
+    return sum(x * y for x, y in zip(a, b)) if len(a) == len(b) else -1.0
+
+
+def speaker_voice_map(turns, labels):
+    """assign_speakers 가 채운 labels({새 번호: 화자})로 참석자마다의 목소리 벡터를 고른다.
+    돌려주는 값: {"model": 이름, "vecs": {"1": [...], ...}} 또는 None."""
+    voices, model = getattr(turns, "voices", None), getattr(turns, "voice_model", "")
+    if not voices or not model or not labels:
+        return None
+    by = {}
+    items = enumerate(voices) if isinstance(voices, (list, tuple)) else voices.items()
+    for k, v in items:
+        try:
+            by[int(k)] = v
+        except (TypeError, ValueError):
+            continue
+    vecs = {}
+    for n, raw in labels.items():
+        u = unit_vec(by.get(raw))
+        if u:
+            vecs[str(n)] = u
+    return {"model": str(model), "vecs": vecs} if vecs else None
+
+
+def record_voice_vecs(rec):
+    """기록에 남긴 참석자 목소리: (모델 이름, {번호: 벡터}). 없으면 ("", {})."""
+    sv = rec.get("spk_voices")
+    if not isinstance(sv, dict) or not isinstance(sv.get("model"), str) or not isinstance(sv.get("vecs"), dict):
+        return "", {}
+    ids = set(speaker_ids(rec.get("segments")))
+    out = {}
+    for k, v in sv["vecs"].items():
+        try:
+            n = int(k)
+        except (TypeError, ValueError):
+            continue
+        u = unit_vec(v)
+        if n in ids and u:
+            out[n] = u
+    return sv["model"], out
+
+
+def record_auto_names(rec):
+    """목소리로 알아본 이름 가운데 지금도 그 이름으로 보이는 것: {번호: 이름}."""
+    auto = rec.get("spk_auto") if isinstance(rec.get("spk_auto"), dict) else {}
+    names = rec.get("spk_names") if isinstance(rec.get("spk_names"), dict) else {}
+    out = {}
+    for n in speaker_ids(rec.get("segments")):
+        name = auto.get(str(n))
+        if isinstance(name, str) and name and spk_name(n, names) == name:
+            out[n] = name
+    return out
+
+
+def load_voices():
+    """기억한 목소리: [{"name", "model", "vec", "updated", "count", "recs"}]. 이상한 항목은 버린다."""
+    try:
+        with open(VOICES_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log("unreadable:", VOICES_PATH.name)
+        return []
+    out = []
+    for x in (d.get("voices") if isinstance(d, dict) else None) or []:
+        if not isinstance(x, dict):
+            continue
+        name = clean_spk_name(x.get("name"))
+        vec = unit_vec(x.get("vec"))
+        model = x.get("model")
+        if not name or not vec or not isinstance(model, str) or not model:
+            continue
+        count = x.get("count") if isinstance(x.get("count"), int) and x.get("count") > 0 else 1
+        updated = x.get("updated") if isinstance(x.get("updated"), (int, float)) else 0
+        recs = [r for r in (x.get("recs") or []) if isinstance(r, str) and REC_ID_RE.match(r)][-100:]
+        out.append({"name": name, "model": model, "vec": vec, "updated": updated, "count": count, "recs": recs})
+    return out
+
+
+def _save_voices(items):
+    _write_list(VOICES_PATH, "voices", items)
+
+
+def voice_match_on():
+    """'목소리로 알아보기' 스위치. 기본은 켬 (기억한 목소리가 없으면 견줄 것도 없다)."""
+    return load_settings().get("voice_match") is not False
+
+
+def voices_view():
+    """화면에 보낼 목록: 이름과 날짜, 몇 번의 녹음으로 익혔는지만 (벡터는 보내지 않는다). 최근에 바꾼 것부터."""
+    merged = {}
+    for x in load_voices():
+        m = merged.setdefault(x["name"], {"name": x["name"], "updated": 0, "count": 0})
+        m["updated"] = max(m["updated"], x["updated"])
+        m["count"] += x["count"]
+    items = sorted(merged.values(), key=lambda m: (-m["updated"], m["name"]))
+    return {"voices": items, "max": VOICE_MAX, "on": voice_match_on()}
+
+
+def remember_voice(name, vec, model, rid=""):
+    """목소리 하나를 기억한다. 같은 이름(같은 모델)이 있으면 지금까지의 평균에 더해 다시 길이 1로 맞춘다."""
+    name = clean_spk_name(name)
+    vec = unit_vec(vec)
+    if not name or not vec or not model:
+        raise UserError("목소리를 기억하지 못했어요.")
+    with _voice_lock:
+        items = load_voices()
+        same = next((x for x in items if x["name"] == name and x["model"] == model), None)
+        if same is not None and len(same["vec"]) == len(vec):
+            if rid and rid in same["recs"]:
+                same["updated"] = time.time()      # 같은 녹음을 두 번 더하지는 않는다
+            else:
+                c = same["count"]
+                same["vec"] = unit_vec([(a * c + b) for a, b in zip(same["vec"], vec)]) or same["vec"]
+                same["count"] = c + 1
+                same["updated"] = time.time()
+                if rid:
+                    same["recs"] = (same["recs"] + [rid])[-100:]
+        else:
+            if same is not None:
+                items.remove(same)
+            elif len({x["name"] for x in items}) >= VOICE_MAX:
+                raise UserError("목소리는 %d명까지 기억할 수 있어요. 설정의 ‘기억한 목소리’에서 쓰지 않는 이름을 지운 뒤 다시 해 주세요."
+                                % VOICE_MAX)
+            items.append({"name": name, "model": model, "vec": vec, "updated": time.time(), "count": 1,
+                          "recs": [rid] if rid else []})
+        _save_voices(items)
+
+
+def forget_voice(name):
+    with _voice_lock:
+        items = load_voices()
+        left = [x for x in items if x["name"] != name]
+        if len(left) == len(items):
+            raise UserError("그 이름의 목소리를 찾지 못했어요.")
+        _save_voices(left)
+
+
+def forget_all_voices():
+    with _voice_lock:
+        _save_voices([])
+
+
+def match_voices(vecs, model, items=None, on=None):
+    """참석자 목소리 {번호: 벡터} 를 기억한 목소리와 견준다. 돌려주는 값: {번호: (이름, 유사도)}.
+    - 같은 모델이 만든 벡터끼리만 견준다.
+    - 가장 닮은 이름의 유사도가 VOICE_MATCH_MIN 이상이고, 둘째로 닮은 이름보다 VOICE_MATCH_MARGIN 이상 앞설 때만.
+    - 한 이름은 한 녹음에서 한 참석자에게만: 여러 참석자가 같은 이름을 고르면 가장 닮은 쪽이 VOICE_MATCH_MARGIN 이상
+      앞설 때 그 참석자만, 아니면 아무에게도 붙이지 않는다."""
+    if on is None:
+        on = voice_match_on()
+    if not on or not vecs or not model:
+        return {}
+    items = [x for x in (load_voices() if items is None else items) if x.get("model") == model]
+    if not items:
+        return {}
+    picks = {}
+    for n, v in vecs.items():
+        scores = {}
+        for x in items:
+            if len(x["vec"]) != len(v):
+                continue
+            sim = _cos(x["vec"], v)
+            scores[x["name"]] = max(scores.get(x["name"], -1.0), sim)
+        ranked = sorted(scores.items(), key=lambda kv: -kv[1])
+        if not ranked:
+            continue
+        name, best = ranked[0]
+        second = ranked[1][1] if len(ranked) > 1 else -1.0
+        if best >= VOICE_MATCH_MIN and best - second >= VOICE_MATCH_MARGIN:
+            picks[n] = (name, best)
+    by_name = {}
+    for n, (name, sim) in picks.items():
+        by_name.setdefault(name, []).append((sim, n))
+    out = {}
+    for name, lst in by_name.items():
+        lst.sort(key=lambda t: -t[0])
+        if len(lst) == 1 or lst[0][0] - lst[1][0] >= VOICE_MATCH_MARGIN:
+            out[lst[0][1]] = (name, lst[0][0])
+    return out
+
+
+def apply_voice_names(rec):
+    """말한 사람을 나눈 바로 뒤에 부른다: 기억한 목소리와 닮은 참석자에게 그 이름을 붙이고 spk_auto 에 표시한다.
+    스크립트는 부른 쪽이 조각에서 다시 만든다. 붙인 수를 돌려준다. 어떤 문제가 생겨도 참석자 나누기는 그대로 둔다."""
+    rec["spk_auto"] = {}
+    try:
+        model, vecs = record_voice_vecs(rec)
+        hits = match_voices(vecs, model)
+        if not hits:
+            return 0
+        names = dict(rec.get("spk_names")) if isinstance(rec.get("spk_names"), dict) else {}
+        ids = speaker_ids(rec.get("segments"))
+        auto = {}
+        for n in sorted(hits):
+            name = hits[n][0]
+            if n not in ids or any(spk_name(m, names) == name for m in ids if m != n):
+                continue
+            names[str(n)] = name
+            auto[str(n)] = name
+        rec["spk_names"] = names
+        rec["spk_auto"] = auto
+        return len(auto)
+    except Exception:
+        log("voice match failed:", traceback.format_exc().splitlines()[-1])
+        rec["spk_auto"] = {}
+        return 0
+
+
+def remember_speaker_voice(rid, n):
+    """기록의 참석자 n 의 목소리를 지금 이름으로 기억한다."""
+    rec = load_record(rid)
+    model, vecs = record_voice_vecs(rec)
+    if n not in vecs:
+        raise UserError("이 참석자는 목소리 정보가 없어서 기억할 수 없어요. 말한 사람을 다시 나누면 기억할 수 있어요.")
+    names = rec.get("spk_names") if isinstance(rec.get("spk_names"), dict) else {}
+    name = spk_name(n, names)
+    if name == SPK_LABEL % n:
+        raise UserError("‘%s’ 같은 기본 이름은 기억하지 않아요. 이름을 적은 뒤 기억해 주세요." % name)
+    remember_voice(name, vecs[n], model, rid)
+    return name
+
+
+def unvoice_speaker(rid, n):
+    """목소리로 알아본 이름을 되돌려 '참석자 n' 으로 표시한다 (그 기록에서만)."""
+    def change(rec):
+        auto = dict(rec.get("spk_auto")) if isinstance(rec.get("spk_auto"), dict) else {}
+        cur = record_auto_names(rec)
+        if n not in cur:
+            raise UserError("되돌릴 이름이 없어요.")
+        names = dict(rec.get("spk_names")) if isinstance(rec.get("spk_names"), dict) else {}
+        old, new = cur[n], SPK_LABEL % n
+        if any(spk_name(m, names) == new for m in speaker_ids(rec.get("segments")) if m != n):
+            raise UserError("‘%s’은(는) 이미 다른 참석자의 이름이에요. 표시를 눌러 이름을 직접 바꿔 주세요." % new)
+        names.pop(str(n), None)
+        auto.pop(str(n), None)
+        rec["spk_names"] = names
+        rec["spk_auto"] = auto
+        pat = re.compile(r"(?m)^(\s*(?:%s\s?)?)%s: " % (STAMP_RE.pattern, re.escape(old)))
+        rec["script"] = pat.sub(lambda m: m.group(1) + new + ": ", rec.get("script") or "")
+        rec.pop("fix_undo", None)
+    return update_record(rid, change)
+
+
+def fake_voices(turns):
+    """시험용(SORIGUL_FAKE): 화자 번호마다 늘 같은 벡터. 녹음이 달라도 같은 번호는 같은 사람으로 보인다."""
+    out = {}
+    for _a, _b, who in turns:
+        v = [0.05] * 16
+        v[int(who) % 16] = 1.0
+        out[str(who)] = v
+    return out
+
+
+def speaker_embeddings(ext, audio, turns, sr=16000):
+    """설치판: 화자마다 가장 길게 말한 구간부터 VOICE_EMB_SECONDS 까지 목소리 벡터를 뽑아, 길이로 무게를 둔 평균을 낸다.
+    ext 는 sherpa_onnx.SpeakerEmbeddingExtractor (create_stream / is_ready / compute). 돌려주는 값: {"화자": 벡터}."""
+    by = {}
+    for a, b, who in turns:
+        by.setdefault(int(who), []).append((float(b) - float(a), float(a)))
+    out = {}
+    for who, lst in by.items():
+        lst.sort(key=lambda t: -t[0])
+        acc, used = None, 0.0
+        for dur, start in lst:
+            if dur < VOICE_EMB_MIN_TURN or used >= VOICE_EMB_SECONDS:
+                break
+            a, end = start, start + dur
+            while end - a >= VOICE_EMB_MIN_TURN and used < VOICE_EMB_SECONDS:   # 긴 구간은 VOICE_EMB_MAX_TURN 씩 잘라 쓴다
+                d = min(end - a, VOICE_EMB_MAX_TURN, VOICE_EMB_SECONDS - used)
+                piece = audio[int(a * sr):int((a + d) * sr)]
+                a += d
+                st = ext.create_stream()
+                st.accept_waveform(sr, piece)
+                st.input_finished()
+                if not ext.is_ready(st):
+                    continue
+                e = unit_vec(ext.compute(st))
+                if e is None:
+                    continue
+                acc = [x * d for x in e] if acc is None else [p + x * d for p, x in zip(acc, e)]
+                used += d
+        u = unit_vec(acc) if acc else None
+        if u:
+            out[str(who)] = u
+    return out
 
 
 class SpkJob:
@@ -5050,11 +5445,18 @@ def run_spk_job(job):
 
         def change(rec):
             segs = rec.get("segments") or []
-            n = assign_speakers(segs, turns, merge_small=job.speakers == "auto")
+            labels = {}
+            n = assign_speakers(segs, turns, merge_small=job.speakers == "auto", labels=labels)
             if n:
                 rec["segments"] = segs
                 rec["spk_names"] = {}      # 번호가 새로 매겨지므로 예전에 바꾼 이름은 지운다
-                rec["script"] = to_text(segs, timestamps=True)
+                voices = speaker_voice_map(turns, labels)
+                if voices:
+                    rec["spk_voices"] = voices
+                else:
+                    rec.pop("spk_voices", None)   # 예전 번호의 목소리는 새 번호와 맞지 않는다
+                apply_voice_names(rec)
+                rec["script"] = to_text(segs, timestamps=True, names=rec["spk_names"])
                 rec.pop("fix_undo", None)
             job.count = n
         try:
@@ -5212,6 +5614,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/settings":
                 touch()
                 return self._send(200, get_settings())
+            if path == "/api/voices":
+                touch()
+                return self._send(200, voices_view())
             if path in ("/api/record", "/api/record/text", "/api/record/srt"):
                 touch()
                 try:
@@ -5327,7 +5732,43 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(409, {"error": str(e), "same_name": name})
                 except UserError as e:
                     return self._send(400, {"error": str(e)})
+                view = record_view(rec)
+                if q.get("remember") == "1":
+                    # 목소리 기억하기: 이름은 이미 바뀌었으니, 기억하지 못해도 200 에 voice_error 로 알린다
+                    who = next((x["n"] for x in view["speaker_names"] if x["name"] == name), n)
+                    try:
+                        view["voice_saved"] = remember_speaker_voice(rec["id"], who)
+                    except UserError as e:
+                        view["voice_error"] = str(e)
+                    except Exception:
+                        log("remember voice failed:", traceback.format_exc().splitlines()[-1])
+                        view["voice_error"] = "목소리를 기억하지 못했어요."
+                return self._send(200, view)
+            if path == "/api/record/speaker-unvoice":
+                try:
+                    n = int(q.get("n", ""))
+                except ValueError:
+                    return self._send(400, {"error": "그 참석자를 찾지 못했어요."})
+                try:
+                    rec = unvoice_speaker(q.get("id", ""), n)
+                except KeyError:
+                    return self._send(404, {"error": "기록을 찾지 못했어요."})
+                except UserError as e:
+                    return self._send(400, {"error": str(e)})
                 return self._send(200, record_view(rec))
+            if path in ("/api/voices/delete", "/api/voices/clear", "/api/voices/switch"):
+                try:
+                    if path == "/api/voices/delete":
+                        forget_voice(q.get("name", ""))
+                    elif path == "/api/voices/clear":
+                        forget_all_voices()
+                    else:
+                        if q.get("on") not in ("0", "1"):
+                            return self._send(400, {"error": "설정이 올바르지 않아요."})
+                        update_settings({"voice_match": q.get("on") == "1"})
+                except UserError as e:
+                    return self._send(400, {"error": str(e)})
+                return self._send(200, voices_view())
             if path == "/api/record/mark":
                 try:
                     t = float(q.get("t", ""))
