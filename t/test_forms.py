@@ -147,6 +147,100 @@ class Fit(unittest.TestCase):
         self.assertEqual(s.digest_capped(small), s.digest_text(small))
 
 
+class FakeJob:
+    """form_by_parts 가 쓰는 만큼만 흉내 낸 일감."""
+    def __init__(self):
+        import threading
+        self.cancel = threading.Event()
+        self.steps = []
+
+    def set(self, **kw):
+        self.steps.append(kw)
+
+
+class ByParts(unittest.TestCase):
+    TOPICS = [
+        {"title": "광합성", "points": [["", "빛으로 당을 만든다 [00:10]"], ["", "엽록체: 광합성이 일어나는 곳 [00:40]"],
+                                     ["결정", "다음 주에 실험을 하기로 함 [01:10]"]]},
+        {"title": "호흡", "points": [["일정", "보고서는 금요일까지 [02:00]"], ["", "늦은 시각이 붙은 줄 [9:59:59]"]]},
+    ]
+    REC = {"title": "생물 수업", "duration": 300}
+
+    def run_form(self, form, heads, answers):
+        asked = []
+
+        def chat(job, prompt, max_tokens, live=True):
+            asked.append((prompt, max_tokens))
+            for key, reply in answers:
+                if key in prompt:
+                    return reply
+            return "0"
+        old, s.ai_chat = s.ai_chat, chat
+        try:
+            job = FakeJob()
+            return s.form_by_parts(job, self.REC, form, heads, self.TOPICS), asked, job
+        finally:
+            s.ai_chat = old
+
+    def test_read_pick_keeps_only_listed_numbers(self):
+        self.assertEqual(s.read_pick("3, 5, 5, 99, 0", 1, 6), [3, 5])
+        self.assertEqual(s.read_pick("0", 1, 6), [])
+        self.assertEqual(s.read_pick("없음", 1, 6), [])
+        self.assertEqual(s.read_pick("1 2 3 4", 1, 6, 2), [1, 2])
+        self.assertEqual(s.read_pick("2, 7", 5, 9), [7])              # 보여 주지 않은 덩어리의 번호는 받지 않는다
+
+    def test_pieces_are_numbered_through_and_show_no_stamps(self):
+        lines = [("", "줄 %d 입니다 [00:%02d]" % (i, i)) for i in range(1, 200)]
+        pieces = s.form_pieces(lines)
+        self.assertGreater(len(pieces), 1)
+        self.assertEqual([i for p in pieces for i, _r in p], list(range(1, 200)))
+        self.assertTrue(all(sum(len(r) + 1 for _i, r in p) <= s.AI_FORM_PIECE_CHARS for p in pieces))
+        self.assertNotIn("[00:", pieces[0][0][1])
+
+    def test_lecture_sorts_lines_under_headings(self):
+        out, asked, job = self.run_form("lecture", None, [
+            ("'나온 용어'에 넣을", "2, 44"), ("세 줄만 쓰세요", "- 빛으로 당을 만든다.\n- 다음 주에 실험한다.\n- 보고서는 금요일까지다.")])
+        self.assertEqual(heads_of(out), LECTURE)
+        sec = dict((b.split("\n", 1)[0], b.split("\n", 1)[1].strip()) for b in out.split("## ")[1:])
+        self.assertEqual(sec["나온 용어"], "- 광합성: 엽록체: 광합성이 일어나는 곳 [00:40]")
+        self.assertEqual(sec["기억하거나 찾아볼 것"], "- 호흡: 보고서는 금요일까지 [02:00]")      # '일정' 갈래는 묻지 않아도 들어간다
+        self.assertEqual(sec["설명과 예시"], "- 녹음에 없음")
+        self.assertEqual(sec["핵심 내용"].split("\n"), [                                     # 고르지 않은 줄은 차례대로, 늦은 시각은 뗀다
+            "- 광합성: 빛으로 당을 만든다 [00:10]", "- 광합성: 다음 주에 실험을 하기로 함 [01:10]", "- 호흡: 늦은 시각이 붙은 줄"])
+        self.assertEqual(sec["한눈에 보기"].count("\n") + 1, 3)
+        self.assertIn("강의", [p for p, _m in asked if "세 줄만 쓰세요" in p][0])
+        self.assertEqual(sorted(set(m for _p, m in asked)), sorted({s.AI_FORM_PICK_TOKENS, s.AI_LEAD_TOKENS}))
+        self.assertEqual(len([1 for p, _m in asked if "넣을 줄을 고르세요" in p]), 3)             # 가운데 소제목과 '한눈에 보기'는 묻지 않는다
+        self.assertEqual(job.steps[-1], {"step": 0, "steps": 0})
+
+    def test_call_puts_decisions_under_agreed(self):
+        out, _asked, _job = self.run_form("call", None, [("'연락한 까닭'에 넣을", "1")])
+        sec = dict((b.split("\n", 1)[0], b.split("\n", 1)[1].strip()) for b in out.split("## ")[1:])
+        self.assertEqual(sec["연락한 까닭"], "- 광합성: 빛으로 당을 만든다 [00:10]")
+        self.assertEqual(sec["정한 것"], "- 광합성: 다음 주에 실험을 하기로 함 [01:10]")
+        self.assertEqual(sec["다음에 할 일"], "- 호흡: 보고서는 금요일까지 [02:00]")
+        self.assertNotIn("실험", sec["서로 바란 것"])                                           # 한 줄은 한 소제목에만
+
+    def test_custom_keeps_only_picked_lines_or_everything_when_none(self):
+        out, asked, _job = self.run_form("custom", ["배운 것", "빈 칸"], [("'배운 것'에 넣을", "1, 3")])
+        self.assertEqual(out, "## 배운 것\n- 광합성: 빛으로 당을 만든다 [00:10]\n- 광합성: 다음 주에 실험을 하기로 함 [01:10]\n\n## 빈 칸\n- 녹음에 없음")
+        self.assertEqual(len(asked), 2)
+        out, _asked, _job = self.run_form("custom", ["배운 것", "빈 칸"], [])
+        self.assertEqual(out.split("\n\n")[0].count("\n- "), 5)                                # 하나도 고르지 못하면 모두 첫 소제목에
+        self.assertTrue(out.endswith("## 빈 칸\n- 녹음에 없음"))
+
+    def test_cancel_stops_between_questions(self):
+        def chat(job, prompt, max_tokens, live=True):
+            job.cancel.set()
+            return "0"
+        old, s.ai_chat = s.ai_chat, chat
+        try:
+            with self.assertRaises(s.Cancelled):
+                s.form_by_parts(FakeJob(), self.REC, "lecture", None, self.TOPICS)
+        finally:
+            s.ai_chat = old
+
+
 class Server:
     def __init__(self):
         self.dir = TMP / ("srv-%d" % time.monotonic_ns())
@@ -343,14 +437,23 @@ class Api(unittest.TestCase):
         self.assertIn("## 결정된 것", meeting["text"])
         self.assertTrue([x for x in log if x["options"]["num_predict"] == s.AI_FAST_NOTE_TOKENS])
 
-        # 강의 틀: 메모와 정리는 다시 하지 않고, 정리를 줄여 한 번만 읽힌다. 할 일도 찾지 않는다
+        # 강의 틀: 메모와 정리는 다시 하지 않고, 정리해 둔 줄을 소제목마다 고르게 한다 (번호만 답하는 짧은 물음). 할 일도 찾지 않는다
         seen, log = srv.run_ai(rid, "summary", "lecture")
         self.assertEqual(seen[-1]["status"], "done", seen[-1])
-        self.assertEqual([x["options"]["num_predict"] for x in log], [1800])
-        self.assertLess(log[0]["chars"], s.AI_FORM_SRC_CHARS + 2500)
+        asked = [x["options"]["num_predict"] for x in log]
+        self.assertEqual(set(asked), {s.AI_FORM_PICK_TOKENS, s.AI_LEAD_TOKENS})
+        self.assertEqual(asked.count(s.AI_LEAD_TOKENS), 1)            # '한눈에 보기'는 한 번 따로 쓴다
+        self.assertEqual(asked.count(s.AI_FORM_PICK_TOKENS) % 3, 0)    # 고르게 하는 소제목은 셋 (가운데 소제목과 '한눈에 보기'는 묻지 않는다)
+        self.assertLess(max(x["chars"] for x in log), s.AI_FORM_PIECE_CHARS + 2500)
         doc = srv.get("/api/record?id=" + rid)["docs"]["summary"]
         self.assertEqual((doc["form"], heads_of(doc["text"])), ("lecture", LECTURE))
         self.assertNotIn("9:59:59", doc["text"])
+        sec = dict((b.split("\n", 1)[0], b.split("\n", 1)[1]) for b in doc["text"].split("## ")[1:])
+        self.assertIn("녹음에 없음", sec["기억하거나 찾아볼 것"] + sec["나온 용어"] + sec["설명과 예시"])
+        self.assertNotIn("녹음에 없음", sec["핵심 내용"])               # 고르지 않은 줄은 모두 가운데 소제목에 차례대로
+        self.assertTrue(sec["핵심 내용"].strip().startswith("- "))
+        self.assertEqual(len(set(l for b in sec.values() for l in b.strip().split("\n") if "녹음에 없음" not in l and l not in sec["한눈에 보기"])),
+                         sum(1 for h, b in sec.items() if h != "한눈에 보기" for l in b.strip().split("\n") if "녹음에 없음" not in l))   # 한 줄은 한 소제목에만
 
         # 다시 회의 틀: 강의 요약을 돌려주지 않고 회의 요약을 엮는다 (정리는 다시 쓰고 '한눈에 보기'만 새로)
         seen, log = srv.run_ai(rid, "summary", "meeting")
@@ -365,7 +468,8 @@ class Api(unittest.TestCase):
         srv.post("/api/settings", {"ai_speed": "fast"})
         self.assertEqual((seen[-1]["status"], seen[-1]["speed"]), ("done", "full"), seen[-1])
         self.assertTrue([x for x in log if x["options"]["num_predict"] == s.AI_NOTE_TOKENS])
-        self.assertEqual([x["options"]["num_predict"] for x in log].count(1800), 1)
+        self.assertEqual([x["options"]["num_predict"] for x in log].count(1800), 0)
+        self.assertTrue([x for x in log if x["options"]["num_predict"] == s.AI_FORM_PICK_TOKENS])
         doc = srv.get("/api/record?id=" + rid)["docs"]["summary"]
         self.assertEqual(heads_of(doc["text"]), ["연락한 까닭", "서로 바란 것", "정한 것", "다음에 할 일"])
 

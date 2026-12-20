@@ -3135,6 +3135,104 @@ def form_summary(form, heads, reply, duration, topics=None):
     return fit_form(text, [h for h, _g in spec], main, fallback)
 
 
+# 긴 녹음을 회의가 아닌 틀로 요약할 때: 작은 AI는 정리한 것을 통째로 읽고 소제목마다 나눠 쓰지 못한다(한 소제목에 몰아 쓴다).
+# 그래서 정리해 둔 줄에 번호를 붙여 보여 주고, 소제목마다 거기에 넣을 줄의 번호만 고르게 한다 (꼭 챙길 일을 고르는 것과 같은 방식).
+AI_FORM_PIECE_CHARS = 3000  # 한 번에 보여 주는 줄 목록의 글자 수
+AI_FORM_PICKS = 8           # 소제목 하나가 목록 한 덩어리에서 고르는 줄 수
+AI_FORM_PICK_TOKENS = 64    # 번호를 답하는 길이(토큰)
+FORM_LEAD = "한눈에 보기"    # 이 소제목은 줄을 고르지 않고 가장 중요한 세 가지를 따로 쓰게 한다
+FORM_WHAT = {"lecture": "강의", "interview": "면담", "call": "통화"}
+# 정리할 때 이미 갈래를 붙여 둔 줄('결정', '일정')은 묻지 않고 그 소제목에 넣는다
+FORM_KINDS = {"정한 것": ("결정",), "다음에 할 일": ("일정",), "기억하거나 찾아볼 것": ("일정",)}
+
+
+def form_lines(topics):
+    """정리한 것을 차례대로 줄 목록으로: [(갈래, '주제: 내용 [시각]')]."""
+    return [(k, ("%s: %s" % (t["title"], body)) if t.get("title") else body) for t in topics for k, body in t["points"]]
+
+
+def prompt_pick(rec, listing, head, guide):
+    return (
+        "녹음 내용을 정리한 줄의 목록입니다.\n%s\n\n[목록]\n%s\n[목록 끝]\n\n"
+        "이 가운데 '%s'에 넣을 줄을 고르세요.%s 딱 맞는 줄만 고르고, 맞는 줄이 없으면 0이라고만 쓰세요.\n"
+        "고른 번호만 쉼표로 나눠 한 줄로 쓰세요. 예: 2, 5, 9"
+    ) % (meeting_header(rec), listing, head, " '%s'에는 이런 것을 넣습니다: %s." % (head, guide) if guide else "")
+
+
+def read_pick(reply, lo, hi, want=AI_FORM_PICKS):
+    """AI의 답에서 고른 번호를 읽는다. 보여 준 목록(lo~hi)에 있는 번호만, 처음 나온 차례대로 want개까지. 0이나 엉뚱한 답은 고르지 않은 것."""
+    out = []
+    for m in re.findall(r"\d+", reply or ""):
+        k = int(m)
+        if lo <= k <= hi and k not in out:
+            out.append(k)
+    return out[:want]
+
+
+def form_pieces(lines):
+    """번호를 붙인 줄 목록을 AI_FORM_PIECE_CHARS 글자 안쪽의 덩어리로: [[(번호, '번호. 내용'), …], …]. 시각 표시는 떼고 보여 준다."""
+    pieces, cur, size = [], [], 0
+    for i, (_k, body) in enumerate(lines, 1):
+        row = "%d. %s" % (i, STAMP_RE.sub("", body).strip())
+        if cur and size + len(row) + 1 > AI_FORM_PIECE_CHARS:
+            pieces.append(cur)
+            cur, size = [], 0
+        cur.append((i, row))
+        size += len(row) + 1
+    if cur:
+        pieces.append(cur)
+    return pieces
+
+
+def form_by_parts(job, rec, form, heads, topics):
+    """긴 녹음을 회의가 아닌 틀로 요약한다. 정리해 둔 줄(topics)을 소제목마다 골라 넣는다.
+    '한눈에 보기'는 가장 중요한 세 가지를 따로 쓰게 하고, 갈래가 붙은 줄(결정, 일정)은 맞는 소제목에 바로 넣고,
+    나머지 소제목은 넣을 줄의 번호를 고르게 한다. 정해 둔 틀에서는 어디에도 고르지 않은 줄을 가운데 소제목(main)에 차례대로 둔다.
+    '내 틀'은 고른 줄만 넣고, 하나도 고르지 못했으면 모든 줄을 첫 소제목에 둔다. 줄은 한 소제목에만 들어간다."""
+    _what, _aim, spec, main = form_spec(form, heads)
+    custom = form == "custom"
+    lines = form_lines(topics)
+    pieces = form_pieces(lines)
+    body = [[] for _ in spec]
+    used = set()
+    ask = [j for j, (h, _g) in enumerate(spec) if h != FORM_LEAD and (custom or j != main)]
+    has_lead = any(h == FORM_LEAD for h, _g in spec)
+    total = len(ask) * len(pieces) + (1 if has_lead else 0)
+    step = 0
+    for j in ask:
+        h, guide = spec[j]
+        picks = [i for i, (k, _b) in enumerate(lines, 1) if k and k in FORM_KINDS.get(h, ())]
+        for piece in pieces:
+            if job.cancel.is_set():
+                raise Cancelled()
+            step += 1
+            job.set(step=step, steps=total)
+            reply = ai_chat(job, prompt_pick(rec, "\n".join(row for _i, row in piece), h, guide),
+                            max_tokens=AI_FORM_PICK_TOKENS, live=False)
+            picks += read_pick(reply, piece[0][0], piece[-1][0])
+        for i in sorted(set(picks)):
+            if i not in used:
+                used.add(i)
+                body[j].append("- " + lines[i - 1][1])
+    if not custom and spec:
+        body[main] = ["- " + b for i, (_k, b) in enumerate(lines, 1) if i not in used]
+    elif custom and spec and not used:
+        body[0] = ["- " + b for _k, b in lines]
+    if has_lead:
+        if job.cancel.is_set():
+            raise Cancelled()
+        job.set(step=total, steps=total)
+        lead = ai_chat(job, prompt_lead(rec, digest_capped(topics), FORM_WHAT.get(form, "녹음")),
+                       max_tokens=AI_LEAD_TOKENS, live=False)
+        for j, (h, _g) in enumerate(spec):
+            if h == FORM_LEAD:
+                body[j] = lead_lines(lead, topics)
+    job.set(step=0, steps=0)
+    dur = rec.get("duration")
+    return "\n\n".join("## %s\n%s" % (h, "\n".join(drop_late_stamps(l, dur) for l in got) if got else "- " + SUMMARY_NONE)
+                       for (h, _g), got in zip(spec, body))
+
+
 def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
     head = "아래는 녹음을 %s입니다.\n%s\n\n" % (
         "받아쓴 글" if label == "받아쓴 글" else "받아쓴 글에서 차례대로 뽑은 메모", meeting_header(rec))
@@ -3705,12 +3803,12 @@ def make_follow_tasks(job, rec, lines):
     return clean_tasks("\n".join(" | ".join([who, what, due or "-", stamp or "-"]) for who, what, due, stamp in rows))
 
 
-def prompt_lead(rec, text):
+def prompt_lead(rec, text, what="회의"):
     return (
-        "아래는 회의 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n"
-        "이 회의를 듣지 않은 사람이 바로 알 수 있게, 가장 중요한 내용 세 가지를 골라 '- '로 시작하는 한 문장씩 세 줄로 쓰세요. "
+        "아래는 %s 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n"
+        "이 %s를 듣지 않은 사람이 바로 알 수 있게, 가장 중요한 내용 세 가지를 골라 '- '로 시작하는 한 문장씩 세 줄로 쓰세요. "
         "[정리]에 없는 내용은 쓰지 말고, 소제목이나 다른 말 없이 세 줄만 쓰세요."
-    ) % (meeting_header(rec), text)
+    ) % (what, meeting_header(rec), text, what)
 
 
 def lead_lines(reply, topics):
@@ -3926,11 +4024,12 @@ def run_ai_job(job):
                     rows = tasks_by_parts(job, rec, topics)
             if kind == "tasks" and rows is not None:
                 text = rows
-            elif form_doc:      # 요약 틀: 긴 녹음은 정리한 것을 줄여 읽히고, 짧은 녹음은 받아쓴 글을 통째로 읽힌다
-                fsrc = digest_capped(topics) if by_parts else src
-                reply = ai_chat(job, prompt_doc(kind, rec, fsrc, lab, form=job.form, heads=job.heads), max_tokens=1800)
-                text = form_summary(job.form, job.heads, drop_cut_tail(reply) if by_parts else reply,
-                                    rec.get("duration"), topics if by_parts else None)
+            elif form_doc and by_parts:     # 요약 틀, 긴 녹음: 정리해 둔 줄을 소제목마다 골라 넣는다
+                text = form_by_parts(job, rec, job.form, job.heads, topics)
+                job.set(status="writing", kind=kind, text="", step=0, steps=0)
+            elif form_doc:      # 요약 틀, 짧은 녹음: 받아쓴 글을 통째로 읽혀 틀대로 쓰게 한다
+                reply = ai_chat(job, prompt_doc(kind, rec, src, lab, form=job.form, heads=job.heads), max_tokens=1800)
+                text = form_summary(job.form, job.heads, reply, rec.get("duration"))
             elif by_parts and kind == "summary":
                 lead = ai_chat(job, prompt_lead(rec, digest_text(topics)), max_tokens=AI_LEAD_TOKENS, live=False)
                 text = build_summary(topics, lead_lines(lead, topics), task_rows(rows))

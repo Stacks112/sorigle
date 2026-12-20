@@ -409,13 +409,20 @@ was put to sleep while answering never restarts documents or re-asks the questio
   - Short scripts (`<= AI_DIRECT_MAX`): one prompt on the script, same head as today (`prompt_doc(..., form=, heads=)`),
     the ask lists the headings, `num_predict` 1800.
   - Long scripts: the same notes (`make_notes`, cache `notes`) and digest (`make_digest`, cache `digest`) as `meeting`;
-    then one prompt on the digest cut to `AI_FORM_SRC_CHARS` = 3600 chars (`digest_capped`), `num_predict` 1800 (the same
-    budget the 회의록 style path uses). No lead call, and no 할 일 rows are made for it.
+    then `form_by_parts`: the digest points become a numbered list (`form_lines`, shown in pieces of
+    `AI_FORM_PIECE_CHARS` = 3000 chars, stamps hidden) and for each heading the model only answers the numbers of the
+    lines that belong under it (`prompt_pick` / `read_pick`, `num_predict` `AI_FORM_PICK_TOKENS` = 64, up to
+    `AI_FORM_PICKS` = 8 per piece; `0` = none). A small model cannot sort a whole digest under headings in one answer
+    (it puts everything under one), which is why it is asked heading by heading. Points already typed 결정 / 일정 go
+    straight under the matching heading (`FORM_KINDS`). A line goes under one heading only. For the built-in forms the
+    lines nobody picked stay, in order, under the form's main heading (which is not asked); for `custom` only picked
+    lines are kept, or every line under the first heading when nothing was picked. A heading named 한눈에 보기 is
+    written by one `prompt_lead` call (three lines) instead. No 할 일 rows are made. Stamps past the duration are dropped.
   - Clean-up (`form_summary` -> `fit_form`): unclosed stamps closed, stamps past the duration dropped (`drop_late_stamps`),
     then the text is rebuilt under exactly the form's headings in order (a heading the model reworded is matched by
     shared words; text before the first heading, extra headings and echoed `(…)` template lines are dropped). A heading with nothing under it gets
     `- 녹음에 없음` — always kept, never left out. If no heading matched, every item goes under the form's main heading
-    (`FORM_SPECS` index; the first custom heading); for long scripts with nothing usable, the digest points go there.
+    (`FORM_SPECS` index; the first custom heading). This clean-up is for the short-script path.
 - Caches: `notes`, `todo_notes` and `digest` are keyed by script/notes text, model, mode and version only — they hold
   form-independent material and are shared across forms, so a second 요약 in another form re-uses them. No 요약 text
   is cached anywhere, so a form never gets another form's 요약.

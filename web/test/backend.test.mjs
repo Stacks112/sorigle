@@ -211,14 +211,14 @@ longScript = false;
   ok(fm.length === 2 && fm[0].form === "interview" && fm[0].kinds.join() === "summary" && fm[1] === null, "web: the resume mark carries the form");
   let sd = req("GET", "/api/record?id=" + rid).json.docs.summary;
   ok(sd.form === "interview" && sd.text === "## 한눈에 보기\n- 녹음에 없음\n\n## 질문과 답\n- 시안은 화요일까지\n\n## 눈여겨볼 말\n- 녹음에 없음\n\n## 더 알아볼 것\n- 녹음에 없음", "web: summary written under the form's headings: " + sd.text);
-  // 긴 글: 메모와 정리는 다시 쓰고 한 번만 읽힌다
+  // 긴 글: 메모와 정리는 다시 쓰고, 정리해 둔 줄을 소제목마다 고르게 한다 (번호만 답하는 짧은 물음 셋과 '한눈에 보기' 한 번)
   req("POST", "/api/ai/reset"); n0 = calls.chat.length;
   ok(req("POST", "/api/ai/start?id=" + done2.job.record_id + "&kinds=summary&form=lecture" + M).code === 200, "web: lecture form on the long script");
   await until(() => req("GET", "/api/state").json.ai_job.status === "done", "web long form job");
   fc = calls.chat.slice(n0);
-  ok(fc.length === 1 && fc[0].maxTokens === 1800 && fc[0].prompt.includes("[메모]\n## 시안 일정") && /강의나 세미나/.test(fc[0].prompt), "web: long script reuses notes and digest, one write: " + fc.map(c => c.maxTokens));
+  ok(fc.map(c => c.maxTokens).join() === "64,64,64,260" && fc.slice(0, 3).every(c => c.prompt.includes("[목록]\n1. 시안 일정: ") && /넣을 줄을 고르세요/.test(c.prompt)) && /강의 내용을 주제별로/.test(fc[3].prompt), "web: long script reuses notes and digest, picks lines per heading: " + fc.map(c => c.maxTokens));
   sd = req("GET", "/api/record?id=" + done2.job.record_id).json.docs.summary;
-  ok(sd.form === "lecture" && sd.text.startsWith("## 한눈에 보기\n- 녹음에 없음\n\n## 핵심 내용\n- 시안은 화요일까지") && !sd.text.includes("9:59:59"), "web: long lecture summary: " + sd.text);
+  ok(sd.form === "lecture" && sd.text.startsWith("## 한눈에 보기\n- ") && sd.text.includes("\n\n## 핵심 내용\n- 시안 일정: ") && sd.text.endsWith("## 기억하거나 찾아볼 것\n- 녹음에 없음") && !sd.text.includes("9:59:59"), "web: long lecture summary: " + sd.text);
   // 내 틀
   req("POST", "/api/ai/reset");
   ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&form=custom" + M).code === 400, "web: 내 틀 needs saved headings");
