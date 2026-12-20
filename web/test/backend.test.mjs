@@ -198,6 +198,39 @@ ok(rec2.docs.tasks.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]"
 ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
 longScript = false;
 
+// ---- 요약 틀: 웹판의 run_ai_job 쌍둥이도 틀을 따르고, 끊겼을 때 다시 시작하는 표시에 틀을 적는다
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&form=essay" + M).code === 400, "web: unknown form is refused");
+  let n0 = calls.chat.length, m0 = calls.marks.length;
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&form=interview" + M).code === 200, "web: interview form accepted");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "web form job");
+  let fc = calls.chat.slice(n0), fm = calls.marks.slice(m0).filter(m => m[0] === "ai_inflight").map(m => m[1]);
+  ok(fc.length === 1 && fc[0].maxTokens === 1800 && /면담이나 인터뷰/.test(fc[0].prompt) && /## 질문과 답/.test(fc[0].prompt) && !/## 결정된 것/.test(fc[0].prompt), "web: the form reaches the prompt");
+  ok(fm.length === 2 && fm[0].form === "interview" && fm[0].kinds.join() === "summary" && fm[1] === null, "web: the resume mark carries the form");
+  let sd = req("GET", "/api/record?id=" + rid).json.docs.summary;
+  ok(sd.form === "interview" && sd.text === "## 한눈에 보기\n- 녹음에 없음\n\n## 질문과 답\n- 시안은 화요일까지\n\n## 눈여겨볼 말\n- 녹음에 없음\n\n## 더 알아볼 것\n- 녹음에 없음", "web: summary written under the form's headings: " + sd.text);
+  // 긴 글: 메모와 정리는 다시 쓰고, 정리해 둔 줄을 소제목마다 고르게 한다 (번호만 답하는 짧은 물음 셋과 '한눈에 보기' 한 번)
+  req("POST", "/api/ai/reset"); n0 = calls.chat.length;
+  ok(req("POST", "/api/ai/start?id=" + done2.job.record_id + "&kinds=summary&form=lecture" + M).code === 200, "web: lecture form on the long script");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "web long form job");
+  fc = calls.chat.slice(n0);
+  ok(fc.map(c => c.maxTokens).join() === "64,64,64,260" && fc.slice(0, 3).every(c => c.prompt.includes("[목록]\n1. 시안 일정: ") && /넣을 줄을 고르세요/.test(c.prompt)) && /강의 내용을 주제별로/.test(fc[3].prompt), "web: long script reuses notes and digest, picks lines per heading: " + fc.map(c => c.maxTokens));
+  sd = req("GET", "/api/record?id=" + done2.job.record_id).json.docs.summary;
+  ok(sd.form === "lecture" && sd.text.startsWith("## 한눈에 보기\n- ") && sd.text.includes("\n\n## 핵심 내용\n- 시안 일정: ") && sd.text.endsWith("## 기억하거나 찾아볼 것\n- 녹음에 없음") && !sd.text.includes("9:59:59"), "web: long lecture summary: " + sd.text);
+  // 내 틀
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&form=custom" + M).code === 400, "web: 내 틀 needs saved headings");
+  ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ summary_heads: ["정리", "남은 것"] })), "application/json").json.summary_heads.join() === "정리,남은 것", "web: headings saved");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary&form=custom" + M).code === 200, "web: 내 틀 accepted");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "web custom job");
+  sd = req("GET", "/api/record?id=" + rid).json.docs.summary;
+  ok(sd.form === "custom" && sd.heads.join() === "정리,남은 것" && sd.text === "## 정리\n- 시안은 화요일까지\n\n## 남은 것\n- 녹음에 없음", "web: 내 틀 summary: " + sd.text);
+  req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ summary_heads: [] })), "application/json");
+  req("POST", "/api/ai/reset");
+}
+
 // ---- 녹음에 물어보기 (질문 탭): 같은 AI 자리를 쓰고, 잠들었다 깨도 다시 묻거나 문서를 다시 만들지 않는다
 {
   const J = (o) => new TextEncoder().encode(JSON.stringify(o));

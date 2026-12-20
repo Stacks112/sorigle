@@ -16,6 +16,21 @@ def answer_for(prompt):
         part = prompt.split("[뽑은 부분]", 1)[1].split("[뽑은 부분 끝]", 1)[0]
         m = re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", part) or re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", prompt)
         return "견적서는 금요일까지 다시 보내기로 했어요. %s\n- 다음 회의는 월요일이에요. [9:59:59]\n" % (m.group(0) if m else "")
+    if "소제목은 아래에 적힌 것만" in prompt:     # 요약 틀: 적힌 소제목마다 한 줄 (마지막 소제목은 비우고, 없는 소제목 하나와 녹음보다 늦은 시각을 섞는다)
+        ask = prompt.split("소제목은 아래에 적힌 것만", 1)[1]
+        heads = re.findall(r"^## (.+)$", ask, re.M)
+        m = re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", prompt.split("소제목은 아래에 적힌 것만", 1)[0])
+        out = ["틀에 맞춰 정리했습니다."]
+        for i, h in enumerate(heads[:-1]):
+            out += ["## " + h, "- %s 내용 %s" % (h, m.group(0) if m else ""), "- 늦은 시각 줄 %d [9:59:59]" % i, ""]
+        out += ["## " + heads[-1], "", "## 덤", "- 틀에 없는 소제목"]
+        return "\n".join(out) + "\n"
+    if "에 넣을 줄을 고르세요" in prompt:     # 요약 틀, 긴 녹음: 소제목에 넣을 줄의 번호 (마지막 소제목들은 0, 나머지는 목록에 있는 번호 하나와 없는 번호)
+        head = re.search(r"이 가운데 '(.+?)'에 넣을 줄", prompt).group(1)
+        nums = re.findall(r"^(\d+)\. ", prompt.split("[목록]", 1)[1].split("[목록 끝]", 1)[0], re.M)
+        if head in ("기억하거나 찾아볼 것", "더 알아볼 것", "다음에 할 일", "빈 칸"):
+            return "0\n"
+        return "%s, 9999\n" % nums[len(head) % len(nums)]
     if "주제별로 묶어 정리하세요" in prompt:      # 긴 녹음: 메모의 한 부분을 정리 (마지막 줄은 쓰다 만 것처럼 시각이 없다)
         return "## 견적과 일정\n- 견적서를 다시 보내기로 함 [00:12]\n- 결정: 금요일까지 견적서 발송 [00:12]\n- 다음 회의는 다음 주 월요일 [9:59:59]\n- 회의실 예약은 박준호가 맡음 [00:22]\n- 쓰다 만 줄\n"
     if "누군가 해야 하는 일만 찾으세요" in prompt:      # 할 일만 따로 찾는 단계

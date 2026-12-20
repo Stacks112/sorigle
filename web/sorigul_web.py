@@ -291,7 +291,8 @@ def _ai_mark(job):
     """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다."""
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
-            "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "t": int(time.time() * 1000)}))
+            "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
+            "t": int(time.time() * 1000)}))
     except Exception:
         pass
 
@@ -491,11 +492,13 @@ def install(bridge):
     S.web_make_todo = _async_twin(S.make_todo, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_tasks_by_parts = _async_twin(S.tasks_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_follow_tasks = _async_twin(S.make_follow_tasks, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_form_by_parts = _async_twin(S.form_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_ai_job = _async_twin(S.run_ai_job, [
         ("make_notes(job, rec, script, ", "await web_make_notes(job, rec, script, "),
         ("make_todo(job, rec, script, ", "await web_make_todo(job, rec, script, "),
         ("tasks_by_parts(job, rec, topics)", "await web_tasks_by_parts(job, rec, topics)"),
         ("make_follow_tasks(job, rec, follow)", "await web_make_follow_tasks(job, rec, follow)"),
+        ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
         ("make_digest(job, rec, source)", "await web_make_digest(job, rec, source)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])

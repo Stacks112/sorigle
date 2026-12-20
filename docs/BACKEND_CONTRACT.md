@@ -237,12 +237,13 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
 - Test hooks: `SORIGUL_FAKE_INSTALL=ok|fail` skips the real download/installer (`fail` = the signature check
   refuses); `SORIGUL_FAKE_INSTALL_STEP=<seconds>` is how long each fake step takes (default 0.15).
   NOT VERIFIED on Windows: the download address, the signer name and the silent flags.
-- POST `/api/ai/start?id=&kinds=summary,minutes,tasks&model=<tag>` -> `{"ok":true,"id"}`; 400/404/409.
+- POST `/api/ai/start?id=&kinds=summary,minutes,tasks&model=<tag>[&form=<form>]` -> `{"ok":true,"id"}`; 400/404/409.
+  `form` (요약 틀) is used only for the 요약; see "Summary forms" at the end.
 - POST `/api/ai/cancel`, `/api/ai/reset`, `/api/ai/launch`, `/api/ai/open-download` -> `{"ok":true}`.
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full"}` (defaults light / true / "" / fast; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full", "summary_heads": [str]}` (defaults light / true / "" / fast / []; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`; summary forms add `summary_heads`)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys
@@ -254,6 +255,12 @@ than 20 chars, nothing is started (no error). Note: while that AI job runs, a ne
   `"예전 회의록은 6000자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요."`. `""` switches it off. The prompt gets only a
   skeleton of it (`style_skeleton`: first ~1000 chars, long lines cut to their first and last words) between
   `[예전 회의록 보기]` and `[예전 회의록 보기 끝]`, with rules to copy the structure and tone but none of its content.
+
+- `summary_heads`: the user's own 요약 headings for the `custom` form. A list of strings (a string with one heading
+  per line is also taken). Each entry is trimmed and loses leading `#`, `-`, `*`, `•`; empty entries are dropped.
+  Errors (400 with this text): not a list of strings -> `"소제목이 올바르지 않아요."`; more than 8 ->
+  `"소제목은 8개까지 넣을 수 있어요."`; one longer than 40 chars -> `"소제목은 40자까지 쓸 수 있어요."`; control characters ->
+  `"소제목에 쓸 수 없는 글자가 있어요."`; the same heading twice -> `"같은 소제목이 두 번 있어요."`. `[]` clears it.
 
 ## AI document formats
 - 요약: `## 소제목` sections (first is `## 한눈에 보기`), `- ` bullets ending with ` [stamp]`.
@@ -381,3 +388,44 @@ Stored on disk under the same key; records without it give `[]`; malformed entri
 `sorigul_web.py` runs an awaited twin of `run_ask_job` through `web_ai_chat`. It writes no `ai_inflight` mark, so a tab that
 was put to sleep while answering never restarts documents or re-asks the question. It calls `bridge.working(true/false)` so
 `backend.js` shows the "keep this tab open" hint while answering. Cancel goes through `/api/ai/cancel` as for documents.
+
+## Summary forms (요약 틀)
+- `/api/ai/start` takes `form`: `meeting` (회의, default when missing or empty), `lecture` (강의·세미나), `interview`
+  (면담·인터뷰), `call` (통화·상담), `custom` (내 틀). Anything else -> 400 `"요약 틀이 올바르지 않아요."`.
+  `custom` with `summary` in `kinds` and no saved `summary_heads` -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`.
+  The form is checked even when `kinds` has no `summary`, but then it changes nothing. 회의록 and 할 일 never use it.
+  `/api/start`'s automatic summary (`auto=summary|all`) always uses `meeting`.
+- `ai_job` snapshot adds `"form"`. The job keeps the form, and for `custom` the headings saved when it started.
+- The written 요약 is stored as `docs.summary = {"text", "made", "model", "form", "heads"?}` (`heads` only for `custom`:
+  the headings it was written under). `GET /api/record` returns it as is; records made before this have no `form`
+  (read as `meeting`). Re-making the 요약 with another form replaces the whole entry, as re-making always did.
+  Editing the text by hand (`/api/record/save` `docs`) keeps `form`.
+- `meeting`: exactly the earlier prompt and assembly (direct prompt for short scripts; for long ones digest +
+  `## 한눈에 보기` lead + `build_summary` with decisions and key to-dos).
+- Other forms: fixed headings (`FORM_SPECS`) or the custom headings, in that order.
+  lecture: 한눈에 보기 / 핵심 내용 / 설명과 예시 / 나온 용어 / 기억하거나 찾아볼 것;
+  interview: 한눈에 보기 / 질문과 답 / 눈여겨볼 말 / 더 알아볼 것;
+  call: 연락한 까닭 / 서로 바란 것 / 정한 것 / 다음에 할 일.
+  - Short scripts (`<= AI_DIRECT_MAX`): one prompt on the script, same head as today (`prompt_doc(..., form=, heads=)`),
+    the ask lists the headings, `num_predict` 1800.
+  - Long scripts: the same notes (`make_notes`, cache `notes`) and digest (`make_digest`, cache `digest`) as `meeting`;
+    then `form_by_parts`: the digest points become a numbered list (`form_lines`, shown in pieces of
+    `AI_FORM_PIECE_CHARS` = 3000 chars, stamps hidden) and for each heading the model only answers the numbers of the
+    lines that belong under it (`prompt_pick` / `read_pick`, `num_predict` `AI_FORM_PICK_TOKENS` = 64, up to
+    `AI_FORM_PICKS` = 8 per piece and `AI_FORM_HEAD_MAX` = 12 per heading, fewer for one-line headings in `FORM_HEAD_MAX`; `0` = none). A small model cannot sort a whole digest under headings in one answer
+    (it puts everything under one), which is why it is asked heading by heading. Points already typed 결정 / 일정 go
+    straight under the matching heading (`FORM_KINDS`). A line goes under one heading only. For the built-in forms the
+    lines nobody picked stay, in order, under the form's main heading (which is not asked); for `custom` only picked
+    lines are kept, or every line under the first heading when nothing was picked. A heading named 한눈에 보기 is
+    written by one `prompt_lead` call (three lines) instead. No 할 일 rows are made. Stamps past the duration are dropped.
+  - Clean-up (`form_summary` -> `fit_form`): unclosed stamps closed, stamps past the duration dropped (`drop_late_stamps`),
+    then the text is rebuilt under exactly the form's headings in order (a heading the model reworded is matched by
+    shared words; text before the first heading, extra headings and echoed `(…)` template lines are dropped). A heading with nothing under it gets
+    `- 녹음에 없음` — always kept, never left out. If no heading matched, every item goes under the form's main heading
+    (`FORM_SPECS` index; the first custom heading). This clean-up is for the short-script path.
+- Caches: `notes`, `todo_notes` and `digest` are keyed by script/notes text, model, mode and version only — they hold
+  form-independent material and are shared across forms, so a second 요약 in another form re-uses them. No 요약 text
+  is cached anywhere, so a form never gets another form's 요약.
+- Web version: `ai_inflight` adds `"form"`; `resumePlan` returns it; `missingDocs(record, kinds, form)` counts a
+  요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
+  same form; the resume call sends `&form=`.

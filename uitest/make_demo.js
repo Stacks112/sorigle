@@ -135,7 +135,7 @@ const MOCK = `
   document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
   try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
   var now = Date.now() / 1000;
-  var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast" };
+  var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast", summary_heads: [] };
   var vocab = D.words.slice(), folders = D.folders.slice();
   var KINDS = ["summary", "minutes", "tasks"];
   var recs = D.records.map(function (r) {
