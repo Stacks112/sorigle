@@ -410,6 +410,71 @@ process.on("exit", stopAll);
   check("copy whole script", (w.__clip || "").startsWith("[00:00]"));
   await savedOk();
 
+  // ================================================================ 책갈피
+  const mrows = () => Array.from(d.querySelectorAll("#script-rows .srow"));
+  const mb = i => mrows()[i].querySelector("button.mark-btn");
+  const marksOnServer = async () => JSON.stringify((await server("/api/record?id=" + rid)).marks);
+  check("bookmark button on every stamped row", mrows().length >= 2 && mrows().every(x => !!x.querySelector("button.mark-btn")) && mb(0).getAttribute("aria-pressed") === "false" && mb(0).getAttribute("aria-label") === "00:00 줄에 책갈피 꽂기" && mb(0).querySelector("svg") && $("script-marks-count").textContent === "0", mb(0) && mb(0).getAttribute("aria-label"));
+  $("script-marks").click();
+  check("bookmarks only with none: friendly note, rows hidden", $("script-marks").getAttribute("aria-pressed") === "true" && vis("marks-empty") && mrows().every(x => !vis(x)));
+  $("script-marks").click();
+  check("bookmarks only off: all rows back", $("script-marks").getAttribute("aria-pressed") === "false" && !vis("marks-empty") && mrows().every(x => vis(x)));
+  const tM = Number(mrows()[1].querySelector(".stamp").getAttribute("data-t"));
+  mb(1).click();
+  check("bookmark on at once", mb(1).classList.contains("on") && mb(1).getAttribute("aria-pressed") === "true" && mrows()[1].classList.contains("marked") && mb(1).getAttribute("aria-label").endsWith("줄의 책갈피 빼기") && $("script-marks-count").textContent === "1");
+  check("bookmark saved by start time", await until(async () => await marksOnServer() === JSON.stringify([tM]), 4000), await marksOnServer());
+  $("script-marks").click();
+  check("bookmarks only shows that row", mrows().filter(x => vis(x)).length === 1 && vis(mrows()[1]) && !vis("marks-empty"));
+  type("script-q", "시험");
+  const mMarks = Array.from(d.querySelectorAll("#script-rows mark"));
+  check("search looks only inside bookmarked rows", mMarks.length >= 1 && mMarks.every(m => mrows()[1].contains(m)) && $("script-count").textContent.endsWith("/ " + mMarks.length), [mMarks.length, $("script-count").textContent]);
+  type("script-q", "");
+  mrows()[1].querySelector(".stamp").click();
+  check("playing highlight works in bookmarks only", mrows()[1].classList.contains("now") && mrows()[1].querySelectorAll(".sent.now").length === 1);
+  $("script-marks").click();
+  await w.sorigul.openRecord(rid);
+  check("bookmark kept after reopening, view reset", mb(1).classList.contains("on") && !mb(0).classList.contains("on") && $("script-marks-count").textContent === "1" && $("script-marks").getAttribute("aria-pressed") === "false");
+  mb(1).click();
+  check("bookmark off", !mb(1).classList.contains("on") && $("script-marks-count").textContent === "0" && await until(async () => await marksOnServer() === "[]", 4000));
+  // 그 줄의 시각을 글에서 지우면 책갈피도 없어진다
+  mb(1).click(); await until(async () => await marksOnServer() === JSON.stringify([tM]), 4000);
+  const keepM = $("text").value, stampM = "[" + mrows()[1].querySelector(".stamp").textContent + "] ";
+  $("btn-edit-script").click();
+  check("bookmarks-only button locked while editing", $("script-marks").disabled);
+  type("text", keepM.replace(stampM, "")); await savedOk(); $("btn-edit-script").click();
+  check("bookmark dropped when its line's time goes", $("script-marks-count").textContent === "0" && await until(async () => await marksOnServer() === "[]", 4000));
+  $("btn-edit-script").click(); type("text", keepM); await savedOk(); $("btn-edit-script").click();
+
+  // ================================================================ PDF로 저장 (인쇄 창)
+  const printed = [];
+  w.print = () => printed.push($("print-view").cloneNode(true));
+  $("btn-export").click();
+  check("PDF entries in export menu", ["script", "summary", "minutes", "tasks"].every(k => $("btn-pdf-" + k) && !$("btn-pdf-" + k).disabled) && $("btn-pdf-script").textContent === "스크립트를 PDF로 저장" && $("btn-pdf-tasks").textContent === "할 일을 PDF로 저장");
+  $("btn-pdf-script").click();
+  check("script PDF opens print with the view filled", await until(() => printed.length === 1, 3000) && printed[0].querySelector("h1").textContent === "주간 회의" && printed[0].querySelector(".p-kind").textContent === "스크립트" && printed[0].textContent.includes("참석자 김민지, 박준호") && printed[0].textContent.includes("날짜 2026.12.10"), printed[0] && printed[0].textContent.slice(0, 120));
+  const pr = printed[0] ? Array.from(printed[0].querySelectorAll(".p-row")) : [];
+  check("script PDF rows: time + text", pr.length === mrows().length && pr[0].querySelector(".p-time").textContent === "00:00" && pr[0].querySelector(".p-text").textContent.startsWith("시험 문장 1번"), pr.length);
+  check("print hint toast", $("toast-text").textContent.includes("PDF로 저장"));
+  w.dispatchEvent(new w.Event("afterprint"));
+  check("print view emptied after printing", $("print-view").children.length === 0);
+  $("btn-export").click(); $("btn-pdf-summary").click();
+  check("summary PDF keeps headings and lists", await until(() => printed.length === 2, 3000) && printed[1].querySelector(".p-kind").textContent === "요약" && printed[1].querySelector("h4").textContent === "한눈에 보기" && printed[1].querySelectorAll("li").length >= 3);
+  w.dispatchEvent(new w.Event("afterprint"));
+  $("btn-export").click(); $("btn-pdf-tasks").click();
+  check("tasks PDF per person", await until(() => printed.length === 3, 3000) && printed[2].querySelectorAll(".p-person").length === 4 && printed[2].querySelector(".p-person h4").textContent === "김민지 (2)");
+  w.dispatchEvent(new w.Event("afterprint"));
+  const css = Array.from(d.querySelectorAll("style")).map(x => x.textContent).join("\n");
+  check("print stylesheet: only the print view, rows kept whole", /@media print[\s\S]*body > \*:not\(#print-view\)[\s\S]*break-inside: avoid/.test(css));
+  // 아직 없는 글은 메뉴에서 고를 수 없다
+  $("tab-minutes").click(); $("btn-doc-edit").click();
+  const keepMin = $("doc").value;
+  type("doc", ""); await savedOk(); $("btn-doc-edit").click();
+  $("btn-export").click();
+  check("PDF entry disabled for a missing document", $("btn-pdf-minutes").disabled && !$("btn-pdf-summary").disabled);
+  key(d.activeElement || d.body, "Escape");
+  $("btn-doc-edit").click(); type("doc", keepMin); await savedOk(); $("btn-doc-edit").click();
+  $("tab-summary").click();
+
   // ================================================================ 지금 녹음하기
   $("nav-home").click(); await sleep(100);
   check("home recent list", d.querySelectorAll("#recent .rrow").length === 1 && d.querySelector("#recent .rrow b").textContent === "주간 회의");
