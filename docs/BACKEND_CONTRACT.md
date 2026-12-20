@@ -412,7 +412,7 @@ was put to sleep while answering never restarts documents or re-asks the questio
     then `form_by_parts`: the digest points become a numbered list (`form_lines`, shown in pieces of
     `AI_FORM_PIECE_CHARS` = 3000 chars, stamps hidden) and for each heading the model only answers the numbers of the
     lines that belong under it (`prompt_pick` / `read_pick`, `num_predict` `AI_FORM_PICK_TOKENS` = 64, up to
-    `AI_FORM_PICKS` = 8 per piece; `0` = none). A small model cannot sort a whole digest under headings in one answer
+    `AI_FORM_PICKS` = 8 per piece and `AI_FORM_HEAD_MAX` = 12 per heading, fewer for one-line headings in `FORM_HEAD_MAX`; `0` = none). A small model cannot sort a whole digest under headings in one answer
     (it puts everything under one), which is why it is asked heading by heading. Points already typed 결정 / 일정 go
     straight under the matching heading (`FORM_KINDS`). A line goes under one heading only. For the built-in forms the
     lines nobody picked stay, in order, under the form's main heading (which is not asked); for `custom` only picked

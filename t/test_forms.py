@@ -221,6 +221,13 @@ class ByParts(unittest.TestCase):
         self.assertEqual(sec["다음에 할 일"], "- 호흡: 보고서는 금요일까지 [02:00]")
         self.assertNotIn("실험", sec["서로 바란 것"])                                           # 한 줄은 한 소제목에만
 
+    def test_a_one_line_heading_takes_few_lines(self):
+        out, asked, _job = self.run_form("call", None, [("'연락한 까닭'에 넣을", "1, 2, 4, 5")])
+        sec = dict((b.split("\n", 1)[0], b.split("\n", 1)[1].strip()) for b in out.split("## ")[1:])
+        self.assertEqual(sec["연락한 까닭"].count("\n") + 1, s.FORM_HEAD_MAX["연락한 까닭"])
+        self.assertIn("3개까지", [p for p, _m in asked if "'연락한 까닭'에 넣을" in p][0])
+        self.assertIn("%d개까지" % s.AI_FORM_PICKS, [p for p, _m in asked if "'정한 것'에 넣을" in p][0])
+
     def test_custom_keeps_only_picked_lines_or_everything_when_none(self):
         out, asked, _job = self.run_form("custom", ["배운 것", "빈 칸"], [("'배운 것'에 넣을", "1, 3")])
         self.assertEqual(out, "## 배운 것\n- 광합성: 빛으로 당을 만든다 [00:10]\n- 광합성: 다음 주에 실험을 하기로 함 [01:10]\n\n## 빈 칸\n- 녹음에 없음")
