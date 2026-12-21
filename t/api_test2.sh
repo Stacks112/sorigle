@@ -197,6 +197,40 @@ check "quiz gone" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]')" "null"
 post_json "/api/record/save?id=$RID" "$($PY -c 'import json,sys; print(json.dumps({"script": sys.argv[1]}, ensure_ascii=False))' "$QSCRIPT")" > /dev/null
 check "script put back" "$(C "$B/api/record?id=$RID" | J 'd["script"]')" "$QSCRIPT"
 
+echo "== slides (슬라이드 초안)"
+SL="$B/api/ai/start?id=$RID&kinds=slides"
+check "slides bad count 400" "$(code -X POST "$SL&n=7&model=gemma3:4b")" "400"
+check "slides bad count text" "$(body | J 'd["error"]')" "슬라이드 수는 5, 8, 12 가운데에서 골라 주세요."
+check "slides unknown record 404" "$(code -X POST "$B/api/ai/start?id=20991231-000000-ffffff&kinds=slides&n=5")" "404"
+check "record has no slides yet" "$(C "$B/api/record?id=$RID" | J 'd["slides"]')" "null"
+check "slides pptx without a draft 404" "$(code "$B/api/record/slides.pptx?id=$RID"; echo -n ' '; body | J 'd["error"]')" "404 슬라이드 초안이 없어요. 먼저 만들어 주세요."
+check "slides save without a draft 409" "$(post_code "/api/record/slides/save?id=$RID" '{"items":[{"title":"가","bullets":[]}]}')" "409"
+post_json "/api/record/save?id=$RID" "$LONG_JSON" > /dev/null
+check "slides starts" "$(C -X POST "$SL&n=5&model=gemma3:4b" | J 'd["ok"]')" "true"
+check "busy while making slides 409" "$(code -X POST "$SL&n=5&model=gemma3:4b"; echo -n ' '; body | J 'd["error"]')" "409 AI가 이미 다른 글을 만드는 중이에요."
+check "slides clear refused while making them" "$(code -X POST "$B/api/record/slides/clear?id=$RID")" "409"
+wait_ai done
+check "slides job view" "$(C "$B/api/state" | J '[d["ai_job"]["kinds"], d["ai_job"]["n"], d["ai_job"]["done_kinds"], d["ai_job"]["step"] == d["ai_job"]["steps"] == 4]')" '[["slides"], 5, ["slides"], true]'
+C -X POST "$B/api/ai/reset" >/dev/null
+C "$B/api/record?id=$RID" > "$TMPF/rec.json"
+check "slides stored" "$(J '[len(d["slides"]["items"]), d["slides"]["model"], d["slides"]["stale"], d["slides"]["edited"], d["slides"]["items"][-1]["title"]]' < "$TMPF/rec.json")" '[5, "gemma3:4b", false, false, "정리"]'
+check "slides title slide" "$(J 'd["slides"]["items"][0]["title"] == d["title"] and len(d["slides"]["items"][0]["bullets"]) == 1' < "$TMPF/rec.json")" "true"
+check "slides content has 3-5 bullets, no marks" "$(J 'all(3 <= len(x["bullets"]) <= 5 and "[" not in x["title"] + "".join(x["bullets"]) for x in d["slides"]["items"][1:])' < "$TMPF/rec.json")" "true"
+check "slides save ok" "$(post_json "/api/record/slides/save?id=$RID" '{"items":[{"title":"고친 제목","bullets":["하나","둘"]}]}' | J '[d["ok"], d["slides"]["items"], d["slides"]["edited"]]')" '[true, [{"title": "고친 제목", "bullets": ["하나", "둘"]}], true]'
+check "slides save too many 400" "$(post_code "/api/record/slides/save?id=$RID" "$($PY -c 'import json; print(json.dumps({"items":[{"title":"가","bullets":[]}]*21}))')"; echo -n ' '; body | J 'd["error"]')" "400 슬라이드는 1장에서 20장까지 둘 수 있어요."
+check "slides save long bullet 400" "$(post_code "/api/record/slides/save?id=$RID" "$($PY -c 'import json; print(json.dumps({"items":[{"title":"가","bullets":["나"*201]}]}))')"; echo -n ' '; body | J 'd["error"]')" "400 1번 슬라이드의 요점 한 줄이 너무 길어요. 200자까지 쓸 수 있어요."
+check "slides save bad body 400" "$(post_code "/api/record/slides/save?id=$RID" 'nope'; echo -n ' '; body | J 'd["error"]')" "400 슬라이드 내용이 올바르지 않아요."
+check "slides save origin check" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"items":[]}' "$B/api/record/slides/save?id=$RID")" "403"
+check "slides pptx 200" "$(C -D "$TMPF/h" -o "$TMPF/s.pptx" -w '%{http_code}' "$B/api/record/slides.pptx?id=$RID")" "200"
+check "slides pptx content-type" "$(grep -i '^content-type:' "$TMPF/h" | tr -d '\r' | cut -d' ' -f2-)" "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+check "slides pptx is a zip with the slide" "$($PY -c 'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(sorted(n for n in z.namelist() if n.startswith("ppt/slides/slide")), "고친 제목" in z.read("ppt/slides/slide1.xml").decode("utf-8"))' "$TMPF/s.pptx")" "['ppt/slides/slide1.xml'] True"
+post_json "/api/record/save?id=$RID" "$(J 'json.dumps({"script": d["script"] + "\n\n[59:00] 고친 줄"}, ensure_ascii=False)' < "$TMPF/rec.json")" > /dev/null
+check "script edited -> slides stale" "$(C "$B/api/record?id=$RID" | J 'd["slides"]["stale"]')" "true"
+check "slides clear" "$(C -X POST "$B/api/record/slides/clear?id=$RID" | J '[d["ok"], d["slides"]]')" "[true, null]"
+check "slides gone" "$(C "$B/api/record?id=$RID" | J 'd["slides"]')" "null"
+post_json "/api/record/save?id=$RID" "$($PY -c 'import json,sys; print(json.dumps({"script": sys.argv[1]}, ensure_ascii=False))' "$QSCRIPT")" > /dev/null
+check "script put back after slides" "$(C "$B/api/record?id=$RID" | J 'd["script"]')" "$QSCRIPT"
+
 echo "== audio streaming"
 SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
 check "audio full 200" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' "$B/api/record/audio?id=$RID")" "200"
@@ -378,6 +412,11 @@ echo "== quiz (t/test_quiz.py, fake AI)"
 TZ=$($PY -I -B "$ROOT/t/test_quiz.py" 2>&1)
 echo "$TZ" | grep -E '(FAIL|ERROR)' | head -5
 check "test_quiz.py all passed" "$(echo "$TZ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== slides (t/test_slides.py, fake AI)"
+TS=$($PY -I -B "$ROOT/t/test_slides.py" 2>&1)
+echo "$TS" | grep -E '(FAIL|ERROR)' | head -5
+check "test_slides.py all passed" "$(echo "$TS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)

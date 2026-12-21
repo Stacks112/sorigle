@@ -68,6 +68,16 @@ const bridge = {
       else cb("piece", "문제: 이 부분은 무엇으로 시작하나요? (" + part.slice(0, 20).replace(/\s+/g, " ") + ")\n1) 처음 말\n2) 둘째 말\n3) 셋째 말\n4) 넷째 말\n정답: 1\n해설: 처음 말로 시작해요.\n", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("[슬라이드 부분]")) {   // 슬라이드 한 장: 부분의 첫 낱말로 제목, '망가진 부분'이면 제목 줄이 없는 답
+      const part = String(prompt).split("[슬라이드 부분]\n")[1].split("\n[슬라이드 부분 끝]")[0];
+      if (part.includes("망가진 부분")) cb("piece", "- 요점 하나\n- 요점 둘\n", 0, 0);
+      else cb("piece", "제목: " + part.split(/\s+/).slice(0, 2).join(" ") + " 이야기 [00:04]\n- 첫째 요점\n- **둘째** 요점\n3. 셋째 요점\n", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("[슬라이드 목록]")) {   // 정리 슬라이드
+      cb("piece", "- 시안은 화요일까지\n- 예산은 김하늘 님이 확인\n- 목요일에 다시 모임\n", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[이어서 물어볼 질문]")) {   // 이어서 물어보기: 번호와 되풀이를 섞는다
       cb("piece", "1. 예산은 누가 보나요?\n2. 시안은 언제까지 주나요?\n- 목요일 모임은 어디서 하나요", 0, 0);
       return JSON.stringify({ ok: true });
@@ -391,6 +401,67 @@ longScript = false;
   ok(req("POST", "/api/record/save?id=" + rid, J({ script: orig }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.quiz.stale === true, "script changed -> quiz stale");
   r = req("POST", "/api/record/quiz/clear?id=" + rid);
   ok(r.code === 200 && r.json.quiz === null && req("GET", "/api/record?id=" + rid).json.quiz === null, "clear removes the quiz");
+}
+
+// ---- 슬라이드 초안: 퀴즈처럼 같은 AI 자리를 쓰고, ai_inflight 를 적지 않는다. .pptx 바이트는 그대로 나온다.
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, work0 = calls.work.length;
+  req("POST", "/api/ai/reset");
+  const orig = req("GET", "/api/record?id=" + rid).json.script;
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=slides&n=5" + M).code === 409, "slides: a short script is refused");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=slides&n=6" + M).code === 400, "slides: a bad count is refused");
+  ok(req("GET", "/api/record/slides.pptx?id=" + rid).code === 404, "slides: no file before a draft");
+  const paras = [];
+  for (let i = 0; i < 40; i++) paras.push("[" + String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00") + "] " + (i === 21 ? "망가진 부분 " : "") + "문단" + i + " 달빛보드 시안과 예산을 다시 이야기했습니다. 다음 주에 또 보기로 했습니다.");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ script: paras.join("\n\n") }), "application/json").code === 200, "a longer script for the slides");
+  const nChat = calls.chat.length;
+  let r = req("POST", "/api/ai/start?id=" + rid + "&kinds=slides&n=8" + M);
+  ok(r.code === 200 && r.json.ok, "slides start");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5" + M).code === 409, "a quiz waits while making slides");
+  let job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "slides done");
+  ok(job.kinds.join() === "slides" && job.n === 8 && job.steps === 7 && job.step === job.steps, "the job is a slide draft with steps");
+  const sc = calls.chat.slice(nChat);
+  ok(sc.length === 8 && sc.slice(0, 7).every((c) => c.prompt.includes("[슬라이드 부분]")) && sc[7].prompt.includes("[슬라이드 목록]"), "the slides went through the twin of run_slides_job: " + sc.length);
+  let z = req("GET", "/api/record?id=" + rid).json.slides;
+  ok(z && z.stale === false && z.of === "script" && z.items.length === 7, "the draft is stored (one bad part skipped): " + (z && z.items.length));
+  ok(z.items[0].title === req("GET", "/api/record?id=" + rid).json.title && z.items[6].title === "정리" && z.items[6].bullets.length === 3, "title and wrap-up slides");
+  ok(z.items.slice(1, 6).every((x) => /^문단\d+ 달빛보드 이야기$/.test(x.title) && x.bullets.join("|") === "첫째 요점|둘째 요점|셋째 요점"), "content slides are cleaned: " + JSON.stringify(z.items[1]));
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "slides leave no resume mark");
+  ok(calls.work.slice(work0).join() === "true,false", "the keep-the-tab-open hint is shown while making slides");
+  const items = z.items.map((x) => ({ title: x.title, bullets: x.bullets.slice() }));
+  items[1] = { title: "고친 제목 & <꺾쇠> \"따옴\"", bullets: ["고친 요점", "둘째 줄"] };
+  r = req("POST", "/api/record/slides/save?id=" + rid, J({ items }), "application/json");
+  ok(r.code === 200 && r.json.slides.edited === true && r.json.slides.items[1].title === items[1].title, "slides: edits saved through the installed route");
+  ok(req("POST", "/api/record/slides/save?id=" + rid, J({ items: [] }), "application/json").code === 400, "slides: an empty draft is refused");
+  const pp = req("GET", "/api/record/slides.pptx?id=" + rid);
+  ok(pp.code === 200 && pp.ct === "application/vnd.openxmlformats-officedocument.presentationml.presentation", "slides: pptx served with its type");
+  py.globals.set("pp_items", JSON.stringify(items));
+  py.globals.set("pp_title", req("GET", "/api/record?id=" + rid).json.title);
+  const wantProxy = py.runPython("import json, sorigul\nbytes(sorigul.slides_pptx(json.loads(pp_items), pp_title))");
+  const want = wantProxy.toJs(); if (wantProxy.destroy) wantProxy.destroy();
+  const got = req("GET", "/api/record/slides.pptx?id=" + rid);
+  const gotBytes = W.handle("GET", "/api/record/slides.pptx?id=" + rid, new Uint8Array(0), "").toJs()[2];
+  ok(gotBytes instanceof Uint8Array && gotBytes.length === want.length && gotBytes.every((b, i) => b === want[i]) && gotBytes[0] === 0x50 && gotBytes[1] === 0x4b,
+    "slides: pptx bytes come through intact (" + gotBytes.length + " bytes)");
+  ok(gotBytes.some((b) => b > 127) && got.code === 200, "slides: the bytes include high bytes (not text-decoded)");
+  py.FS.writeFile("/tmp/web-slides.pptx", gotBytes);
+  ok(py.runPython("import zipfile, xml.etree.ElementTree as ET\nz = zipfile.ZipFile('/tmp/web-slides.pptx')\n"
+    + "all(ET.fromstring(z.read(n)) is not None for n in z.namelist()) and z.testzip() is None and '고친 제목 &amp; &lt;꺾쇠&gt;' in z.read('ppt/slides/slide2.xml').decode('utf-8') and len([n for n in z.namelist() if n.startswith('ppt/slides/slide')]) == 7") === true,
+    "slides: the pptx opens as a zip, every part parses, Korean text is escaped");
+  req("POST", "/api/ai/reset");
+  let release6; chatHold = new Promise((res) => { release6 = res; });
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=slides&n=5" + M).code === 200, "second slide draft starts");
+  await sleep(20);
+  ok(req("POST", "/api/record/slides/clear?id=" + rid).code === 409, "clearing while making slides is refused");
+  req("POST", "/api/ai/cancel"); release6(); chatHold = null;
+  await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "slides cancelled");
+  req("POST", "/api/ai/reset");
+  ok(req("GET", "/api/record?id=" + rid).json.slides.items[1].title === items[1].title, "a cancelled draft keeps the old one");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ script: orig }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.slides.stale === true, "script changed -> slides stale");
+  r = req("POST", "/api/record/slides/clear?id=" + rid);
+  ok(r.code === 200 && r.json.slides === null && req("GET", "/api/record?id=" + rid).json.slides === null, "clear removes the slide draft");
 }
 
 // ---- 그만두기
