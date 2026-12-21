@@ -62,6 +62,12 @@ const bridge = {
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("[퀴즈 부분]")) {   // 퀴즈: 정답은 늘 1번, '망가진 부분'이면 모양이 틀린 답
+      const part = String(prompt).split("[퀴즈 부분]\n")[1].split("\n[퀴즈 부분 끝]")[0];
+      if (part.includes("망가진 부분")) cb("piece", "문제: 무엇인가요?\n1) 가\n2) 가\n정답: 9\n", 0, 0);
+      else cb("piece", "문제: 이 부분은 무엇으로 시작하나요? (" + part.slice(0, 20).replace(/\s+/g, " ") + ")\n1) 처음 말\n2) 둘째 말\n3) 셋째 말\n4) 넷째 말\n정답: 1\n해설: 처음 말로 시작해요.\n", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[이어서 물어볼 질문]")) {   // 이어서 물어보기: 번호와 되풀이를 섞는다
       cb("piece", "1. 예산은 누가 보나요?\n2. 시안은 언제까지 주나요?\n- 목요일 모임은 어디서 하나요", 0, 0);
       return JSON.stringify({ ok: true });
@@ -342,6 +348,45 @@ longScript = false;
   ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "cancelled translation: no resume mark");
   r = req("POST", "/api/record/trans/clear?id=" + rid + "&of=summary");
   ok(r.code === 200 && !("summary" in r.json.trans) && !("summary" in req("GET", "/api/record?id=" + rid).json.trans), "clear removes the copy");
+}
+
+// ---- 퀴즈: 번역본처럼 같은 AI 자리를 쓰고, ai_inflight 를 적지 않는다. 부분마다 한 번 묻는다.
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, work0 = calls.work.length;
+  req("POST", "/api/ai/reset");
+  const orig = req("GET", "/api/record?id=" + rid).json.script;
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5" + M).code === 409, "quiz: a short script is refused");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=4" + M).code === 400, "quiz: a bad count is refused");
+  const paras = [];
+  for (let i = 0; i < 40; i++) paras.push("[" + String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00") + "] " + (i === 13 ? "망가진 부분 " : "") + "문단 " + i + "에서는 달빛보드 시안과 예산을 다시 이야기했습니다. 다음 주에 또 보기로 했습니다.");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ script: paras.join("\n\n") }), "application/json").code === 200, "a longer script for the quiz");
+  const nChat = calls.chat.length;
+  let r = req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=10" + M);
+  ok(r.code === 200 && r.json.ok, "quiz starts");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary" + M).code === 409, "documents wait while making a quiz");
+  let job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "quiz done");
+  ok(job.kinds.join() === "quiz" && job.n === 10 && job.steps >= 5 && job.step === job.steps, "the job is a quiz with steps");
+  const qc = calls.chat.slice(nChat);
+  ok(qc.every((c) => c.prompt.includes("[퀴즈 부분]")) && qc.length >= job.steps, "the quiz went through the twin of run_quiz_job");
+  let z = req("GET", "/api/record?id=" + rid).json.quiz;
+  ok(z && z.stale === false && z.items.length >= 3 && z.items.every((x) => x.choices.length === 4 && typeof x.t === "number"), "the quiz is stored with times");
+  ok(z.items.slice(0, 4).map((x) => x.answer).join() === "0,1,2,3", "answers always first were spread");
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "a quiz leaves no resume mark");
+  ok(calls.work.slice(work0).join() === "true,false", "the keep-the-tab-open hint is shown while making a quiz");
+  req("POST", "/api/ai/reset");
+  let release5; chatHold = new Promise((res) => { release5 = res; });
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5" + M).code === 200, "second quiz starts");
+  await sleep(20);
+  ok(req("POST", "/api/record/quiz/clear?id=" + rid).code === 409, "clearing while making a quiz is refused");
+  req("POST", "/api/ai/cancel"); release5(); chatHold = null;
+  await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "quiz cancelled");
+  req("POST", "/api/ai/reset");
+  ok(JSON.stringify(req("GET", "/api/record?id=" + rid).json.quiz) === JSON.stringify(z), "a cancelled quiz keeps the old one");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ script: orig }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.quiz.stale === true, "script changed -> quiz stale");
+  r = req("POST", "/api/record/quiz/clear?id=" + rid);
+  ok(r.code === 200 && r.json.quiz === null && req("GET", "/api/record?id=" + rid).json.quiz === null, "clear removes the quiz");
 }
 
 // ---- 그만두기

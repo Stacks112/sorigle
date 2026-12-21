@@ -1301,6 +1301,7 @@ def record_view(rec):
     v["asks"] = record_asks(rec)                           # 이 녹음에 물어본 것과 답 (오래된 것부터)
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
     v["trans"] = record_trans(rec)                         # 번역본: 결과마다 하나 (원문이 바뀌었으면 stale)
+    v["quiz"] = record_quiz(rec)                           # 퀴즈 (없으면 None, 스크립트가 바뀌었으면 stale)
     return v
 
 
@@ -4809,6 +4810,263 @@ def run_trans_job(job):
 
 
 # ----------------------------------------------------------------------------
+# 퀴즈: 녹음 내용으로 객관식 문제를 만든다 (/api/ai/start?kinds=quiz&n=)
+# 작은 모델도 할 수 있게, 스크립트를 고르게 나눈 부분마다 문제 하나만 묻는다.
+# ----------------------------------------------------------------------------
+QUIZ_COUNTS = (5, 10)          # 고를 수 있는 문제 수
+QUIZ_MIN_CHARS = 200           # 이보다 짧은 스크립트로는 만들지 않는다
+QUIZ_MIN_ITEMS = 3             # 쓸 만한 문제가 이보다 적으면 실패로 끝낸다 (예전 퀴즈는 남는다)
+QUIZ_PART_MIN = 1200           # 문제 하나에 보여 줄 부분의 길이 (글자): 이만큼 모으고
+QUIZ_PART_MAX = 1500           #   이보다는 길게 하지 않는다
+QUIZ_PART_FLOOR = 200          # 짧은 녹음에서는 부분이 '전체 / 문제 수' 까지 작아진다 (이보다는 작게 하지 않는다)
+QUIZ_UNIT_MAX = 600            # 긴 문단은 이 길이 안에서 문장 끝으로 자른다
+QUIZ_TOKENS = 500
+QUIZ_SHORT = "퀴즈를 만들 글이 너무 짧아요."
+QUIZ_NONE = "퀴즈를 만들 만한 내용을 찾지 못했어요. 다시 시도해 주세요."
+_QZ_Q = re.compile(r"^(?:문제|질문)\s*[:：]\s*(.*)$")
+_QZ_C = re.compile(r"^([1-4])\s*[).．:]\s*(.*)$")
+_QZ_A = re.compile(r"^정답\s*[:：]\s*\(?\s*([0-9]+)")
+_QZ_W = re.compile(r"^해설\s*[:：]\s*(.*)$")
+
+
+def quiz_source(rec):
+    """퀴즈를 만들 글: 번역본과 같은 스크립트 (저장된 글, 없으면 조각을 이어 붙인 글)."""
+    return trans_source(rec, "script")
+
+
+def quiz_units(rec):
+    """스크립트를 [(시작 시각 또는 None, 글)] 로 나눈다. 문단 앞의 시각 표시는 떼어 시각으로 쓴다
+    (조각이 있는 기록에서만: 시각이 없는 기록이면 None). 긴 문단은 문장 끝에서 자른다."""
+    timed = bool(rec.get("segments"))
+    units = []
+    for para in re.split(r"\n\s*\n", quiz_source(rec)):
+        para = para.strip()
+        if not para:
+            continue
+        t = None
+        m = _LINE_STAMP_RE.match(para)
+        if m:
+            t = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            para = para[m.end():].strip()
+        if not timed:
+            t = None
+        para = " ".join(para.split())
+        while len(para) > QUIZ_UNIT_MAX:
+            head = para[:QUIZ_UNIT_MAX]
+            cut = max(head.rfind(c) for c in ".?!。？！…")
+            cut = cut + 1 if cut >= QUIZ_UNIT_MAX // 3 else QUIZ_UNIT_MAX
+            units.append((t, para[:cut].strip()))
+            para = para[cut:].strip()
+        if para:
+            units.append((t, para))
+    return units
+
+
+def quiz_parts(units, n):
+    """문제 수만큼 녹음 처음부터 끝까지 고르게 흩어진 부분을 고른다: [{"text", "t"}].
+    전체를 n 칸으로 나누고 칸마다 가운데 둘레에서 이어진 문단을 모은다. 같은 부분은 두 번 쓰지 않는다."""
+    if not units or n <= 0:
+        return []
+    starts, pos = [], 0
+    for _t, text in units:
+        starts.append(pos)
+        pos += len(text)
+    total = pos
+    want = min(QUIZ_PART_MIN, max(QUIZ_PART_FLOOR, total // n))
+    out, used = [], set()
+    for i in range(n):
+        lo, hi = total * i / n, total * (i + 1) / n
+        aim = max(lo, (lo + hi) / 2 - want / 2)
+        k = 0
+        while k < len(units) - 1 and starts[k] + len(units[k][1]) <= aim:
+            k += 1
+        if k in used:
+            continue
+        pick, size, j = [], 0, k
+        while j < len(units) and size < want:
+            if pick and size + len(units[j][1]) > QUIZ_PART_MAX:
+                break
+            pick.append(j)
+            size += len(units[j][1])
+            j += 1
+        used.add(k)
+        text = "\n".join(units[x][1] for x in pick)[:QUIZ_PART_MAX]
+        out.append({"text": text, "t": units[k][0]})
+    return out
+
+
+def prompt_quiz(part):
+    return (
+        "맨 아래 두 표시 사이의 글은 녹음을 받아쓴 글의 한 부분입니다. 이 부분만 읽고 답할 수 있는 객관식 문제를 하나 만드세요.\n"
+        "규칙:\n"
+        "- 이 부분에 실제로 나온 내용만 묻고, 정답은 이 부분에서 분명히 확인할 수 있어야 합니다.\n"
+        "- 보기는 4개이고 서로 달라야 하며, 맞는 보기는 하나뿐이어야 합니다. 틀린 보기도 그럴듯하게 쓰세요.\n"
+        "- 맞는 보기의 자리는 1번부터 4번 가운데 아무 곳에나 두세요.\n"
+        "- 해설은 왜 그것이 정답인지 한 문장으로 쓰세요.\n"
+        "- 한국어로, 아래 모양 그대로 7줄만 쓰고 다른 말은 쓰지 마세요.\n"
+        "문제: (질문)\n1) (보기)\n2) (보기)\n3) (보기)\n4) (보기)\n정답: (맞는 보기의 번호 하나)\n해설: (한 문장)\n\n"
+        "[퀴즈 부분]\n" + part.strip() + "\n[퀴즈 부분 끝]\n"
+    )
+
+
+def _quiz_clean(s):
+    s = re.sub(r"\*\*|__", "", s or "")
+    s = STAMP_RE.sub("", s)
+    s = " ".join(s.split()).strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'“”":
+        s = s[1:-1].strip()
+    return s
+
+
+def read_quiz(reply):
+    """모델의 답에서 문제 하나를 읽는다. 모양이 맞지 않으면 None:
+    질문이 비었거나, 보기 1~4가 하나씩 다 있지 않거나 서로 같거나, 정답 번호가 1~4 가 아니면."""
+    q, choices, ans, why = None, {}, None, ""
+    for raw in (reply or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*#>]\s*)*", "", raw.replace("**", "")).strip()
+        if not line:
+            continue
+        m = _QZ_Q.match(line)
+        if m and q is None:
+            q = _quiz_clean(m.group(1))
+            continue
+        if q is None:
+            continue                    # 질문 앞의 군말
+        m = _QZ_C.match(line)
+        if m and ans is None:
+            k = int(m.group(1))
+            if k in choices:
+                return None             # 같은 번호가 두 번
+            choices[k] = _quiz_clean(m.group(2))
+            continue
+        m = _QZ_A.match(line)
+        if m and ans is None:
+            ans = int(m.group(1))
+            continue
+        m = _QZ_W.match(line)
+        if m and not why:
+            why = _quiz_clean(m.group(1))
+    if not q or len(q) > 300:
+        return None
+    if sorted(choices) != [1, 2, 3, 4]:
+        return None
+    opts = [choices[k] for k in (1, 2, 3, 4)]
+    if any(not c or len(c) > 200 for c in opts) or len(set(c.lower() for c in opts)) != 4:
+        return None
+    if ans is None or not 1 <= ans <= 4:
+        return None
+    return {"q": q, "choices": opts, "answer": ans - 1, "why": why[:400]}
+
+
+def quiz_spread(items):
+    """모델이 정답을 늘 첫 보기에 두었으면, 정답 자리가 고루 퍼지게 보기를 차례대로 돌린다 (늘 같은 결과).
+    그렇지 않으면 그대로 둔다. 같은 질문은 하나만 남긴다."""
+    out, seen = [], set()
+    for it in items:
+        key = it["q"].lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(it)
+    if len(out) >= 2 and all(it["answer"] == 0 for it in out):
+        for k, it in enumerate(out):
+            r = k % 4
+            if r:
+                it["choices"] = it["choices"][-r:] + it["choices"][:-r]
+                it["answer"] = r
+    return out
+
+
+def record_quiz(rec):
+    """화면에 보낼 퀴즈: {"items", "made", "model", "stale"} 또는 None. stale: 스크립트가 그 뒤로 바뀌었다."""
+    z = rec.get("quiz")
+    if not isinstance(z, dict) or not isinstance(z.get("items"), list):
+        return None
+    items = []
+    for it in z["items"]:
+        if not (isinstance(it, dict) and isinstance(it.get("q"), str) and isinstance(it.get("choices"), list)
+                and len(it["choices"]) == 4 and all(isinstance(c, str) for c in it["choices"])
+                and isinstance(it.get("answer"), int) and 0 <= it["answer"] <= 3):
+            continue
+        t = it.get("t")
+        items.append({"q": it["q"], "choices": list(it["choices"]), "answer": it["answer"],
+                      "why": it.get("why") if isinstance(it.get("why"), str) else "",
+                      "t": t if isinstance(t, (int, float)) and not isinstance(t, bool) else None})
+    if not items:
+        return None
+    made = z.get("made")
+    return {"items": items, "made": made if isinstance(made, (int, float)) else 0,
+            "model": z.get("model") if isinstance(z.get("model"), str) else "",
+            "stale": z.get("src") != trans_hash(quiz_source(rec))}
+
+
+def clear_quiz(rid):
+    return update_record(rid, lambda rec: rec.pop("quiz", None))
+
+
+class QuizJob(AiJob):
+    """퀴즈를 만드는 AI 일. 문서·번역과 같은 자리(_ai_job)를 쓰므로 함께 돌지 않는다."""
+    def __init__(self, rid, n, model):
+        AiJob.__init__(self, rid, ["quiz"], model)
+        self.n = n
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        d["n"] = self.n
+        return d
+
+
+def run_quiz_job(job):
+    try:
+        rec = load_record(job.rid)
+        src = quiz_source(rec)
+        if len(src) < QUIZ_MIN_CHARS:
+            raise UserError(QUIZ_SHORT)
+        parts = quiz_parts(quiz_units(rec), job.n)
+        if not start_ollama():
+            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+        if not model_present(job.model, set(refresh_ai_status()["models"])):
+            ai_pull(job)
+        job.set(status="writing", kind="quiz", text="", step=0, steps=len(parts))
+        items = []
+        t0 = time.time()
+        for i, part in enumerate(parts, 1):
+            if job.cancel.is_set():
+                raise Cancelled()
+            job.set(step=i)
+            item = None
+            for _try in range(2):          # 모양이 틀리면 한 번 더 묻고, 또 틀리면 그 부분은 건너뛴다
+                reply = ai_chat(job, prompt_quiz(part["text"]), max_tokens=QUIZ_TOKENS, live=False)
+                item = read_quiz(reply)
+                if item is not None or job.cancel.is_set():
+                    break
+            if item is not None:
+                item["t"] = part["t"]
+                items.append(item)
+            avg = (time.time() - t0) / i
+            job.set(text="%d문제 만들었어요." % len(items), eta_at=time.time() + avg * (len(parts) - i))
+        if job.cancel.is_set():
+            raise Cancelled()
+        items = quiz_spread(items)
+        if len(items) < QUIZ_MIN_ITEMS:
+            raise UserError(QUIZ_NONE)
+        entry = {"items": items, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+        update_record(job.rid, lambda r: r.__setitem__("quiz", entry))
+        job.set(text="%d문제 만들었어요." % len(items), done_kinds=["quiz"], status="done", t_end=time.time())
+        log("quiz done:", job.rid, "%d/%d items" % (len(items), len(parts)), "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("quiz cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("quiz failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 퀴즈를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
 # 창이 닫히면 프로그램도 끝내기
 # ----------------------------------------------------------------------------
 _last_seen = time.time()
@@ -6092,6 +6350,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._delete_record(q)
             if path == "/api/record/trans/clear":
                 return self._trans_clear(q)
+            if path == "/api/record/quiz/clear":
+                return self._quiz_clear(q)
             if path == "/api/ai/start":
                 return self._ai_start(q)
             if path == "/api/ai/cancel":
@@ -6626,6 +6886,8 @@ class Handler(BaseHTTPRequestHandler):
         global _ai_job
         if (q.get("kinds") or "") == "translate":
             return self._trans_start(q)
+        if (q.get("kinds") or "") == "quiz":
+            return self._quiz_start(q)
         kinds = [k for k in (q.get("kinds") or "").split(",") if k in DOC_KINDS]
         kinds = [k for k in DOC_KINDS if k in kinds]
         if not kinds:
@@ -6688,6 +6950,52 @@ class Handler(BaseHTTPRequestHandler):
         log("trans start:", rid, of, to, model)
         threading.Thread(target=run_trans_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
+
+    def _quiz_start(self, q):
+        """퀴즈 만들기: /api/ai/start?id=&kinds=quiz&n=5|10[&model=]"""
+        global _ai_job
+        try:
+            n = int(q.get("n") or "")
+        except ValueError:
+            n = 0
+        if n not in QUIZ_COUNTS:
+            return self._send(400, {"error": "문제 수는 5나 10 가운데에서 골라 주세요."})
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        if len(quiz_source(rec)) < QUIZ_MIN_CHARS:
+            return self._send(409, {"error": QUIZ_SHORT})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            job = QuizJob(rid, n, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("quiz start:", rid, n, model)
+        threading.Thread(target=run_quiz_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _quiz_clear(self, q):
+        """퀴즈 지우기: /api/record/quiz/clear?id="""
+        rid = q.get("id", "")
+        with _state_lock:
+            ai = _ai_job
+            if ai is not None and ai.active and isinstance(ai, QuizJob) and ai.rid == rid:
+                return self._send(409, {"error": "퀴즈를 만드는 중이에요. 끝난 뒤에 지워 주세요."})
+            try:
+                clear_quiz(rid)
+            except KeyError:
+                return self._send(404, {"error": "기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "quiz": None})
 
     def _trans_clear(self, q):
         """번역본 하나 지우기: /api/record/trans/clear?id=&of="""
