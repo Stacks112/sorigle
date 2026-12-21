@@ -135,6 +135,37 @@ check "brief preview clean" "$(J '(lambda p: "[" not in p and "\n" not in p and 
 check "brief has docs" "$(J 'd["records"][0]["has"]' < "$TMPF/recs.json")" '{"summary": true, "minutes": true, "tasks": true}'
 check "settings kept with ai_model" "$($PY -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); print(d.get("theme"), d.get("ai_model"))' "$WORK/Sorigul/runtime/settings.json")" "dark gemma3:4b"
 
+echo "== translated copies (번역본)"
+TR="$B/api/ai/start?id=$RID&kinds=translate"
+check "translate bad kind 400" "$(code -X POST "$TR&of=memo&to=en")" "400"
+check "translate bad kind text" "$(body | J 'd["error"]')" "무엇을 번역할지 알 수 없어요."
+check "translate bad language 400" "$(code -X POST "$TR&of=summary&to=de")" "400"
+check "translate bad language text" "$(body | J 'd["error"]')" "번역할 언어가 올바르지 않아요."
+check "translate unknown record 404" "$(code -X POST "$B/api/ai/start?id=20991231-000000-ffffff&kinds=translate&of=summary&to=en")" "404"
+check "record has no copies yet" "$(C "$B/api/record?id=$RID" | J 'd["trans"]')" "{}"
+check "translate summary starts" "$(C -X POST "$TR&of=summary&to=en&model=gemma3:4b" | J 'd["ok"]')" "true"
+check "busy while translating 409" "$(code -X POST "$TR&of=minutes&to=ja&model=gemma3:4b")" "409"
+check "busy text same as documents" "$(body | J 'd["error"]')" "AI가 이미 다른 글을 만드는 중이에요."
+check "clear refused while making that copy" "$(code -X POST "$B/api/record/trans/clear?id=$RID&of=summary")" "409"
+wait_ai done
+check "translate job view" "$(C "$B/api/state" | J '[d["ai_job"]["kinds"], d["ai_job"]["of"], d["ai_job"]["to"], d["ai_job"]["step"] == d["ai_job"]["steps"] >= 1]')" '[["translate"], "summary", "en", true]'
+C -X POST "$B/api/ai/reset" >/dev/null
+C "$B/api/record?id=$RID" > "$TMPF/rec.json"
+check "copy stored with language and model" "$(J '[d["trans"]["summary"][k] for k in ("lang", "model", "stale")]' < "$TMPF/rec.json")" '["en", "gemma3:4b", false]'
+check "copy has the same lines and stamps" "$(J '(lambda a, b: len(a) == len(b) and all(__import__("re").findall(r"\[[0-9:]+\]", x) == __import__("re").findall(r"\[[0-9:]+\]", y) for x, y in zip(a, b)))(d["docs"]["summary"]["text"].split("\n"), d["trans"]["summary"]["text"].split("\n"))' < "$TMPF/rec.json")" "true"
+check "copy is translated" "$(J '"[EN]" in d["trans"]["summary"]["text"]' < "$TMPF/rec.json")" "true"
+check "translate script to Korean" "$(C -X POST "$TR&of=script&to=ko&model=gemma3:4b" | J 'd["ok"]')" "true"
+wait_ai done; C -X POST "$B/api/ai/reset" >/dev/null
+SCRIPT_JSON=$(C "$B/api/record?id=$RID" | J 'json.dumps({"script": d["script"] + "\n\n[09:59] 고친 줄"}, ensure_ascii=False)')
+check "script copy fresh" "$(C "$B/api/record?id=$RID" | J 'd["trans"]["script"]["stale"]')" "false"
+post_json "/api/record/save?id=$RID" "$SCRIPT_JSON" > /dev/null
+check "script edited -> script copy stale, summary copy not" "$(C "$B/api/record?id=$RID" | J '[d["trans"]["script"]["stale"], d["trans"]["summary"]["stale"]]')" "[true, false]"
+check "clear script copy" "$(C -X POST "$B/api/record/trans/clear?id=$RID&of=script" | J 'sorted(d["trans"])')" '["summary"]'
+check "clear bad kind 400" "$(code -X POST "$B/api/record/trans/clear?id=$RID&of=x")" "400"
+check "remake summary" "$(C -X POST "$B/api/ai/start?id=$RID&kinds=summary&model=gemma3:4b" | J 'd["ok"]')" "true"
+wait_ai done; C -X POST "$B/api/ai/reset" >/dev/null
+check "remade summary drops its copy" "$(C "$B/api/record?id=$RID" | J 'd["trans"]')" "{}"
+
 echo "== audio streaming"
 SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
 check "audio full 200" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' "$B/api/record/audio?id=$RID")" "200"
@@ -306,6 +337,11 @@ echo "== remembering voices (t/test_voices.py, fake diarizer and made-up vectors
 TV=$($PY -I -B "$ROOT/t/test_voices.py" 2>&1)
 echo "$TV" | grep -E '(FAIL|ERROR)' | head -5
 check "test_voices.py all passed" "$(echo "$TV" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== translated copies (t/test_translate.py, fake AI)"
+TX=$($PY -I -B "$ROOT/t/test_translate.py" 2>&1)
+echo "$TX" | grep -E '(FAIL|ERROR)' | head -5
+check "test_translate.py all passed" "$(echo "$TX" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)

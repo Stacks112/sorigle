@@ -461,3 +461,55 @@ was put to sleep while answering never restarts documents or re-asks the questio
 - Web version: `ai_inflight` adds `"form"`; `resumePlan` returns it; `missingDocs(record, kinds, form)` counts a
   요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
   same form; the resume call sends `&form=`.
+
+## Translated copies (번역본) — added after 1.4.1, VERSION not bumped
+
+The user can make one translated copy of each result of a record — 요약 (`summary`), 회의록 (`minutes`), 할 일 (`tasks`) and the
+script (`script`) — and switch between the original and the copy. Targets: `en` 영어, `ja` 일본어, `zh` 중국어 (simplified),
+`ko` 한국어 (for recordings in another language). Making a new copy of a result replaces the old one. Nothing leaves the device.
+
+### POST /api/ai/start?id=&kinds=translate&of=summary|minutes|tasks|script&to=en|ja|zh|ko[&model=<tag>]
+-> 200 `{"ok": true, "id": "<job id>"}`. `kinds=translate` must be the whole value (it is not combined with document kinds).
+- `of` anything else -> 400 `"무엇을 번역할지 알 수 없어요."`; `to` anything else -> 400 `"번역할 언어가 올바르지 않아요."`.
+- Unknown/bad id -> 404. `model`: missing/empty -> `ai.chosen`; bad -> 400 `"AI 모델 이름이 올바르지 않아요."`; remembered as `ai_model`.
+- Source missing -> 409 (`TRANS_MISSING`): `"번역할 요약이 아직 없어요. 먼저 요약을 만들어 주세요."` (회의록 / 할 일 alike) or
+  `"번역할 스크립트가 비어 있어요."`. The script source is `script`, or, when that is empty, the stored segments as text.
+- 409 with the same texts as the document kinds while a transcription, any AI job (documents, a question, another translation) or a
+  speaker split runs; and the other way round (`/api/ai/start`, `/api/ask`, `/api/start` answer 409 while translating).
+- The work is an ordinary `ai_job` (`TransJob`): `kinds` = `["translate"]`, `kind` = `"translate"` while writing, plus `"of"` and `"to"`.
+  Statuses `starting|pulling|writing|done|error|cancelled`. `steps` = number of pieces, `step` = the piece being translated;
+  `text` holds the copy as far as it got. Cancel with `POST /api/ai/cancel` (stops between or inside pieces), forget with
+  `POST /api/ai/reset`. The copy is stored only on `done`; on `cancelled`/`error` the previous copy (if any) stays untouched.
+
+### POST /api/record/trans/clear?id=&of=
+-> 200 `{"ok": true, "trans": <trans view, as in GET /api/record>}` (clearing a copy that does not exist is fine).
+400 `"무엇을 지울지 알 수 없어요."` for a bad `of`; 404 unknown id; 409 `"번역하는 중이에요. 끝난 뒤에 지워 주세요."` while that very copy is
+being made.
+
+### Record
+On disk under the key `trans`: `{"<of>": {"lang": "en", "text": "...", "made": <unix s>, "model": "<tag>", "src": "<sha1 of the source>"}}`.
+`GET /api/record` adds `"trans": {"<of>": {"lang", "text", "made", "model", "stale"}}` (only results that have a copy; `{}` for
+records without any; malformed entries are skipped). `stale` is true when the source text (script, or the document text) no longer
+has the hash it had when the copy was made — e.g. the script was edited, the time stamps were switched, a speaker was renamed, or the
+document was edited by hand. The copy is kept and the page shows `"원문이 바뀌었어요. 번역본을 다시 만들어 주세요."`.
+When the AI writes a document again (`run_ai_job`, through `set_doc`), that document's copy is removed.
+
+### How a copy is made (`run_trans_job`)
+- `trans_units(of, text, names)` cuts the source into lines. For each line the head and tail are kept as they are and only the words
+  in between are translated: heading marks (`#`), bullets (`-`, `*`, `•`), numbering (`1.`), `★`, a leading time stamp, a speaker
+  name followed by `: ` (names from `speaker_names`), and trailing time stamps. Lines without letters (stamps only, `---`) and blank
+  lines are not sent. 할 일 rows (`담당자 | 할 일 | 기한 | 시각`) send only the 할 일 and 기한 cells (`-`, `없음`, `미정` are kept).
+  The script is done paragraph by paragraph (one line = one numbered item; list marks are not treated specially there), so the copy
+  lines up with the original's times and speakers. A line longer than `TRANS_ITEM_MAX` = 600 chars is split between sentences.
+- Items are grouped into pieces of at most `TRANS_PIECE` = 1500 chars (`trans_pieces`). Each piece is one prompt (`prompt_trans`):
+  numbered lines `1) …` between `[옮길 줄]` and `[옮길 줄 끝]`, the target language named in Korean and in its own name, rules to
+  answer `번호) 옮긴 글` one per line and to keep time stamps, names and numbers. `num_predict` = `trans_tokens` (200..2400).
+- `read_trans` reads the numbered lines back (`1)`, `1.`, `**1)**`, first answer per number). A line the model did not return
+  keeps its original text. `trans_fix` drops time stamps the model invented and re-adds stamps of the original body it lost.
+- `trans_fill` puts the translated items back in place; the result has exactly the original's lines.
+
+### Web version
+`sorigul_web.py` runs an awaited twin of `run_trans_job` through `web_ai_chat`. Like a question, it writes **no** `ai_inflight`
+mark, so `L.resumePlan` / `L.missingDocs` never restart anything for it: a tab that was put to sleep while translating comes back
+without the copy (no half copy is stored) and the user presses 번역본 만들기 again. It calls `bridge.working(true/false)` so the
+"keep this tab open" hint shows while translating.

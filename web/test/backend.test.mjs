@@ -57,6 +57,11 @@ const bridge = {
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
     if (chatHold) await chatHold;
+    if (String(prompt).includes("[옮길 줄]")) {   // 번역본: 번호 줄마다 "[EN] 원문" (2번은 빠뜨린다)
+      const rows = String(prompt).split("[옮길 줄]\n")[1].split("\n[옮길 줄 끝]")[0].split("\n");
+      rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[질문]")) {   // 녹음에 물어보기: 뽑은 부분의 시각 하나와 녹음보다 늦은 엉터리 시각
       cb("piece", "시안은 다음 주 화요일까지 드리기로 했어요. [00:04]", 0, 0); await sleep(2); cb("piece", " [9:59:59]", 0, 0);
       return JSON.stringify({ ok: true });
@@ -271,6 +276,44 @@ longScript = false;
   await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "docs cancelled");
   req("POST", "/api/ai/reset");
   ok(req("POST", "/api/ask/clear", J({ id: rid }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.asks.length === 0, "clear empties the list");
+}
+
+// ---- 번역본: 같은 AI 자리를 쓰고, 잠들었다 깨도 다시 옮기거나 문서를 다시 만들지 않는다 (ai_inflight 를 적지 않는다)
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, nChat = calls.chat.length, work0 = calls.work.length;
+  req("POST", "/api/ai/reset");
+  const src = req("GET", "/api/record?id=" + rid).json.docs.summary.text;
+  ok(src.split("\n").filter((l) => /[가-힣]/.test(l)).length >= 2, "the summary to translate has several lines");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=translate&of=summary&to=fr" + M).code === 400, "translate: a bad language is refused");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=translate&of=memo&to=en" + M).code === 400, "translate: a bad result kind is refused");
+  let r = req("POST", "/api/ai/start?id=" + rid + "&kinds=translate&of=summary&to=en" + M);
+  ok(r.code === 200 && r.json.ok, "translate starts");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary" + M).code === 409, "documents wait while translating");
+  let job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "translate done");
+  ok(job.kinds.join() === "translate" && job.of === "summary" && job.to === "en" && job.steps >= 1 && job.step === job.steps, "the job is a translation with steps");
+  const tc = calls.chat.slice(nChat);
+  ok(tc.length === job.steps && tc.every((c) => c.prompt.includes("[옮길 줄]") && c.prompt.includes("영어(English)")), "the translation went through the twin of run_trans_job");
+  let tr = req("GET", "/api/record?id=" + rid).json.trans;
+  ok(tr.summary && tr.summary.lang === "en" && tr.summary.stale === false && tr.summary.text.split("\n").length === src.split("\n").length, "the copy is stored line for line");
+  ok(/\[EN\]/.test(tr.summary.text) && !/9:59:59/.test(tr.summary.text), "translated lines are in, no stray stamps: " + tr.summary.text);
+  const srcLines = src.split("\n"), outLines = tr.summary.text.split("\n");
+  ok(srcLines.every((l, i) => (l.match(/\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g) || []).join() === (outLines[i].match(/\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g) || []).join()), "time marks stay on their lines");
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "a translation leaves no resume mark");
+  ok(calls.work.slice(work0).join() === "true,false", "the keep-the-tab-open hint is shown while translating");
+  req("POST", "/api/ai/reset");
+  // 도중에 그만두기: 전에 만든 번역본은 그대로
+  let release4; chatHold = new Promise((res) => { release4 = res; });
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=translate&of=summary&to=ja" + M).code === 200, "second translation starts");
+  await sleep(20);
+  ok(req("POST", "/api/record/trans/clear?id=" + rid + "&of=summary").code === 409, "clearing the copy being made is refused");
+  req("POST", "/api/ai/cancel"); release4(); chatHold = null;
+  await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "translate cancelled");
+  req("POST", "/api/ai/reset");
+  ok(req("GET", "/api/record?id=" + rid).json.trans.summary.lang === "en", "a cancelled translation keeps the old copy");
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "cancelled translation: no resume mark");
+  r = req("POST", "/api/record/trans/clear?id=" + rid + "&of=summary");
+  ok(r.code === 200 && !("summary" in r.json.trans) && !("summary" in req("GET", "/api/record?id=" + rid).json.trans), "clear removes the copy");
 }
 
 // ---- 그만두기
