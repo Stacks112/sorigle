@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -1314,6 +1315,7 @@ def record_view(rec):
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
     v["trans"] = record_trans(rec)                         # 번역본: 결과마다 하나 (원문이 바뀌었으면 stale)
     v["quiz"] = record_quiz(rec)                           # 퀴즈 (없으면 None, 스크립트가 바뀌었으면 stale)
+    v["slides"] = record_slides(rec)                       # 슬라이드 초안 (없으면 None, 만든 글이 바뀌었으면 stale)
     v["doc"] = is_doc(rec)                                 # 문서 기록 (문서 분석): 녹음 대신 PDF·글 파일
     v["pages"] = doc_pages(rec)                            # 문서의 쪽 수 (녹음은 0)
     if v["doc"]:
@@ -4229,6 +4231,7 @@ def run_ai_job(job):
         script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
         if len(script) < 20:
             raise UserError("정리할 글이 너무 짧아요.")
+        script_src = trans_hash(script)     # 요약이 어느 글로 만든 것인지 (슬라이드 초안이 요약을 써도 되는지 본다)
         if not start_ollama():
             raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
         if not model_present(job.model, set(refresh_ai_status()["models"])):
@@ -4326,6 +4329,7 @@ def run_ai_job(job):
             doc = {"text": text, "made": time.time(), "model": job.model}
             if kind == "summary":       # 어느 틀로 썼는지 남긴다 (예전 기록에는 없다: 회의)
                 doc["form"] = job.form
+                doc["src"] = script_src
                 if job.form == "custom":
                     doc["heads"] = list(job.heads)
             update_record(job.rid, lambda r, k=kind, d=doc: set_doc(r, k, d))   # 그 문서의 번역본은 지운다
@@ -5378,6 +5382,546 @@ def run_quiz_job(job):
         log("quiz failed:", traceback.format_exc())
         job.set(status="error", t_end=time.time(),
                 error="AI가 퀴즈를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
+# 슬라이드 초안: 기록 내용으로 발표 슬라이드 초안을 만든다 (/api/ai/start?kinds=slides&n=)
+# 작은 모델도 할 수 있게, 글을 처음부터 끝까지 고르게 나눈 부분마다 슬라이드 한 장만 묻는다.
+# 첫 장은 제목 슬라이드(AI 없이), 끝 장은 '정리' 슬라이드(만든 제목·요점으로 한 번 더 묻고, 안 되면 제목으로 만든다).
+# ----------------------------------------------------------------------------
+SLIDES_COUNTS = (5, 8, 12)       # 고를 수 있는 슬라이드 수 (제목·정리 슬라이드 포함)
+SLIDES_MIN_CHARS = 200           # 이보다 짧은 글로는 만들지 않는다
+SLIDES_MIN_CONTENT = 3           # 내용 슬라이드가 이보다 적으면 실패로 끝낸다 (예전 초안은 남는다)
+SLIDES_PART_MAX = 2400           # 슬라이드 한 장에 읽힐 부분의 길이 (글자). 넘으면 부분 안에서 고르게 골라 읽힌다
+SLIDES_UNIT_MAX = 600            # 긴 문단은 이 길이 안에서 문장 끝으로 자른다
+SLIDES_SUM_PER_PART = 250        # 요약을 쓰려면 부분마다 이만큼은 있어야 한다 (모자라면 받아쓴 글을 쓴다)
+SLIDES_TOKENS = 400
+SLIDES_TITLE_CUT = 40            # 모델이 쓴 제목은 이 길이에서 낱말 경계로 자른다 (부탁은 30자)
+SLIDES_BULLET_CUT = 80           # 모델이 쓴 요점은 이 길이에서 낱말 경계로 자른다 (부탁은 60자)
+SLIDES_BULLETS = (3, 5)          # 한 장의 요점 줄 수 (모자라면 모양이 틀린 답)
+SLIDES_MAX = 20                  # 고친 초안을 저장할 때의 한도
+SLIDES_TITLE_MAX = 80
+SLIDES_BULLETS_MAX = 8
+SLIDES_BULLET_MAX = 200
+SLIDES_END_TITLE = "정리"
+SLIDES_SHORT = "슬라이드를 만들 글이 너무 짧아요."
+SLIDES_NONE = "슬라이드로 만들 만한 내용을 찾지 못했어요. 다시 시도해 주세요."
+SLIDES_BAD = "슬라이드 내용이 올바르지 않아요."
+_SL_TITLE = re.compile(r"^(?:슬라이드\s*)?제목\s*[:：]\s*(.*)$")
+_SL_ITEM = re.compile(r"^\s*(?:[-*•·▪◦○●■□▶►]|\d{1,2}\s*[.)．:]|[①-⑳]|[가-하][.)])\s*(.*)$")
+
+
+def slides_summary_ok(rec):
+    """요약이 있고, 지금 받아쓴 글로 만든 것인지 (예전에 만들어 출처를 모르는 요약은 쓰지 않는다)."""
+    doc = (rec.get("docs") or {}).get("summary") or {}
+    return bool(isinstance(doc, dict) and (doc.get("text") or "").strip()
+                and doc.get("src") == trans_hash(trans_source(rec, "script")))
+
+
+def slides_source(rec, n):
+    """슬라이드를 만들 글: ("summary" 또는 "script", 글). 요약이 새것이고 나눌 만큼 길면 요약, 아니면 받아쓴 글."""
+    if slides_summary_ok(rec):
+        text = trans_source(rec, "summary")
+        if len(text) >= SLIDES_SUM_PER_PART * max(1, n - 2):
+            return "summary", text
+    return "script", trans_source(rec, "script")
+
+
+def _slides_flat(text):
+    """시각·쪽 표시와 마크다운 꾸밈을 뗀 한 줄."""
+    text = _LINE_STAMP_RE.sub("", text)
+    text = STAMP_RE.sub("", text)
+    text = re.sub(r"\*\*|__|`", "", text)
+    text = re.sub(r"^\s*(?:#{1,6}|[-*•])\s+", "", text)
+    return " ".join(text.split()).strip()
+
+
+def slides_units(text):
+    """글을 문단(요약은 줄) 단위로 나눈다. 표시는 떼고, 긴 문단은 문장 끝에서 자른다."""
+    units = []
+    for para in re.split(r"\n\s*\n|\n(?=\s*(?:[-*•#]|\d{1,2}[.)])\s)", text or ""):
+        para = _slides_flat(para)
+        while len(para) > SLIDES_UNIT_MAX:
+            head = para[:SLIDES_UNIT_MAX]
+            cut = max(head.rfind(c) for c in ".?!。？！…")
+            cut = cut + 1 if cut >= SLIDES_UNIT_MAX // 3 else SLIDES_UNIT_MAX
+            units.append(para[:cut].strip())
+            para = para[cut:].strip()
+        if para:
+            units.append(para)
+    return units
+
+
+def slides_parts(units, k):
+    """글 전체를 k 개의 이어진 부분으로 고르게 나눈다 (처음부터 끝까지 빠짐없이). 부분이 너무 길면
+    그 안에서 고르게 골라 SLIDES_PART_MAX 안으로 줄인다. 문단이 k 개보다 적으면 부분도 그만큼만."""
+    units = [u for u in units if u]
+    if not units or k <= 0:
+        return []
+    total = sum(len(u) for u in units)
+    groups = [[] for _ in range(k)]
+    pos = 0
+    for u in units:
+        mid = pos + len(u) / 2
+        groups[min(k - 1, int(mid * k / total))].append(u)
+        pos += len(u)
+    out = []
+    for g in groups:
+        if g:
+            out.append("\n".join(_slides_spread(g, SLIDES_PART_MAX))[:SLIDES_PART_MAX])
+    return out
+
+
+def _slides_spread(g, budget):
+    """문단들이 budget 보다 길면 첫 문단과 끝 문단을 포함해 고르게 골라 budget 안으로 줄인다 (차례는 그대로)."""
+    total = sum(len(u) for u in g)
+    if total <= budget:
+        return g
+    m = max(1, int(budget / (total / len(g))))
+    while m > 1:
+        idx = sorted(set(round(j * (len(g) - 1) / (m - 1)) for j in range(m)))
+        if sum(len(g[i]) for i in idx) <= budget:
+            return [g[i] for i in idx]
+        m -= 1
+    return [g[0]]
+
+
+def prompt_slide(part, of="script", doc=False):
+    what = "녹음을 정리한 요약" if of == "summary" and not doc else "문서를 정리한 요약" if of == "summary" else \
+        "문서의 본문" if doc else "녹음을 받아쓴 글"
+    return (
+        "맨 아래 두 표시 사이의 글은 %s의 한 부분입니다. 이 부분의 내용으로 발표 슬라이드 한 장을 만드세요.\n" % what +
+        "규칙:\n"
+        "- 이 부분에 실제로 나온 내용만 쓰세요. 지어내지 마세요.\n"
+        "- 제목은 이 부분의 중심 내용을 30자 안쪽으로 짧게 쓰세요.\n"
+        "- 요점은 3줄에서 5줄까지, 한 줄에 60자 안쪽의 짧은 문장으로 쓰세요.\n"
+        "- 시각 표시나 쪽 표시, 번호, 꾸밈 기호는 쓰지 마세요.\n"
+        "- 한국어로, 아래 모양 그대로 쓰고 다른 말은 쓰지 마세요.\n"
+        "제목: (슬라이드 제목)\n- (요점)\n- (요점)\n- (요점)\n\n"
+        "[슬라이드 부분]\n" + part.strip() + "\n[슬라이드 부분 끝]\n"
+    )
+
+
+def prompt_slides_end(items):
+    lines = []
+    for it in items:
+        lines.append("## " + it["title"])
+        lines += ["- " + b for b in it["bullets"]]
+    return (
+        "맨 아래 두 표시 사이에는 발표 슬라이드들의 제목과 요점이 있습니다. 발표를 마무리하는 '정리' 슬라이드에 넣을 요점을 쓰세요.\n"
+        "규칙:\n"
+        "- 아래 슬라이드에 있는 내용만으로, 발표 전체에서 꼭 기억할 것을 3줄에서 5줄까지 쓰세요.\n"
+        "- 한 줄에 60자 안쪽의 짧은 문장으로 쓰세요.\n"
+        "- 한국어로, 한 줄마다 '- '로 시작하고 다른 말은 쓰지 마세요.\n\n"
+        "[슬라이드 목록]\n" + "\n".join(lines) + "\n[슬라이드 목록 끝]\n"
+    )
+
+
+def slides_cut(s, limit):
+    """limit 보다 길면 낱말 경계에서 자르고 '…' 를 붙인다."""
+    s = " ".join((s or "").split())
+    if len(s) <= limit:
+        return s
+    head = s[:limit - 1]
+    sp = head.rfind(" ")
+    if sp >= limit // 2:
+        head = head[:sp]
+    return head.rstrip(" ,.;:·-") + "…"
+
+
+def _slides_clean(s):
+    s = re.sub(r"\*\*|__|`", "", s or "")
+    s = STAMP_RE.sub("", s)
+    s = TIME_STAMP_RE.sub("", s)
+    s = " ".join(s.split()).strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'“”":
+        s = s[1:-1].strip()
+    return s.strip(" -")
+
+
+def read_slide_bullets(lines):
+    """줄들에서 요점만 고른다: 목록 표시(-, *, 1. 등)로 시작하는 줄. 표시가 하나도 없으면 빈 줄이 아닌 줄을 쓴다."""
+    marked = []
+    plain = []
+    for line in lines:
+        m = _SL_ITEM.match(line)
+        if m:
+            marked.append(m.group(1))
+        elif line.strip():
+            plain.append(line)
+    out, seen = [], set()
+    for b in marked or plain:
+        b = slides_cut(_slides_clean(b), SLIDES_BULLET_CUT)
+        if b and b.lower() not in seen and not b.endswith(":"):
+            seen.add(b.lower())
+            out.append(b)
+    return out
+
+
+def read_slide(reply):
+    """모델의 답에서 슬라이드 한 장을 읽는다: {"title", "bullets"}. 모양이 틀리면 None
+    (제목 줄이 없거나 비었거나, 요점이 3줄보다 적으면). 요점은 5줄까지만 쓴다."""
+    title, rest = None, []
+    for raw in (reply or "").splitlines():
+        line = re.sub(r"^\s*(?:[>#]\s*)*", "", raw.replace("**", "")).strip()
+        if not line:
+            continue
+        if title is None:
+            m = _SL_TITLE.match(line)
+            if m:
+                title = slides_cut(_slides_clean(m.group(1)), SLIDES_TITLE_CUT)
+            continue                    # 제목 앞의 군말
+        if _SL_TITLE.match(line):
+            break                       # 두 번째 슬라이드는 읽지 않는다
+        rest.append(line)
+    if not title:
+        return None
+    bullets = read_slide_bullets(rest)
+    if len(bullets) < SLIDES_BULLETS[0]:
+        return None
+    return {"title": title, "bullets": bullets[:SLIDES_BULLETS[1]]}
+
+
+def read_slides_end(reply):
+    bullets = read_slide_bullets([re.sub(r"^\s*(?:[>#]\s*)*", "", l.replace("**", "")).strip()
+                                  for l in (reply or "").splitlines() if not _SL_TITLE.match(l.strip())])
+    if len(bullets) < SLIDES_BULLETS[0]:
+        return None
+    return bullets[:SLIDES_BULLETS[1]]
+
+
+def slides_end_fallback(items):
+    """AI 없이 만드는 정리 슬라이드의 요점: 내용 슬라이드 제목들 (같은 것은 한 번, 많으면 고르게 5개)."""
+    titles = []
+    for it in items:
+        if it["title"] not in titles:
+            titles.append(it["title"])
+    if len(titles) > SLIDES_BULLETS[1]:
+        k = SLIDES_BULLETS[1]
+        titles = [titles[round(i * (len(titles) - 1) / (k - 1))] for i in range(k)]
+    for it in items:                    # 제목이 모자라면 슬라이드의 첫 요점으로 채운다
+        if len(titles) >= SLIDES_BULLETS[0]:
+            break
+        if it["bullets"] and it["bullets"][0] not in titles:
+            titles.append(it["bullets"][0])
+    return titles
+
+
+def slides_title_item(rec):
+    title = " ".join((rec.get("title") or "").split())[:SLIDES_TITLE_MAX] or ("문서" if is_doc(rec) else "녹음")
+    day = (rec.get("date") or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        day = day.replace("-", ".")
+    if not day:
+        day = time.strftime("%Y.%m.%d", time.localtime(rec.get("created") or time.time()))
+    return {"title": title, "bullets": [day[:SLIDES_BULLET_MAX]]}
+
+
+def slides_src_hash(rec, of):
+    """초안이 어느 글로 만든 것인지 알아보는 값. 요약으로 만들었으면 요약이 그 뒤로 낡아도 바뀐 것으로 본다."""
+    if of == "summary":
+        return trans_hash(trans_source(rec, "summary")) if slides_summary_ok(rec) else ""
+    return trans_hash(trans_source(rec, "script"))
+
+
+def _slide_items(items):
+    out = []
+    for it in items if isinstance(items, list) else []:
+        if not (isinstance(it, dict) and isinstance(it.get("title"), str) and isinstance(it.get("bullets"), list)):
+            continue
+        out.append({"title": it["title"], "bullets": [b for b in it["bullets"] if isinstance(b, str)]})
+    return out
+
+
+def record_slides(rec):
+    """화면에 보낼 슬라이드 초안: {"items", "made", "model", "of", "edited", "stale"} 또는 None.
+    stale: 초안을 만든 글(받아쓴 글 또는 요약)이 그 뒤로 바뀌었다."""
+    z = rec.get("slides")
+    if not isinstance(z, dict):
+        return None
+    items = _slide_items(z.get("items"))
+    if not items:
+        return None
+    made = z.get("made")
+    of = z.get("of") if z.get("of") in ("summary", "script") else "script"
+    return {"items": items, "made": made if isinstance(made, (int, float)) else 0,
+            "model": z.get("model") if isinstance(z.get("model"), str) else "", "of": of,
+            "edited": bool(z.get("edited")), "stale": z.get("src") != slides_src_hash(rec, of)}
+
+
+def clear_slides(rid):
+    return update_record(rid, lambda rec: rec.pop("slides", None))
+
+
+def check_slides(data):
+    """고친 초안을 확인한다: [{"title", "bullets"}]. 틀리면 UserError (한국어)."""
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        raise UserError(SLIDES_BAD)
+    if not 1 <= len(items) <= SLIDES_MAX:
+        raise UserError("슬라이드는 1장에서 %d장까지 둘 수 있어요." % SLIDES_MAX)
+    out = []
+    for i, it in enumerate(items, 1):
+        if not isinstance(it, dict) or not isinstance(it.get("title"), str) or not isinstance(it.get("bullets", []), list):
+            raise UserError(SLIDES_BAD)
+        title = " ".join(it["title"].split())
+        if not title:
+            raise UserError("%d번 슬라이드의 제목을 적어 주세요." % i)
+        if len(title) > SLIDES_TITLE_MAX:
+            raise UserError("%d번 슬라이드의 제목이 너무 길어요. %d자까지 쓸 수 있어요." % (i, SLIDES_TITLE_MAX))
+        bullets = []
+        for b in it.get("bullets", []):
+            if not isinstance(b, str):
+                raise UserError(SLIDES_BAD)
+            b = " ".join(b.split())
+            if not b:
+                continue
+            if len(b) > SLIDES_BULLET_MAX:
+                raise UserError("%d번 슬라이드의 요점 한 줄이 너무 길어요. %d자까지 쓸 수 있어요." % (i, SLIDES_BULLET_MAX))
+            bullets.append(b)
+        if len(bullets) > SLIDES_BULLETS_MAX:
+            raise UserError("%d번 슬라이드의 요점이 너무 많아요. %d줄까지 쓸 수 있어요." % (i, SLIDES_BULLETS_MAX))
+        out.append({"title": title, "bullets": bullets})
+    return out
+
+
+def save_slides(rid, items):
+    def change(rec):
+        z = rec.get("slides")
+        if not isinstance(z, dict) or not _slide_items(z.get("items")):
+            raise UserError("고칠 슬라이드 초안이 없어요. 먼저 만들어 주세요.")
+        z["items"] = items
+        z["edited"] = time.time()
+    return update_record(rid, change)
+
+
+class SlidesJob(AiJob):
+    """슬라이드 초안을 만드는 AI 일. 문서·번역·퀴즈와 같은 자리(_ai_job)를 쓰므로 함께 돌지 않는다."""
+    def __init__(self, rid, n, model):
+        AiJob.__init__(self, rid, ["slides"], model)
+        self.n = n
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        d["n"] = self.n
+        return d
+
+
+def run_slides_job(job):
+    try:
+        rec = load_record(job.rid)
+        job.doc = is_doc(rec)
+        of, src = slides_source(rec, job.n)
+        if len(src) < SLIDES_MIN_CHARS:
+            raise UserError(SLIDES_SHORT)
+        parts = slides_parts(slides_units(src), job.n - 2)
+        if not start_ollama():
+            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+        if not model_present(job.model, set(refresh_ai_status()["models"])):
+            ai_pull(job)
+        job.set(status="writing", kind="slides", text="", step=0, steps=len(parts) + 1)
+        items = []
+        t0 = time.time()
+        for i, part in enumerate(parts, 1):
+            if job.cancel.is_set():
+                raise Cancelled()
+            job.set(step=i)
+            item = None
+            for _try in range(2):          # 모양이 틀리면 한 번 더 묻고, 또 틀리면 그 부분은 건너뛴다
+                reply = ai_chat(job, prompt_slide(part, of, job.doc), max_tokens=SLIDES_TOKENS, live=False)
+                item = read_slide(reply)
+                if item is not None or job.cancel.is_set():
+                    break
+            if item is not None:
+                items.append(item)
+            avg = (time.time() - t0) / i
+            job.set(text="슬라이드 %d장을 만들었어요." % len(items), eta_at=time.time() + avg * (len(parts) + 1 - i))
+        if job.cancel.is_set():
+            raise Cancelled()
+        if len(items) < SLIDES_MIN_CONTENT:
+            raise UserError(SLIDES_NONE)
+        job.set(step=len(parts) + 1)
+        end = None
+        try:
+            end = read_slides_end(ai_chat(job, prompt_slides_end(items), max_tokens=SLIDES_TOKENS, live=False))
+        except Cancelled:
+            raise
+        except Exception:
+            log("slides end failed:", traceback.format_exc())
+        if job.cancel.is_set():
+            raise Cancelled()
+        if end is None:
+            end = slides_end_fallback(items)
+        rec = load_record(job.rid)
+        slides = [slides_title_item(rec)] + items + [{"title": SLIDES_END_TITLE, "bullets": end}]
+        entry = {"items": slides, "made": time.time(), "model": job.model, "of": of, "src": trans_hash(src)}
+        update_record(job.rid, lambda r: r.__setitem__("slides", entry))
+        job.set(text="슬라이드 %d장을 만들었어요." % len(slides), done_kinds=["slides"], status="done", t_end=time.time())
+        log("slides done:", job.rid, of, "%d/%d parts" % (len(items), len(parts)), "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("slides cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("slides failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 슬라이드를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# --- 슬라이드 파일(.pptx): 표준 라이브러리(zipfile)와 손으로 쓴 OOXML 만으로 만든다 (16:9) ---
+PPTX_CT = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+_PX_W, _PX_H = 12192000, 6858000          # 16:9 (EMU)
+_PX_NS = ('xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+          'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"')
+_PX_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PX_PKG = "http://schemas.openxmlformats.org/package/2006/relationships"
+_PX_FONT = "Malgun Gothic"
+
+
+def _px(s):
+    """XML 에 넣을 글: 특수 문자를 바꾸고, XML 에 쓸 수 없는 제어 문자는 뺀다."""
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", s or "")
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _px_run(text, size, bold=False):
+    return ('<a:r><a:rPr lang="ko-KR" altLang="en-US" sz="%d"%s dirty="0"><a:solidFill><a:srgbClr val="000000"/></a:solidFill>'
+            '<a:latin typeface="%s"/><a:ea typeface="%s"/></a:rPr><a:t>%s</a:t></a:r>'
+            % (size, ' b="1"' if bold else "", _PX_FONT, _PX_FONT, _px(text)))
+
+
+def _px_shape(sid, name, ph, x, y, w, h, paras, anchor="t"):
+    return ('<p:sp><p:nvSpPr><p:cNvPr id="%d" name="%s"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>%s</p:nvPr></p:nvSpPr>'
+            '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="%d" cy="%d"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+            '<p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="45720" rIns="91440" bIns="45720" anchor="%s"><a:normAutofit/></a:bodyPr>'
+            '<a:lstStyle/>%s</p:txBody></p:sp>'
+            % (sid, name, ph, x, y, w, h, anchor, "".join(paras)))
+
+
+def _px_slide(item, num, first):
+    title, bullets = item["title"], item["bullets"]
+    if first:
+        tp = ['<a:p><a:pPr algn="ctr"/>%s</a:p>' % _px_run(title, 4400, True)]
+        bp = ['<a:p><a:pPr marL="0" indent="0" algn="ctr"><a:buNone/></a:pPr>%s</a:p>' % _px_run(b, 2400) for b in bullets] or \
+             ['<a:p><a:endParaRPr lang="ko-KR"/></a:p>']
+        shapes = (_px_shape(2, "Title 1", '<p:ph type="title"/>', 914400, 1700000, _PX_W - 1828800, 1900000, tp, "b") +
+                  _px_shape(3, "Subtitle 2", '<p:ph idx="1"/>', 914400, 3750000, _PX_W - 1828800, 1300000, bp))
+    else:
+        tp = ['<a:p>%s</a:p>' % _px_run(title, 3600, True)]
+        bp = ['<a:p><a:pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="&#8226;"/></a:pPr>%s</a:p>'
+              % _px_run(b, 2400) for b in bullets] or ['<a:p><a:endParaRPr lang="ko-KR"/></a:p>']
+        shapes = (_px_shape(2, "Title 1", '<p:ph type="title"/>', 609600, 365760, _PX_W - 1219200, 1143000, tp) +
+                  _px_shape(3, "Content 2", '<p:ph idx="1"/>', 609600, 1600200, _PX_W - 1219200, 4572000, bp))
+    num_box = ('<p:sp><p:nvSpPr><p:cNvPr id="4" name="Slide Number 3"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr>'
+               '<p:spPr><a:xfrm><a:off x="%d" y="%d"/><a:ext cx="1066800" cy="365760"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>'
+               '<p:txBody><a:bodyPr wrap="none"/><a:lstStyle/><a:p><a:pPr algn="r"/>%s</a:p></p:txBody></p:sp>'
+               % (_PX_W - 1371600, _PX_H - 548640, _px_run(str(num), 1200)))
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:sld %s><p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill>'
+            '<a:effectLst/></p:bgPr></p:bg><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>'
+            '<p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>'
+            '%s%s</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>' % (_PX_NS, shapes, num_box))
+
+
+_PX_THEME = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Sorigul">'
+             '<a:themeElements><a:clrScheme name="Sorigul"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>'
+             '<a:dk2><a:srgbClr val="1F1F1F"/></a:dk2><a:lt2><a:srgbClr val="F2F2F2"/></a:lt2><a:accent1><a:srgbClr val="2F6F4F"/></a:accent1>'
+             '<a:accent2><a:srgbClr val="B5653A"/></a:accent2><a:accent3><a:srgbClr val="7F7F7F"/></a:accent3><a:accent4><a:srgbClr val="4A6FA5"/></a:accent4>'
+             '<a:accent5><a:srgbClr val="8E6C8A"/></a:accent5><a:accent6><a:srgbClr val="C9A227"/></a:accent6><a:hlink><a:srgbClr val="2F5597"/></a:hlink>'
+             '<a:folHlink><a:srgbClr val="7030A0"/></a:folHlink></a:clrScheme><a:fontScheme name="Sorigul"><a:majorFont><a:latin typeface="%s"/>'
+             '<a:ea typeface="%s"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="%s"/><a:ea typeface="%s"/><a:cs typeface=""/></a:minorFont>'
+             '</a:fontScheme><a:fmtScheme name="Sorigul"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+             '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst>'
+             '<a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>'
+             '<a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle>'
+             '<a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst>'
+             '<a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'
+             '</a:bgFillStyleLst></a:fmtScheme></a:themeElements><a:objectDefaults/><a:extraClrSchemeLst/></a:theme>') % ((_PX_FONT,) * 4)
+
+_PX_GRP = ('<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/>'
+           '<a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>')
+
+
+def _px_master():
+    ph = (_px_shape(2, "Title Placeholder 1", '<p:ph type="title"/>', 609600, 365760, _PX_W - 1219200, 1143000, ['<a:p><a:endParaRPr lang="ko-KR"/></a:p>']) +
+          _px_shape(3, "Text Placeholder 2", '<p:ph type="body" idx="1"/>', 609600, 1600200, _PX_W - 1219200, 4572000, ['<a:p><a:endParaRPr lang="ko-KR"/></a:p>']))
+    lvl = '<a:lvl1pPr marL="342900" indent="-342900"><a:buFont typeface="Arial"/><a:buChar char="&#8226;"/><a:defRPr sz="2400"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/></a:defRPr></a:lvl1pPr>'
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:sldMaster %s><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>'
+            '<p:spTree>%s%s</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" '
+            'accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/>'
+            '</p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr><a:defRPr sz="3600" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill>'
+            '<a:latin typeface="+mj-lt"/><a:ea typeface="+mj-ea"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>%s</p:bodyStyle>'
+            '<p:otherStyle><a:lvl1pPr><a:defRPr sz="1800"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:defRPr></a:lvl1pPr></p:otherStyle>'
+            '</p:txStyles></p:sldMaster>' % (_PX_NS, _PX_GRP, ph, lvl))
+
+
+def _px_layout():
+    ph = (_px_shape(2, "Title 1", '<p:ph type="title"/>', 609600, 365760, _PX_W - 1219200, 1143000, ['<a:p><a:endParaRPr lang="ko-KR"/></a:p>']) +
+          _px_shape(3, "Content Placeholder 2", '<p:ph idx="1"/>', 609600, 1600200, _PX_W - 1219200, 4572000, ['<a:p><a:endParaRPr lang="ko-KR"/></a:p>']))
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<p:sldLayout %s type="obj" preserve="1"><p:cSld name="Title and Content">'
+            '<p:spTree>%s%s</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>' % (_PX_NS, _PX_GRP, ph))
+
+
+def slides_pptx(items, title=""):
+    """슬라이드 초안을 .pptx 파일(바이트)로 만든다. items: [{"title", "bullets"}] (첫 장은 제목 슬라이드 모양)."""
+    n = len(items)
+    rel = lambda rid, typ, target: '<Relationship Id="%s" Type="%s/%s" Target="%s"/>' % (rid, _PX_REL, typ, target)
+    head = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    files = []
+    files.append(("[Content_Types].xml", head +
+                  '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                  '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                  '<Default Extension="xml" ContentType="application/xml"/>'
+                  '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+                  '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'
+                  '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'
+                  '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
+                  '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
+                  '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
+                  "".join('<Override PartName="/ppt/slides/slide%d.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>' % i
+                          for i in range(1, n + 1)) + '</Types>'))
+    files.append(("_rels/.rels", head + '<Relationships xmlns="%s">' % _PX_PKG +
+                  rel("rId1", "officeDocument", "ppt/presentation.xml") +
+                  '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
+                  rel("rId3", "extended-properties", "docProps/app.xml") + '</Relationships>'))
+    files.append(("docProps/core.xml", head +
+                  '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" '
+                  'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" '
+                  'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>%s</dc:title><dc:creator>소리글</dc:creator></cp:coreProperties>'
+                  % _px(title)))
+    files.append(("docProps/app.xml", head +
+                  '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">'
+                  '<Application>Sorigul</Application><Slides>%d</Slides></Properties>' % n))
+    files.append(("ppt/presentation.xml", head +
+                  '<p:presentation %s saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
+                  '<p:sldIdLst>%s</p:sldIdLst><p:sldSz cx="%d" cy="%d"/><p:notesSz cx="6858000" cy="9144000"/>'
+                  '<p:defaultTextStyle><a:lvl1pPr><a:defRPr lang="ko-KR"/></a:lvl1pPr></p:defaultTextStyle></p:presentation>'
+                  % (_PX_NS, "".join('<p:sldId id="%d" r:id="rId%d"/>' % (255 + i, i + 1) for i in range(1, n + 1)), _PX_W, _PX_H)))
+    files.append(("ppt/_rels/presentation.xml.rels", head + '<Relationships xmlns="%s">' % _PX_PKG +
+                  rel("rId1", "slideMaster", "slideMasters/slideMaster1.xml") +
+                  "".join(rel("rId%d" % (i + 1), "slide", "slides/slide%d.xml" % i) for i in range(1, n + 1)) +
+                  rel("rId%d" % (n + 2), "theme", "theme/theme1.xml") + '</Relationships>'))
+    files.append(("ppt/slideMasters/slideMaster1.xml", _px_master()))
+    files.append(("ppt/slideMasters/_rels/slideMaster1.xml.rels", head + '<Relationships xmlns="%s">' % _PX_PKG +
+                  rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml") + rel("rId2", "theme", "../theme/theme1.xml") + '</Relationships>'))
+    files.append(("ppt/slideLayouts/slideLayout1.xml", _px_layout()))
+    files.append(("ppt/slideLayouts/_rels/slideLayout1.xml.rels", head + '<Relationships xmlns="%s">' % _PX_PKG +
+                  rel("rId1", "slideMaster", "../slideMasters/slideMaster1.xml") + '</Relationships>'))
+    files.append(("ppt/theme/theme1.xml", _PX_THEME))
+    for i, it in enumerate(items, 1):
+        files.append(("ppt/slides/slide%d.xml" % i, _px_slide(it, i, i == 1)))
+        files.append(("ppt/slides/_rels/slide%d.xml.rels" % i, head + '<Relationships xmlns="%s">' % _PX_PKG +
+                      rel("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml") + '</Relationships>'))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files:
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, text.encode("utf-8"))
+    return buf.getvalue()
 
 
 # ----------------------------------------------------------------------------
@@ -6608,6 +7152,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/voices":
                 touch()
                 return self._send(200, voices_view())
+            if path == "/api/record/slides.pptx":
+                touch()
+                return self._slides_pptx(q)
             if path in ("/api/record", "/api/record/text", "/api/record/srt"):
                 touch()
                 try:
@@ -6667,6 +7214,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._fix_post(path)
             if path in ("/api/ask", "/api/ask/clear"):
                 return self._ask_post(path)
+            if path == "/api/record/slides/save":
+                return self._slides_save(q)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
@@ -6674,6 +7223,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._trans_clear(q)
             if path == "/api/record/quiz/clear":
                 return self._quiz_clear(q)
+            if path == "/api/record/slides/clear":
+                return self._slides_clear(q)
             if path == "/api/ai/start":
                 return self._ai_start(q)
             if path == "/api/ai/cancel":
@@ -7212,6 +7763,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._trans_start(q)
         if (q.get("kinds") or "") == "quiz":
             return self._quiz_start(q)
+        if (q.get("kinds") or "") == "slides":
+            return self._slides_start(q)
         kinds = [k for k in (q.get("kinds") or "").split(",") if k in DOC_KINDS]
         kinds = [k for k in DOC_KINDS if k in kinds]
         if not kinds:
@@ -7309,6 +7862,89 @@ class Handler(BaseHTTPRequestHandler):
         log("quiz start:", rid, n, model)
         threading.Thread(target=run_quiz_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
+
+    def _slides_start(self, q):
+        """슬라이드 초안 만들기: /api/ai/start?id=&kinds=slides&n=5|8|12[&model=]"""
+        global _ai_job
+        try:
+            n = int(q.get("n") or "")
+        except ValueError:
+            n = 0
+        if n not in SLIDES_COUNTS:
+            return self._send(400, {"error": "슬라이드 수는 5, 8, 12 가운데에서 골라 주세요."})
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        if len(slides_source(rec, n)[1]) < SLIDES_MIN_CHARS:
+            return self._send(409, {"error": SLIDES_SHORT})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            job = SlidesJob(rid, n, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("slides start:", rid, n, model)
+        threading.Thread(target=run_slides_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _slides_busy(self, rid):
+        ai = _ai_job
+        return ai is not None and ai.active and isinstance(ai, SlidesJob) and ai.rid == rid
+
+    def _slides_clear(self, q):
+        """슬라이드 초안 지우기: /api/record/slides/clear?id="""
+        rid = q.get("id", "")
+        with _state_lock:
+            if self._slides_busy(rid):
+                return self._send(409, {"error": "슬라이드를 만드는 중이에요. 끝난 뒤에 지워 주세요."})
+            try:
+                clear_slides(rid)
+            except KeyError:
+                return self._send(404, {"error": "기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "slides": None})
+
+    def _slides_save(self, q):
+        """고친 슬라이드 초안 저장: /api/record/slides/save?id= , 몸통 {"items": [{"title", "bullets": [..]}]}"""
+        data = self._read_json(1024 * 1024, SLIDES_BAD)
+        if data is None:
+            return None
+        rid = q.get("id", "")
+        try:
+            items = check_slides(data)
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        with _state_lock:
+            if self._slides_busy(rid):
+                return self._send(409, {"error": "슬라이드를 만드는 중이에요. 끝난 뒤에 고쳐 주세요."})
+            try:
+                rec = save_slides(rid, items)
+            except KeyError:
+                return self._send(404, {"error": "기록을 찾지 못했어요."})
+            except UserError as e:
+                return self._send(409, {"error": str(e)})
+        return self._send(200, {"ok": True, "slides": record_slides(rec)})
+
+    def _slides_pptx(self, q):
+        """슬라이드 파일: /api/record/slides.pptx?id="""
+        try:
+            rec = load_record(q.get("id", ""))
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        z = record_slides(rec)
+        if not z:
+            return self._send(404, {"error": "슬라이드 초안이 없어요. 먼저 만들어 주세요."})
+        name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", (rec.get("title") or "").strip()) or ("문서" if is_doc(rec) else "녹음")
+        disp = "attachment; filename=\"slides.pptx\"; filename*=UTF-8''" + urllib.parse.quote(name + "_슬라이드.pptx")
+        return self._send(200, slides_pptx(z["items"], rec.get("title") or ""), PPTX_CT, {"Content-Disposition": disp})
 
     def _quiz_clear(self, q):
         """퀴즈 지우기: /api/record/quiz/clear?id="""
