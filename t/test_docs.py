@@ -99,6 +99,14 @@ class Cites(unittest.TestCase):
                          "- 닫히지 않음 [p.2]\n## 빈 칸\n- 문서에 없음")
         self.assertEqual(s.fix_page_cites("- 가 [p.0]", 3), "- 가")
 
+    def test_many_pages_in_one_bracket(self):
+        # 한 괄호에 여러 쪽: 쪽마다 하나씩 풀고, 없는 쪽은 뗀다
+        self.assertEqual(s.split_page_cites("- 가 [p.2, p.3, p.4]"), "- 가 [p.2] [p.3] [p.4]")
+        self.assertEqual(s.split_page_cites("- 나 [P 1,2]"), "- 나 [p.1] [p.2]")
+        self.assertEqual(s.split_page_cites("- 다 [p.2]"), "- 다 [p.2]")
+        self.assertEqual(s.fix_page_cites("- 라 [p.2, p.9]", 3), "- 라 [p.2]")
+        self.assertEqual(s.clean_ask_answer("답이에요 [p.1, p.3].", 0, [], pages={1, 3}), "답이에요 [p.1] [p.3].")
+
     def test_ask_chunks_and_answer(self):
         script = "[p.1] 첫 쪽 글입니다.\n\n이어진 문단입니다.\n\n[p.3] 셋째 쪽 글입니다."
         ch = s.ask_doc_chunks(script)
