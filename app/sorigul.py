@@ -1456,10 +1456,20 @@ def doc_text_plain(script):
     return re.sub(r"(?m)^[ \t]*\[p\.\d{1,4}\][ \t]?", "", script or "")
 
 
+_PAGE_MULTI_RE = re.compile(r"\[\s*[pP]\s*\.?\s*(\d{1,4}(?:\s*[,·、]\s*(?:[pP]\s*\.?\s*)?\d{1,4})+)\s*\]")
+
+
+def split_page_cites(text):
+    """'[p.2, p.3, p.4]' 처럼 한 괄호에 여러 쪽을 적은 것을 '[p.2] [p.3] [p.4]' 로 푼다 (쪽 표시 하나하나를 누를 수 있게)."""
+    def one(m):
+        return " ".join("[p.%d]" % int(n) for n in re.findall(r"\d{1,4}", m.group(1)))
+    return _PAGE_MULTI_RE.sub(one, text or "")
+
+
 def fix_page_cites(text, pages):
     """문서에서 AI가 쓴 글 다듬기: 닫히지 않거나 모양이 다른 쪽 표시를 [p.N] 으로 맞추고, 문서에 없는 쪽과
     시각 표시(문서에는 시각이 없다)는 뗀다. 요약 틀의 '녹음에 없음'은 '문서에 없음'으로."""
-    text = text or ""
+    text = split_page_cites(text)
     text = re.sub(r"\[\s*[pP]\s*\.?\s*(\d{1,4})\s*\]", r"[p.\1]", text)
     text = re.sub(r"\[\s*(\d{1,4})\s*쪽\s*\]", r"[p.\1]", text)
     text = re.sub(r"\[[pP]\.(\d{1,4})(?=[ \t]*$)", r"[p.\1]", text, flags=re.M)
@@ -4601,6 +4611,7 @@ def clean_ask_answer(text, duration, spans, pages=None, not_found=ASK_NOT_FOUND)
     """녹음 길이를 넘거나 읽힌 부분 언저리가 아닌 시각 표시는 AI가 지어낸 것이므로 뗀다.
     pages 를 주면 문서의 답: 시각 표시는 모두 떼고, 쪽 표시는 pages 에 든 것만 남긴다."""
     if pages is not None:
+        text = split_page_cites(text)
         text = re.sub(r"\[\s*[pP]\s*\.?\s*(\d{1,4})\s*\]", r"[p.\1]", text or "")
         text = re.sub(r"\[[pP]\.(\d{1,4})(?=[ \t]*$)", r"[p.\1]", text, flags=re.M)   # 닫히지 않은 쪽 표시
     text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text or "", flags=re.M)   # 닫히지 않은 시각 표시
