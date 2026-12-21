@@ -169,6 +169,34 @@ check "remake summary" "$(C -X POST "$B/api/ai/start?id=$RID&kinds=summary&model
 wait_ai done; C -X POST "$B/api/ai/reset" >/dev/null
 check "remade summary drops its copy" "$(C "$B/api/record?id=$RID" | J 'd["trans"]')" "{}"
 
+echo "== quiz (퀴즈)"
+QZ="$B/api/ai/start?id=$RID&kinds=quiz"
+check "quiz bad count 400" "$(code -X POST "$QZ&n=7&model=gemma3:4b")" "400"
+check "quiz bad count text" "$(body | J 'd["error"]')" "문제 수는 5나 10 가운데에서 골라 주세요."
+check "quiz unknown record 404" "$(code -X POST "$B/api/ai/start?id=20991231-000000-ffffff&kinds=quiz&n=5")" "404"
+check "record has no quiz yet" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]')" "null"
+QSCRIPT=$(C "$B/api/record?id=$RID" | J 'd["script"]')
+LONG_JSON=$($PY -c 'import json,sys; s=sys.argv[1].strip(); print(json.dumps({"script": s + "".join("\n\n[%02d:%02d] 지어낸 화분 이야기 %d번째 문단입니다. 받침 색은 초록으로 정했습니다." % (10 + i // 60, i % 60, i) for i in range(60))}, ensure_ascii=False))' "$QSCRIPT")
+post_json "/api/record/save?id=$RID" "$LONG_JSON" > /dev/null
+check "quiz starts" "$(C -X POST "$QZ&n=5&model=gemma3:4b" | J 'd["ok"]')" "true"
+check "busy while making a quiz 409" "$(code -X POST "$QZ&n=5&model=gemma3:4b")" "409"
+check "quiz busy text same as documents" "$(body | J 'd["error"]')" "AI가 이미 다른 글을 만드는 중이에요."
+check "quiz clear refused while making it" "$(code -X POST "$B/api/record/quiz/clear?id=$RID")" "409"
+wait_ai done
+check "quiz job view" "$(C "$B/api/state" | J '[d["ai_job"]["kinds"], d["ai_job"]["n"], d["ai_job"]["done_kinds"], d["ai_job"]["step"] == d["ai_job"]["steps"] >= 3]')" '[["quiz"], 5, ["quiz"], true]'
+C -X POST "$B/api/ai/reset" >/dev/null
+C "$B/api/record?id=$RID" > "$TMPF/rec.json"
+check "quiz stored" "$(J '[len(d["quiz"]["items"]) >= 3, d["quiz"]["model"], d["quiz"]["stale"]]' < "$TMPF/rec.json")" '[true, "gemma3:4b", false]'
+check "quiz items have four choices and an answer" "$(J 'all(len(x["choices"]) == 4 and 0 <= x["answer"] <= 3 and x["q"] for x in d["quiz"]["items"])' < "$TMPF/rec.json")" "true"
+check "quiz answers spread" "$(J '[x["answer"] for x in d["quiz"]["items"]][:3]' < "$TMPF/rec.json")" "[0, 1, 2]"
+check "quiz times are numbers" "$(J 'all(isinstance(x["t"], (int, float)) for x in d["quiz"]["items"])' < "$TMPF/rec.json")" "true"
+post_json "/api/record/save?id=$RID" "$(J 'json.dumps({"script": d["script"] + "\n\n[59:00] 고친 줄"}, ensure_ascii=False)' < "$TMPF/rec.json")" > /dev/null
+check "script edited -> quiz stale" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]["stale"]')" "true"
+check "quiz clear" "$(C -X POST "$B/api/record/quiz/clear?id=$RID" | J '[d["ok"], d["quiz"]]')" "[true, null]"
+check "quiz gone" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]')" "null"
+post_json "/api/record/save?id=$RID" "$($PY -c 'import json,sys; print(json.dumps({"script": sys.argv[1]}, ensure_ascii=False))' "$QSCRIPT")" > /dev/null
+check "script put back" "$(C "$B/api/record?id=$RID" | J 'd["script"]')" "$QSCRIPT"
+
 echo "== audio streaming"
 SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
 check "audio full 200" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' "$B/api/record/audio?id=$RID")" "200"
@@ -346,10 +374,41 @@ TX=$($PY -I -B "$ROOT/t/test_translate.py" 2>&1)
 echo "$TX" | grep -E '(FAIL|ERROR)' | head -5
 check "test_translate.py all passed" "$(echo "$TX" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== quiz (t/test_quiz.py, fake AI)"
+TZ=$($PY -I -B "$ROOT/t/test_quiz.py" 2>&1)
+echo "$TZ" | grep -E '(FAIL|ERROR)' | head -5
+check "test_quiz.py all passed" "$(echo "$TZ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
 check "test_forms.py all passed" "$(echo "$TF" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== document records (문서 분석: /api/doc/start, t/test_docs.py)"
+DOCB='{"name":"안내서.pdf","auto":"none","pages":[{"n":1,"text":"첫 쪽의 지어낸 안내 글입니다.\n\n둘째 문단입니다."},{"n":2,"text":"둘째 쪽 글입니다."}]}'
+check "doc start 200" "$(post_code /api/doc/start "$DOCB")" "200"
+DID=$(body | J 'd["id"]')
+check "doc start brief" "$(body | J '[d["ok"], d["ai"], d["brief"]["doc"], d["brief"]["pages"], d["brief"]["title"]]')" '[true, false, true, 2, "안내서"]'
+check "doc record view" "$(C "$B/api/record?id=$DID" | J '[d["doc"], d["pages"], d["duration"], d["times"], d["script"]]')" '[true, 2, 0, [], "[p.1] 첫 쪽의 지어낸 안내 글입니다.\n\n둘째 문단입니다.\n\n[p.2] 둘째 쪽 글입니다.\n"]'
+check "doc in records list" "$(C "$B/api/records" | J '[[r["doc"], r["pages"]] for r in d["records"] if r["id"] == "'"$DID"'"]')" '[[true, 2]]'
+check "recordings brief has no doc key" "$(C "$B/api/records" | J 'sorted(set("doc" in r for r in d["records"] if r["id"] != "'"$DID"'"))')" '[false]'
+check "doc text export ts=0" "$(C "$B/api/record/text?id=$DID&ts=0" | head -1)" "첫 쪽의 지어낸 안내 글입니다."
+check "doc srt 400" "$(code "$B/api/record/srt?id=$DID"; echo -n ' '; body | J 'd["error"]')" "400 문서에는 자막 파일(.srt)이 없어요."
+check "doc minutes 400" "$(code -X POST "$B/api/ai/start?id=$DID&kinds=minutes&model=gemma3:4b"; echo -n ' '; body | J 'd["error"]')" "400 문서에는 회의록과 할 일을 만들지 않아요. 요약을 만들어 주세요."
+check "doc tasks 400" "$(code -X POST "$B/api/ai/start?id=$DID&kinds=tasks&model=gemma3:4b")" "400"
+check "doc mark 400" "$(code -X POST "$B/api/record/mark?id=$DID&t=0&on=1"; echo -n ' '; body | J 'd["error"]')" "400 문서에는 책갈피를 둘 수 없어요."
+check "doc empty 400" "$(post_code /api/doc/start '{"name":"a","pages":[{"n":1,"text":"  "}]}'; echo -n ' '; body | J 'd["error"]')" "400 문서에서 읽은 글이 없어요. 글자가 들어 있는 파일인지 확인해 주세요."
+P501=$($PY -c 'import json; print(json.dumps({"name":"a","pages":[{"n":i,"text":"가"} for i in range(1,502)]}))')
+check "doc 501 pages 400" "$(post_code /api/doc/start "$P501"; echo -n ' '; body | J 'd["error"]')" "400 문서는 500쪽까지 올릴 수 있어요."
+$PY -c 'import json; print(json.dumps({"name":"a","pages":[{"n":1,"text":"가"*800001}]}))' > "$TMPF/doclong.json"
+check "doc too long 400" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @"$TMPF/doclong.json" "$B/api/doc/start"; echo -n ' '; body | J 'd["error"]')" "400 문서가 너무 길어요. 800,000자까지 올릴 수 있어요."
+check "doc bad json 400" "$(post_code /api/doc/start 'nope'; echo -n ' '; body | J 'd["error"]')" "400 문서 내용이 올바르지 않아요."
+check "doc bad auto 400" "$(post_code /api/doc/start '{"name":"a","auto":"all","pages":[{"n":1,"text":"가나다"}]}')" "400"
+check "doc origin check" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data "$DOCB" "$B/api/doc/start")" "403"
+check "doc delete" "$(C -X POST "$B/api/record/delete?id=$DID" | J 'd["ok"]')" "true"
+TD=$($PY -I -B "$ROOT/t/test_docs.py" 2>&1)
+echo "$TD" | grep -E '(FAIL|ERROR)' | head -5
+check "test_docs.py all passed" "$(echo "$TD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '

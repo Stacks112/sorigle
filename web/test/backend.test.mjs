@@ -52,7 +52,7 @@ const bridge = {
     return JSON.stringify(Object.assign({ ok: true, duration: 16, turns: [[0, 3.6, 0], [4, 7.6, 1], [8, 11.6, 0], [12, 15.6, 1]] }, voiceStub || {}));
   },
   async chat(model, system, prompt, maxTokens, cb) {
-    calls.chat.push({ model: String(model), prompt: String(prompt), maxTokens });
+    calls.chat.push({ model: String(model), system: String(system), prompt: String(prompt), maxTokens });
     if (chatFail) return JSON.stringify({ ok: false, error: "" });
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
@@ -62,8 +62,18 @@ const bridge = {
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("[퀴즈 부분]")) {   // 퀴즈: 정답은 늘 1번, '망가진 부분'이면 모양이 틀린 답
+      const part = String(prompt).split("[퀴즈 부분]\n")[1].split("\n[퀴즈 부분 끝]")[0];
+      if (part.includes("망가진 부분")) cb("piece", "문제: 무엇인가요?\n1) 가\n2) 가\n정답: 9\n", 0, 0);
+      else cb("piece", "문제: 이 부분은 무엇으로 시작하나요? (" + part.slice(0, 20).replace(/\s+/g, " ") + ")\n1) 처음 말\n2) 둘째 말\n3) 셋째 말\n4) 넷째 말\n정답: 1\n해설: 처음 말로 시작해요.\n", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[이어서 물어볼 질문]")) {   // 이어서 물어보기: 번호와 되풀이를 섞는다
       cb("piece", "1. 예산은 누가 보나요?\n2. 시안은 언제까지 주나요?\n- 목요일 모임은 어디서 하나요", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("[질문]") && String(prompt).includes("[p.")) {   // 문서에 물어보기: 있는 쪽, 없는 쪽, 문서에 없는 시각
+      cb("piece", "모임은 4월 첫째 주 토요일이에요. [p.2] [p.77] [00:04]", 0, 0);
       return JSON.stringify({ ok: true });
     }
     if (String(prompt).includes("[질문]")) {   // 녹음에 물어보기: 뽑은 부분의 시각 하나와 녹음보다 늦은 엉터리 시각
@@ -344,6 +354,45 @@ longScript = false;
   ok(r.code === 200 && !("summary" in r.json.trans) && !("summary" in req("GET", "/api/record?id=" + rid).json.trans), "clear removes the copy");
 }
 
+// ---- 퀴즈: 번역본처럼 같은 AI 자리를 쓰고, ai_inflight 를 적지 않는다. 부분마다 한 번 묻는다.
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, work0 = calls.work.length;
+  req("POST", "/api/ai/reset");
+  const orig = req("GET", "/api/record?id=" + rid).json.script;
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5" + M).code === 409, "quiz: a short script is refused");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=4" + M).code === 400, "quiz: a bad count is refused");
+  const paras = [];
+  for (let i = 0; i < 40; i++) paras.push("[" + String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00") + "] " + (i === 13 ? "망가진 부분 " : "") + "문단 " + i + "에서는 달빛보드 시안과 예산을 다시 이야기했습니다. 다음 주에 또 보기로 했습니다.");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ script: paras.join("\n\n") }), "application/json").code === 200, "a longer script for the quiz");
+  const nChat = calls.chat.length;
+  let r = req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=10" + M);
+  ok(r.code === 200 && r.json.ok, "quiz starts");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=summary" + M).code === 409, "documents wait while making a quiz");
+  let job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "quiz done");
+  ok(job.kinds.join() === "quiz" && job.n === 10 && job.steps >= 5 && job.step === job.steps, "the job is a quiz with steps");
+  const qc = calls.chat.slice(nChat);
+  ok(qc.every((c) => c.prompt.includes("[퀴즈 부분]")) && qc.length >= job.steps, "the quiz went through the twin of run_quiz_job");
+  let z = req("GET", "/api/record?id=" + rid).json.quiz;
+  ok(z && z.stale === false && z.items.length >= 3 && z.items.every((x) => x.choices.length === 4 && typeof x.t === "number"), "the quiz is stored with times");
+  ok(z.items.slice(0, 4).map((x) => x.answer).join() === "0,1,2,3", "answers always first were spread");
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0, "a quiz leaves no resume mark");
+  ok(calls.work.slice(work0).join() === "true,false", "the keep-the-tab-open hint is shown while making a quiz");
+  req("POST", "/api/ai/reset");
+  let release5; chatHold = new Promise((res) => { release5 = res; });
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5" + M).code === 200, "second quiz starts");
+  await sleep(20);
+  ok(req("POST", "/api/record/quiz/clear?id=" + rid).code === 409, "clearing while making a quiz is refused");
+  req("POST", "/api/ai/cancel"); release5(); chatHold = null;
+  await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "quiz cancelled");
+  req("POST", "/api/ai/reset");
+  ok(JSON.stringify(req("GET", "/api/record?id=" + rid).json.quiz) === JSON.stringify(z), "a cancelled quiz keeps the old one");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ script: orig }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.quiz.stale === true, "script changed -> quiz stale");
+  r = req("POST", "/api/record/quiz/clear?id=" + rid);
+  ok(r.code === 200 && r.json.quiz === null && req("GET", "/api/record?id=" + rid).json.quiz === null, "clear removes the quiz");
+}
+
 // ---- 그만두기
 let release; hold = new Promise((res) => { release = res; });
 req("POST", "/api/start?name=c.wav&lang=ko&quality=fast", new Uint8Array([120]));
@@ -412,6 +461,37 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   voiceStub = null;
   ok(req("POST", "/api/voices/clear").json.voices.length === 0, "voices: clear");
   [r1, r2, r3].forEach((x) => req("POST", "/api/record/delete?id=" + x));
+}
+
+// ---- 문서 기록 (문서 분석): /api/doc/start 도 같은 길로 들어오고, 소리 저장은 하지 않는다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  req("POST", "/api/ai/reset");
+  const keep0 = calls.keep.length, nChat = calls.chat.length;
+  const pages = [{ n: 1, text: "달빛 화단 모임 안내\n\n화단에 물을 주는 차례를 적었습니다." }, { n: 2, text: "다음 모임은 4월 첫째 주 토요일입니다. 장갑을 챙겨 오세요." }];
+  ok(req("POST", "/api/doc/start", J({ name: "화단 안내", pages: [] }), "application/json").code === 400, "web doc: empty document refused");
+  let r = req("POST", "/api/doc/start", J({ name: "화단 안내", filename: "화단 안내.pdf", pages, auto: "summary", form: "lecture" }), "application/json");
+  ok(r.code === 200 && r.json.brief.doc === true && r.json.brief.pages === 2 && r.json.ai === true, "web doc: record made and the summary started " + r.text);
+  const did = r.json.id;
+  const job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "web doc summary");
+  ok(job.form === "lecture" && job.rid === did, "web doc: summary in the lecture form");
+  const dc = calls.chat.slice(nChat);
+  ok(dc.length > 0 && dc.every((c) => c.system.startsWith("당신은 문서를")) && dc.every((c) => !/녹음|받아쓴|시각/.test(c.prompt)) && dc[0].prompt.includes("[p.1] 달빛 화단 모임 안내"),
+    "web doc: the prompt speaks of a document and carries the page marks");
+  const v = req("GET", "/api/record?id=" + did).json;
+  ok(v.doc === true && v.pages === 2 && v.has_audio === false && v.times.length === 0 && v.docs.summary.text && !/\[\d{1,2}:\d{2}/.test(v.docs.summary.text), "web doc: record view and summary without times");
+  ok(calls.keep.length === keep0 && !JSON.parse(String(W.audio_ids())).includes(did), "web doc: no audio kept for a document");
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ask", J({ id: did, q: "다음 모임은 언제인가요?" }), "application/json").code === 200, "web doc: ask starts");
+  const aj = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "web doc ask");
+  ok(/\[p\.2\]/.test(aj.answer) && !/p\.77|00:04/.test(aj.answer), "web doc: answer keeps real pages only: " + aj.answer);
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + did + "&kinds=minutes" + M).code === 400, "web doc: minutes refused");
+  ok(req("GET", "/api/record/srt?id=" + did).code === 400, "web doc: no .srt");
+  ok(req("GET", "/api/record/text?id=" + did + "&ts=0").text.indexOf("달빛 화단 모임 안내\n\n화단에") === 0, "web doc: text export without page marks");
+  ok(req("GET", "/api/records").json.records.some((x) => x.id === did && x.doc && x.pages === 2), "web doc: listed with the page count");
+  ok(req("POST", "/api/record/delete?id=" + did).code === 200, "web doc: delete");
 }
 
 // ---- 지우기, 내보내기

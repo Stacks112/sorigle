@@ -151,11 +151,15 @@ def fmt_stamp(t):
     return "%02d:%02d" % (t // 60, t % 60)
 
 
-STAMP_RE = re.compile(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]")
+# 근거 표시: 녹음은 시각 [12:40] / [1:02:03], 문서는 쪽 [p.3] (2026-12-21, 문서 분석).
+# STAMP_RE 는 둘 다 찾는다 (떼거나 그대로 옮기는 곳은 둘을 같이 다룬다). 초로 바꾸는 곳은 TIME_STAMP_RE 만 쓴다.
+TIME_STAMP_RE = re.compile(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]")
+PAGE_MARK_RE = re.compile(r"\[p\.(\d{1,4})\]")
+STAMP_RE = re.compile(r"\[(?:(?:\d{1,2}:)?\d{1,2}:\d{2}|p\.\d{1,4})\]")
 
 
 def drop_late_stamps(text, duration):
-    """녹음 길이를 넘는 시각 표시는 AI가 잘못 적은 것이므로 뗀다. 길이를 모르면 그대로 둔다."""
+    """녹음 길이를 넘는 시각 표시는 AI가 잘못 적은 것이므로 뗀다. 길이를 모르면 그대로 둔다. 쪽 표시는 건드리지 않는다."""
     try:
         limit = float(duration or 0)
     except (TypeError, ValueError):
@@ -164,6 +168,8 @@ def drop_late_stamps(text, duration):
         return text
 
     def fix(m):
+        if m.group(0).startswith("[p."):
+            return m.group(0)
         p = [int(x) for x in m.group(0)[1:-1].split(":")]
         t = p[0] * 3600 + p[1] * 60 + p[2] if len(p) == 3 else p[0] * 60 + p[1]
         return m.group(0) if t <= limit + 5 else ""
@@ -177,6 +183,8 @@ def spk_name(n, names=None):
 
 
 def to_text(segments, timestamps=False, names=None):
+    if is_page_segments(segments):          # 문서 기록: 시각 대신 쪽 (문서 분석)
+        return doc_script(segments, marks=timestamps)
     out = []
     for p in build_paragraphs(segments):
         body = " ".join(p["texts"])
@@ -1240,13 +1248,17 @@ def script_preview(script, n=90):
 def record_brief(rec):
     rec_defaults(rec)
     p = audio_path(rec)
-    return {
-        "id": rec["id"], "title": rec.get("title") or "녹음", "created": rec.get("created", 0),
+    b = {
+        "id": rec["id"], "title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "created": rec.get("created", 0),
         "date": rec.get("date", ""), "duration": rec.get("duration", 0),
         "has": {k: bool(((rec.get("docs") or {}).get(k) or {}).get("text")) for k in DOC_KINDS},
         "folder": rec["folder"], "star": rec["star"], "has_audio": bool(p and p.is_file()),
         "preview": script_preview(rec.get("script")), "filename": rec.get("filename") or "",
     }
+    if is_doc(rec):     # 문서 기록에만 붙인다 (녹음의 brief 는 예전과 똑같다)
+        b["doc"] = True
+        b["pages"] = doc_pages(rec)
+    return b
 
 
 def record_files():
@@ -1301,7 +1313,248 @@ def record_view(rec):
     v["asks"] = record_asks(rec)                           # 이 녹음에 물어본 것과 답 (오래된 것부터)
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
     v["trans"] = record_trans(rec)                         # 번역본: 결과마다 하나 (원문이 바뀌었으면 stale)
+    v["quiz"] = record_quiz(rec)                           # 퀴즈 (없으면 None, 스크립트가 바뀌었으면 stale)
+    v["doc"] = is_doc(rec)                                 # 문서 기록 (문서 분석): 녹음 대신 PDF·글 파일
+    v["pages"] = doc_pages(rec)                            # 문서의 쪽 수 (녹음은 0)
+    if v["doc"]:
+        v["times"] = []
+        v["marks"] = []
     return v
+
+
+# ----------------------------------------------------------------------------
+# 문서 기록 (문서 분석, 2026-12-21): 녹음 대신 PDF·글 파일의 글을 기록으로 남긴다.
+# 글은 화면이 파일에서 읽어 쪽마다 보낸다 (POST /api/doc/start). 기록에는 "source": "doc", "pages": 쪽 수를 적고,
+# 조각(segments)은 쪽마다 하나 {"page": N, "text": 그 쪽의 글} (시각 start/end 는 없다). 스크립트는 쪽이 시작하는
+# 문단 앞에 [p.N] 을 붙인 글이다: "[p.1] 첫 문단\n\n둘째 문단\n\n[p.2] …". 요약과 답은 시각 대신 [p.N] 을 붙인다.
+# ----------------------------------------------------------------------------
+DOCREC_MAX_PAGES = 500
+DOCREC_MAX_CHARS = 800000
+DOCREC_MAX_BYTES = 8 * 1024 * 1024      # /api/doc/start 몸통의 크기 (800,000자를 넉넉히 담는다)
+DOCREC_FORM = "lecture"                 # 문서 요약의 기본 틀
+DOCREC_EMPTY = "문서에서 읽은 글이 없어요. 글자가 들어 있는 파일인지 확인해 주세요."
+DOCREC_BAD = "문서 내용이 올바르지 않아요."
+DOCREC_TOO_MANY = "문서는 %d쪽까지 올릴 수 있어요." % DOCREC_MAX_PAGES
+DOCREC_TOO_LONG = "문서가 너무 길어요. 800,000자까지 올릴 수 있어요."
+DOCREC_NO_KINDS = "문서에는 회의록과 할 일을 만들지 않아요. 요약을 만들어 주세요."
+DOCREC_NONE = "문서에 없음"             # 요약 틀에서 내용이 없는 소제목에 쓰는 말 (녹음은 SUMMARY_NONE)
+DOCREC_NOT_FOUND = "이 문서에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
+_DOC_ITEM_RE = re.compile(r"^\s*(?:[-*•·▪◦○●■□▶►※]|#{1,6}|\d{1,3}[.)]|[①-⑳]|[가-하][.)])\s")   # 목록·제목 줄
+
+
+def is_doc(rec):
+    return isinstance(rec, dict) and rec.get("source") == "doc"
+
+
+def doc_pages(rec):
+    if not is_doc(rec):
+        return 0
+    try:
+        return max(0, int(rec.get("pages") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def is_page_segments(segments):
+    return bool(segments) and isinstance(segments[0], dict) and "page" in segments[0] and "start" not in segments[0]
+
+
+def doc_paragraphs(text):
+    """한 쪽의 글을 문단으로: 빈 줄에서 나누고, 문단 안의 줄은 한 칸으로 잇는다. 목록 표시로 시작하는 줄은 따로 둔다."""
+    text = CTRL_RE.sub(lambda m: "\n" if m.group(0) in "\n\u2028\u2029" else " ",
+                       (text or "").replace("\r\n", "\n").replace("\r", "\n"))
+    out = []
+    for block in re.split(r"\n[ \t\u3000]*\n", text):
+        cur = []
+        for line in block.split("\n"):
+            line = " ".join(line.split())
+            if not line:
+                continue
+            if cur and (_DOC_ITEM_RE.match(line + " ") or re.match(r"#{1,6} ", cur[0])):   # 제목 줄은 홀로 둔다
+                out.append(" ".join(cur))
+                cur = []
+            cur.append(line)
+        if cur:
+            out.append(" ".join(cur))
+    return [STAMP_RE.sub(lambda m: m.group(0)[0] + " " + m.group(0)[1:], p) for p in out]   # 본문의 [p.3] 꼴은 표시가 아니다
+
+
+def doc_script(segments, marks=True):
+    """쪽 조각으로 스크립트를 만든다: 쪽마다 첫 문단 앞에 [p.N] (marks=False 면 표시 없이)."""
+    out = []
+    for s in segments or []:
+        paras = doc_paragraphs(s.get("text") or "")
+        if not paras:
+            continue
+        if marks:
+            paras[0] = "[p.%d] %s" % (int(s.get("page") or 0), paras[0])
+        out.extend(paras)
+    return "\n\n".join(out) + ("\n" if out else "")
+
+
+def clean_doc_pages(pages):
+    """화면이 보낸 쪽 목록을 확인한다: [(쪽 번호, 글)]. 문제가 있으면 UserError."""
+    if not isinstance(pages, list):
+        raise UserError(DOCREC_BAD)
+    if len(pages) > DOCREC_MAX_PAGES:
+        raise UserError(DOCREC_TOO_MANY)
+    out, total, last = [], 0, 0
+    for i, pg in enumerate(pages, 1):
+        if not isinstance(pg, dict) or not isinstance(pg.get("text", ""), str):
+            raise UserError(DOCREC_BAD)
+        n = pg.get("n", i)
+        if isinstance(n, bool) or not isinstance(n, int) or n <= last or n > 9999:
+            raise UserError(DOCREC_BAD)
+        last = n
+        text = pg.get("text") or ""
+        total += len(text)
+        if total > DOCREC_MAX_CHARS:
+            raise UserError(DOCREC_TOO_LONG)
+        out.append((n, text))
+    if not any(doc_paragraphs(t) for _n, t in out):
+        raise UserError(DOCREC_EMPTY)
+    return out
+
+
+def doc_title(name):
+    """문서 기록의 제목: 문서 파일의 확장자(.pdf .txt .md)만 뗀다 ('v1.2 계획' 같은 이름은 그대로)."""
+    name = re.sub(r"\.(?:pdf|txt|md)$", "", (name or "").strip(), flags=re.I).strip()
+    return name[:200] or "문서"
+
+
+def new_doc_record(name, pages, folder="", filename=None):
+    """문서 기록을 만든다. name: 제목으로 쓸 이름(파일 이름이어도 된다), pages: clean_doc_pages 의 결과."""
+    rid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    segs = [{"page": n, "text": "\n\n".join(doc_paragraphs(t))} for n, t in pages]
+    segs = [s for s in segs if s["text"]]
+    with _meta_lock:
+        folder = folder if folder in load_folders() else ""
+    rec = {
+        "id": rid, "title": doc_title(name),
+        "filename": filename if filename is not None else (name if re.search(r"\.(?:pdf|txt|md)$", name or "", re.I) else ""),
+        "created": time.time(), "date": time.strftime("%Y-%m-%d"), "people": "",
+        "duration": 0, "lang": "", "quality": "", "engine": "",
+        "source": "doc", "pages": len(pages),
+        "segments": segs, "script": doc_script(segs),
+        "docs": {}, "folder": folder, "star": False, "memo": "", "audio": "", "terms": [],
+    }
+    save_record(rec)
+    return rec
+
+
+class DocAuto:
+    """문서 기록을 만든 뒤 요약을 바로 시작할 때 auto_ai 에 넘기는 것 (받아쓰기 일(Job)의 auto, form, set 만 흉내 낸다)."""
+    def __init__(self, auto, form):
+        self.auto, self.form, self.auto_started = auto, form, False
+
+    def set(self, **kw):
+        self.__dict__.update(kw)
+
+
+def doc_text_plain(script):
+    """문서 스크립트에서 쪽 표시를 뗀 글 (내보내기)."""
+    return re.sub(r"(?m)^[ \t]*\[p\.\d{1,4}\][ \t]?", "", script or "")
+
+
+_PAGE_MULTI_RE = re.compile(r"\[\s*[pP]\s*\.?\s*(\d{1,4}(?:\s*[,·、]\s*(?:[pP]\s*\.?\s*)?\d{1,4})+)\s*\]")
+
+
+def split_page_cites(text):
+    """'[p.2, p.3, p.4]' 처럼 한 괄호에 여러 쪽을 적은 것을 '[p.2] [p.3] [p.4]' 로 푼다 (쪽 표시 하나하나를 누를 수 있게)."""
+    def one(m):
+        return " ".join("[p.%d]" % int(n) for n in re.findall(r"\d{1,4}", m.group(1)))
+    return _PAGE_MULTI_RE.sub(one, text or "")
+
+
+def fix_page_cites(text, pages):
+    """문서에서 AI가 쓴 글 다듬기: 닫히지 않거나 모양이 다른 쪽 표시를 [p.N] 으로 맞추고, 문서에 없는 쪽과
+    시각 표시(문서에는 시각이 없다)는 뗀다. 요약 틀의 '녹음에 없음'은 '문서에 없음'으로."""
+    text = split_page_cites(text)
+    text = re.sub(r"\[\s*[pP]\s*\.?\s*(\d{1,4})\s*\]", r"[p.\1]", text)
+    text = re.sub(r"\[\s*(\d{1,4})\s*쪽\s*\]", r"[p.\1]", text)
+    text = re.sub(r"\[[pP]\.(\d{1,4})(?=[ \t]*$)", r"[p.\1]", text, flags=re.M)
+    text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text, flags=re.M)
+
+    def fix(m):
+        if m.group(0).startswith("[p."):
+            n = int(m.group(0)[3:-1])
+            return m.group(0) if 1 <= n <= max(1, pages) else ""
+        return ""
+    lines = []
+    for line in text.split("\n"):
+        line = re.sub(r"[ \t]{2,}", " ", STAMP_RE.sub(fix, line)).rstrip()
+        lines.append(line.replace("- " + SUMMARY_NONE, "- " + DOCREC_NONE))
+    return "\n".join(lines).strip()
+
+
+# 문서 기록에 AI를 쓸 때는 부탁의 말을 문서에 맞게 바꾼다 (녹음 → 문서, 시각 표시 → 쪽 표시).
+# 부탁을 만드는 함수는 녹음과 같이 쓰고, ai_chat (웹판은 web_ai_chat) 이 보내기 직전에 이 표를 차례대로 적용한다.
+DOC_SYSTEM = (
+    "당신은 문서를 읽고 정리하는 한국어 비서입니다. "
+    "문서에 있는 내용만 쓰고, 없는 내용은 지어내지 않습니다. "
+    "답은 한국어로, 요청한 형식만 씁니다."
+)
+DOC_WORDS = (
+    ("받아쓴 글의 문단 앞에는 [12:40] 이나 [1:02:03] 같은 시각 표시가 있습니다.",
+     "문서 본문에는 쪽이 시작하는 곳마다 [p.3] 같은 쪽 표시가 있고, 다음 쪽 표시까지가 그 쪽의 글입니다."),
+    ("[12:40] 이나 [1:02:03] 같은 시각 표시", "[p.3] 같은 쪽 표시"),
+    ("[12:40] 이나 [1:02:03] 처럼", "[p.3] 처럼"),
+    ("[12:40]", "[p.3]"), ("[1:02:03]", "[p.12]"),
+    ("[시각]", "[쪽]"), ("시각 표시", "쪽 표시"), ("시각", "쪽"),
+    ("녹음을 받아쓴 글", "문서의 본문"), ("회의를 받아쓴 글", "문서의 본문"), ("받아쓴 녹음의 문단", "문서의 문단"),
+    ("받아쓴 글", "문서 본문"), ("한 시간이 넘는 녹음", "긴 문서"), ("녹음", "문서"),
+    ("듣지 않은", "읽지 않은"), ("시간 순서대로", "앞에서부터 차례대로"),
+)
+
+
+# 부탁 안에서 문서의 글이 들어 있는 칸: 머리 줄 "[이름]" 과 끝 줄 사이(끝 줄이 없으면 부탁 끝까지, None 이면 빈 줄까지)는
+# 바꾸지 않는다. 문서 본문에 '녹음'이나 '시각' 같은 말이 있어도 그대로 읽혀야 하므로.
+_DOC_KEEP = {"받아쓴 글": "받아쓴 글 끝", "메모": "메모 끝", "할 일 메모": "할 일 메모 끝", "목록": "목록 끝",
+             "뽑은 부분": "뽑은 부분 끝", "옮길 줄": "옮길 줄 끝", "정리": "정리 끝", "이미 만든 요약": "요약 끝",
+             "할 일": "할 일 끝", "예전 회의록 보기": "예전 회의록 보기 끝", "질문": None, "답": None}
+
+
+def _doc_swap(text):
+    for old, new in DOC_WORDS:
+        text = text.replace(old, new)
+    return text
+
+
+def doc_words(prompt):
+    out, keep, buf = [], False, []      # keep: 지금 문서의 글 칸 안인지, 그 칸의 끝 줄 (None = 빈 줄)
+
+    def flush():
+        if buf:
+            out.append(_doc_swap("\n".join(buf)))
+            del buf[:]
+    for line in prompt.split("\n"):
+        if keep is not False:
+            if (keep is None and not line.strip()) or (keep is not None and line.strip() == "[%s]" % keep):
+                keep = False
+                buf.append(line)
+            else:
+                out.append(line)
+            continue
+        m = re.match(r"^\[([^\[\]]{1,20})\]$", line.strip())
+        if m and m.group(1) in _DOC_KEEP:
+            buf.append(line)
+            flush()
+            keep = _DOC_KEEP[m.group(1)]
+            continue
+        if line.startswith(("제목: ", "날짜: ")):     # 기록 제목은 사용자가 적은 그대로
+            flush()
+            out.append(line)
+            continue
+        buf.append(line)
+    flush()
+    return "\n".join(out)
+
+
+def ai_prompt(job, prompt):
+    """AI에게 보낼 (시스템 말, 부탁). 문서 기록이면 문서에 맞게 바꾼다."""
+    if getattr(job, "doc", False):
+        return DOC_SYSTEM, doc_words(prompt)
+    return AI_SYSTEM, prompt
 
 
 # 책갈피: 스크립트 줄의 시작 시각(초)으로 적어 둔다. 줄 번호가 아니라 시각이라 글을 고치거나 이름을 바꿔도 남는다.
@@ -1346,6 +1599,8 @@ def record_marks(rec):
 def set_mark(rid, t, on):
     """책갈피 하나를 켜거나 끈다. 켤 때는 그 시각에 시작하는 줄이 있어야 한다."""
     def change(rec):
+        if is_doc(rec):
+            raise UserError("문서에는 책갈피를 둘 수 없어요.")
         marks = record_marks(rec)
         starts = script_starts(rec.get("script") or "")
         s = near_start(t, starts)
@@ -2781,9 +3036,10 @@ def ai_chat(job, prompt, max_tokens, live=True):
             if live:
                 job.set(text="".join(buf))
 
+    system, prompt = ai_prompt(job, prompt)
     payload = {
         "model": job.model, "stream": True, "keep_alive": "30m",
-        "messages": [{"role": "system", "content": AI_SYSTEM}, {"role": "user", "content": prompt}],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
         "options": {"num_ctx": AI_NUM_CTX, "temperature": 0.2, "num_predict": max_tokens},
     }
     try:
@@ -2828,6 +3084,8 @@ def meeting_header(rec):
     lines = ["제목: " + (rec.get("title") or "(없음)")]
     if rec.get("date"):
         lines.append("날짜: " + rec["date"])
+    if is_doc(rec):
+        return "\n".join(lines)      # 문서에는 참석자가 없다
     people = (rec.get("people") or "").strip()
     lines.append("참석자: " + (people if people else "(적혀 있지 않음. 글에 나오는 이름으로 판단)"))
     return "\n".join(lines)
@@ -3637,8 +3895,8 @@ def prompt_follow(rec, lines):
 
 
 def stamp_seconds(text):
-    """글에 든 첫 시각 표시를 초로. 없으면 None."""
-    m = STAMP_RE.search(text or "")
+    """글에 든 첫 시각 표시를 초로. 없으면 None (쪽 표시는 시각이 아니다)."""
+    m = TIME_STAMP_RE.search(text or "")
     if not m:
         return None
     p = [int(x) for x in m.group(0)[1:-1].split(":")]
@@ -3965,6 +4223,9 @@ def make_todo(job, rec, script, base=0, total=0):
 def run_ai_job(job):
     try:
         rec = load_record(job.rid)
+        job.doc = is_doc(rec)
+        if job.doc and any(k != "summary" for k in job.kinds):
+            raise UserError(DOCREC_NO_KINDS)
         script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
         if len(script) < 20:
             raise UserError("정리할 글이 너무 짧아요.")
@@ -3978,7 +4239,7 @@ def run_ai_job(job):
             mode = job.model if job.speed == "full" else job.model + "\nfast"
             h = script_hash(script, mode + "\nnotes" + NOTES_VER)
             h_todo = script_hash(script, mode + "\ntodo" + TODO_VER)
-            if job.speed == "fast":
+            if job.speed == "fast" and not job.doc:     # 문서의 글은 군말을 덜지 않는다
                 short = condense_script(script)
                 log("ai fast: script %d -> %d chars" % (len(script), len(short)))
                 script = short or script
@@ -4060,6 +4321,8 @@ def run_ai_job(job):
             else:
                 text = ai_chat(job, prompt_doc(kind, rec, src, lab, style), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
             text = clean_doc(kind, text)
+            if job.doc:     # 문서: 쪽 표시만 남기고 시각 표시와 없는 쪽은 뗀다
+                text = fix_page_cites(text, doc_pages(rec))
             doc = {"text": text, "made": time.time(), "model": job.model}
             if kind == "summary":       # 어느 틀로 썼는지 남긴다 (예전 기록에는 없다: 회의)
                 doc["form"] = job.form
@@ -4275,7 +4538,7 @@ def ask_summary(rec, limit=ASK_SUMMARY_CHARS):
 
 def ask_context(rec, question):
     script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or [], timestamps=True).strip()
-    chunks = ask_chunks(script, rec.get("duration"))
+    chunks = ask_doc_chunks(script) if is_doc(rec) else ask_chunks(script, rec.get("duration"))
     return {"chunks": ask_pick(chunks, question), "summary": ask_summary(rec)}
 
 
@@ -4306,23 +4569,66 @@ def ask_spans(ctx):
     """답에 남겨도 되는 시각의 범위: 읽힌 조각의 앞뒤, 그리고 읽힌 요약에 적힌 시각 언저리."""
     spans = [(c["start"] - ASK_NEAR, (c["end"] if c["end"] is not None else c["start"]) + ASK_NEAR)
              for c in ctx.get("chunks") or [] if c["start"] is not None]
-    for m in STAMP_RE.finditer(ctx.get("summary") or ""):
+    for m in TIME_STAMP_RE.finditer(ctx.get("summary") or ""):
         t = _clock(m.group(0)[1:-1])
         spans.append((t - ASK_NEAR, t + ASK_NEAR))
     return spans
 
 
-def clean_ask_answer(text, duration, spans):
-    """녹음 길이를 넘거나 읽힌 부분 언저리가 아닌 시각 표시는 AI가 지어낸 것이므로 뗀다."""
+def ask_doc_chunks(script, size=ASK_CHUNK):
+    """문서 본문을 조각으로: ask_chunks 와 같은 모양이고, start/end 는 시각 대신 쪽 번호다.
+    쪽 표시가 없는 문단은 앞 쪽에 딸리고, 조각의 줄마다 그 쪽의 [p.N] 을 붙인다. 조각은 한 쪽 안에서만 묶는다."""
+    lines = []          # (쪽 | None, 한 줄)
+    page = None
+    for para in re.split(r"\n\s*\n", script or ""):
+        para = " ".join(para.split())
+        if not para:
+            continue
+        m = re.match(r"^\[p\.(\d{1,4})\]\s?(.*)$", para)
+        if m:
+            page, para = int(m.group(1)), m.group(2)
+        head = "[p.%d] " % page if page is not None else ""
+        for piece in _ask_pieces(para, max(80, size - len(head))):
+            lines.append((page, head + piece))
+    chunks, cur = [], None
+    for pg, line in lines:
+        if cur is not None and cur["start"] == pg and len(cur["text"]) + 1 + len(line) <= size:
+            cur["text"] += "\n" + line
+            continue
+        cur = {"start": pg, "end": pg, "text": line}
+        chunks.append(cur)
+    return chunks
+
+
+def ask_pages(ctx):
+    """문서의 답에 남겨도 되는 쪽: 읽힌 조각의 쪽과 읽힌 요약에 적힌 쪽."""
+    pages = {c["start"] for c in ctx.get("chunks") or [] if c.get("start") is not None}
+    pages |= {int(n) for n in PAGE_MARK_RE.findall(ctx.get("summary") or "")}
+    return pages
+
+
+def clean_ask_answer(text, duration, spans, pages=None, not_found=ASK_NOT_FOUND):
+    """녹음 길이를 넘거나 읽힌 부분 언저리가 아닌 시각 표시는 AI가 지어낸 것이므로 뗀다.
+    pages 를 주면 문서의 답: 시각 표시는 모두 떼고, 쪽 표시는 pages 에 든 것만 남긴다."""
+    if pages is not None:
+        text = split_page_cites(text)
+        text = re.sub(r"\[\s*[pP]\s*\.?\s*(\d{1,4})\s*\]", r"[p.\1]", text or "")
+        text = re.sub(r"\[[pP]\.(\d{1,4})(?=[ \t]*$)", r"[p.\1]", text, flags=re.M)   # 닫히지 않은 쪽 표시
     text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text or "", flags=re.M)   # 닫히지 않은 시각 표시
     text = drop_late_stamps(text, duration)
 
     def fix(m):
+        if m.group(0).startswith("[p."):
+            if pages is None:
+                return m.group(0)
+            return m.group(0) if int(m.group(0)[3:-1]) in pages else ""
+        if pages is not None:
+            return ""
         t = _clock(m.group(0)[1:-1])
         return m.group(0) if any(lo <= t <= hi for lo, hi in spans) else ""
     text = "\n".join(re.sub(r"[ \t]{2,}", " ", STAMP_RE.sub(fix, line)).rstrip() for line in text.split("\n"))
     text = re.sub(r"\s+([.,!?])", r"\1", text).strip()
-    return text or ASK_NOT_FOUND
+    return text or not_found
 
 
 def clean_question(q):
@@ -4445,12 +4751,14 @@ class AskJob(AiJob):
 def run_ask_job(job):
     try:
         rec = load_record(job.rid)
+        job.doc = is_doc(rec)
+        not_found = DOCREC_NOT_FOUND if job.doc else ASK_NOT_FOUND
         script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
         if len(script) < 20:
             raise UserError("물어볼 글이 너무 짧아요.")
         ctx = ask_context(rec, job.question)
         if not ctx["chunks"] and not ctx["summary"]:
-            answer = ASK_NOT_FOUND       # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
+            answer = not_found           # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
         else:
             if not start_ollama():
                 raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
@@ -4458,10 +4766,13 @@ def run_ask_job(job):
                 ai_pull(job)
             job.set(status="writing", kind="ask", text="", step=0, steps=0)
             reply = ai_chat(job, prompt_ask(rec, job.question, ctx), max_tokens=ASK_TOKENS)
-            answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
+            if job.doc:
+                answer = clean_ask_answer(reply, 0, [], pages=ask_pages(ctx), not_found=not_found)
+            else:
+                answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
         at = time.time()
         rec = add_ask(job.rid, job.question, answer, at)
-        if answer == ASK_NOT_FOUND:
+        if answer == not_found:
             job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
             log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
             return
@@ -4757,6 +5068,7 @@ class TransJob(AiJob):
 def run_trans_job(job):
     try:
         rec = load_record(job.rid)
+        job.doc = is_doc(rec)
         src = trans_source(rec, job.of)
         if not src:
             raise UserError(TRANS_MISSING[job.of])
@@ -4806,6 +5118,266 @@ def run_trans_job(job):
         log("trans failed:", traceback.format_exc())
         job.set(status="error", t_end=time.time(),
                 error="AI가 번역하는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
+# 퀴즈: 녹음 내용으로 객관식 문제를 만든다 (/api/ai/start?kinds=quiz&n=)
+# 작은 모델도 할 수 있게, 스크립트를 고르게 나눈 부분마다 문제 하나만 묻는다.
+# ----------------------------------------------------------------------------
+QUIZ_COUNTS = (5, 10)          # 고를 수 있는 문제 수
+QUIZ_MIN_CHARS = 200           # 이보다 짧은 스크립트로는 만들지 않는다
+QUIZ_MIN_ITEMS = 3             # 쓸 만한 문제가 이보다 적으면 실패로 끝낸다 (예전 퀴즈는 남는다)
+QUIZ_PART_MIN = 1200           # 문제 하나에 보여 줄 부분의 길이 (글자): 이만큼 모으고
+QUIZ_PART_MAX = 1500           #   이보다는 길게 하지 않는다
+QUIZ_PART_FLOOR = 200          # 짧은 녹음에서는 부분이 '전체 / 문제 수' 까지 작아진다 (이보다는 작게 하지 않는다)
+QUIZ_UNIT_MAX = 600            # 긴 문단은 이 길이 안에서 문장 끝으로 자른다
+QUIZ_TOKENS = 500
+QUIZ_SHORT = "퀴즈를 만들 글이 너무 짧아요."
+QUIZ_NONE = "퀴즈를 만들 만한 내용을 찾지 못했어요. 다시 시도해 주세요."
+_QZ_Q = re.compile(r"^(?:문제|질문)\s*[:：]\s*(.*)$")
+_QZ_C = re.compile(r"^([1-4])\s*[).．:]\s*(.*)$")
+_QZ_A = re.compile(r"^정답\s*[:：]\s*\(?\s*([0-9]+)")
+_QZ_W = re.compile(r"^해설\s*[:：]\s*(.*)$")
+
+
+def quiz_source(rec):
+    """퀴즈를 만들 글: 번역본과 같은 스크립트 (저장된 글, 없으면 조각을 이어 붙인 글)."""
+    return trans_source(rec, "script")
+
+
+def quiz_units(rec):
+    """스크립트를 [(시작 시각 또는 None, 글)] 로 나눈다. 문단 앞의 시각 표시는 떼어 시각으로 쓴다
+    (조각이 있는 기록에서만: 시각이 없는 기록이면 None). 긴 문단은 문장 끝에서 자른다."""
+    timed = bool(rec.get("segments"))
+    units = []
+    for para in re.split(r"\n\s*\n", quiz_source(rec)):
+        para = para.strip()
+        if not para:
+            continue
+        t = None
+        m = _LINE_STAMP_RE.match(para)
+        if m:
+            t = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            para = para[m.end():].strip()
+        if not timed:
+            t = None
+        if is_doc(rec):
+            para = PAGE_MARK_RE.sub("", para)       # 문서: 쪽 표시는 문제 글에 넣지 않는다
+        para = " ".join(para.split())
+        while len(para) > QUIZ_UNIT_MAX:
+            head = para[:QUIZ_UNIT_MAX]
+            cut = max(head.rfind(c) for c in ".?!。？！…")
+            cut = cut + 1 if cut >= QUIZ_UNIT_MAX // 3 else QUIZ_UNIT_MAX
+            units.append((t, para[:cut].strip()))
+            para = para[cut:].strip()
+        if para:
+            units.append((t, para))
+    return units
+
+
+def quiz_parts(units, n):
+    """문제 수만큼 녹음 처음부터 끝까지 고르게 흩어진 부분을 고른다: [{"text", "t"}].
+    전체를 n 칸으로 나누고 칸마다 가운데 둘레에서 이어진 문단을 모은다. 같은 부분은 두 번 쓰지 않는다."""
+    if not units or n <= 0:
+        return []
+    starts, pos = [], 0
+    for _t, text in units:
+        starts.append(pos)
+        pos += len(text)
+    total = pos
+    want = min(QUIZ_PART_MIN, max(QUIZ_PART_FLOOR, total // n))
+    out, used = [], set()
+    for i in range(n):
+        lo, hi = total * i / n, total * (i + 1) / n
+        aim = max(lo, (lo + hi) / 2 - want / 2)
+        k = 0
+        while k < len(units) - 1 and starts[k] + len(units[k][1]) <= aim:
+            k += 1
+        if k in used:
+            continue
+        pick, size, j = [], 0, k
+        while j < len(units) and size < want:
+            if pick and size + len(units[j][1]) > QUIZ_PART_MAX:
+                break
+            pick.append(j)
+            size += len(units[j][1])
+            j += 1
+        used.add(k)
+        text = "\n".join(units[x][1] for x in pick)[:QUIZ_PART_MAX]
+        out.append({"text": text, "t": units[k][0]})
+    return out
+
+
+def prompt_quiz(part):
+    return (
+        "맨 아래 두 표시 사이의 글은 녹음을 받아쓴 글의 한 부분입니다. 이 부분만 읽고 답할 수 있는 객관식 문제를 하나 만드세요.\n"
+        "규칙:\n"
+        "- 이 부분에 실제로 나온 내용만 묻고, 정답은 이 부분에서 분명히 확인할 수 있어야 합니다.\n"
+        "- 보기는 4개이고 서로 달라야 하며, 맞는 보기는 하나뿐이어야 합니다. 틀린 보기도 그럴듯하게 쓰세요.\n"
+        "- 맞는 보기의 자리는 1번부터 4번 가운데 아무 곳에나 두세요.\n"
+        "- 해설은 왜 그것이 정답인지 한 문장으로 쓰세요.\n"
+        "- 한국어로, 아래 모양 그대로 7줄만 쓰고 다른 말은 쓰지 마세요.\n"
+        "문제: (질문)\n1) (보기)\n2) (보기)\n3) (보기)\n4) (보기)\n정답: (맞는 보기의 번호 하나)\n해설: (한 문장)\n\n"
+        "[퀴즈 부분]\n" + part.strip() + "\n[퀴즈 부분 끝]\n"
+    )
+
+
+def _quiz_clean(s):
+    s = re.sub(r"\*\*|__", "", s or "")
+    s = STAMP_RE.sub("", s)
+    s = " ".join(s.split()).strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in "\"'“”":
+        s = s[1:-1].strip()
+    return s
+
+
+def read_quiz(reply):
+    """모델의 답에서 문제 하나를 읽는다. 모양이 맞지 않으면 None:
+    질문이 비었거나, 보기 1~4가 하나씩 다 있지 않거나 서로 같거나, 정답 번호가 1~4 가 아니면."""
+    q, choices, ans, why = None, {}, None, ""
+    for raw in (reply or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*#>]\s*)*", "", raw.replace("**", "")).strip()
+        if not line:
+            continue
+        m = _QZ_Q.match(line)
+        if m and q is None:
+            q = _quiz_clean(m.group(1))
+            continue
+        if q is None:
+            continue                    # 질문 앞의 군말
+        m = _QZ_C.match(line)
+        if m and ans is None:
+            k = int(m.group(1))
+            if k in choices:
+                return None             # 같은 번호가 두 번
+            choices[k] = _quiz_clean(m.group(2))
+            continue
+        m = _QZ_A.match(line)
+        if m and ans is None:
+            ans = int(m.group(1))
+            continue
+        m = _QZ_W.match(line)
+        if m and not why:
+            why = _quiz_clean(m.group(1))
+    if not q or len(q) > 300:
+        return None
+    if sorted(choices) != [1, 2, 3, 4]:
+        return None
+    opts = [choices[k] for k in (1, 2, 3, 4)]
+    if any(not c or len(c) > 200 for c in opts) or len(set(c.lower() for c in opts)) != 4:
+        return None
+    if ans is None or not 1 <= ans <= 4:
+        return None
+    return {"q": q, "choices": opts, "answer": ans - 1, "why": why[:400]}
+
+
+def quiz_spread(items):
+    """모델이 정답을 늘 첫 보기에 두었으면, 정답 자리가 고루 퍼지게 보기를 차례대로 돌린다 (늘 같은 결과).
+    그렇지 않으면 그대로 둔다. 같은 질문은 하나만 남긴다."""
+    out, seen = [], set()
+    for it in items:
+        key = it["q"].lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(it)
+    if len(out) >= 2 and all(it["answer"] == 0 for it in out):
+        for k, it in enumerate(out):
+            r = k % 4
+            if r:
+                it["choices"] = it["choices"][-r:] + it["choices"][:-r]
+                it["answer"] = r
+    return out
+
+
+def record_quiz(rec):
+    """화면에 보낼 퀴즈: {"items", "made", "model", "stale"} 또는 None. stale: 스크립트가 그 뒤로 바뀌었다."""
+    z = rec.get("quiz")
+    if not isinstance(z, dict) or not isinstance(z.get("items"), list):
+        return None
+    items = []
+    for it in z["items"]:
+        if not (isinstance(it, dict) and isinstance(it.get("q"), str) and isinstance(it.get("choices"), list)
+                and len(it["choices"]) == 4 and all(isinstance(c, str) for c in it["choices"])
+                and isinstance(it.get("answer"), int) and 0 <= it["answer"] <= 3):
+            continue
+        t = it.get("t")
+        items.append({"q": it["q"], "choices": list(it["choices"]), "answer": it["answer"],
+                      "why": it.get("why") if isinstance(it.get("why"), str) else "",
+                      "t": t if isinstance(t, (int, float)) and not isinstance(t, bool) else None})
+    if not items:
+        return None
+    made = z.get("made")
+    return {"items": items, "made": made if isinstance(made, (int, float)) else 0,
+            "model": z.get("model") if isinstance(z.get("model"), str) else "",
+            "stale": z.get("src") != trans_hash(quiz_source(rec))}
+
+
+def clear_quiz(rid):
+    return update_record(rid, lambda rec: rec.pop("quiz", None))
+
+
+class QuizJob(AiJob):
+    """퀴즈를 만드는 AI 일. 문서·번역과 같은 자리(_ai_job)를 쓰므로 함께 돌지 않는다."""
+    def __init__(self, rid, n, model):
+        AiJob.__init__(self, rid, ["quiz"], model)
+        self.n = n
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        d["n"] = self.n
+        return d
+
+
+def run_quiz_job(job):
+    try:
+        rec = load_record(job.rid)
+        job.doc = is_doc(rec)       # 문서 기록이면 부탁하는 말을 문서에 맞춘다
+        src = quiz_source(rec)
+        if len(src) < QUIZ_MIN_CHARS:
+            raise UserError(QUIZ_SHORT)
+        parts = quiz_parts(quiz_units(rec), job.n)
+        if not start_ollama():
+            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+        if not model_present(job.model, set(refresh_ai_status()["models"])):
+            ai_pull(job)
+        job.set(status="writing", kind="quiz", text="", step=0, steps=len(parts))
+        items = []
+        t0 = time.time()
+        for i, part in enumerate(parts, 1):
+            if job.cancel.is_set():
+                raise Cancelled()
+            job.set(step=i)
+            item = None
+            for _try in range(2):          # 모양이 틀리면 한 번 더 묻고, 또 틀리면 그 부분은 건너뛴다
+                reply = ai_chat(job, prompt_quiz(part["text"]), max_tokens=QUIZ_TOKENS, live=False)
+                item = read_quiz(reply)
+                if item is not None or job.cancel.is_set():
+                    break
+            if item is not None:
+                item["t"] = part["t"]
+                items.append(item)
+            avg = (time.time() - t0) / i
+            job.set(text="%d문제 만들었어요." % len(items), eta_at=time.time() + avg * (len(parts) - i))
+        if job.cancel.is_set():
+            raise Cancelled()
+        items = quiz_spread(items)
+        if len(items) < QUIZ_MIN_ITEMS:
+            raise UserError(QUIZ_NONE)
+        entry = {"items": items, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+        update_record(job.rid, lambda r: r.__setitem__("quiz", entry))
+        job.set(text="%d문제 만들었어요." % len(items), done_kinds=["quiz"], status="done", t_end=time.time())
+        log("quiz done:", job.rid, "%d/%d items" % (len(items), len(parts)), "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("quiz cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("quiz failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 퀴즈를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
 
 
 # ----------------------------------------------------------------------------
@@ -6044,6 +6616,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(404, {"error": "기록을 찾지 못했어요."})
                 if path == "/api/record":
                     return self._send(200, record_view(rec))
+                if is_doc(rec):     # 문서: 화면에 보이는 글(고친 것 포함) 그대로. 자막 파일은 없다
+                    if path == "/api/record/srt":
+                        return self._send(400, {"error": "문서에는 자막 파일(.srt)이 없어요."})
+                    script = rec.get("script") or ""
+                    return self._send(200, script if q.get("ts") == "1" else doc_text_plain(script),
+                                      "text/plain; charset=utf-8")
                 if path == "/api/record/srt":
                     return self._send(200, to_srt(rec["segments"], rec.get("spk_names")), "text/plain; charset=utf-8")
                 return self._send(200, to_text(rec["segments"], timestamps=q.get("ts") == "1",
@@ -6081,6 +6659,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._meta_post(path)
             if path == "/api/doc/text":
                 return self._doc_text(q)
+            if path == "/api/doc/start":
+                return self._doc_start()
             if path == "/api/terms/extract":
                 return self._terms_extract(q)
             if path in ("/api/record/fix-suggest", "/api/record/fix-apply", "/api/record/fix-undo"):
@@ -6092,6 +6672,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._delete_record(q)
             if path == "/api/record/trans/clear":
                 return self._trans_clear(q)
+            if path == "/api/record/quiz/clear":
+                return self._quiz_clear(q)
             if path == "/api/ai/start":
                 return self._ai_start(q)
             if path == "/api/ai/cancel":
@@ -6550,6 +7132,8 @@ class Handler(BaseHTTPRequestHandler):
             rec = load_record(rid)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
+        if is_doc(rec):
+            return self._send(400, {"error": "문서에는 말한 사람 나누기를 쓸 수 없어요."})
         speakers = parse_speakers(q.get("n", "auto"))
         if not speakers:
             return self._send(400, {"error": "설정이 올바르지 않아요."})
@@ -6626,15 +7210,19 @@ class Handler(BaseHTTPRequestHandler):
         global _ai_job
         if (q.get("kinds") or "") == "translate":
             return self._trans_start(q)
+        if (q.get("kinds") or "") == "quiz":
+            return self._quiz_start(q)
         kinds = [k for k in (q.get("kinds") or "").split(",") if k in DOC_KINDS]
         kinds = [k for k in DOC_KINDS if k in kinds]
         if not kinds:
             return self._send(400, {"error": "무엇을 만들지 알 수 없어요."})
         rid = q.get("id", "")
         try:
-            load_record(rid)
+            rec = load_record(rid)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
+        if is_doc(rec) and any(k != "summary" for k in kinds):
+            return self._send(400, {"error": DOCREC_NO_KINDS})
         model = (q.get("model") or "").strip()
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
             return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
@@ -6689,6 +7277,52 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=run_trans_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 
+    def _quiz_start(self, q):
+        """퀴즈 만들기: /api/ai/start?id=&kinds=quiz&n=5|10[&model=]"""
+        global _ai_job
+        try:
+            n = int(q.get("n") or "")
+        except ValueError:
+            n = 0
+        if n not in QUIZ_COUNTS:
+            return self._send(400, {"error": "문제 수는 5나 10 가운데에서 골라 주세요."})
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        if len(quiz_source(rec)) < QUIZ_MIN_CHARS:
+            return self._send(409, {"error": QUIZ_SHORT})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            job = QuizJob(rid, n, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("quiz start:", rid, n, model)
+        threading.Thread(target=run_quiz_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _quiz_clear(self, q):
+        """퀴즈 지우기: /api/record/quiz/clear?id="""
+        rid = q.get("id", "")
+        with _state_lock:
+            ai = _ai_job
+            if ai is not None and ai.active and isinstance(ai, QuizJob) and ai.rid == rid:
+                return self._send(409, {"error": "퀴즈를 만드는 중이에요. 끝난 뒤에 지워 주세요."})
+            try:
+                clear_quiz(rid)
+            except KeyError:
+                return self._send(404, {"error": "기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "quiz": None})
+
     def _trans_clear(self, q):
         """번역본 하나 지우기: /api/record/trans/clear?id=&of="""
         of = q.get("of") or ""
@@ -6704,6 +7338,55 @@ class Handler(BaseHTTPRequestHandler):
             except KeyError:
                 return self._send(404, {"error": "기록을 찾지 못했어요."})
         return self._send(200, {"ok": True, "trans": record_trans(rec)})
+
+    def _doc_start(self):
+        """문서 기록 만들기 (문서 분석): JSON {name, folder?, pages:[{n, text}], auto: "none"|"summary", form?}."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._drain()
+            return self._send(400, {"error": DOCREC_EMPTY})
+        if length > DOCREC_MAX_BYTES:
+            self._drain()
+            return self._send(400, {"error": DOCREC_TOO_LONG})
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError("not an object")
+        except Exception:
+            return self._send(400, {"error": DOCREC_BAD})
+        name = data.get("name") if isinstance(data.get("name"), str) else ""
+        name = " ".join(CTRL_RE.sub(" ", name).split())[:200]
+        filename = data.get("filename") if isinstance(data.get("filename"), str) else None
+        if filename is not None:
+            filename = " ".join(CTRL_RE.sub(" ", filename).split())[:200]
+        folder = data.get("folder") if isinstance(data.get("folder"), str) else ""
+        folder = folder.strip()
+        auto = data.get("auto", "none")
+        form = data.get("form") or DOCREC_FORM
+        if auto not in ("none", "summary") or form not in SUMMARY_FORMS:
+            return self._send(400, {"error": "설정이 올바르지 않아요."})
+        if form == "custom" and auto != "none" and not get_settings()["summary_heads"]:
+            return self._send(400, {"error": "‘내 틀’의 소제목을 먼저 적고 저장해 주세요."})
+        if folder and folder not in load_folders():
+            return self._send(400, {"error": "그런 폴더가 없어요."})
+        try:
+            pages = clean_doc_pages(data.get("pages"))
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        rec = new_doc_record(name or filename or "", pages, folder, filename)
+        log("doc record:", rec["id"], "%d pages" % rec["pages"], "%d chars" % len(rec["script"]), "auto=" + auto, "form=" + form)
+        started = False
+        if auto == "summary":
+            with _state_lock:
+                busy = (_current is not None and _current.active) or (_spk_job is not None and _spk_job.active)
+            if not busy:
+                st = DocAuto(auto, form)
+                auto_ai(st, rec)
+                started = bool(st.auto_started)
+        return self._send(200, {"ok": True, "id": rec["id"], "brief": record_brief(rec), "ai": started})
 
     def _start(self, q):
         global _current

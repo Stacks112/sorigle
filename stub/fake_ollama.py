@@ -11,10 +11,20 @@ SLOW = "--slow" in sys.argv
 LOG = []
 
 
+MARK = r"\[(?:(?:\d{1,2}:)?\d{1,2}:\d{2}|p\.\d{1,4})\]"    # 녹음의 시각 표시 또는 문서의 쪽 표시 [p.3]
 TRANS_TAGS = {"English": "EN", "日本語": "JA", "简体中文": "ZH", "한국어": "KO"}
 
 
 def answer_for(prompt):
+    if "[퀴즈 부분]" in prompt and "[퀴즈 부분 끝]" in prompt:     # 퀴즈: 부분의 첫 낱말을 묻는다. 정답은 늘 1번 (서버가 돌려 퍼뜨린다).
+        part = prompt.split("[퀴즈 부분]", 1)[1].split("[퀴즈 부분 끝]", 1)[0].strip()   # '망가진 부분'이면 모양이 틀린 답
+        if "망가진 부분" in part:
+            return "문제: 무엇을 했나요?\n1) 가\n2) 가\n3) 나\n정답: 7\n"
+        words = re.findall(r"[^\s.,?!]+", part)
+        head = words[0] if words else "무엇"
+        return ("네, 문제를 만들었습니다.\n**문제:** 이 부분은 어떤 말로 시작하나요? (%s)\n"
+                "1) %s\n2) %s 아님\n3) 알 수 없음\n4) 아무 말도 없음\n정답: 1\n해설: 이 부분은 '%s'(으)로 시작해요.\n"
+                % (" ".join(part[:30].split()), head, head, head))
     if "[옮길 줄]" in prompt and "[옮길 줄 끝]" in prompt:     # 번역본: 번호마다 "[EN] 원문" (첫 줄 앞에 군말, 시각 하나를 엉뚱하게 붙이고, '빠뜨릴 줄'은 빼먹는다)
         lang = re.search(r"\((English|日本語|简体中文|한국어)\)", prompt)
         tag = TRANS_TAGS[lang.group(1)] if lang else "XX"
@@ -34,12 +44,13 @@ def answer_for(prompt):
                 "견적서 금액이 정리돼 있습니다.\n4. 견적서는 누구에게 보내나요?\n5. 예산은 얼마인가요?\n" % q)
     if "[질문]" in prompt and "[뽑은 부분]" in prompt:     # 녹음에 물어보기: 뽑은 부분(없으면 요약)의 첫 시각과, 녹음보다 늦은 엉터리 시각을 붙인다
         part = prompt.split("[뽑은 부분]", 1)[1].split("[뽑은 부분 끝]", 1)[0]
-        m = re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", part) or re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", prompt)
-        return "견적서는 금요일까지 다시 보내기로 했어요. %s\n- 다음 회의는 월요일이에요. [9:59:59]\n" % (m.group(0) if m else "")
+        m = re.search(MARK, part) or re.search(MARK, prompt)
+        extra = " [p.999]" if "[p." in part else ""     # 문서: 없는 쪽도 하나 섞는다
+        return "견적서는 금요일까지 다시 보내기로 했어요. %s\n- 다음 회의는 월요일이에요. [9:59:59]%s\n" % (m.group(0) if m else "", extra)
     if "소제목은 아래에 적힌 것만" in prompt:     # 요약 틀: 적힌 소제목마다 한 줄 (마지막 소제목은 비우고, 없는 소제목 하나와 녹음보다 늦은 시각을 섞는다)
         ask = prompt.split("소제목은 아래에 적힌 것만", 1)[1]
         heads = re.findall(r"^## (.+)$", ask, re.M)
-        m = re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", prompt.split("소제목은 아래에 적힌 것만", 1)[0])
+        m = re.search(MARK, prompt.split("소제목은 아래에 적힌 것만", 1)[0])
         out = ["틀에 맞춰 정리했습니다."]
         for i, h in enumerate(heads[:-1]):
             out += ["## " + h, "- %s 내용 %s" % (h, m.group(0) if m else ""), "- 늦은 시각 줄 %d [9:59:59]" % i, ""]
@@ -57,7 +68,7 @@ def answer_for(prompt):
         return "- 할 일: 김민지가 금요일까지 견적서 다시 보내기 [00:10]\n- 할 일: 박준호가 회의실 예약하기 [00:22]\n"
     if "세 줄만 쓰세요" in prompt:
         return "- 견적서를 다시 보내기로 했다.\n- 다음 회의는 다음 주 월요일이다.\n"
-    if "담당자 | 할 일 | 기한 | 시각" in prompt:
+    if "담당자 | 할 일 | 기한 | 시각" in prompt or "담당자 | 할 일 | 기한 | 쪽" in prompt:
         return "김민지 | 견적서 다시 보내기 | 금요일 | 민지 씨가 금요일까지 보내기로 함\n박준호 | 회의실 예약 | - | 준호 씨가 맡기로 함\n김민지 | 고객사에 일정 확인 | 12월 15일 | 확인해 보겠다고 함\n미정 | 발표 자료 검토 | - | 누가 할지 정하지 않음\n"
     if "[예전 회의록 보기]" in prompt:
         return "주간 회의 결과\n\n1. 안건\n 가. 견적 [00:00]\n\n2. 결정\n 가. 금요일까지 견적서를 다시 보냄 [00:03]\n"
@@ -117,6 +128,7 @@ class H(BaseHTTPRequestHandler):
                 prompt = req["messages"][-1]["content"]
                 LOG.append({"chat": req.get("model"), "chars": len(prompt), "options": req.get("options"),
                             "system": req["messages"][0]["role"] == "system", "head": prompt[:60],
+                            "sys_head": req["messages"][0]["content"][:12],
                             "keep_alive": req.get("keep_alive")})
                 if req.get("model") not in MODELS:
                     emit({"error": "model not found"})

@@ -528,3 +528,132 @@ When the AI writes a document again (`run_ai_job`, through `set_doc`), that docu
 mark, so `L.resumePlan` / `L.missingDocs` never restart anything for it: a tab that was put to sleep while translating comes back
 without the copy (no half copy is stored) and the user presses 번역본 만들기 again. It calls `bridge.working(true/false)` so the
 "keep this tab open" hint shows while translating.
+
+## Document records (문서 분석) — added after 1.4.1, VERSION not bumped
+A record can hold the text of a document (PDF or plain-text file) instead of a recording. The page reads the file itself
+(same code in the installed and the web version) and sends the text page by page; the server never sees the file.
+
+### POST /api/doc/start   (JSON body)
+`{"name": "<title>", "filename"?: "<original file name>", "folder"?: "", "pages": [{"n": 1, "text": "..."}, ...],
+  "auto": "none"|"summary", "form"?: "meeting"|"lecture"|"interview"|"call"|"custom"}`
+- `n`: page number, whole number, strictly increasing (left out -> position from 1). `text`: the page's text; line breaks
+  are kept, a blank line separates paragraphs. Pages without text are allowed (scanned pages) but count as pages.
+- Title = `name` with a trailing `.pdf` / `.txt` / `.md` removed (`문서` when empty). `filename` defaults to `name` when it
+  ends in one of those extensions.
+- `form` defaults to `lecture` (`DOCREC_FORM`). `auto: "summary"` starts the summary at once the way `/api/start` does
+  (`auto_ai`; silently skipped when the AI is off or another AI job, a transcription or a speaker split is running).
+- 200 `{"ok": true, "id", "brief": <brief>, "ai": bool}` (`ai`: the summary was started).
+- 400 errors (exact texts): empty body or no text on any page `"문서에서 읽은 글이 없어요. 글자가 들어 있는 파일인지 확인해 주세요."`;
+  more than `DOCREC_MAX_PAGES` = 500 pages `"문서는 500쪽까지 올릴 수 있어요."`; more than `DOCREC_MAX_CHARS` = 800,000 characters
+  (sum of page texts) or a body over 8 MB `"문서가 너무 길어요. 800,000자까지 올릴 수 있어요."`; bad JSON / bad `pages` / bad `n`
+  `"문서 내용이 올바르지 않아요."`; bad `auto` or `form` `"설정이 올바르지 않아요."`; unknown folder `"그런 폴더가 없어요."`;
+  `custom` form with `auto: "summary"` and no saved headings `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`. Host/Origin checked as everywhere.
+
+### Record
+- On disk: `"source": "doc"`, `"pages": <page count>`, `"duration": 0`, `"audio": ""`, no `engine`/`quality`.
+- `segments`: one per page that has text, `{"page": N, "text": "<paragraphs joined by a blank line>"}` — no `start`/`end`.
+  `to_text()` recognises page segments (`is_page_segments`) and builds the document script (`doc_script`), so every
+  "rebuild the script from the segments" fallback works. Nothing that needs times (speaker split, sentence highlight,
+  .srt) runs on a document.
+- `script`: paragraphs separated by a blank line (lines inside a paragraph joined with a space; list and `#` heading lines
+  stay separate); the first paragraph of each page starts with the page mark `[p.N] `:
+  `"[p.1] 첫 문단\n\n둘째 문단\n\n[p.2] …"`. Text in the file that looks like a mark (`[p.3]`, `[12:40]`) gets a space after `[`.
+- `GET /api/record` always has `"doc": bool, "pages": int` (0 for recordings); for documents `times` and `marks` are `[]`.
+- `GET /api/records`: a document's brief adds `"doc": true, "pages": N`; a recording's brief is unchanged (no new keys).
+- `GET /api/record/text?id=&ts=1` = the stored `script` (user edits included, page marks kept); `ts=0` = the same with the
+  page marks at line starts removed. `GET /api/record/srt` -> 400 `"문서에는 자막 파일(.srt)이 없어요."`.
+- Refused for documents: `/api/ai/start` with `minutes` or `tasks` in `kinds` -> 400 `"문서에는 회의록과 할 일을 만들지 않아요. 요약을 만들어 주세요."`;
+  `/api/record/mark` -> 400 `"문서에는 책갈피를 둘 수 없어요."`; `/api/record/speakers` -> 400 `"문서에는 말한 사람 나누기를 쓸 수 없어요."`.
+  Saving, renaming, folders, star, memo, delete, word fixes, summary (all forms), questions and translations work as for recordings.
+
+### Marks
+- `STAMP_RE` now matches both time marks and page marks `[p.N]` (N up to 4 digits); `TIME_STAMP_RE` is the old time-only
+  pattern, `PAGE_MARK_RE` the page one. Everything that keeps/strips/moves marks (notes, digest, translations, previews)
+  treats page marks like time marks; everything that converts a mark to seconds uses `TIME_STAMP_RE` only.
+- `drop_late_stamps` never touches page marks. Recordings behave as before.
+- Documents: the finished summary goes through `fix_page_cites(text, pages)`: `[P. 3]`, `[3쪽]` and an unclosed `[p.3` become
+  `[p.3]`; page numbers outside 1..pages and every time mark are removed; `- 녹음에 없음` becomes `- 문서에 없음`.
+- Answers on a document: `ask_doc_chunks` makes the excerpts (each line carries its page's `[p.N]`; `start`/`end` = page);
+  `clean_ask_answer(..., pages=<pages of the excerpts read and of the summary>)` keeps only those page marks and drops all
+  time marks. With no excerpt and no summary the answer is `DOCREC_NOT_FOUND` (`"이 문서에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."`).
+
+### Prompts
+The prompt builders are shared. For a document job (`job.doc`, set by `run_ai_job` / `run_ask_job` / `run_trans_job`)
+`ai_prompt(job, prompt)` — called by `ai_chat` and by the web version's `web_ai_chat` — sends `DOC_SYSTEM` instead of
+`AI_SYSTEM` and rewrites the instructions with the `DOC_WORDS` table (녹음 → 문서, 받아쓴 글 → 문서 본문, time marks → `[p.3]`
+page marks). Text inside the content blocks (`[받아쓴 글]`…`[받아쓴 글 끝]`, `[메모]`, `[뽑은 부분]`, `[옮길 줄]`, `[질문]`, …)
+and the `제목:`/`날짜:` lines are never rewritten. `meeting_header` has no 참석자 line for documents. The "fast" speed does not
+condense a document (no filler-word removal).
+
+### Page side (index.html)
+- `window.sorigul.readDocFile(file, onProgress?) -> Promise<{name, pages: [{n, text}]}>`, rejected with an `Error` whose
+  message is the Korean text to show. `.txt`/`.md`: UTF-8 (falls back to EUC-KR when the bytes are not UTF-8), split into
+  pages of at most 3,000 characters at blank lines (`splitTextPages`; a file without blank lines uses its lines as paragraphs).
+  `.pdf`: pdf.js 6.5.438 loaded only when needed from `https://cdn.jsdelivr.net/npm/pdfjs-dist@6.5.438/build/pdf.min.mjs`
+  (worker `…/build/pdf.worker.min.mjs`), `getDocument({data, cMapUrl: "…/cmaps/", cMapPacked: true, isEvalSupported: false})`,
+  each page's `getTextContent()` items grouped into lines by y; gaps wider than 1.6× the usual line gap become blank lines.
+  `window.SORIGUL_PDFJS_LOADER` (function returning the pdf.js module or a promise of it) replaces the CDN loader (tests).
+- Messages: `PDF를 읽는 도구를 내려받지 못했어요. 인터넷 연결을 확인해 주세요.`, `글자를 찾지 못했어요. 스캔한 PDF는 아직 읽지 못해요.`,
+  `암호가 걸린 PDF는 읽지 못해요. 암호를 푼 파일로 다시 올려 주세요.`, `PDF 파일을 읽지 못했어요. 파일이 손상됐거나 PDF가 아닐 수 있어요.`,
+  `PDF나 글 파일(.txt, .md)만 올릴 수 있어요.`, `파일에 글이 없어요. …`, 100 MB file limit, and the 500-page / 800,000-character limits.
+- Entry points: home card `#card-doc`, link `#btn-new-doc` in the new-transcription dialog, dropping a .pdf/.txt/.md on the
+  home screen. Dialog `#dlg-doc`: `#doc-drop`/`#doc-file`, `#doc-name`, `#doc-folder`, `#doc-auto` (요약도 바로 만들기),
+  `#doc-form` (default lecture), `#doc-progress` (`PDF를 읽는 중… 12/40쪽`), `#doc-error`, `#btn-doc-start`.
+- Record screen for a document: pane title `#script-title` = 본문, page headings `.pagehead` (`N쪽`), `[p.N]` in summaries
+  and answers become `.stamp.pg` buttons that scroll to that page (`window.sorigul.goPage(n)`); player, time toggle, bookmarks,
+  speaker split, 참석자 field, 회의록/할 일 tabs, "세 가지 한 번에 만들기", .srt and 회의록/할 일 PDF exports are hidden.
+  Lists, home and calendar show `문서 · N쪽` where a recording shows its length.
+
+### Web version
+`/api/doc/start` goes through `web/backend.js` like every JSON POST; nothing is stored in IndexedDB for a document.
+
+## Quiz (퀴즈) — added after 1.4.1, VERSION not bumped
+
+The user can make one multiple-choice quiz from a record's script and solve it on the page (퀴즈 tab). Making a new quiz
+replaces the old one. The answers the user picks are kept on the page only (not stored). Nothing leaves the device.
+
+### POST /api/ai/start?id=&kinds=quiz&n=5|10[&model=<tag>]
+-> 200 `{"ok": true, "id": "<job id>"}`. `kinds=quiz` must be the whole value (it is not combined with document kinds).
+- `n` anything but `5` or `10` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10 가운데에서 골라 주세요."`.
+- Unknown/bad id -> 404. `model`: missing/empty -> `ai.chosen`; bad -> 400 `"AI 모델 이름이 올바르지 않아요."`; remembered as `ai_model`.
+- Script shorter than `QUIZ_MIN_CHARS` = 200 chars -> 409 `"퀴즈를 만들 글이 너무 짧아요."` (`QUIZ_SHORT`). The source is the same as
+  the script translation's (`quiz_source` = `trans_source(rec, "script")`: `script`, or the segments as text when it is empty).
+- 409 with the same texts as the document kinds while a transcription, any AI job (documents, a question, a translation, another
+  quiz) or a speaker split runs; and the other way round (`/api/ai/start`, `/api/ask`, `/api/start` answer 409 while making a quiz).
+- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"`.
+  Statuses `starting|pulling|writing|done|error|cancelled`. `steps` = number of script parts (usually `n`, fewer for a short
+  script), `step` = the part being asked about; `text` is a short progress line (`"3문제 만들었어요."`). Cancel with
+  `POST /api/ai/cancel`, forget with `POST /api/ai/reset`. The quiz is stored only on `done`; on `cancelled`/`error` the previous
+  quiz (if any) stays untouched. Fewer than `QUIZ_MIN_ITEMS` = 3 good questions -> `error` with
+  `"퀴즈를 만들 만한 내용을 찾지 못했어요. 다시 시도해 주세요."` (`QUIZ_NONE`).
+
+### POST /api/record/quiz/clear?id=
+-> 200 `{"ok": true, "quiz": null}` (clearing when there is no quiz is fine). 404 unknown id; 409
+`"퀴즈를 만드는 중이에요. 끝난 뒤에 지워 주세요."` while a quiz for that record is being made.
+
+### Record
+On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "answer": 0..3, "why": "...", "t": <seconds>|null}],
+"made": <unix s>, "model": "<tag>", "src": "<sha1 of the script>"}`. `t` is the start of the script part the question came from
+(the time stamp of its first paragraph) when the record has timed segments, else `null`.
+`GET /api/record` adds `"quiz": {"items", "made", "model", "stale"}` or `null` (malformed items are skipped; no valid item -> `null`).
+`stale` is true when the script no longer has the hash it had when the quiz was made; the quiz is kept and the page says so.
+
+### How a quiz is made (`run_quiz_job`)
+- `quiz_units(rec)` cuts the script into paragraphs (leading time stamp taken off and kept as the time; paragraphs longer than
+  `QUIZ_UNIT_MAX` = 600 chars split at sentence ends).
+- `quiz_parts(units, n)` splits the whole script into `n` equal spans and takes, around the middle of each span, consecutive
+  paragraphs up to `QUIZ_PART_MIN` = 1200 chars (never past `QUIZ_PART_MAX` = 1500). For short scripts the part size shrinks to
+  `total / n` (not below `QUIZ_PART_FLOOR` = 200); the same part is never used twice. So the questions cover the recording from
+  start to end.
+- One prompt per part (`prompt_quiz`): the part between `[퀴즈 부분]` and `[퀴즈 부분 끝]` and a strict 7-line answer format
+  (`문제: …`, `1) …` … `4) …`, `정답: <1-4>`, `해설: <one sentence>`). `num_predict` = `QUIZ_TOKENS` = 500.
+- `read_quiz` reads it strictly (chatter before `문제:` and `**`/list marks are ignored): no question, not exactly the choices 1–4,
+  two equal choices, a choice over 200 chars or an answer outside 1–4 -> the item is dropped and that part is asked once more; if it
+  fails again the part is skipped. A missing `해설` is allowed (`why` = `""`).
+- `quiz_spread`: duplicate questions are kept once. Only when the model put the right answer first in every item, the choices of
+  item k are rotated by `k % 4` (deterministic) so the answers are spread. Otherwise nothing is shuffled.
+
+### Web version
+`sorigul_web.py` runs an awaited twin of `run_quiz_job` through `web_ai_chat` (`_quiz_job_wrap`). Like a translation, it writes
+**no** `ai_inflight` mark (`L.resumePlan` / `L.missingDocs` untouched): a tab put to sleep while making a quiz comes back without
+the new quiz (the old one stays) and the user presses 퀴즈 만들기 again. It calls `bridge.working(true/false)` while it runs.
