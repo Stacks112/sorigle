@@ -147,7 +147,7 @@ process.on("exit", stopAll);
 
   // ================================================================ 설정
   $("nav-settings").click();
-  check("settings dialog", vis("dlg-settings") && $("theme-light").checked && $("set-keep-audio").checked && /1\.4\.1/.test($("ver").textContent), $("ver").textContent);
+  check("settings dialog", vis("dlg-settings") && $("theme-light").checked && $("set-keep-audio").checked && /1\.5\.0/.test($("ver").textContent), $("ver").textContent);
   $("theme-dark").checked = true; $("theme-dark").dispatchEvent(new w.Event("change", { bubbles: true }));
   check("dark theme applied", d.documentElement.getAttribute("data-theme") === "dark");
   check("theme saved on server", await until(async () => (await server("/api/settings")).theme === "dark", 3000));
@@ -609,7 +609,7 @@ process.on("exit", stopAll);
     }
   });
   const w2 = dom2.window, d2 = w2.document, $2 = id => d2.getElementById(id);
-  await until(() => /1\.4\.1/.test($2("ver").textContent), 5000);
+  await until(() => /1\.5\.0/.test($2("ver").textContent), 5000);
   w2.sorigul.openNew(new w2.File([new Uint8Array(10)], "시험 회의.m4a"));
   const coh2 = d2.querySelector('input[name="quality"][value="cohere"]');
   coh2.checked = true; coh2.dispatchEvent(new w2.Event("change", { bubbles: true }));
@@ -720,8 +720,8 @@ process.on("exit", stopAll);
   const vis4 = e => { if (typeof e === "string") e = $4(e); while (e && e !== d4) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
   const server4 = async p => (await fetch(base4 + p)).json();
   const type4 = (id, v) => { const e = $4(id); e.value = v; e.dispatchEvent(new w4.Event("input", { bubbles: true })); };
-  await until(() => /1\.4\.1/.test($4("ver").textContent), 5000);
-  check("settings dialog shows 1.4.1", /소리글 1\.4\.1/.test($4("ver").textContent), $4("ver").textContent);
+  await until(() => /1\.5\.0/.test($4("ver").textContent), 5000);
+  check("settings dialog shows 1.5.0", /소리글 1\.5\.0/.test($4("ver").textContent), $4("ver").textContent);
 
   // 준비가 안 된 PC: 스위치는 꺼져 있고 누를 수 없으며, 준비 단추가 보인다
   w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "주간 회의.m4a"));
