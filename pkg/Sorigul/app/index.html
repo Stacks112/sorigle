@@ -414,6 +414,23 @@
   .quizres .why { display: block; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
   .quizres button { margin-top: 8px; min-height: 32px; font-size: 13.5px; }
   .quizfoot { gap: 8px; flex-wrap: wrap; }
+  /* 슬라이드 초안: 흰 바탕에 검은 글씨의 16:9 카드 (좁은 화면에서는 카드 폭에 맞춰 글씨가 작아진다) */
+  .slidelist { display: flex; flex-direction: column; gap: 14px; }
+  .slidecard { display: flex; flex-direction: column; gap: 6px; }
+  .slide { position: relative; aspect-ratio: 16 / 9; width: 100%; box-sizing: border-box; background: #fff; color: #000; border: 1px solid var(--line-strong); border-radius: 10px;
+    padding: 5.5% 6.5% 6%; container-type: inline-size; display: flex; flex-direction: column; overflow-wrap: anywhere; word-break: keep-all; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .slide .slidenum { position: absolute; right: 3.2%; bottom: 3.5%; font-size: clamp(10px, 2.2cqw, 14px); color: #555; font-variant-numeric: tabular-nums; }
+  .slide .slidetitle { margin: 0 0 3.5cqw; font-size: clamp(15px, 4.4cqw, 30px); line-height: 1.3; font-weight: 700; color: #000; }
+  .slide ul { margin: 0; padding-left: 1.3em; font-size: clamp(12px, 2.9cqw, 20px); line-height: 1.45; color: #000; }
+  .slide li { margin: 0 0 .5em; }
+  .slide.first { justify-content: center; align-items: center; text-align: center; }
+  .slide.first .slidetitle { font-size: clamp(17px, 5.4cqw, 38px); margin-bottom: 3cqw; }
+  .slide.first ul { list-style: none; padding: 0; font-size: clamp(12px, 2.8cqw, 19px); color: #333; }
+  .slidefoot { gap: 8px; align-items: center; flex-wrap: wrap; }
+  .slideedit { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--surface); }
+  .slideedit label { font-size: 13.5px; font-weight: 600; }
+  .slideedit textarea { min-height: 120px; resize: vertical; }
+  .slideedit .slideerr { color: var(--clay-ink); font-size: 13.5px; }
 
   /* ---------- 단어장, 녹음 ---------- */
   .narrow { max-width: 760px; }
@@ -554,6 +571,15 @@
   #print-view .p-quiz ul { list-style: none; padding-left: 14pt; margin: 2pt 0 10pt; }
   #print-view .p-quiz p { margin: 8pt 0 2pt; font-weight: 600; break-after: avoid; page-break-after: avoid; }
   #print-view .p-quiz h3 { margin: 18pt 0 6pt; }
+  #print-view .p-slide { position: relative; box-sizing: border-box; height: 180mm; padding: 14mm 16mm; display: flex; flex-direction: column; break-after: page; page-break-after: always; break-inside: avoid; page-break-inside: avoid; }
+  #print-view .p-slide:last-child { break-after: auto; page-break-after: auto; }
+  #print-view .p-slide h2 { font-size: 30pt; line-height: 1.3; margin: 0 0 14pt; border: 0; padding: 0; }
+  #print-view .p-slide ul { font-size: 20pt; line-height: 1.5; margin: 0; padding-left: 22pt; }
+  #print-view .p-slide li { margin: 0 0 8pt; }
+  #print-view .p-slide.first { justify-content: center; align-items: center; text-align: center; }
+  #print-view .p-slide.first h2 { font-size: 36pt; }
+  #print-view .p-slide.first ul { list-style: none; padding: 0; font-size: 18pt; }
+  #print-view .p-slide .p-num { position: absolute; right: 8mm; bottom: 6mm; font-size: 11pt; }
   @media print {
     @page { margin: 16mm 15mm; }
     html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #000 !important; }
@@ -782,6 +808,7 @@
               <button type="button" class="tab" role="tab" id="tab-tasks" data-tab="tasks" aria-selected="false" aria-controls="doc-panel">할 일</button>
               <button type="button" class="tab" role="tab" id="tab-ask" data-tab="ask" aria-selected="false" aria-controls="doc-panel">질문</button>
               <button type="button" class="tab" role="tab" id="tab-quiz" data-tab="quiz" aria-selected="false" aria-controls="doc-panel">퀴즈</button>
+              <button type="button" class="tab" role="tab" id="tab-slides" data-tab="slides" aria-selected="false" aria-controls="doc-panel">슬라이드</button>
               <button type="button" class="tab" role="tab" id="tab-memo" data-tab="memo" aria-selected="false" aria-controls="memo-panel">메모</button>
             </div>
           </div>
@@ -908,6 +935,29 @@
                   <button type="button" id="btn-quiz-clear" class="link">지우기</button>
                 </div>
                 <p class="note">문제는 AI가 만든 것이라 틀릴 수 있어요. ‘이 부분 듣기’로 직접 확인해 보세요.</p>
+              </div>
+            </div>
+            <div id="slides-box" class="quizbox hidden">
+              <div id="slides-empty" class="quizempty">
+                <p class="note" id="slides-empty-note">녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요. 요약이 있으면 요약을 바탕으로 만들어요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.</p>
+              </div>
+              <div class="row quizmake" id="slides-make-row">
+                <label for="slides-n">슬라이드 수</label>
+                <select id="slides-n" title="슬라이드 수"><option value="5">5장</option><option value="8">8장</option><option value="12">12장</option></select>
+                <button type="button" id="btn-slides-make" class="primary"><i data-icon="spark"></i><span>슬라이드 초안 만들기</span></button>
+                <span class="note" id="slides-make-note"></span>
+              </div>
+              <div id="slides-main" class="quizbox hidden">
+                <div id="slides-stale" class="notice hidden"></div>
+                <p class="quizscore" id="slides-count" aria-live="polite"></p>
+                <div id="slides-list" class="slidelist"></div>
+                <div class="row quizfoot">
+                  <button type="button" id="btn-slides-new">새로 만들기</button>
+                  <span class="spacer"></span>
+                  <button type="button" id="btn-slides-copy"><i data-icon="copy"></i>복사</button>
+                  <button type="button" id="btn-slides-clear" class="link">지우기</button>
+                </div>
+                <p class="note">슬라이드는 AI가 만든 초안이라 틀린 곳이 있을 수 있어요. 내용을 확인하고 ‘고치기’로 다듬어 주세요. 파일로 저장하려면 위의 ‘내보내기’를 눌러 보세요.</p>
               </div>
             </div>
           </div>
@@ -2670,6 +2720,10 @@
       { text: "퀴즈 글 파일 (.txt)", icon: "download", id: "btn-save-quiz", disabled: !quizItems().length, run: quizSave },
       { text: "퀴즈를 PDF로 저장", icon: "print", id: "btn-pdf-quiz", disabled: !quizItems().length, run: function () { printDoc("quiz"); } },
       { sep: true },
+      { text: "슬라이드 글 파일 (.txt)", icon: "download", id: "btn-save-slides", disabled: !slideItems().length, run: slidesSave },
+      { text: "슬라이드를 PDF로 저장", icon: "print", id: "btn-pdf-slides", disabled: !slideItems().length, run: function () { if (slidesEditingCheck()) printDoc("slides"); } },
+      { text: "슬라이드 파일 (.pptx)", icon: "download", id: "btn-pptx-slides", disabled: !slideItems().length, run: slidesPptx },
+      { sep: true },
       { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }
     ].filter(function (it) {      // 문서: 자막과 회의록·할 일은 없고, 스크립트는 '본문'
       if (!isDocRec()) return true;
@@ -3074,6 +3128,7 @@
   function fillPrint(kind) {
     var box = $("print-view"); clear(box);
     if (kind === "quiz") { fillPrintQuiz(box); return; }
+    if (kind === "slides") { fillPrintSlides(box); return; }
     box.appendChild(el("h1", null, (rec.title || "").trim() || "기록"));
     var day = /^\d{4}-\d{2}-\d{2}$/.test(rec.date || "") ? rec.date.replace(/-/g, ".") : (rec.date || "").trim() || fmtDate(rec.created || 0).slice(0, 10);
     box.appendChild(el("p", "p-meta", "날짜 " + day + (rec.duration ? " · 녹음 길이 " + fmtDur(rec.duration) : "")));
@@ -3111,8 +3166,13 @@
     if (!rec) return;
     flushSave();
     fillPrint(kind);
-    var box = $("print-view");
-    var done = function () { window.removeEventListener("afterprint", done); clear(box); };
+    var box = $("print-view"), page = null;
+    if (kind === "slides") {      // 슬라이드: 가로 방향, 한 장에 한 쪽
+      page = document.createElement("style"); page.id = "print-slides-page";
+      page.textContent = "@page { size: A4 landscape; margin: 12mm; }";
+      document.head.appendChild(page);
+    }
+    var done = function () { window.removeEventListener("afterprint", done); clear(box); if (page) page.remove(); };
     window.addEventListener("afterprint", done);
     toast("인쇄 창이 열리면 프린터(대상)를 ‘PDF로 저장’으로 골라 주세요.");
     // 안내가 먼저 그려지도록 조금 뒤에 연다
@@ -3304,7 +3364,7 @@
       b.tabIndex = b.getAttribute("data-tab") === name ? 0 : -1;
     });
     var memo = name === "memo";
-    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask" || name === "quiz");
+    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask" || name === "quiz" || name === "slides");
     $("memo-panel").classList.toggle("hidden", !memo);
     if (!memo) { $("doc-panel").setAttribute("aria-labelledby", "tab-" + name); $("doc-panel").scrollTop = 0; renderAi(); }
     renderDots();
@@ -3312,7 +3372,7 @@
   function renderDots() {
     Array.prototype.forEach.call(document.querySelectorAll("#tabs .tab"), function (b) {
       var k = b.getAttribute("data-tab"), dot = b.querySelector(".dot");
-      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : k === "ask" ? !!(rec && rec.asks && rec.asks.length) : k === "quiz" ? !!(rec && rec.quiz) : !!docText(k);
+      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : k === "ask" ? !!(rec && rec.asks && rec.asks.length) : k === "quiz" ? !!(rec && rec.quiz) : k === "slides" ? !!(rec && rec.slides) : !!docText(k);
       if (has && !dot) { dot = el("span", "dot"); dot.title = "적힌 내용이 있어요"; b.appendChild(dot); }
       if (!has && dot) dot.remove();
     });
@@ -3414,7 +3474,7 @@
     return people.length;
   }
   function renderDocBody(writingThis, liveText) {
-    if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || !rec) return;
+    if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || docTab === "slides" || !rec) return;
     var text = writingThis ? liveText : docEditing ? docText(docTab) : shownDocText(docTab);
     var sig = docTab + "|" + (writingThis ? "w" : docEditing ? "e" : "r") + "|" + text;
     if (sig === docSig) return;
@@ -3459,7 +3519,7 @@
   function aiActive() { return !!aiJob && ["done", "error", "cancelled"].indexOf(aiJob.status) < 0; }
   function chosenModel() { return $("ai-model").value || (ai && ai.chosen) || ""; }
   function renderMakeLabel() {
-    if (docTab === "memo" || docTab === "ask" || docTab === "quiz") return;
+    if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || docTab === "slides") return;
     $("btn-make-label").textContent = KIND_NAME[docTab] + (docText(docTab) ? " 다시 만들기" : " 만들기");
   }
   function renderModelSelect() {
@@ -3521,7 +3581,8 @@
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
     if (showing.ready) {
       renderModelSelect(); renderMakeLabel(); renderForm();
-      $("btn-make").classList.toggle("hidden", docTab === "ask" || docTab === "quiz"); $("btn-make-all").classList.toggle("hidden", docTab === "ask" || docTab === "quiz" || isDocRec());
+      var ownMake = docTab === "ask" || docTab === "quiz" || docTab === "slides";
+      $("btn-make").classList.toggle("hidden", ownMake); $("btn-make-all").classList.toggle("hidden", ownMake || isDocRec());
       $("btn-make").disabled = active; $("btn-make-all").disabled = active;
       if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
       else renderHint();
@@ -3538,6 +3599,10 @@
         s = aiJob.kind === "ask" ? "답을 쓰는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
         if (aiJob.kind === "quiz") {
           s = "퀴즈를 만드는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
+          if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
+        }
+        if (aiJob.kind === "slides") {
+          s = "슬라이드 초안을 만드는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
           if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
         }
         if (aiJob.kind === "translate") {
@@ -3563,6 +3628,7 @@
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
     renderAsk();
     renderQuiz();
+    renderSlides();
     aiBusyHere = here;
   }
   // ---------------------------------------------------------------- 번역본: 요약·회의록·할 일·스크립트를 다른 언어로
@@ -3910,6 +3976,171 @@
       toast("퀴즈를 지웠어요.");
     }).catch(function () { toast("지우지 못했어요."); });
   });
+  // ---------------------------------------------------------------- 슬라이드 초안: 보기, 고치기, 내보내기
+  var slidesKey = "", slidesSig = "", slideEditing = -1;
+  function slideItems() { return rec && rec.slides && Array.isArray(rec.slides.items) ? rec.slides.items : []; }
+  function slidesJobHere() { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "slides" ? aiJob : null; }
+  function slidesReset() { slideEditing = -1; slidesSig = ""; }
+  function slidesEditingCheck() {
+    if (slideEditing >= 0) { toast("고치는 중인 슬라이드를 먼저 저장하거나 취소해 주세요."); return false; }
+    return true;
+  }
+  function slidesText() {
+    var out = [((rec.title || "").trim() || (isDocRec() ? "문서" : "녹음")) + " 슬라이드 초안", ""];
+    slideItems().forEach(function (it, i) {
+      out.push((i + 1) + ". " + it.title);
+      it.bullets.forEach(function (b) { out.push("   - " + b); });
+      out.push("");
+    });
+    return out.join("\n");
+  }
+  function slidesSave() { if (slideItems().length && slidesEditingCheck()) download(slidesText(), fileStem() + "_슬라이드.txt"); }
+  function slidesPptx() {
+    if (!rec || !slideItems().length || !slidesEditingCheck()) return;
+    var name = fileStem() + "_슬라이드.pptx";
+    api("GET", "/api/record/slides.pptx?id=" + enc(rec.id)).then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+      .then(function (b) { downloadBlob(new Blob([b], { type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }), name); })
+      .catch(function () { toast("슬라이드 파일을 만들지 못했어요."); });
+  }
+  function fillPrintSlides(box) {
+    var body = el("div", "p-slides"), items = slideItems(); box.appendChild(body);
+    items.forEach(function (it, i) {
+      var pg = el("section", "p-slide" + (i === 0 ? " first" : ""));
+      pg.appendChild(el("h2", null, it.title));
+      if (it.bullets.length) {
+        var ul = el("ul");
+        it.bullets.forEach(function (b) { ul.appendChild(el("li", null, b)); });
+        pg.appendChild(ul);
+      }
+      pg.appendChild(el("span", "p-num", String(i + 1)));
+      body.appendChild(pg);
+    });
+  }
+  function slideCard(it, i) {
+    var card = el("div", "slidecard");
+    card.setAttribute("data-i", String(i));
+    if (slideEditing === i) {
+      var form = el("div", "slideedit");
+      var tid = "slide-title-" + i, bid = "slide-bullets-" + i;
+      var tl = el("label", null, (i + 1) + "번 슬라이드 제목"); tl.htmlFor = tid; form.appendChild(tl);
+      var ti = el("input", "js-slide-title"); ti.id = tid; ti.maxLength = 80; ti.value = it.title; form.appendChild(ti);
+      var bl = el("label", null, "요점 (한 줄에 하나씩, 8줄까지)"); bl.htmlFor = bid; form.appendChild(bl);
+      var ta = el("textarea", "js-slide-bullets"); ta.id = bid; ta.value = it.bullets.join("\n"); form.appendChild(ta);
+      var err = el("div", "slideerr hidden"); err.setAttribute("role", "alert"); form.appendChild(err);
+      var row = el("div", "row slidefoot");
+      var ok = el("button", "primary js-slide-save", "저장"); ok.type = "button";
+      var no = el("button", "js-slide-cancel", "취소"); no.type = "button";
+      ok.addEventListener("click", function () { slideSave(i, ti.value, ta.value, err, ok); });
+      no.addEventListener("click", function () { slideEditing = -1; slidesSig = ""; renderSlides(); });
+      row.appendChild(ok); row.appendChild(no); form.appendChild(row);
+      card.appendChild(form);
+      return card;
+    }
+    var sl = el("div", "slide" + (i === 0 ? " first" : ""));
+    sl.setAttribute("role", "group"); sl.setAttribute("aria-label", (i + 1) + "번 슬라이드");
+    sl.appendChild(el("h3", "slidetitle", it.title));
+    if (it.bullets.length) {
+      var ul = el("ul");
+      it.bullets.forEach(function (b) { ul.appendChild(el("li", null, b)); });
+      sl.appendChild(ul);
+    }
+    sl.appendChild(el("span", "slidenum", String(i + 1)));
+    card.appendChild(sl);
+    var foot = el("div", "row slidefoot");
+    var eb = el("button", "js-slide-edit"); eb.type = "button";
+    eb.appendChild(icon("pencil")); eb.appendChild(document.createTextNode("고치기"));
+    eb.setAttribute("aria-label", (i + 1) + "번 슬라이드 고치기");
+    eb.disabled = !!slidesJobHere() || slideEditing >= 0;
+    eb.addEventListener("click", function () {
+      if (slideEditing >= 0) return;
+      slideEditing = i; slidesSig = ""; renderSlides();
+      var f = $("slide-title-" + i); if (f) f.focus();
+    });
+    foot.appendChild(eb);
+    card.appendChild(foot);
+    return card;
+  }
+  function slideSave(i, title, bulletsText, err, btn) {
+    if (!rec || !rec.slides) return;
+    var items = slideItems().map(function (it) { return { title: it.title, bullets: it.bullets.slice() }; });
+    var t = title.replace(/\s+/g, " ").trim();
+    var bs = bulletsText.split(/\r?\n/).map(function (b) { return b.replace(/^\s*[-*•·]\s+/, "").replace(/\s+/g, " ").trim(); }).filter(Boolean);
+    var bad = !t ? "제목을 적어 주세요." : t.length > 80 ? "제목은 80자까지 쓸 수 있어요." : bs.length > 8 ? "요점은 8줄까지 쓸 수 있어요." :
+      bs.some(function (b) { return b.length > 200; }) ? "요점 한 줄은 200자까지 쓸 수 있어요." : "";
+    if (bad) { err.textContent = bad; err.classList.remove("hidden"); return; }
+    items[i] = { title: t, bullets: bs };
+    btn.disabled = true;
+    var id = rec.id;
+    postJSON("/api/record/slides/save?id=" + enc(id), { items: items }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) { err.textContent = res.j.error || "저장하지 못했어요."; err.classList.remove("hidden"); return; }
+      if (rec && rec.id === id) { rec.slides = res.j.slides || rec.slides; slideEditing = -1; slidesSig = ""; renderSlides(); }
+      toast("슬라이드를 고쳤어요.");
+    }).catch(function () { btn.disabled = false; err.textContent = "저장하지 못했어요."; err.classList.remove("hidden"); });
+  }
+  function renderSlides() {
+    var on = view === "rec" && !!rec && docTab === "slides";
+    $("slides-box").classList.toggle("hidden", !on);
+    if (!on) return;
+    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    $("doc-panel").classList.remove("editing");
+    var items = slideItems(), has = items.length > 0, job = slidesJobHere(), z = rec.slides, doc = isDocRec();
+    var key = rec.id + "|" + (z ? z.made : "");
+    if (key !== slidesKey) { slidesKey = key; slidesReset(); if (has) $("slides-n").value = items.length >= 12 ? "12" : items.length >= 8 ? "8" : "5"; }
+    $("slides-empty-note").textContent = (doc ? "문서 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 문서를 처음부터 끝까지 고르게 나눠 한 장씩 만들어요."
+      : "녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요.") +
+      " 요약이 있으면 요약을 바탕으로 만들어요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.";
+    $("slides-empty").classList.toggle("hidden", has);
+    $("slides-main").classList.toggle("hidden", !has);
+    $("slides-make-row").classList.toggle("hidden", has && !job);
+    var can = aiReady() && !aiActive(), scriptOk = !!(rec.script || "").trim();
+    $("btn-slides-make").disabled = !can || !scriptOk;
+    $("btn-slides-new").disabled = !can || !scriptOk || slideEditing >= 0;
+    $("slides-make-note").textContent = job ? "슬라이드 초안을 만드는 중이에요." : !scriptOk ? (doc ? "본문이 있어야 슬라이드를 만들 수 있어요." : "받아쓴 글이 있어야 슬라이드를 만들 수 있어요.") :
+      !aiReady() ? "AI가 준비되면 만들 수 있어요." : aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요." : "";
+    $("btn-slides-clear").disabled = !has || !!job;
+    $("btn-slides-copy").disabled = !has;
+    if (!has) return;
+    var st = $("slides-stale");
+    st.textContent = (z.of === "summary" ? "요약이 바뀌었어요." : doc ? "본문이 바뀌었어요." : "스크립트가 바뀌었어요.") + " ‘새로 만들기’를 누르면 바뀐 내용으로 다시 만들어요.";
+    st.classList.toggle("hidden", !z.stale);
+    $("slides-count").textContent = "슬라이드 " + items.length + "장이에요. " + (z.of === "summary" ? "요약을 바탕으로 만들었어요." : doc ? "본문을 바탕으로 만들었어요." : "받아쓴 글을 바탕으로 만들었어요.") +
+      (z.edited ? " 고친 내용이 저장돼 있어요." : "");
+    var sig = key + "|" + slideEditing + "|" + !!job + "|" + JSON.stringify(items);
+    if (sig === slidesSig) return;
+    slidesSig = sig;
+    var list = $("slides-list"); clear(list);
+    items.forEach(function (it, i) { list.appendChild(slideCard(it, i)); });
+    renderDots();
+  }
+  function slidesMake(again) {
+    if (!rec) return;
+    if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
+    if (!aiReady()) { renderAi(); return; }
+    if (!slidesEditingCheck()) return;
+    if (again && slideItems().length && !confirm("지금 있는 슬라이드 초안을 새로 만든 초안으로 바꿔요. 고친 내용도 없어져요. 계속할까요?")) return;
+    flushSave();
+    $("ai-error").classList.add("hidden");
+    $("btn-slides-make").disabled = true; $("btn-slides-new").disabled = true;
+    var n = $("slides-n").value === "12" ? 12 : $("slides-n").value === "8" ? 8 : 5;
+    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=slides&n=" + n + "&model=" + enc(chosenModel())).then(function (res) {
+      if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
+      schedule(0);
+    }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
+  }
+  $("btn-slides-make").addEventListener("click", function () { slidesMake(false); });
+  $("btn-slides-new").addEventListener("click", function () { slidesMake(true); });
+  $("btn-slides-copy").addEventListener("click", function () { if (slideItems().length) copyText(slidesText()); });
+  $("btn-slides-clear").addEventListener("click", function () {
+    if (!rec || !slideItems().length) return;
+    if (!confirm("이 기록의 슬라이드 초안을 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+    var id = rec.id;
+    postJSON("/api/record/slides/clear?id=" + enc(id)).then(function (res) {
+      if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
+      if (rec && rec.id === id) { rec.slides = null; slidesReset(); renderDots(); renderAi(); }
+      toast("슬라이드 초안을 지웠어요.");
+    }).catch(function () { toast("지우지 못했어요."); });
+  });
   function handleAi() {
     if (aiJob && !aiActive() && handledAi !== aiJob.id) {
       handledAi = aiJob.id; $("btn-ai-cancel").disabled = false;
@@ -3924,6 +4155,8 @@
           rec.asks = j.asks || [];
           rec.trans = j.trans || {};
           rec.quiz = j.quiz || null;
+          rec.slides = j.slides || null;
+          if (job.kinds[0] === "slides" && job.status === "done") slidesReset();
           if (job.kinds[0] === "quiz" && job.status === "done") quizReset();
           if (job.kinds[0] === "translate" && job.status === "done") { transOn[job.of] = true; if (job.of !== "script" && docTab !== job.of && KINDS.indexOf(job.of) >= 0) setDocTab(job.of); }
           transNoteSrc(); renderTrans();
@@ -3938,6 +4171,11 @@
           if (job.status === "done") toast("퀴즈를 만들었어요." + (docTab !== "quiz" ? " ‘퀴즈’ 탭에서 풀 수 있어요." : ""));
           else if (job.status === "cancelled") toast("퀴즈 만들기를 멈췄어요. 전에 있던 퀴즈는 그대로예요.");
           else { var eq = $("ai-error"); eq.textContent = job.error || "문제가 생겼어요."; eq.classList.remove("hidden"); }
+        }
+        else if (job.kinds[0] === "slides") {
+          if (job.status === "done") toast("슬라이드 초안을 만들었어요." + (docTab !== "slides" ? " ‘슬라이드’ 탭에서 볼 수 있어요." : ""));
+          else if (job.status === "cancelled") toast("슬라이드 만들기를 멈췄어요. 전에 있던 초안은 그대로예요.");
+          else { var es = $("ai-error"); es.textContent = job.error || "문제가 생겼어요."; es.classList.remove("hidden"); }
         }
         else if (job.kinds[0] === "ask") {
           if (job.status === "done" && docTab !== "ask") toast("질문에 답했어요. ‘질문’ 탭에서 볼 수 있어요.");

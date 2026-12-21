@@ -657,3 +657,70 @@ On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "
 `sorigul_web.py` runs an awaited twin of `run_quiz_job` through `web_ai_chat` (`_quiz_job_wrap`). Like a translation, it writes
 **no** `ai_inflight` mark (`L.resumePlan` / `L.missingDocs` untouched): a tab put to sleep while making a quiz comes back without
 the new quiz (the old one stays) and the user presses 퀴즈 만들기 again. It calls `bridge.working(true/false)` while it runs.
+
+## Slide draft (슬라이드 초안) — added after 1.4.1, VERSION not bumped
+
+From a record (a recording or a document record) the user can make one draft of presentation slides, look through it on the
+page (슬라이드 tab, 16:9 cards), fix each slide, and take it out as a PDF (print view), a text outline (.txt) or a `.pptx` file.
+Making a new draft replaces the old one (the page asks first).
+
+### POST /api/ai/start?id=&kinds=slides&n=5|8|12[&model=<tag>]
+-> 200 `{"ok": true, "id": "<job id>"}`. `kinds=slides` must be the whole value. `n` counts every slide, title and wrap-up included.
+- `n` not in `SLIDES_COUNTS` = (5, 8, 12) -> 400 `"슬라이드 수는 5, 8, 12 가운데에서 골라 주세요."`. Bad model name -> 400 (as for documents;
+  with no `model` the chosen one is used). Unknown id -> 404.
+- Source shorter than `SLIDES_MIN_CHARS` = 200 chars -> 409 `"슬라이드를 만들 글이 너무 짧아요."` (`SLIDES_SHORT`).
+- Busy answers are the quiz's: 409 while a transcription, another AI job or a speaker split runs, and the other way round.
+- The work is an ordinary `ai_job` (`SlidesJob`): `kinds` = `["slides"]`, `kind` = `"slides"` while writing, plus `"n"`.
+  `steps` = number of parts + 1 (the wrap-up call), `step` = the one being made, `text` = `"슬라이드 N장을 만들었어요."`, `eta` as usual.
+  Cancel with `POST /api/ai/cancel`. The draft is stored only on `done`; on `cancelled`/`error` the previous draft stays untouched.
+  Fewer than `SLIDES_MIN_CONTENT` = 3 content slides -> `error` with `"슬라이드로 만들 만한 내용을 찾지 못했어요. 다시 시도해 주세요."`
+  (`SLIDES_NONE`).
+
+### How a draft is made (`run_slides_job`)
+- Source (`slides_source(rec, n)`): the summary when it is fresh (`docs.summary.src` equals the hash of the current script — `run_ai_job`
+  now stores that `src` on every summary it makes; older summaries without it count as not fresh) **and** at least
+  `SLIDES_SUM_PER_PART` = 250 chars per content slide; otherwise the script (`trans_source(rec, "script")`).
+- `slides_units` cuts the source into paragraphs / list lines, takes off time stamps, page marks `[p.N]`, markdown marks and list
+  bullets, and cuts paragraphs over `SLIDES_UNIT_MAX` = 600 chars at a sentence end. `slides_parts(units, n - 2)` splits the whole
+  source into `n - 2` consecutive spans of equal length from start to end (fewer when there are fewer units). A span longer than
+  `SLIDES_PART_MAX` = 2400 chars is thinned evenly (its first and last unit kept, order kept).
+- One prompt per span (`prompt_slide`, between `[슬라이드 부분]` and `[슬라이드 부분 끝]`): `제목: …` (about 30 chars) then 3–5 lines
+  `- …` (about 60 chars each), no time or page marks. `read_slide` reads it strictly (chatter before `제목:` ignored, list marks and
+  `**` taken off, stamps removed, a second `제목:` ends the slide); title cut at `SLIDES_TITLE_CUT` = 40, bullets at
+  `SLIDES_BULLET_CUT` = 80 chars at a word boundary with `…`; duplicates dropped; no title or fewer than 3 bullets -> malformed,
+  asked once more, then the span is skipped; more than 5 bullets -> the first 5.
+- Slide 1 (no LLM): the record title (or 문서/녹음) and one bullet, the record date as `YYYY.MM.DD`.
+- Last slide: title `정리`, bullets from one more call (`prompt_slides_end`, the titles and bullets made, between `[슬라이드 목록]`
+  and `[슬라이드 목록 끝]`, 3–5 `- ` lines, `read_slides_end`). If that call fails or gives fewer than 3 lines,
+  `slides_end_fallback` uses the content slide titles (unique, at most 5 spread evenly, padded with first bullets up to 3).
+
+### Stored and shown
+On disk under the key `slides`: `{"items": [{"title", "bullets": [..]}], "made", "model", "of": "script"|"summary", "src": <hash of the
+source text>, "edited": <time, only after a save>}`. `GET /api/record` adds `"slides": {"items", "made", "model", "of", "edited": bool,
+"stale"}` or `null`. `stale` is true when the source text changed since (for `of: "summary"` also when the summary itself is no
+longer fresh). Saving edits does not change `src`, so it does not make the draft stale.
+
+### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...]}]}`)
+Replaces the items of the existing draft (white space in each title/bullet collapsed, empty bullet lines dropped) and sets `edited`.
+-> 200 `{"ok": true, "slides": <as in GET /api/record>}`. Checks (400, Korean): not JSON / wrong shape `"슬라이드 내용이 올바르지 않아요."`;
+not 1–20 slides `"슬라이드는 1장에서 20장까지 둘 수 있어요."`; empty title `"N번 슬라이드의 제목을 적어 주세요."`; title over 80 chars,
+more than 8 bullets, a bullet over 200 chars (each names the slide number). 404 unknown id; 409 `"고칠 슬라이드 초안이 없어요. 먼저 만들어
+주세요."` when the record has no draft; 409 while a draft for that record is being made.
+
+### POST /api/record/slides/clear?id=
+-> 200 `{"ok": true, "slides": null}` (clearing when there is none is fine). 404 unknown id; 409 while a draft for that record is
+being made.
+
+### GET /api/record/slides.pptx?id=
+-> 200 with `Content-Type: application/vnd.openxmlformats-officedocument.presentationml.presentation` and
+`Content-Disposition: attachment; filename="slides.pptx"; filename*=UTF-8''<title>_슬라이드.pptx`. 404 unknown id or no draft
+(`"슬라이드 초안이 없어요. 먼저 만들어 주세요."`). Built by `slides_pptx(items, title)` with only the standard library (`zipfile` +
+hand-written OOXML): content types, package rels, core/app props, presentation (16:9, 12192000×6858000 EMU), one slide master, one
+layout, one theme, one slide part per slide (white background, black text, a title shape, a bullet text body, the slide number;
+slide 1 centred as a title slide). Text is XML-escaped and control characters are removed. The bytes are the same for the same
+items (fixed zip dates).
+
+### Web version
+`sorigul_web.py` runs an awaited twin of `run_slides_job` (`_slides_job_wrap`), like the quiz: **no** `ai_inflight` mark, and
+`bridge.working(true/false)` while it runs. `slides.pptx` comes back through `web/backend.js` as raw bytes (`Response` over the
+`Uint8Array`), so the page's `r.blob()` download is the same in both versions.

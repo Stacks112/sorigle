@@ -16,6 +16,20 @@ TRANS_TAGS = {"English": "EN", "日本語": "JA", "简体中文": "ZH", "한국�
 
 
 def answer_for(prompt):
+    if "[슬라이드 부분]" in prompt and "[슬라이드 부분 끝]" in prompt:     # 슬라이드 한 장: 부분의 첫 세 낱말로 제목, 군말·번호·꾸밈·표시·너무 긴 줄을 섞는다
+        part = prompt.split("[슬라이드 부분]", 1)[1].split("[슬라이드 부분 끝]", 1)[0].strip()   # '망가진 부분'이면 제목 줄이 없는 답
+        if "망가진 부분" in part:
+            return "슬라이드를 만들어 보았습니다.\n- 요점 하나\n- 요점 둘\n"
+        words = re.findall(r"[^\s.,?!:]+", re.sub(r"^참석자 \d+:\s*", "", part))
+        head = " ".join(words[:3]) if words else "내용"
+        return ("네, 슬라이드입니다.\n**제목:** %s 이야기 [00:12]\n1. %s 내용을 다뤘어요\n- **둘째** 요점이에요 [p.2]\n* 셋째 요점\n"
+                "- 넷째 요점은 아주 길게 써서 팔십 자를 훌쩍 넘어 버리는 줄이라 낱말 경계에서 잘려야 하는 요점 줄입니다 정말로 길어요 그래서 여기에 말을 더 붙여 둡니다\n" % (head, head))
+    if "[슬라이드 목록]" in prompt and "[슬라이드 목록 끝]" in prompt:     # 정리 슬라이드: 제목마다 한 줄 ('정리 실패'가 있으면 쓸 수 없는 답)
+        lst = prompt.split("[슬라이드 목록]", 1)[1].split("[슬라이드 목록 끝]", 1)[0]
+        if "정리 실패" in lst:
+            return "잘 모르겠습니다.\n"
+        titles = re.findall(r"^## (.+)$", lst, re.M)
+        return "정리 요점입니다.\n" + "".join("- %s 기억하기\n" % t for t in titles[:4])
     if "[퀴즈 부분]" in prompt and "[퀴즈 부분 끝]" in prompt:     # 퀴즈: 부분의 첫 낱말을 묻는다. 정답은 늘 1번 (서버가 돌려 퍼뜨린다).
         part = prompt.split("[퀴즈 부분]", 1)[1].split("[퀴즈 부분 끝]", 1)[0].strip()   # '망가진 부분'이면 모양이 틀린 답
         if "망가진 부분" in part:
