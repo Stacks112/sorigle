@@ -908,8 +908,9 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords="", speakers="", terms=None):
+                 hotwords="", speakers="", terms=None, form="meeting"):
         self.id = uuid.uuid4().hex
+        self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
         self.speakers = speakers  # 말한 사람 나누기: "" (안 함), "auto", "2".."8"
         self.spk_progress = 0.0
@@ -966,7 +967,7 @@ class Job:
                 "n_segments": len(self.segments), "segments": self.segments[since:],
                 "quality": self.quality, "lang": self.lang,
                 "folder": self.folder, "vocab": bool(self.vocab), "auto": self.auto,
-                "auto_started": self.auto_started,
+                "auto_started": self.auto_started, "form": self.form,
                 "speakers": self.speakers, "spk_progress": round(self.spk_progress, 3),
                 "spk_count": self.spk_count, "spk_error": self.spk_error,
                 "terms": len(self.terms),
@@ -1299,6 +1300,7 @@ def record_view(rec):
     v["can_undo_fix"] = isinstance(rec.get("fix_undo"), dict)
     v["asks"] = record_asks(rec)                           # 이 녹음에 물어본 것과 답 (오래된 것부터)
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
+    v["trans"] = record_trans(rec)                         # 번역본: 결과마다 하나 (원문이 바뀌었으면 stale)
     return v
 
 
@@ -4063,7 +4065,7 @@ def run_ai_job(job):
                 doc["form"] = job.form
                 if job.form == "custom":
                     doc["heads"] = list(job.heads)
-            update_record(job.rid, lambda r, k=kind, d=doc: r.setdefault("docs", {}).__setitem__(k, d))
+            update_record(job.rid, lambda r, k=kind, d=doc: set_doc(r, k, d))   # 그 문서의 번역본은 지운다
             with job.lock:
                 job.done_kinds.append(kind)
         job.set(status="done", t_end=time.time())
@@ -4101,13 +4103,17 @@ def auto_ai(job, rec):
         model = ai_status_view()["chosen"]
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model or ""):
             return
+        form = getattr(job, "form", "meeting")
+        if form == "custom" and not get_settings()["summary_heads"]:
+            log("auto ai skipped: no custom headings")    # 시작한 뒤에 '내 틀' 소제목을 모두 지운 경우
+            return
         with _state_lock:
             if _ai_job is not None and _ai_job.active:
                 return
-            ai = AiJob(rec["id"], kinds, model)
+            ai = AiJob(rec["id"], kinds, model, form)
             _ai_job = ai
         update_settings({"ai_model": model})
-        log("auto ai job start:", rec["id"], ",".join(kinds), model)
+        log("auto ai job start:", rec["id"], ",".join(kinds), model, form)
         threading.Thread(target=run_ai_job, args=(ai,), daemon=True).start()
         job.set(auto_started=True)
     except Exception:
@@ -4129,6 +4135,9 @@ ASK_TOKENS = 400            # 답의 길이(토큰)
 ASK_NEAR = 30               # 답의 시각 표시가 읽힌 부분에서 이만큼(초) 넘게 벗어나면 뗀다
 ASK_NOT_FOUND = "이 녹음에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
 ASK_BUSY = "AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."
+ASK_NEXT_MAX = 3            # 답 아래에 보여 주는 '이어서 물어보기' 질문의 수
+ASK_NEXT_CHARS = 40         # 그 질문 하나의 글자 수
+ASK_NEXT_TOKENS = 80        # 그 질문들을 고르는 짧은 부탁의 길이(토큰)
 
 _ASK_HEAD = re.compile(r"^\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]\s?(.*)$", re.S)
 _ASK_SPK = re.compile(r"^([^:\[\]\n]{1,20}): ")
@@ -4270,7 +4279,8 @@ def ask_context(rec, question):
     return {"chunks": ask_pick(chunks, question), "summary": ask_summary(rec)}
 
 
-def prompt_ask(rec, question, ctx):
+def ask_head(rec, question, ctx):
+    """답을 쓸 때와 이어서 물어볼 질문을 고를 때 똑같이 앞에 두는 부분. 앞부분이 같으면 Ollama 가 읽어 둔 것을 다시 쓴다."""
     p = ("아래는 녹음을 받아쓴 글에서 질문과 관련 있어 보이는 부분만 시간 순서대로 뽑은 것입니다. "
          "부분과 부분 사이에는 빠진 이야기가 있을 수 있습니다.\n%s\n\n" % meeting_header(rec))
     p += spk_rule(rec)
@@ -4278,6 +4288,11 @@ def prompt_ask(rec, question, ctx):
         p += "[이미 만든 요약]\n%s\n[요약 끝]\n\n" % ctx["summary"]
     p += "[뽑은 부분]\n%s\n[뽑은 부분 끝]\n\n" % "\n…\n".join(c["text"] for c in ctx.get("chunks") or [])
     p += "[질문]\n%s\n\n" % question
+    return p
+
+
+def prompt_ask(rec, question, ctx):
+    p = ask_head(rec, question, ctx)
     p += ("위 [뽑은 부분]%s에 있는 내용만으로 [질문]에 답하세요.\n"
           "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
           "- 근거가 된 부분의 시각 표시를 [12:40] 이나 [1:02:03] 처럼 대괄호째 문장 끝에 붙이세요. "
@@ -4327,14 +4342,83 @@ def record_asks(rec):
     for a in items:
         if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str):
             at = a.get("at")
-            out.append({"q": a["q"], "a": a["a"], "at": at if isinstance(at, (int, float)) else 0})
+            nxt = a.get("next") if isinstance(a.get("next"), list) else []
+            out.append({"q": a["q"], "a": a["a"], "at": at if isinstance(at, (int, float)) else 0,
+                        "next": [x for x in nxt if isinstance(x, str) and x.strip()][:ASK_NEXT_MAX]})
     return out[-ASK_KEEP:]
 
 
-def add_ask(rid, q, a):
+def add_ask(rid, q, a, at=None):
+    at = time.time() if at is None else at
+
     def change(rec):
-        rec["asks"] = (record_asks(rec) + [{"q": q, "a": a, "at": time.time()}])[-ASK_KEEP:]
+        rec["asks"] = (record_asks(rec) + [{"q": q, "a": a, "at": at, "next": []}])[-ASK_KEEP:]
     return update_record(rid, change)
+
+
+def set_ask_next(rid, q, at, nxt):
+    """이미 저장한 답에 '이어서 물어보기' 질문을 붙인다. 그 사이에 목록을 지웠으면 아무것도 하지 않는다."""
+    def change(rec):
+        items = record_asks(rec)
+        for a in items:
+            if a["q"] == q and a["at"] == at:
+                a["next"] = list(nxt)[:ASK_NEXT_MAX]
+        rec["asks"] = items
+    return update_record(rid, change)
+
+
+_NEXT_NUM = re.compile(r"^\s*(?:[-*•·▪◦]+|\(?\d{1,2}[.)．、]|\d{1,2}\s*[.)]|[①-⑩])\s*")
+_NEXT_LABEL = re.compile(r"^(?:다음\s*)?(?:추천\s*)?질문\s*\d*\s*[:：]\s*")
+_NEXT_QUOTES = "\"'“”‘’「」『』`*"
+_NEXT_END = re.compile(r"(?:나요|까요|가요|은가|는가|을까|를까|인가|던가|는지요|니|냐)$")   # 물음표를 빠뜨린 질문
+
+
+def _ask_key(text):
+    return re.sub(r"[\s?？.!,~·…'\"“”‘’]+", "", text or "")
+
+
+def clean_next_questions(text, question, asked=()):
+    """AI가 고른 '이어서 물어보기' 질문 다듬기: 한 줄에 하나, 물음표로 끝나는 진짜 질문, ASK_NEXT_CHARS 자 안쪽.
+    번호와 따옴표는 떼고, 방금 물은 질문(그리고 이미 물어본 질문)이나 서로 같은 것은 뺀다. 쓸 만한 것이 없으면 []."""
+    out, seen = [], set(_ask_key(q) for q in list(asked) + [question])
+    for line in (text or "").split("\n"):
+        t = CTRL_RE.sub(" ", line).strip()
+        for _ in range(3):
+            t = _NEXT_NUM.sub("", t)
+            t = _NEXT_LABEL.sub("", t)
+            t = t.strip().strip(_NEXT_QUOTES).strip()
+        t = STAMP_RE.sub("", t)
+        t = " ".join(t.split()).replace("？", "?")
+        t = re.sub(r"\s+\?", "?", t)
+        t = t.strip(_NEXT_QUOTES).strip()
+        if not t.endswith("?"):
+            if not _NEXT_END.search(t.rstrip(".!")):
+                continue
+            t = t.rstrip(".!") + "?"
+        t = re.sub(r"\?+$", "?", t)
+        body = t[:-1].strip()
+        if len(body) < 3 or len(t) > ASK_NEXT_CHARS or "?" in body or not re.search(r"[가-힣A-Za-z]", body):
+            continue
+        key = _ask_key(t)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+        if len(out) >= ASK_NEXT_MAX:
+            break
+    return out
+
+
+def prompt_next(rec, question, ctx, answer):
+    """답을 쓴 뒤 이어서 물어볼 만한 질문을 고르는 짧은 부탁. 앞부분은 답을 쓸 때와 똑같다."""
+    p = ask_head(rec, question, ctx)
+    p += "[답]\n%s\n\n" % answer
+    p += ("[이어서 물어볼 질문]\n위 [질문]과 [답]을 읽은 사람이 이 녹음에 이어서 물어볼 만한 질문을 세 개 쓰세요.\n"
+          "- [뽑은 부분]%s에 답이 있을 만한 것만 쓰세요.\n"
+          "- 한 줄에 질문 하나, 물음표로 끝나는 짧은 한국어 질문으로 쓰고, 한 질문은 30자 안쪽으로 쓰세요.\n"
+          "- [질문]과 같은 질문은 쓰지 마세요. 번호, 따옴표, 머리말, 설명은 쓰지 마세요."
+          % ("이나 [이미 만든 요약]" if ctx.get("summary") else ""))
+    return p
 
 
 def clear_asks(rid):
@@ -4347,12 +4431,14 @@ class AskJob(AiJob):
         AiJob.__init__(self, rid, ["ask"], model)
         self.question = question
         self.answer = ""
+        self.next = []            # 이어서 물어볼 질문 (답을 쓴 뒤 고른다)
 
     def snapshot(self):
         d = AiJob.snapshot(self)
         with self.lock:
             d["question"] = self.question
             d["answer"] = self.answer
+            d["next"] = list(self.next)
         return d
 
 
@@ -4373,9 +4459,31 @@ def run_ask_job(job):
             job.set(status="writing", kind="ask", text="", step=0, steps=0)
             reply = ai_chat(job, prompt_ask(rec, job.question, ctx), max_tokens=ASK_TOKENS)
             answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
-        add_ask(job.rid, job.question, answer)
-        job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
-        log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
+        at = time.time()
+        rec = add_ask(job.rid, job.question, answer, at)
+        if answer == ASK_NOT_FOUND:
+            job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
+            log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
+            return
+        # 답은 이미 저장했고 화면에도 보인다 (status "next"). 이어서 물어볼 질문은 짧은 부탁 하나로 따로 고른다.
+        # 이 부탁이 실패하거나 멈춰도 답은 그대로 남고, 질문을 보이지 않을 뿐이다.
+        job.set(answer=answer, text=answer, done_kinds=["ask"], status="next", kind="next")
+        nxt = []
+        try:
+            reply = ai_chat(job, prompt_next(rec, job.question, ctx, answer), max_tokens=ASK_NEXT_TOKENS, live=False)
+            nxt = clean_next_questions(reply, job.question, [a["q"] for a in record_asks(rec)])
+        except Cancelled:
+            log("ask next cancelled:", job.rid)
+        except Exception:
+            log("ask next failed:", traceback.format_exc())
+        if nxt:
+            try:
+                set_ask_next(job.rid, job.question, at, nxt)
+            except Exception:
+                log("ask next save failed:", traceback.format_exc())
+                nxt = []
+        job.set(next=nxt, status="done", t_end=time.time())
+        log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "%d next" % len(nxt), "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
         job.set(status="cancelled", t_end=time.time())
         log("ask cancelled:", job.rid)
@@ -4387,6 +4495,317 @@ def run_ask_job(job):
         log("ask failed:", traceback.format_exc())
         job.set(status="error", t_end=time.time(),
                 error="AI가 답을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
+# 번역본: 요약·회의록·할 일·스크립트를 다른 언어로 옮긴 사본 (결과마다 하나)
+# 작은 AI 모델이 긴 글을 통째로 옮기면 줄이 섞이고 시각 표시가 사라진다. 그래서 줄마다 머리(소제목·목록 표시·번호·★·
+# 시각 표시·말한 사람 이름)와 끝(시각 표시)을 떼어 두고, 문장만 번호를 붙여 조각(TRANS_PIECE 자 안쪽)마다 옮기게 한다.
+# 돌아온 번호 줄을 제자리에 넣고, AI가 빠뜨린 줄은 원문을 그대로 둔다. 스크립트도 문단(줄) 하나가 번호 하나라서
+# 옮긴 뒤에도 시각과 말한 사람이 그대로 맞는다.
+# ----------------------------------------------------------------------------
+TRANS_KINDS = ("summary", "minutes", "tasks", "script")
+TRANS_NAMES = {"summary": "요약", "minutes": "회의록", "tasks": "할 일", "script": "스크립트"}
+TRANS_LANGS = {"en": "영어", "ja": "일본어", "zh": "중국어", "ko": "한국어"}
+TRANS_LANG_HINT = {"en": "English", "ja": "日本語", "zh": "简体中文", "ko": "한국어"}
+TRANS_PIECE = 1500          # 한 번에 옮기게 하는 원문의 글자 수 (작은 모델이 줄을 섞지 않는 크기)
+TRANS_ITEM_MAX = 600        # 줄 하나가 이보다 길면 문장 사이에서 나눠 따로 번호를 붙인다
+TRANS_TOKENS_MIN = 200      # 조각 하나의 답 길이(토큰) 최소
+TRANS_TOKENS_MAX = 2400     # 조각 하나의 답 길이(토큰) 최대
+TRANS_MISSING = {
+    "summary": "번역할 요약이 아직 없어요. 먼저 요약을 만들어 주세요.",
+    "minutes": "번역할 회의록이 아직 없어요. 먼저 회의록을 만들어 주세요.",
+    "tasks": "번역할 할 일이 아직 없어요. 먼저 할 일을 만들어 주세요.",
+    "script": "번역할 스크립트가 비어 있어요.",
+}
+
+_TR_LEAD = re.compile(r"^(\s*(?:#{1,6}\s+|(?:[-*•]|\d{1,3}[.)])\s+|%s\s*)*)" % re.escape(KEY_MARK))
+_TR_STAMP_HEAD = re.compile(r"^(%s\s*)" % STAMP_RE.pattern)
+_TR_TAIL = re.compile(r"((?:\s*%s)+\s*)$" % STAMP_RE.pattern)
+_TR_WORD = re.compile(r"[^\W\d_]")
+_TR_SENT = re.compile(r"(?<=[.?!。？！…])\s+")
+_TR_NUM = re.compile(r"^\s*(?:\*\*)?(\d{1,4})\s*(?:\*\*)?\s*[).:．、]\s*(?:\*\*)?\s*(.*?)\s*$")
+
+
+def trans_source(rec, of):
+    """번역할 원문. 스크립트는 문서를 만들 때와 같이 저장된 글(없으면 조각을 이어 붙인 글)."""
+    if of == "script":
+        return (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
+    return (((rec.get("docs") or {}).get(of) or {}).get("text") or "").strip()
+
+
+def trans_hash(text):
+    return hashlib.sha1((text or "").strip().encode("utf-8")).hexdigest()
+
+
+def trans_names(rec):
+    """그대로 두는 말한 사람 이름 (긴 이름부터 맞춰 본다)."""
+    try:
+        names = [x["name"] for x in speaker_names(rec)]
+    except Exception:
+        names = []
+    return sorted(set(n for n in names if n), key=len, reverse=True)
+
+
+def _tr_split_body(body):
+    """너무 긴 글을 문장 사이에서 TRANS_ITEM_MAX 자 안쪽으로 나눈다."""
+    if len(body) <= TRANS_ITEM_MAX:
+        return [body]
+    out, cur = [], ""
+    for s in _TR_SENT.split(body):
+        while len(s) > TRANS_ITEM_MAX:      # 문장부호 없이 긴 글: 띄어쓰기 자리에서 자른다
+            cut = s.rfind(" ", 0, TRANS_ITEM_MAX)
+            cut = cut if cut > TRANS_ITEM_MAX // 3 else TRANS_ITEM_MAX
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(s[:cut].strip())
+            s = s[cut:].strip()
+        if cur and len(cur) + 1 + len(s) > TRANS_ITEM_MAX:
+            out.append(cur)
+            cur = s
+        else:
+            cur = (cur + " " + s) if cur else s
+    if cur:
+        out.append(cur)
+    return [x for x in out if x]
+
+
+def _tr_text_parts(text, items, names, lead=True):
+    """글 한 칸을 [그대로 둘 앞, 옮길 번호..., 그대로 둘 끝] 으로 나눈다. 옮길 글은 items 에 넣는다."""
+    head = ""
+    if lead:
+        m = _TR_LEAD.match(text)
+        head = m.group(1)
+        text = text[len(head):]
+    m = _TR_STAMP_HEAD.match(text)
+    if m:
+        head += m.group(1)
+        text = text[len(m.group(1)):]
+    for n in names:
+        if text.startswith(n + ": "):
+            head += n + ": "
+            text = text[len(n) + 2:]
+            break
+    if text.startswith(KEY_MARK):
+        k = len(text) - len(text[len(KEY_MARK):].lstrip())
+        head += text[:k]
+        text = text[k:]
+    m = _TR_TAIL.search(text)
+    tail = m.group(1) if m else ""
+    body = text[:len(text) - len(tail)] if tail else text
+    lead_ws = body[:len(body) - len(body.lstrip())]
+    body = body.strip()
+    if tail and body and not tail[0].isspace():
+        tail = " " + tail
+    if not _TR_WORD.search(body):        # 글자가 없는 줄(시각뿐, 기호뿐)은 옮기지 않는다
+        return [head + lead_ws + body + tail]
+    parts = [head + lead_ws]
+    for i, piece in enumerate(_tr_split_body(body)):
+        if i:
+            parts.append(" ")
+        parts.append(len(items))
+        items.append(piece)
+    parts.append(tail.rstrip() if not tail.strip() else tail)
+    return parts
+
+
+def trans_units(of, text, names=()):
+    """원문을 줄마다 나눈다. 돌려주는 것: (줄마다 [글 또는 번호] 목록, 옮길 글 목록)."""
+    lines, items = [], []
+    for line in (text or "").split("\n"):
+        line = line.rstrip()
+        if not line.strip():
+            lines.append([line])
+            continue
+        if of == "tasks" and "|" in line:     # 담당자 | 할 일 | 기한 | 시각 : 할 일과 기한만 옮긴다
+            cells = line.split("|")
+            parts = []
+            first = 1 if not cells[0].strip() else 0       # '| 담당자 | …' 처럼 바깥에 '|' 가 있는 줄
+            for i, cell in enumerate(cells):
+                if i:
+                    parts.append("|")
+                core = cell.strip()
+                pad_l = cell[:len(cell) - len(cell.lstrip())]
+                pad_r = cell[len(cell.rstrip()):]
+                pos = i - first
+                if pos in (1, 2) and core and core not in ("-", "없음", "미정"):
+                    parts.append(pad_l)
+                    parts.extend(_tr_text_parts(core, items, names, lead=False))
+                    parts.append(pad_r)
+                else:
+                    parts.append(cell)
+            lines.append(parts)
+            continue
+        lines.append(_tr_text_parts(line, items, names, lead=of != "script"))
+    return lines, items
+
+
+def trans_fill(lines, items, outs):
+    """옮긴 글(outs: 번호 -> 글)을 제자리에 넣는다. 옮기지 못한 번호는 원문 그대로."""
+    out = []
+    for parts in lines:
+        out.append("".join(p if isinstance(p, str) else (outs.get(p) or items[p]) for p in parts).rstrip())
+    return "\n".join(out).strip("\n")
+
+
+def trans_pieces(items, size=TRANS_PIECE):
+    """옮길 글의 번호를 조각으로 묶는다 (조각마다 원문 size 자 안쪽, 적어도 하나)."""
+    pieces, cur, n = [], [], 0
+    for i, t in enumerate(items):
+        if cur and n + len(t) + 1 > size:
+            pieces.append(cur)
+            cur, n = [], 0
+        cur.append(i)
+        n += len(t) + 1
+    if cur:
+        pieces.append(cur)
+    return pieces
+
+
+def trans_tokens(texts):
+    return max(TRANS_TOKENS_MIN, min(TRANS_TOKENS_MAX, 120 + int(sum(len(t) + 8 for t in texts) * 1.3)))
+
+
+def prompt_trans(of, to, texts):
+    lang = "%s(%s)" % (TRANS_LANGS[to], TRANS_LANG_HINT[to])
+    what = "받아쓴 녹음의 문단" if of == "script" else "녹음으로 만든 %s의 줄" % TRANS_NAMES[of]
+    rows = "\n".join("%d) %s" % (i, t) for i, t in enumerate(texts, 1))
+    return (
+        "아래 [옮길 줄]은 %s입니다. 줄마다 %s로 옮기세요.\n"
+        "- 줄마다 앞의 번호를 그대로 붙여 \"번호) 옮긴 글\" 모양으로 한 줄씩 답하세요. 줄을 합치거나 나누거나 빼지 마세요.\n"
+        "- 옮긴 줄만 쓰세요. 설명, 인사말, 원문은 쓰지 마세요.\n"
+        "- [12:40] 같은 시각 표시, 사람 이름, 회사 이름, 숫자, 날짜는 그대로 두세요.\n"
+        "- 뜻을 더하거나 빼지 말고, 그 언어를 쓰는 사람이 읽기에 자연스럽게 옮기세요.\n\n"
+        "[옮길 줄]\n%s\n[옮길 줄 끝]\n\n%s로 옮긴 줄 %d개:" % (what, lang, rows, lang, len(texts))
+    )
+
+
+def read_trans(reply, n):
+    """답에서 '번호) 글' 줄을 읽는다. 돌려주는 것: {번호: 글} (1..n, 처음 나온 것만)."""
+    got = {}
+    lines = [ln for ln in clean_ai_text(reply).splitlines() if ln.strip()]
+    for ln in lines:
+        m = _TR_NUM.match(ln)
+        if not m:
+            continue
+        k, t = int(m.group(1)), m.group(2).strip()
+        if 1 <= k <= n and k not in got and t:
+            got[k] = t
+    if not got and n == 1 and len(lines) == 1:      # 한 줄만 옮길 때 번호 없이 답하는 모델
+        got[1] = lines[0].strip()
+    return got
+
+
+def trans_fix(src, text):
+    """옮긴 글 한 줄 다듬기: 원문에 없는 시각 표시는 떼고, 원문 안에 있던 시각 표시가 빠졌으면 끝에 붙인다."""
+    text = " ".join((text or "").split())
+    if len(text) >= 2 and text[0] == text[-1] and text[0] in "\"'“”":
+        text = text[1:-1].strip()
+    want = STAMP_RE.findall(src)
+    text = STAMP_RE.sub(lambda m: m.group(0) if m.group(0) in want else "", text)
+    text = " ".join(text.split())
+    for s in want:
+        if s not in text:
+            text = (text + " " + s).strip()
+    return text
+
+
+def record_trans(rec):
+    """화면에 보낼 번역본: {결과: {"lang", "text", "made", "model", "stale"}}. stale: 원문이 그 뒤로 바뀌었다."""
+    out = {}
+    items = rec.get("trans") if isinstance(rec.get("trans"), dict) else {}
+    for of in TRANS_KINDS:
+        t = items.get(of)
+        if not (isinstance(t, dict) and isinstance(t.get("text"), str) and t.get("lang") in TRANS_LANGS):
+            continue
+        made = t.get("made")
+        out[of] = {"lang": t["lang"], "text": t["text"], "made": made if isinstance(made, (int, float)) else 0,
+                   "model": t.get("model") if isinstance(t.get("model"), str) else "",
+                   "stale": t.get("src") != trans_hash(trans_source(rec, of))}
+    return out
+
+
+def set_doc(rec, kind, doc):
+    """AI가 새로 쓴 문서를 넣는다. 그 문서의 번역본은 옛 글을 옮긴 것이라 지운다."""
+    rec.setdefault("docs", {})[kind] = doc
+    if isinstance(rec.get("trans"), dict):
+        rec["trans"].pop(kind, None)
+
+
+def clear_trans(rid, of):
+    def change(rec):
+        if isinstance(rec.get("trans"), dict):
+            rec["trans"].pop(of, None)
+    return update_record(rid, change)
+
+
+class TransJob(AiJob):
+    """번역본 하나를 만드는 AI 일. 문서를 만드는 일과 같은 자리(_ai_job)를 쓰므로 함께 돌지 않는다."""
+    def __init__(self, rid, of, to, model):
+        AiJob.__init__(self, rid, ["translate"], model)
+        self.of = of
+        self.to = to
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        d["of"] = self.of
+        d["to"] = self.to
+        return d
+
+
+def run_trans_job(job):
+    try:
+        rec = load_record(job.rid)
+        src = trans_source(rec, job.of)
+        if not src:
+            raise UserError(TRANS_MISSING[job.of])
+        lines, items = trans_units(job.of, src, trans_names(rec))
+        pieces = trans_pieces(items)
+        if pieces:
+            if not start_ollama():
+                raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+            if not model_present(job.model, set(refresh_ai_status()["models"])):
+                ai_pull(job)
+        job.set(status="writing", kind="translate", text="", step=0, steps=len(pieces))
+        outs = {}
+        t0 = time.time()
+        for i, piece in enumerate(pieces, 1):
+            if job.cancel.is_set():
+                raise Cancelled()
+            job.set(step=i)
+            texts = [items[k] for k in piece]
+            reply = ai_chat(job, prompt_trans(job.of, job.to, texts), max_tokens=trans_tokens(texts), live=False)
+            got = read_trans(reply, len(piece))
+            for j, k in enumerate(piece, 1):
+                if got.get(j):
+                    outs[k] = trans_fix(items[k], got[j])
+            avg = (time.time() - t0) / i
+            job.set(text=trans_fill(lines, items, outs), eta_at=time.time() + avg * (len(pieces) - i))
+        if job.cancel.is_set():
+            raise Cancelled()
+        text = trans_fill(lines, items, outs)
+        entry = {"lang": job.to, "text": text, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+
+        def change(r):
+            if not isinstance(r.get("trans"), dict):
+                r["trans"] = {}
+            r["trans"][job.of] = entry
+        update_record(job.rid, change)
+        job.set(text=text, done_kinds=["translate"], status="done", t_end=time.time())
+        log("trans done:", job.rid, job.of, job.to, "%d/%d lines" % (len(outs), len(items)),
+            "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("trans cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("trans failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 번역하는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
 
 
 # ----------------------------------------------------------------------------
@@ -5671,6 +6090,8 @@ class Handler(BaseHTTPRequestHandler):
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
+            if path == "/api/record/trans/clear":
+                return self._trans_clear(q)
             if path == "/api/ai/start":
                 return self._ai_start(q)
             if path == "/api/ai/cancel":
@@ -6203,6 +6624,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _ai_start(self, q):
         global _ai_job
+        if (q.get("kinds") or "") == "translate":
+            return self._trans_start(q)
         kinds = [k for k in (q.get("kinds") or "").split(",") if k in DOC_KINDS]
         kinds = [k for k in DOC_KINDS if k in kinds]
         if not kinds:
@@ -6234,6 +6657,54 @@ class Handler(BaseHTTPRequestHandler):
         threading.Thread(target=run_ai_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 
+    def _trans_start(self, q):
+        """번역본 만들기: /api/ai/start?id=&kinds=translate&of=&to=[&model=]"""
+        global _ai_job
+        of, to = q.get("of") or "", q.get("to") or ""
+        if of not in TRANS_KINDS:
+            return self._send(400, {"error": "무엇을 번역할지 알 수 없어요."})
+        if to not in TRANS_LANGS:
+            return self._send(400, {"error": "번역할 언어가 올바르지 않아요."})
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        if not trans_source(rec, of):
+            return self._send(409, {"error": TRANS_MISSING[of]})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            job = TransJob(rid, of, to, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("trans start:", rid, of, to, model)
+        threading.Thread(target=run_trans_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _trans_clear(self, q):
+        """번역본 하나 지우기: /api/record/trans/clear?id=&of="""
+        of = q.get("of") or ""
+        if of not in TRANS_KINDS:
+            return self._send(400, {"error": "무엇을 지울지 알 수 없어요."})
+        rid = q.get("id", "")
+        with _state_lock:
+            ai = _ai_job
+            if ai is not None and ai.active and isinstance(ai, TransJob) and ai.rid == rid and ai.of == of:
+                return self._send(409, {"error": "번역하는 중이에요. 끝난 뒤에 지워 주세요."})
+            try:
+                rec = clear_trans(rid, of)
+            except KeyError:
+                return self._send(404, {"error": "기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "trans": record_trans(rec)})
+
     def _start(self, q):
         global _current
         try:
@@ -6261,9 +6732,13 @@ class Handler(BaseHTTPRequestHandler):
         except UserError as e:
             self._drain()
             return self._send(400, {"error": str(e)})
-        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None:
+        form = q.get("form") or "meeting"       # 자동으로 만드는 요약의 틀. 없으면 회의 (예전과 같다)
+        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS:
             self._drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
+        if form == "custom" and auto != "none" and not get_settings()["summary_heads"]:
+            self._drain()
+            return self._send(400, {"error": "‘내 틀’의 소제목을 먼저 적고 저장해 주세요."})
         if speakers and not speakers_ready():
             self._drain()
             return self._send(400, {"error": SPK_MISSING})
@@ -6296,7 +6771,7 @@ class Handler(BaseHTTPRequestHandler):
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms)
+                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form)
                 _current = job
         if busy:
             self._drain()
@@ -6322,7 +6797,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self._send(500, {"error": job.error})
-        log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto,
+        log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto, "form=" + form,
             "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms))
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})

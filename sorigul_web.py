@@ -339,6 +339,21 @@ async def _ask_job_wrap(job):
         _persist()
 
 
+async def _trans_job_wrap(job):
+    """번역본 만들기: 질문처럼 ai_inflight 표시를 적지 않는다. 탭이 잠들어 끊기면 번역본은 남지 않고(반쯤 옮긴 글도
+    남기지 않는다) 다시 열었을 때 이어서 옮기지도 않는다. 사용자가 '번역본 만들기'를 다시 누르면 된다."""
+    _working(True)
+    try:
+        await S.web_run_trans_job(job)
+    except Exception:
+        S.log("web trans job failed:", traceback.format_exc())
+        if job.active:
+            job.set(status="error", t_end=time.time(), error="AI가 번역하는 중에 문제가 생겼어요. 다시 시도해 주세요.")
+    finally:
+        _working(False)
+        _persist()
+
+
 def web_refresh_ai_status():
     st = {"running": bool(FLAGS["ai_ok"]), "installed": bool(FLAGS["ai_ok"]), "version": "web",
           "models": sorted(FLAGS["ai_models"]), "checked": time.time()}
@@ -510,7 +525,9 @@ def install(bridge):
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
     S.web_run_ask_job = _async_twin(S.run_ask_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
-    _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap)
+    S.web_run_trans_job = _async_twin(S.run_trans_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap,
+                  run_trans_job=_trans_job_wrap)
     web_refresh_ai_status()
     return S.VERSION
 
