@@ -351,6 +351,32 @@ TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
 check "test_forms.py all passed" "$(echo "$TF" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== document records (문서 분석: /api/doc/start, t/test_docs.py)"
+DOCB='{"name":"안내서.pdf","auto":"none","pages":[{"n":1,"text":"첫 쪽의 지어낸 안내 글입니다.\n\n둘째 문단입니다."},{"n":2,"text":"둘째 쪽 글입니다."}]}'
+check "doc start 200" "$(post_code /api/doc/start "$DOCB")" "200"
+DID=$(body | J 'd["id"]')
+check "doc start brief" "$(body | J '[d["ok"], d["ai"], d["brief"]["doc"], d["brief"]["pages"], d["brief"]["title"]]')" '[true, false, true, 2, "안내서"]'
+check "doc record view" "$(C "$B/api/record?id=$DID" | J '[d["doc"], d["pages"], d["duration"], d["times"], d["script"]]')" '[true, 2, 0, [], "[p.1] 첫 쪽의 지어낸 안내 글입니다.\n\n둘째 문단입니다.\n\n[p.2] 둘째 쪽 글입니다.\n"]'
+check "doc in records list" "$(C "$B/api/records" | J '[[r["doc"], r["pages"]] for r in d["records"] if r["id"] == "'"$DID"'"]')" '[[true, 2]]'
+check "recordings brief has no doc key" "$(C "$B/api/records" | J 'sorted(set("doc" in r for r in d["records"] if r["id"] != "'"$DID"'"))')" '[false]'
+check "doc text export ts=0" "$(C "$B/api/record/text?id=$DID&ts=0" | head -1)" "첫 쪽의 지어낸 안내 글입니다."
+check "doc srt 400" "$(code "$B/api/record/srt?id=$DID"; echo -n ' '; body | J 'd["error"]')" "400 문서에는 자막 파일(.srt)이 없어요."
+check "doc minutes 400" "$(code -X POST "$B/api/ai/start?id=$DID&kinds=minutes&model=gemma3:4b"; echo -n ' '; body | J 'd["error"]')" "400 문서에는 회의록과 할 일을 만들지 않아요. 요약을 만들어 주세요."
+check "doc tasks 400" "$(code -X POST "$B/api/ai/start?id=$DID&kinds=tasks&model=gemma3:4b")" "400"
+check "doc mark 400" "$(code -X POST "$B/api/record/mark?id=$DID&t=0&on=1"; echo -n ' '; body | J 'd["error"]')" "400 문서에는 책갈피를 둘 수 없어요."
+check "doc empty 400" "$(post_code /api/doc/start '{"name":"a","pages":[{"n":1,"text":"  "}]}'; echo -n ' '; body | J 'd["error"]')" "400 문서에서 읽은 글이 없어요. 글자가 들어 있는 파일인지 확인해 주세요."
+P501=$($PY -c 'import json; print(json.dumps({"name":"a","pages":[{"n":i,"text":"가"} for i in range(1,502)]}))')
+check "doc 501 pages 400" "$(post_code /api/doc/start "$P501"; echo -n ' '; body | J 'd["error"]')" "400 문서는 500쪽까지 올릴 수 있어요."
+$PY -c 'import json; print(json.dumps({"name":"a","pages":[{"n":1,"text":"가"*800001}]}))' > "$TMPF/doclong.json"
+check "doc too long 400" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary @"$TMPF/doclong.json" "$B/api/doc/start"; echo -n ' '; body | J 'd["error"]')" "400 문서가 너무 길어요. 800,000자까지 올릴 수 있어요."
+check "doc bad json 400" "$(post_code /api/doc/start 'nope'; echo -n ' '; body | J 'd["error"]')" "400 문서 내용이 올바르지 않아요."
+check "doc bad auto 400" "$(post_code /api/doc/start '{"name":"a","auto":"all","pages":[{"n":1,"text":"가나다"}]}')" "400"
+check "doc origin check" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data "$DOCB" "$B/api/doc/start")" "403"
+check "doc delete" "$(C -X POST "$B/api/record/delete?id=$DID" | J 'd["ok"]')" "true"
+TD=$($PY -I -B "$ROOT/t/test_docs.py" 2>&1)
+echo "$TD" | grep -E '(FAIL|ERROR)' | head -5
+check "test_docs.py all passed" "$(echo "$TD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== unit checks (python)"
 UNIT=$(cd "$WORK/Sorigul/app" && SORIGUL_FAKE=1 $PY -I -c '
 import sys; sys.path.insert(0, ".")

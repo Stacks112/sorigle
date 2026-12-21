@@ -52,7 +52,7 @@ const bridge = {
     return JSON.stringify(Object.assign({ ok: true, duration: 16, turns: [[0, 3.6, 0], [4, 7.6, 1], [8, 11.6, 0], [12, 15.6, 1]] }, voiceStub || {}));
   },
   async chat(model, system, prompt, maxTokens, cb) {
-    calls.chat.push({ model: String(model), prompt: String(prompt), maxTokens });
+    calls.chat.push({ model: String(model), system: String(system), prompt: String(prompt), maxTokens });
     if (chatFail) return JSON.stringify({ ok: false, error: "" });
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
@@ -64,6 +64,10 @@ const bridge = {
     }
     if (String(prompt).includes("[이어서 물어볼 질문]")) {   // 이어서 물어보기: 번호와 되풀이를 섞는다
       cb("piece", "1. 예산은 누가 보나요?\n2. 시안은 언제까지 주나요?\n- 목요일 모임은 어디서 하나요", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("[질문]") && String(prompt).includes("[p.")) {   // 문서에 물어보기: 있는 쪽, 없는 쪽, 문서에 없는 시각
+      cb("piece", "모임은 4월 첫째 주 토요일이에요. [p.2] [p.77] [00:04]", 0, 0);
       return JSON.stringify({ ok: true });
     }
     if (String(prompt).includes("[질문]")) {   // 녹음에 물어보기: 뽑은 부분의 시각 하나와 녹음보다 늦은 엉터리 시각
@@ -412,6 +416,37 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   voiceStub = null;
   ok(req("POST", "/api/voices/clear").json.voices.length === 0, "voices: clear");
   [r1, r2, r3].forEach((x) => req("POST", "/api/record/delete?id=" + x));
+}
+
+// ---- 문서 기록 (문서 분석): /api/doc/start 도 같은 길로 들어오고, 소리 저장은 하지 않는다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  req("POST", "/api/ai/reset");
+  const keep0 = calls.keep.length, nChat = calls.chat.length;
+  const pages = [{ n: 1, text: "달빛 화단 모임 안내\n\n화단에 물을 주는 차례를 적었습니다." }, { n: 2, text: "다음 모임은 4월 첫째 주 토요일입니다. 장갑을 챙겨 오세요." }];
+  ok(req("POST", "/api/doc/start", J({ name: "화단 안내", pages: [] }), "application/json").code === 400, "web doc: empty document refused");
+  let r = req("POST", "/api/doc/start", J({ name: "화단 안내", filename: "화단 안내.pdf", pages, auto: "summary", form: "lecture" }), "application/json");
+  ok(r.code === 200 && r.json.brief.doc === true && r.json.brief.pages === 2 && r.json.ai === true, "web doc: record made and the summary started " + r.text);
+  const did = r.json.id;
+  const job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "web doc summary");
+  ok(job.form === "lecture" && job.rid === did, "web doc: summary in the lecture form");
+  const dc = calls.chat.slice(nChat);
+  ok(dc.length > 0 && dc.every((c) => c.system.startsWith("당신은 문서를")) && dc.every((c) => !/녹음|받아쓴|시각/.test(c.prompt)) && dc[0].prompt.includes("[p.1] 달빛 화단 모임 안내"),
+    "web doc: the prompt speaks of a document and carries the page marks");
+  const v = req("GET", "/api/record?id=" + did).json;
+  ok(v.doc === true && v.pages === 2 && v.has_audio === false && v.times.length === 0 && v.docs.summary.text && !/\[\d{1,2}:\d{2}/.test(v.docs.summary.text), "web doc: record view and summary without times");
+  ok(calls.keep.length === keep0 && !JSON.parse(String(W.audio_ids())).includes(did), "web doc: no audio kept for a document");
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ask", J({ id: did, q: "다음 모임은 언제인가요?" }), "application/json").code === 200, "web doc: ask starts");
+  const aj = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "web doc ask");
+  ok(/\[p\.2\]/.test(aj.answer) && !/p\.77|00:04/.test(aj.answer), "web doc: answer keeps real pages only: " + aj.answer);
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + did + "&kinds=minutes" + M).code === 400, "web doc: minutes refused");
+  ok(req("GET", "/api/record/srt?id=" + did).code === 400, "web doc: no .srt");
+  ok(req("GET", "/api/record/text?id=" + did + "&ts=0").text.indexOf("달빛 화단 모임 안내\n\n화단에") === 0, "web doc: text export without page marks");
+  ok(req("GET", "/api/records").json.records.some((x) => x.id === did && x.doc && x.pages === 2), "web doc: listed with the page count");
+  ok(req("POST", "/api/record/delete?id=" + did).code === 200, "web doc: delete");
 }
 
 // ---- 지우기, 내보내기
