@@ -309,6 +309,8 @@ function covers(ws, total) {
   check("resume: a record id with odd characters is refused", rp({ ai: Object.assign({}, ma, { rid: "a/b?c" }) }) === null && rp({ ai: Object.assign({}, ma, { rid: 5 }) }) === null && rp({ ai: Object.assign({}, ma, { rid: "../x" }), job: mj }).do === "transcribe");
   check("resume: marks older than six hours or from the future are ignored", rp({ job: Object.assign({}, mj, { t: NOW - 7 * H }) }) === null && rp({ ai: Object.assign({}, ma, { t: NOW + 1000 }) }) === null && rp({ job: { q: "", t: NOW - 1 } }) === null && rp({ job: { q: "x", t: 0 } }) === null);
   check("resume: stops after three automatic restarts within an hour", rp({ job: mj, resumes: [NOW - 50 * 60 * 1000, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }) === null && rp({ job: mj, resumes: [NOW - 3 * H, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: [NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: "x" }).do === "transcribe");
+  const mjf = Object.assign({}, mj, { q: "name=a&quality=fast&auto=all&form=call" }), pjf = rp({ job: mjf });
+  check("resume: a cut-off transcription restarts with the summary form chosen in the dialog (the whole query is kept)", pjf && pjf.do === "transcribe" && pjf.q === mjf.q && /&form=call$/.test(pjf.q), pjf);
   const pf = rp({ ai: Object.assign({}, ma, { kinds: ["summary"], form: "lecture" }) });
   check("resume: an interrupted summary keeps its form; odd or missing forms fall back to meeting", pf && pf.form === "lecture" && pa.form === "meeting" &&
     rp({ ai: Object.assign({}, ma, { form: "x<y" }) }).form === "meeting" && rp({ ai: Object.assign({}, ma, { form: "custom" }) }).form === "custom", [pf, pa]);

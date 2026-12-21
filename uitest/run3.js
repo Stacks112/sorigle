@@ -180,6 +180,21 @@ process.on("exit", stopAll);
   const cres = await fetch(base + "/api/start?name=a.m4a&quality=cohere", { method: "POST", body: AUDIO });
   check("API refuses cohere when not installed", cres.status === 400 && (await cres.json()).error.includes("Cohere 엔진 설치"));
   const fast = d.querySelector('input[name="quality"][value="fast"]'); fast.checked = true; fast.dispatchEvent(new w.Event("change", { bubbles: true }));
+  // 자동으로 만드는 요약의 틀: '요약만'이나 '세 가지'를 고를 때만 보인다. 소제목 없이 '내 틀'로는 시작하지 않는다
+  check("auto form: hidden while nothing is made automatically", !vis("auto-form-field") && $("auto-form").value === "meeting");
+  $("auto").value = "summary"; $("auto").dispatchEvent(new w.Event("change"));
+  check("auto form: shown for an automatic summary, meeting by default, same choices as the record view",
+    vis("auto-form-field") && $("auto-form").value === "meeting" && Array.from($("auto-form").options).map(o => o.value + ":" + o.textContent).join() === "meeting:회의,lecture:강의·세미나,interview:면담·인터뷰,call:통화·상담,custom:내 틀" &&
+    /결정된 것/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
+  $("auto-form").value = "custom"; $("auto-form").dispatchEvent(new w.Event("change"));
+  check("auto form: 내 틀 without saved headings is explained", /저장한 소제목이 아직 없어요/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
+  const nStartsC = starts.length;
+  $("btn-start").click(); await sleep(200);
+  check("auto form: 내 틀 without saved headings does not start", starts.length === nStartsC && vis("dlg-new") && vis("new-error") && /소제목/.test($("new-error").textContent) && (await server("/api/state")).job === null, $("new-error").textContent);
+  $("auto").value = "none"; $("auto").dispatchEvent(new w.Event("change"));
+  check("auto form: hidden again when nothing is made automatically", !vis("auto-form-field"));
+  $("auto-form").value = "meeting"; $("auto-form").dispatchEvent(new w.Event("change"));
+  $("new-error").classList.add("hidden");
   $("auto").value = "summary"; $("new-folder").value = "회사"; $("use-vocab").checked = true;
   type("new-memo", "첫 메모: 고객 미팅");
   $("btn-start").click();
@@ -187,7 +202,8 @@ process.on("exit", stopAll);
   const su = starts[starts.length - 1] || "", sq = new URL(su, base).searchParams;
   check("start request carries options", sq.get("name") === "회의 녹음.m4a" && sq.get("lang") === "ko" && sq.get("quality") === "fast" &&
     sq.get("folder") === "회사" && sq.get("vocab") === "1" && sq.get("auto") === "summary" && sq.get("memo") === "첫 메모: 고객 미팅", su);
-  check("options remembered", JSON.parse(w.localStorage.getItem("sorigul.newOptions")).folder === "회사");
+  check("auto form: the meeting form sends no form (the request is as before)", !sq.has("form"), su);
+  check("options remembered", JSON.parse(w.localStorage.getItem("sorigul.newOptions")).folder === "회사" && JSON.parse(w.localStorage.getItem("sorigul.newOptions")).autoForm === "meeting");
   check("run view after start", vis("view-run") && !vis("dlg-new"));
   let sawPct = false, sawJob = null;
   for (let i = 0; i < 120 && !vis("view-rec"); i++) {
@@ -499,7 +515,7 @@ process.on("exit", stopAll);
   $("btn-rec-stop").click();
   check("stop uploads", await until(() => starts.length === ns + 1, 3000) && w.__trackStopped === true);
   const rq = new URL(starts[ns], base).searchParams;
-  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모", starts[ns]);
+  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모" && !rq.has("form"), starts[ns]);
   check("recorder -> record view", await until(() => vis("view-rec") && $("rec-title").value === iso + " 녹음", 25000), $("rec-title").value);
   check("auto summary starts on new record", await until(() => vis("ai-run"), 5000) || (await server("/api/state")).ai_job !== null);
   check("auto summary finishes", await until(() => !vis("ai-run") && $("doc-view").querySelector("h4"), 60000));
@@ -1033,6 +1049,43 @@ process.on("exit", stopAll);
   $("tab-minutes").click(); $("btn-make").click();
   check("form: minutes start without a form", await until(() => aiStarts.length === nStart + 3, 3000) && !/form=/.test(aiStarts[nStart + 2]), aiStarts.slice(nStart));
   await until(() => !vis("ai-run") && vis("ai-ready"), 60000);
+
+  // ================================================================ 받아쓰기 창에서 고른 요약 틀로 자동 요약
+  const views0 = () => ({ "view-home": 1, "view-run": 1, "view-rec": 1, "dlg-new": 1, "view-records": 1 });
+  await until(async () => { const a = (await server("/api/state")).ai_job; return !a || ["done", "error", "cancelled"].indexOf(a.status) >= 0; }, 60000);   // 앞에서 만들던 회의록이 끝날 때까지
+  $("nav-home").click(); await sleep(50);
+  $("card-file").click();
+  check("auto form: dialog remembers the last automatic choice", vis("dlg-new") && $("auto").value === "summary" && vis("auto-form-field") && $("auto-form").value === "meeting");
+  $("auto").value = "all"; $("auto").dispatchEvent(new w.Event("change"));
+  $("auto-form").value = "custom"; $("auto-form").dispatchEvent(new w.Event("change"));
+  check("auto form: 내 틀 note names the saved headings", /소제목 3개\(오늘 배운 것, 궁금한 점, 다음 준비\)/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
+  $("auto-form").value = "interview"; $("auto-form").dispatchEvent(new w.Event("change"));
+  check("auto form: note follows the chosen form", /물은 것과 답/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
+  const evF = new w.Event("drop", { bubbles: true }); evF.dataTransfer = { files: [new w.File([new Uint8Array(10)], "면담 녹음.m4a")] };
+  w.dispatchEvent(evF);
+  const nsF = starts.length;
+  $("btn-start").click();
+  check("auto form: start request carries the form", await until(() => starts.length === nsF + 1, 3000) &&
+    new URL(starts[nsF], base).searchParams.get("form") === "interview" && new URL(starts[nsF], base).searchParams.get("auto") === "all", starts.slice(nsF));
+  const optsF = JSON.parse(w.localStorage.getItem("sorigul.newOptions"));
+  check("auto form: choice remembered; the record view's form is left alone", optsF.autoForm === "interview" && optsF.auto === "all" && optsF.sumForm === "meeting", optsF);
+  check("auto form: job keeps the form", await until(async () => { const st = await server("/api/state"); return st.job && st.job.form === "interview"; }, 5000),
+    [Object.keys(views0()).filter(k => vis(k)), $("new-error").textContent, $("toast-text").textContent, $("run-status").textContent]);
+  check("auto form: record view opens", await until(() => vis("view-rec") && $("rec-title").value === "면담 녹음", 30000), $("rec-title").value);
+  const ridF = (await server("/api/records")).records[0].id;
+  check("auto form: the automatic job writes all three, summary in the chosen form", await until(async () => {
+    const r = await server("/api/record?id=" + ridF);
+    return !vis("ai-run") && r.docs.summary.form === "interview" && !!r.docs.minutes.text && !!r.docs.tasks.text;
+  }, 90000));
+  w.sorigul.setDocTab("summary");
+  check("auto form: summary labelled and under the form's headings", await until(() => $("doc-note").textContent === "‘면담·인터뷰’ 틀로 만든 요약이에요." &&
+    Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "한눈에 보기|질문과 답|눈여겨볼 말|더 알아볼 것", 4000),
+    [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
+  check("auto form: minutes ignore the form", !("form" in (await server("/api/record?id=" + ridF)).docs.minutes));
+  $("nav-home").click(); await sleep(50);
+  $("card-file").click();
+  check("auto form: reopened dialog shows the remembered form", vis("dlg-new") && $("auto").value === "all" && $("auto-form").value === "interview" && vis("auto-form-field"));
+  $("new-cancel").click();
 
   // ================================================================ 마무리
   const html2 = d.documentElement.outerHTML;
