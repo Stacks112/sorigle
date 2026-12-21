@@ -10,7 +10,7 @@
 
 // 화면과 같은 순수 함수들 (self.SorigulLib). 같은 폴더의 파일이라 바깥 주소가 아닙니다.
 // ?v= 는 고칠 때마다 index.html 의 것과 같이 바꿉니다. 브라우저가 옛 파일을 섞어 쓰지 않게 하려는 것입니다.
-import "./lib.js?v=20261220d";
+import "./lib.js?v=20261221a";
 const L = self.SorigulLib;
 
 const TJS_VERSION = "4.3.2";

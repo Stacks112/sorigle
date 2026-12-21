@@ -488,6 +488,72 @@ class Api(unittest.TestCase):
         self.assertTrue(docs["minutes"]["text"].startswith("# 회의록"))
         self.assertTrue(docs["tasks"]["text"])
 
+    def test_7_auto_summary_uses_the_chosen_form(self):
+        """받아쓰기 창에서 고른 틀: /api/start 의 form 으로 받아, 받아쓴 뒤 자동으로 만드는 요약에 쓴다."""
+        srv = self.srv
+        base = "/api/start?name=" + urllib.parse.quote("수업.m4a") + "&lang=ko"
+        for q in ("&auto=summary&form=essay", "&auto=none&form=essay", "&auto=all&form=MEETING"):
+            code, j = srv.post(base + q, AUDIO)
+            self.assertEqual((code, j.get("error")), (400, "설정이 올바르지 않아요."), q)
+        srv.post("/api/settings", {"summary_heads": []})
+        code, j = srv.post(base + "&auto=summary&form=custom", AUDIO)      # 기록 화면처럼 소제목이 없으면 시작하지 않는다
+        self.assertEqual(code, 400)
+        self.assertIn("내 틀", j["error"])
+        self.assertIsNone(srv.get("/api/state")["job"])
+
+        def auto(q):
+            code, j = srv.post(base + q, AUDIO)
+            self.assertEqual(code, 200, j)
+            end, job = time.time() + 60, None
+            while time.time() < end:
+                job = srv.get("/api/state")["job"]
+                if job and job["status"] in ("done", "error", "cancelled"):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(job["status"], "done", job)
+            srv.post("/api/reset")
+            ai = None
+            end = time.time() + 90
+            while time.time() < end:
+                ai = srv.get("/api/state")["ai_job"]
+                if ai is None or ai["status"] in ("done", "error", "cancelled"):
+                    break
+                time.sleep(0.05)
+            srv.post("/api/ai/reset")
+            return job, ai, srv.get("/api/record?id=" + job["record_id"])["docs"]
+
+        # 틀을 적지 않으면 예전과 똑같은 회의 요약 (손으로 회의 틀을 만든 것과 글자 하나까지 같다)
+        job, ai, docs = auto("&auto=summary")
+        self.assertEqual((job["form"], ai["status"], ai["form"], ai["kinds"]), ("meeting", "done", "meeting", ["summary"]))
+        self.assertEqual(docs["summary"]["form"], "meeting")
+        self.assertNotIn("heads", docs["summary"])
+        srv.run_ai(job["record_id"], "summary", "meeting")
+        by_hand = srv.get("/api/record?id=" + job["record_id"])["docs"]["summary"]["text"]
+        self.assertEqual(docs["summary"]["text"], by_hand)
+        job, ai, docs2 = auto("&auto=summary&form=meeting")
+        self.assertEqual((job["form"], ai["form"], docs2["summary"]["text"]), ("meeting", "meeting", by_hand))
+
+        # 강의 틀
+        job, ai, docs = auto("&auto=summary&form=lecture")
+        self.assertEqual((job["form"], ai["status"], ai["form"]), ("lecture", "done", "lecture"))
+        self.assertEqual((docs["summary"]["form"], heads_of(docs["summary"]["text"])), ("lecture", LECTURE))
+        self.assertFalse(docs["minutes"].get("text"))
+
+        # 내 틀 + 세 가지: 요약만 저장해 둔 소제목으로, 회의록·할 일은 그대로
+        srv.post("/api/settings", {"summary_heads": ["오늘 배운 것", "다음 시간 준비"]})
+        job, ai, docs = auto("&auto=all&form=custom")
+        self.assertEqual((job["form"], ai["status"], ai["form"]), ("custom", "done", "custom"))
+        self.assertEqual((docs["summary"]["form"], docs["summary"]["heads"]), ("custom", ["오늘 배운 것", "다음 시간 준비"]))
+        self.assertEqual(heads_of(docs["summary"]["text"]), ["오늘 배운 것", "다음 시간 준비"])
+        self.assertTrue(docs["minutes"]["text"].startswith("# 회의록"))
+        self.assertNotIn("form", docs["minutes"])
+        self.assertTrue(docs["tasks"]["text"])
+
+        # 자동으로 만들지 않으면 틀은 받아만 둔다 ('내 틀'에 소제목이 없어도 된다)
+        srv.post("/api/settings", {"summary_heads": []})
+        job, ai, docs = auto("&auto=none&form=custom")
+        self.assertEqual((job["form"], ai, docs["summary"].get("text", "")), ("custom", None, ""))
+
 
 if __name__ == "__main__":
     res = unittest.main(exit=False, verbosity=1).result

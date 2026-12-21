@@ -11,7 +11,27 @@ SLOW = "--slow" in sys.argv
 LOG = []
 
 
+TRANS_TAGS = {"English": "EN", "日本語": "JA", "简体中文": "ZH", "한국어": "KO"}
+
+
 def answer_for(prompt):
+    if "[옮길 줄]" in prompt and "[옮길 줄 끝]" in prompt:     # 번역본: 번호마다 "[EN] 원문" (첫 줄 앞에 군말, 시각 하나를 엉뚱하게 붙이고, '빠뜨릴 줄'은 빼먹는다)
+        lang = re.search(r"\((English|日本語|简体中文|한국어)\)", prompt)
+        tag = TRANS_TAGS[lang.group(1)] if lang else "XX"
+        rows = re.findall(r"^(\d+)\) (.*)$", prompt.split("[옮길 줄]", 1)[1].split("[옮길 줄 끝]", 1)[0], re.M)
+        out = ["Here is the translation:"]
+        for n, t in rows:
+            if "빠뜨릴 줄" in t:
+                continue
+            out.append("%s) [%s] %s%s" % (n, tag, t, " [9:59:59]" if n == "1" else ""))
+        return "\n".join(out) + "\n"
+    if "[이어서 물어볼 질문]" in prompt:     # 이어서 물어보기: 번호·따옴표·되풀이·너무 긴 것·질문이 아닌 줄을 섞는다 ('아무거나'를 물으면 쓸 만한 것이 없다)
+        q = prompt.split("[질문]\n", 1)[1].split("\n", 1)[0]
+        if "아무거나" in q:
+            return "잘 모르겠습니다.\n위 내용으로는 더 물어볼 것이 없어요.\n"
+        return ("1. %s\n2) \"회의실 예약은 누가 하나요?\"\n- 다음 회의는 언제인가요\n"
+                "3. 회의실 예약은 누가 하나요?\n이 질문은 아주 길어서 사십 자를 훌쩍 넘어 버리기 때문에 빠져야 하는 질문인가요?\n"
+                "견적서 금액이 정리돼 있습니다.\n4. 견적서는 누구에게 보내나요?\n5. 예산은 얼마인가요?\n" % q)
     if "[질문]" in prompt and "[뽑은 부분]" in prompt:     # 녹음에 물어보기: 뽑은 부분(없으면 요약)의 첫 시각과, 녹음보다 늦은 엉터리 시각을 붙인다
         part = prompt.split("[뽑은 부분]", 1)[1].split("[뽑은 부분 끝]", 1)[0]
         m = re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", part) or re.search(r"\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]", prompt)
