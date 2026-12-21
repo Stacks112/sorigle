@@ -1048,6 +1048,9 @@ process.on("exit", stopAll);
   $("sum-form").value = "meeting"; $("sum-form").dispatchEvent(new w.Event("change"));
   $("tab-minutes").click(); $("btn-make").click();
   check("form: minutes start without a form", await until(() => aiStarts.length === nStart + 3, 3000) && !/form=/.test(aiStarts[nStart + 2]), aiStarts.slice(nStart));
+  // 회의록 만들기가 서버에 닿은 것을 먼저 보고(누른 직후에는 앞의 요약 작업이 '끝남'으로 남아 있다), 그것이 끝나기를 기다린다
+  await until(async () => { const a = (await server("/api/state")).ai_job; return !!a && a.kinds.join() === "minutes"; }, 5000);
+  await until(async () => { const a = (await server("/api/state")).ai_job; return !a || ["done", "error", "cancelled"].indexOf(a.status) >= 0; }, 60000);
   await until(() => !vis("ai-run") && vis("ai-ready"), 60000);
 
   // ================================================================ 받아쓰기 창에서 고른 요약 틀로 자동 요약
