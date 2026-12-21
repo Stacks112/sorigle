@@ -257,13 +257,14 @@ async def web_ai_chat(job, prompt, max_tokens, live=True):
             job.set(status=before, proc=str(a))
             mark_ai_model(job.model)
 
+    system, prompt = S.ai_prompt(job, prompt)     # 문서 기록이면 문서에 맞는 말로 (설치판 ai_chat 과 같다)
     cb = _proxy(on_event)
     try:
-        res = await _call("chat", job.model, S.AI_SYSTEM, prompt, int(max_tokens), cb)
+        res = await _call("chat", job.model, system, prompt, int(max_tokens), cb)
         if not res.get("ok") and res.get("retry") and not job.cancel.is_set():
             # 글을 쓰다가 그래픽 카드 쪽에서 한 번 걸린 것: 모델을 새로 올려 한 번만 다시 해 본다
             del buf[:]
-            res = await _call("chat", job.model, S.AI_SYSTEM, prompt, int(max_tokens), cb)
+            res = await _call("chat", job.model, system, prompt, int(max_tokens), cb)
     finally:
         _unproxy(cb)
     if job.cancel.is_set() or res.get("cancelled"):
@@ -349,6 +350,21 @@ async def _trans_job_wrap(job):
         S.log("web trans job failed:", traceback.format_exc())
         if job.active:
             job.set(status="error", t_end=time.time(), error="AI가 번역하는 중에 문제가 생겼어요. 다시 시도해 주세요.")
+    finally:
+        _working(False)
+        _persist()
+
+
+async def _quiz_job_wrap(job):
+    """퀴즈 만들기: 번역본처럼 ai_inflight 표시를 적지 않는다. 탭이 잠들어 끊기면 새 퀴즈는 남지 않고(예전 퀴즈는
+    그대로 남는다) 다시 열었을 때 이어서 만들지도 않는다. 사용자가 '퀴즈 만들기'를 다시 누르면 된다."""
+    _working(True)
+    try:
+        await S.web_run_quiz_job(job)
+    except Exception:
+        S.log("web quiz job failed:", traceback.format_exc())
+        if job.active:
+            job.set(status="error", t_end=time.time(), error="AI가 퀴즈를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
         _working(False)
         _persist()
@@ -526,8 +542,9 @@ def install(bridge):
     ])
     S.web_run_ask_job = _async_twin(S.run_ask_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_trans_job = _async_twin(S.run_trans_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_run_quiz_job = _async_twin(S.run_quiz_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap,
-                  run_trans_job=_trans_job_wrap)
+                  run_trans_job=_trans_job_wrap, run_quiz_job=_quiz_job_wrap)
     web_refresh_ai_status()
     return S.VERSION
 
