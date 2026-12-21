@@ -169,6 +169,34 @@ check "remake summary" "$(C -X POST "$B/api/ai/start?id=$RID&kinds=summary&model
 wait_ai done; C -X POST "$B/api/ai/reset" >/dev/null
 check "remade summary drops its copy" "$(C "$B/api/record?id=$RID" | J 'd["trans"]')" "{}"
 
+echo "== quiz (퀴즈)"
+QZ="$B/api/ai/start?id=$RID&kinds=quiz"
+check "quiz bad count 400" "$(code -X POST "$QZ&n=7&model=gemma3:4b")" "400"
+check "quiz bad count text" "$(body | J 'd["error"]')" "문제 수는 5나 10 가운데에서 골라 주세요."
+check "quiz unknown record 404" "$(code -X POST "$B/api/ai/start?id=20991231-000000-ffffff&kinds=quiz&n=5")" "404"
+check "record has no quiz yet" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]')" "null"
+QSCRIPT=$(C "$B/api/record?id=$RID" | J 'd["script"]')
+LONG_JSON=$($PY -c 'import json,sys; s=sys.argv[1].strip(); print(json.dumps({"script": s + "".join("\n\n[%02d:%02d] 지어낸 화분 이야기 %d번째 문단입니다. 받침 색은 초록으로 정했습니다." % (10 + i // 60, i % 60, i) for i in range(60))}, ensure_ascii=False))' "$QSCRIPT")
+post_json "/api/record/save?id=$RID" "$LONG_JSON" > /dev/null
+check "quiz starts" "$(C -X POST "$QZ&n=5&model=gemma3:4b" | J 'd["ok"]')" "true"
+check "busy while making a quiz 409" "$(code -X POST "$QZ&n=5&model=gemma3:4b")" "409"
+check "quiz busy text same as documents" "$(body | J 'd["error"]')" "AI가 이미 다른 글을 만드는 중이에요."
+check "quiz clear refused while making it" "$(code -X POST "$B/api/record/quiz/clear?id=$RID")" "409"
+wait_ai done
+check "quiz job view" "$(C "$B/api/state" | J '[d["ai_job"]["kinds"], d["ai_job"]["n"], d["ai_job"]["done_kinds"], d["ai_job"]["step"] == d["ai_job"]["steps"] >= 3]')" '[["quiz"], 5, ["quiz"], true]'
+C -X POST "$B/api/ai/reset" >/dev/null
+C "$B/api/record?id=$RID" > "$TMPF/rec.json"
+check "quiz stored" "$(J '[len(d["quiz"]["items"]) >= 3, d["quiz"]["model"], d["quiz"]["stale"]]' < "$TMPF/rec.json")" '[true, "gemma3:4b", false]'
+check "quiz items have four choices and an answer" "$(J 'all(len(x["choices"]) == 4 and 0 <= x["answer"] <= 3 and x["q"] for x in d["quiz"]["items"])' < "$TMPF/rec.json")" "true"
+check "quiz answers spread" "$(J '[x["answer"] for x in d["quiz"]["items"]][:3]' < "$TMPF/rec.json")" "[0, 1, 2]"
+check "quiz times are numbers" "$(J 'all(isinstance(x["t"], (int, float)) for x in d["quiz"]["items"])' < "$TMPF/rec.json")" "true"
+post_json "/api/record/save?id=$RID" "$(J 'json.dumps({"script": d["script"] + "\n\n[59:00] 고친 줄"}, ensure_ascii=False)' < "$TMPF/rec.json")" > /dev/null
+check "script edited -> quiz stale" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]["stale"]')" "true"
+check "quiz clear" "$(C -X POST "$B/api/record/quiz/clear?id=$RID" | J '[d["ok"], d["quiz"]]')" "[true, null]"
+check "quiz gone" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]')" "null"
+post_json "/api/record/save?id=$RID" "$($PY -c 'import json,sys; print(json.dumps({"script": sys.argv[1]}, ensure_ascii=False))' "$QSCRIPT")" > /dev/null
+check "script put back" "$(C "$B/api/record?id=$RID" | J 'd["script"]')" "$QSCRIPT"
+
 echo "== audio streaming"
 SIZE=$(stat -c %s "$ROOT/t/녹음_테스트.m4a")
 check "audio full 200" "$(C -D "$TMPF/h" -o "$TMPF/a" -w '%{http_code}' "$B/api/record/audio?id=$RID")" "200"
@@ -345,6 +373,11 @@ echo "== translated copies (t/test_translate.py, fake AI)"
 TX=$($PY -I -B "$ROOT/t/test_translate.py" 2>&1)
 echo "$TX" | grep -E '(FAIL|ERROR)' | head -5
 check "test_translate.py all passed" "$(echo "$TX" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== quiz (t/test_quiz.py, fake AI)"
+TZ=$($PY -I -B "$ROOT/t/test_quiz.py" 2>&1)
+echo "$TZ" | grep -E '(FAIL|ERROR)' | head -5
+check "test_quiz.py all passed" "$(echo "$TZ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)

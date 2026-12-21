@@ -81,7 +81,7 @@ function makeRecord(rid, title, script, duration, extra) {
   await until(() => w.sorigul, 3000);
   await w.sorigul.openRecord(RID);
   await until(() => vis("view-rec"), 4000);
-  check("question tab sits next to the others", Array.from(d.querySelectorAll("#tabs .tab")).map(b => b.textContent.trim()).join(",") === "요약,회의록,할 일,질문,메모");
+  check("question tab sits next to the others", Array.from(d.querySelectorAll("#tabs .tab")).map(b => b.textContent.trim()).join(",") === "요약,회의록,할 일,질문,퀴즈,메모");
   $("tab-ask").click();
   check("ask tab selected, doc foot hidden", $("tab-ask").getAttribute("aria-selected") === "true" && vis("doc-panel") && !vis("doc-foot") && vis("ask-box"));
   check("doc view and empty doc text hidden in the ask tab", !vis("doc-view") && !vis("doc-empty") && !vis("people"));

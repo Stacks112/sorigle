@@ -393,6 +393,27 @@
   .askform { display: flex; gap: 8px; }
   .askform input { flex: 1; min-width: 0; }
   .askfoot { gap: 10px; flex-wrap: wrap; }
+  /* ---------- 퀴즈 ---------- */
+  .quizbox { display: flex; flex-direction: column; gap: 12px; }
+  .quizempty .note { display: block; margin-bottom: 10px; }
+  .quizmake { gap: 10px; flex-wrap: wrap; align-items: center; }
+  .quizmake select { width: auto; }
+  .quizscore { margin: 0; font-weight: 700; font-size: 15px; }
+  .quizlist { display: flex; flex-direction: column; gap: 12px; }
+  .quizcard { border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--surface); }
+  .quizq { margin: 0 0 10px; font-weight: 600; overflow-wrap: anywhere; }
+  .quizchoices { display: flex; flex-direction: column; gap: 6px; }
+  .quizchoices button { justify-content: flex-start; text-align: left; white-space: normal; overflow-wrap: anywhere; width: 100%; min-height: 40px; font-weight: 500; }
+  .quizchoices button .qn { font-weight: 700; margin-right: 6px; flex: none; }
+  .quizchoices button:disabled { opacity: 1; cursor: default; color: var(--ink, inherit); }
+  .quizchoices button.right { border: 2px solid var(--leaf); background: var(--leaf-pale); font-weight: 700; }
+  .quizchoices button.wrong { border: 2px solid var(--clay); background: var(--clay-pale); color: var(--clay-ink); }
+  .quizres { margin-top: 10px; font-size: 14px; }
+  .quizres .ok { font-weight: 700; }
+  .quizres .no { font-weight: 700; color: var(--clay-ink); }
+  .quizres .why { display: block; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
+  .quizres button { margin-top: 8px; min-height: 32px; font-size: 13.5px; }
+  .quizfoot { gap: 8px; flex-wrap: wrap; }
 
   /* ---------- 단어장, 녹음 ---------- */
   .narrow { max-width: 760px; }
@@ -530,6 +551,9 @@
 
   /* ---------- PDF로 저장 (브라우저 인쇄): 인쇄할 때는 앱 화면을 숨기고 #print-view 만 흰 바탕에 검은 글씨로 ---------- */
   #print-view { display: none; }
+  #print-view .p-quiz ul { list-style: none; padding-left: 14pt; margin: 2pt 0 10pt; }
+  #print-view .p-quiz p { margin: 8pt 0 2pt; font-weight: 600; break-after: avoid; page-break-after: avoid; }
+  #print-view .p-quiz h3 { margin: 18pt 0 6pt; }
   @media print {
     @page { margin: 16mm 15mm; }
     html, body { height: auto !important; overflow: visible !important; background: #fff !important; color: #000 !important; }
@@ -757,6 +781,7 @@
               <button type="button" class="tab" role="tab" id="tab-minutes" data-tab="minutes" aria-selected="false" aria-controls="doc-panel">회의록</button>
               <button type="button" class="tab" role="tab" id="tab-tasks" data-tab="tasks" aria-selected="false" aria-controls="doc-panel">할 일</button>
               <button type="button" class="tab" role="tab" id="tab-ask" data-tab="ask" aria-selected="false" aria-controls="doc-panel">질문</button>
+              <button type="button" class="tab" role="tab" id="tab-quiz" data-tab="quiz" aria-selected="false" aria-controls="doc-panel">퀴즈</button>
               <button type="button" class="tab" role="tab" id="tab-memo" data-tab="memo" aria-selected="false" aria-controls="memo-panel">메모</button>
             </div>
           </div>
@@ -859,6 +884,30 @@
                 <span class="note" id="ask-note">답은 녹음에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 시각을 눌러 직접 들어 보세요.</span>
                 <span class="spacer"></span>
                 <button type="button" id="btn-ask-clear" class="link">지우기</button>
+              </div>
+            </div>
+            <div id="quiz-box" class="quizbox hidden">
+              <div id="quiz-empty" class="quizempty">
+                <p class="note">녹음 내용으로 객관식 퀴즈를 만들어요. AI가 녹음을 처음부터 끝까지 고르게 나눠, 나눈 부분마다 문제를 하나씩 내요. 배운 내용을 되짚거나 회의에서 정한 것을 다시 확인할 때 써 보세요.</p>
+              </div>
+              <div class="row quizmake" id="quiz-make-row">
+                <label for="quiz-n">문제 수</label>
+                <select id="quiz-n" title="문제 수"><option value="5">5문제</option><option value="10">10문제</option></select>
+                <button type="button" id="btn-quiz-make" class="primary"><i data-icon="spark"></i><span>퀴즈 만들기</span></button>
+                <span class="note" id="quiz-make-note"></span>
+              </div>
+              <div id="quiz-main" class="quizbox hidden">
+                <div id="quiz-stale" class="notice hidden">스크립트가 바뀌었어요. ‘새로 만들기’를 누르면 바뀐 내용으로 문제를 내요.</div>
+                <p class="quizscore" id="quiz-score" aria-live="polite"></p>
+                <div id="quiz-list" class="quizlist"></div>
+                <div class="row quizfoot">
+                  <button type="button" id="btn-quiz-reset">다시 풀기</button>
+                  <button type="button" id="btn-quiz-new">새로 만들기</button>
+                  <span class="spacer"></span>
+                  <button type="button" id="btn-quiz-copy"><i data-icon="copy"></i>복사</button>
+                  <button type="button" id="btn-quiz-clear" class="link">지우기</button>
+                </div>
+                <p class="note">문제는 AI가 만든 것이라 틀릴 수 있어요. ‘이 부분 듣기’로 직접 확인해 보세요.</p>
               </div>
             </div>
           </div>
@@ -2618,6 +2667,9 @@
       { text: "회의록을 PDF로 저장", icon: "print", id: "btn-pdf-minutes", disabled: !docText("minutes").trim(), run: function () { printDoc("minutes"); } },
       { text: "할 일을 PDF로 저장", icon: "print", id: "btn-pdf-tasks", disabled: !docText("tasks").trim(), run: function () { printDoc("tasks"); } },
       { sep: true },
+      { text: "퀴즈 글 파일 (.txt)", icon: "download", id: "btn-save-quiz", disabled: !quizItems().length, run: quizSave },
+      { text: "퀴즈를 PDF로 저장", icon: "print", id: "btn-pdf-quiz", disabled: !quizItems().length, run: function () { printDoc("quiz"); } },
+      { sep: true },
       { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }
     ].filter(function (it) {      // 문서: 자막과 회의록·할 일은 없고, 스크립트는 '본문'
       if (!isDocRec()) return true;
@@ -3021,6 +3073,7 @@
   }
   function fillPrint(kind) {
     var box = $("print-view"); clear(box);
+    if (kind === "quiz") { fillPrintQuiz(box); return; }
     box.appendChild(el("h1", null, (rec.title || "").trim() || "기록"));
     var day = /^\d{4}-\d{2}-\d{2}$/.test(rec.date || "") ? rec.date.replace(/-/g, ".") : (rec.date || "").trim() || fmtDate(rec.created || 0).slice(0, 10);
     box.appendChild(el("p", "p-meta", "날짜 " + day + (rec.duration ? " · 녹음 길이 " + fmtDur(rec.duration) : "")));
@@ -3251,7 +3304,7 @@
       b.tabIndex = b.getAttribute("data-tab") === name ? 0 : -1;
     });
     var memo = name === "memo";
-    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask");
+    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask" || name === "quiz");
     $("memo-panel").classList.toggle("hidden", !memo);
     if (!memo) { $("doc-panel").setAttribute("aria-labelledby", "tab-" + name); $("doc-panel").scrollTop = 0; renderAi(); }
     renderDots();
@@ -3259,7 +3312,7 @@
   function renderDots() {
     Array.prototype.forEach.call(document.querySelectorAll("#tabs .tab"), function (b) {
       var k = b.getAttribute("data-tab"), dot = b.querySelector(".dot");
-      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : k === "ask" ? !!(rec && rec.asks && rec.asks.length) : !!docText(k);
+      var has = k === "memo" ? !!(rec && (rec.memo || "").trim()) : k === "ask" ? !!(rec && rec.asks && rec.asks.length) : k === "quiz" ? !!(rec && rec.quiz) : !!docText(k);
       if (has && !dot) { dot = el("span", "dot"); dot.title = "적힌 내용이 있어요"; b.appendChild(dot); }
       if (!has && dot) dot.remove();
     });
@@ -3361,7 +3414,7 @@
     return people.length;
   }
   function renderDocBody(writingThis, liveText) {
-    if (docTab === "memo" || docTab === "ask" || !rec) return;
+    if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || !rec) return;
     var text = writingThis ? liveText : docEditing ? docText(docTab) : shownDocText(docTab);
     var sig = docTab + "|" + (writingThis ? "w" : docEditing ? "e" : "r") + "|" + text;
     if (sig === docSig) return;
@@ -3406,7 +3459,7 @@
   function aiActive() { return !!aiJob && ["done", "error", "cancelled"].indexOf(aiJob.status) < 0; }
   function chosenModel() { return $("ai-model").value || (ai && ai.chosen) || ""; }
   function renderMakeLabel() {
-    if (docTab === "memo" || docTab === "ask") return;
+    if (docTab === "memo" || docTab === "ask" || docTab === "quiz") return;
     $("btn-make-label").textContent = KIND_NAME[docTab] + (docText(docTab) ? " 다시 만들기" : " 만들기");
   }
   function renderModelSelect() {
@@ -3468,7 +3521,7 @@
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
     if (showing.ready) {
       renderModelSelect(); renderMakeLabel(); renderForm();
-      $("btn-make").classList.toggle("hidden", docTab === "ask"); $("btn-make-all").classList.toggle("hidden", docTab === "ask" || isDocRec());
+      $("btn-make").classList.toggle("hidden", docTab === "ask" || docTab === "quiz"); $("btn-make-all").classList.toggle("hidden", docTab === "ask" || docTab === "quiz" || isDocRec());
       $("btn-make").disabled = active; $("btn-make-all").disabled = active;
       if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
       else renderHint();
@@ -3483,6 +3536,10 @@
         if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
       } else if (aiJob.status === "writing") {
         s = aiJob.kind === "ask" ? "답을 쓰는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
+        if (aiJob.kind === "quiz") {
+          s = "퀴즈를 만드는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
+          if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
+        }
         if (aiJob.kind === "translate") {
           s = TRANS_NAME[aiJob.of] + " 번역본(" + (TRANS_LANG[aiJob.to] || "") + ")을 만드는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
           if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
@@ -3505,6 +3562,7 @@
     $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : summaryFormNote();
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
     renderAsk();
+    renderQuiz();
     aiBusyHere = here;
   }
   // ---------------------------------------------------------------- 번역본: 요약·회의록·할 일·스크립트를 다른 언어로
@@ -3713,6 +3771,145 @@
       toast("질문과 답을 지웠어요.");
     }).catch(function () { toast("지우지 못했어요."); });
   });
+  // ---------------------------------------------------------------- 퀴즈: 녹음 내용으로 객관식 문제 풀기
+  var QUIZ_MARK = ["①", "②", "③", "④"];
+  var quizPicked = {}, quizKey = "", quizSig = "";
+  function quizItems() { return rec && rec.quiz && Array.isArray(rec.quiz.items) ? rec.quiz.items : []; }
+  function quizJobHere() { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "quiz" ? aiJob : null; }
+  function quizReset() { quizPicked = {}; quizSig = ""; }
+  function quizScore() {
+    var items = quizItems(), done = 0, right = 0;
+    items.forEach(function (it, i) { if (i in quizPicked) { done++; if (quizPicked[i] === it.answer) right++; } });
+    return { n: items.length, done: done, right: right };
+  }
+  function quizText() {
+    var items = quizItems(), out = [((rec.title || "").trim() || "녹음") + " 퀴즈", ""];
+    items.forEach(function (it, i) {
+      out.push((i + 1) + ". " + it.q);
+      it.choices.forEach(function (c, k) { out.push("   " + QUIZ_MARK[k] + " " + c); });
+      out.push("");
+    });
+    out.push("정답과 해설");
+    items.forEach(function (it, i) {
+      out.push((i + 1) + ". " + QUIZ_MARK[it.answer] + " " + it.choices[it.answer] + (it.why ? " — " + it.why : "") + (it.t != null ? " [" + fmtClock(it.t) + "]" : ""));
+    });
+    return out.join("\n") + "\n";
+  }
+  function quizSave() { if (quizItems().length) download(quizText(), fileStem() + "_퀴즈.txt"); }
+  function fillPrintQuiz(box) {
+    box.appendChild(el("h1", null, (rec.title || "").trim() || "기록"));
+    box.appendChild(el("h2", "p-kind", "퀴즈"));
+    var body = el("div", "p-body p-quiz"), items = quizItems(); box.appendChild(body);
+    items.forEach(function (it, i) {
+      body.appendChild(el("p", null, (i + 1) + ". " + it.q));
+      var ul = el("ul");
+      it.choices.forEach(function (c, k) { ul.appendChild(el("li", null, QUIZ_MARK[k] + " " + c)); });
+      body.appendChild(ul);
+    });
+    body.appendChild(el("h3", null, "정답과 해설"));
+    var ol = el("ul");
+    items.forEach(function (it, i) {
+      ol.appendChild(el("li", null, (i + 1) + ". " + QUIZ_MARK[it.answer] + " " + it.choices[it.answer] + (it.why ? " — " + it.why : "") + (it.t != null ? " [" + fmtClock(it.t) + "]" : "")));
+    });
+    body.appendChild(ol);
+  }
+  function quizCard(it, i) {
+    var card = el("div", "quizcard"), picked = i in quizPicked ? quizPicked[i] : -1;
+    card.setAttribute("data-i", String(i));
+    card.appendChild(el("p", "quizq", (i + 1) + ". " + it.q));
+    var box = el("div", "quizchoices");
+    box.setAttribute("role", "group"); box.setAttribute("aria-label", (i + 1) + "번 문제의 보기");
+    it.choices.forEach(function (c, k) {
+      var b = el("button", "js-quiz-choice"); b.type = "button";
+      b.appendChild(el("span", "qn", QUIZ_MARK[k])); b.appendChild(el("span", null, c));
+      b.setAttribute("data-k", String(k));
+      if (picked >= 0) {
+        b.disabled = true;
+        if (k === it.answer) { b.classList.add("right"); b.setAttribute("aria-label", QUIZ_MARK[k] + " " + c + " (정답)"); }
+        else if (k === picked) { b.classList.add("wrong"); b.setAttribute("aria-label", QUIZ_MARK[k] + " " + c + " (고른 답, 틀림)"); }
+      }
+      b.addEventListener("click", function () {
+        if (i in quizPicked) return;
+        quizPicked[i] = k; quizSig = ""; renderQuiz();
+      });
+      box.appendChild(b);
+    });
+    card.appendChild(box);
+    if (picked >= 0) {
+      var res = el("div", "quizres");
+      res.setAttribute("role", "status");
+      if (picked === it.answer) res.appendChild(el("span", "ok", "맞았어요!"));
+      else res.appendChild(el("span", "no", "아쉬워요. 정답은 " + QUIZ_MARK[it.answer] + " " + it.choices[it.answer] + "이에요."));
+      if (it.why) res.appendChild(el("span", "why", it.why));
+      if (typeof it.t === "number") {
+        var lb = el("button", "js-quiz-seek", "이 부분 듣기 (" + fmtClock(it.t) + ")"); lb.type = "button";
+        lb.setAttribute("data-t", String(it.t));
+        lb.addEventListener("click", function () { seekTo(it.t, true); });
+        res.appendChild(lb);
+      }
+      card.appendChild(res);
+    }
+    return card;
+  }
+  function renderQuiz() {
+    var on = view === "rec" && !!rec && docTab === "quiz";
+    $("quiz-box").classList.toggle("hidden", !on);
+    if (!on) return;
+    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    $("doc-panel").classList.remove("editing");
+    var items = quizItems(), has = items.length > 0, job = quizJobHere(), z = rec.quiz;
+    var key = rec.id + "|" + (z ? z.made : "");
+    if (key !== quizKey) { quizKey = key; quizReset(); if (has) $("quiz-n").value = items.length > 5 ? "10" : "5"; }
+    $("quiz-empty").classList.toggle("hidden", has);
+    $("quiz-main").classList.toggle("hidden", !has);
+    $("quiz-make-row").classList.toggle("hidden", has && !job);
+    var can = aiReady() && !aiActive(), scriptOk = !!(rec.script || "").trim();
+    $("btn-quiz-make").disabled = !can || !scriptOk;
+    $("btn-quiz-new").disabled = !can || !scriptOk;
+    $("quiz-make-note").textContent = job ? "퀴즈를 만드는 중이에요." : !scriptOk ? "받아쓴 글이 있어야 퀴즈를 만들 수 있어요." :
+      !aiReady() ? "AI가 준비되면 만들 수 있어요." : aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요." : "";
+    $("btn-quiz-clear").disabled = !has || !!job;
+    if (!has) return;
+    $("quiz-stale").classList.toggle("hidden", !z.stale);
+    var sc = quizScore();
+    $("quiz-score").textContent = sc.done === sc.n ? sc.n + "문제 중 " + sc.right + "문제 맞혔어요." :
+      sc.done ? sc.n + "문제 중 " + sc.done + "문제를 풀었어요. 지금까지 " + sc.right + "문제 맞혔어요." : sc.n + "문제가 있어요. 답을 골라 보세요.";
+    $("btn-quiz-reset").disabled = !sc.done;
+    var sig = key + "|" + JSON.stringify(quizPicked);
+    if (sig === quizSig) return;
+    quizSig = sig;
+    var list = $("quiz-list"); clear(list);
+    items.forEach(function (it, i) { list.appendChild(quizCard(it, i)); });
+    renderDots();
+  }
+  function quizMake(again) {
+    if (!rec) return;
+    if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
+    if (!aiReady()) { renderAi(); return; }
+    if (again && quizItems().length && !confirm("지금 있는 퀴즈를 새로 만든 퀴즈로 바꿔요. 계속할까요?")) return;
+    flushSave();
+    $("ai-error").classList.add("hidden");
+    $("btn-quiz-make").disabled = true; $("btn-quiz-new").disabled = true;
+    var n = $("quiz-n").value === "10" ? 10 : 5;
+    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=quiz&n=" + n + "&model=" + enc(chosenModel())).then(function (res) {
+      if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
+      schedule(0);
+    }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
+  }
+  $("btn-quiz-make").addEventListener("click", function () { quizMake(false); });
+  $("btn-quiz-new").addEventListener("click", function () { quizMake(true); });
+  $("btn-quiz-reset").addEventListener("click", function () { quizReset(); renderQuiz(); $("doc-panel").scrollTop = 0; });
+  $("btn-quiz-copy").addEventListener("click", function () { if (quizItems().length) copyText(quizText()); });
+  $("btn-quiz-clear").addEventListener("click", function () {
+    if (!rec || !quizItems().length) return;
+    if (!confirm("이 녹음의 퀴즈를 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+    var id = rec.id;
+    postJSON("/api/record/quiz/clear?id=" + enc(id)).then(function (res) {
+      if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
+      if (rec && rec.id === id) { rec.quiz = null; quizReset(); renderDots(); renderAi(); }
+      toast("퀴즈를 지웠어요.");
+    }).catch(function () { toast("지우지 못했어요."); });
+  });
   function handleAi() {
     if (aiJob && !aiActive() && handledAi !== aiJob.id) {
       handledAi = aiJob.id; $("btn-ai-cancel").disabled = false;
@@ -3726,6 +3923,8 @@
           KINDS.forEach(function (k) { if (!(dirty.docs && k in dirty.docs)) rec.docs[k] = j.docs[k]; });
           rec.asks = j.asks || [];
           rec.trans = j.trans || {};
+          rec.quiz = j.quiz || null;
+          if (job.kinds[0] === "quiz" && job.status === "done") quizReset();
           if (job.kinds[0] === "translate" && job.status === "done") { transOn[job.of] = true; if (job.of !== "script" && docTab !== job.of && KINDS.indexOf(job.of) >= 0) setDocTab(job.of); }
           transNoteSrc(); renderTrans();
           docSig = ""; renderDots(); renderAi();
@@ -3734,6 +3933,11 @@
           if (job.status === "done") toast(TRANS_NAME[job.of] + " 번역본(" + (TRANS_LANG[job.to] || "") + ")을 만들었어요.");
           else if (job.status === "cancelled") toast("번역을 멈췄어요. 전에 있던 번역본은 그대로예요.");
           else { var et = $("ai-error"); et.textContent = job.error || "문제가 생겼어요."; et.classList.remove("hidden"); }
+        }
+        else if (job.kinds[0] === "quiz") {
+          if (job.status === "done") toast("퀴즈를 만들었어요." + (docTab !== "quiz" ? " ‘퀴즈’ 탭에서 풀 수 있어요." : ""));
+          else if (job.status === "cancelled") toast("퀴즈 만들기를 멈췄어요. 전에 있던 퀴즈는 그대로예요.");
+          else { var eq = $("ai-error"); eq.textContent = job.error || "문제가 생겼어요."; eq.classList.remove("hidden"); }
         }
         else if (job.kinds[0] === "ask") {
           if (job.status === "done" && docTab !== "ask") toast("질문에 답했어요. ‘질문’ 탭에서 볼 수 있어요.");

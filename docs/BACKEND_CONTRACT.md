@@ -606,3 +606,54 @@ condense a document (no filler-word removal).
 
 ### Web version
 `/api/doc/start` goes through `web/backend.js` like every JSON POST; nothing is stored in IndexedDB for a document.
+
+## Quiz (퀴즈) — added after 1.4.1, VERSION not bumped
+
+The user can make one multiple-choice quiz from a record's script and solve it on the page (퀴즈 tab). Making a new quiz
+replaces the old one. The answers the user picks are kept on the page only (not stored). Nothing leaves the device.
+
+### POST /api/ai/start?id=&kinds=quiz&n=5|10[&model=<tag>]
+-> 200 `{"ok": true, "id": "<job id>"}`. `kinds=quiz` must be the whole value (it is not combined with document kinds).
+- `n` anything but `5` or `10` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10 가운데에서 골라 주세요."`.
+- Unknown/bad id -> 404. `model`: missing/empty -> `ai.chosen`; bad -> 400 `"AI 모델 이름이 올바르지 않아요."`; remembered as `ai_model`.
+- Script shorter than `QUIZ_MIN_CHARS` = 200 chars -> 409 `"퀴즈를 만들 글이 너무 짧아요."` (`QUIZ_SHORT`). The source is the same as
+  the script translation's (`quiz_source` = `trans_source(rec, "script")`: `script`, or the segments as text when it is empty).
+- 409 with the same texts as the document kinds while a transcription, any AI job (documents, a question, a translation, another
+  quiz) or a speaker split runs; and the other way round (`/api/ai/start`, `/api/ask`, `/api/start` answer 409 while making a quiz).
+- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"`.
+  Statuses `starting|pulling|writing|done|error|cancelled`. `steps` = number of script parts (usually `n`, fewer for a short
+  script), `step` = the part being asked about; `text` is a short progress line (`"3문제 만들었어요."`). Cancel with
+  `POST /api/ai/cancel`, forget with `POST /api/ai/reset`. The quiz is stored only on `done`; on `cancelled`/`error` the previous
+  quiz (if any) stays untouched. Fewer than `QUIZ_MIN_ITEMS` = 3 good questions -> `error` with
+  `"퀴즈를 만들 만한 내용을 찾지 못했어요. 다시 시도해 주세요."` (`QUIZ_NONE`).
+
+### POST /api/record/quiz/clear?id=
+-> 200 `{"ok": true, "quiz": null}` (clearing when there is no quiz is fine). 404 unknown id; 409
+`"퀴즈를 만드는 중이에요. 끝난 뒤에 지워 주세요."` while a quiz for that record is being made.
+
+### Record
+On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "answer": 0..3, "why": "...", "t": <seconds>|null}],
+"made": <unix s>, "model": "<tag>", "src": "<sha1 of the script>"}`. `t` is the start of the script part the question came from
+(the time stamp of its first paragraph) when the record has timed segments, else `null`.
+`GET /api/record` adds `"quiz": {"items", "made", "model", "stale"}` or `null` (malformed items are skipped; no valid item -> `null`).
+`stale` is true when the script no longer has the hash it had when the quiz was made; the quiz is kept and the page says so.
+
+### How a quiz is made (`run_quiz_job`)
+- `quiz_units(rec)` cuts the script into paragraphs (leading time stamp taken off and kept as the time; paragraphs longer than
+  `QUIZ_UNIT_MAX` = 600 chars split at sentence ends).
+- `quiz_parts(units, n)` splits the whole script into `n` equal spans and takes, around the middle of each span, consecutive
+  paragraphs up to `QUIZ_PART_MIN` = 1200 chars (never past `QUIZ_PART_MAX` = 1500). For short scripts the part size shrinks to
+  `total / n` (not below `QUIZ_PART_FLOOR` = 200); the same part is never used twice. So the questions cover the recording from
+  start to end.
+- One prompt per part (`prompt_quiz`): the part between `[퀴즈 부분]` and `[퀴즈 부분 끝]` and a strict 7-line answer format
+  (`문제: …`, `1) …` … `4) …`, `정답: <1-4>`, `해설: <one sentence>`). `num_predict` = `QUIZ_TOKENS` = 500.
+- `read_quiz` reads it strictly (chatter before `문제:` and `**`/list marks are ignored): no question, not exactly the choices 1–4,
+  two equal choices, a choice over 200 chars or an answer outside 1–4 -> the item is dropped and that part is asked once more; if it
+  fails again the part is skipped. A missing `해설` is allowed (`why` = `""`).
+- `quiz_spread`: duplicate questions are kept once. Only when the model put the right answer first in every item, the choices of
+  item k are rotated by `k % 4` (deterministic) so the answers are spread. Otherwise nothing is shuffled.
+
+### Web version
+`sorigul_web.py` runs an awaited twin of `run_quiz_job` through `web_ai_chat` (`_quiz_job_wrap`). Like a translation, it writes
+**no** `ai_inflight` mark (`L.resumePlan` / `L.missingDocs` untouched): a tab put to sleep while making a quiz comes back without
+the new quiz (the old one stays) and the user presses 퀴즈 만들기 again. It calls `bridge.working(true/false)` while it runs.
