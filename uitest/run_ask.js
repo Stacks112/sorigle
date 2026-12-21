@@ -100,15 +100,24 @@ function makeRecord(rid, title, script, duration, extra) {
   d.querySelectorAll(".js-ask-start")[0].click();
   check("asking shows the run box with a stop button", await until(() => vis("ai-run") && $("ai-status").textContent === "답을 쓰는 중…", 8000), $("ai-status").textContent);
   check("request carries the question and model", asked.length === 1 && JSON.parse(asked[0][1]).q === "무엇이 결정됐나요?" && JSON.parse(asked[0][1]).model === "gemma3:4b" && JSON.parse(asked[0][1]).id === RID, asked);
-  let sawLive = false, sawEmptyHidden = false;
+  let sawLive = false, sawEmptyHidden = false, sawChoosing = false, sawNextOnServer = null;
   const t0 = Date.now();
-  while (Date.now() - t0 < 30000 && vis("ai-run")) {
+  while (Date.now() - t0 < 40000 && vis("ai-run")) {
     const live = d.querySelector("#ask-list .aska.live");
     if (live && /견적서/.test(live.textContent)) sawLive = true;
     if (!vis("ask-empty") && d.querySelector("#ask-list .askq")) sawEmptyHidden = true;
+    const it = d.querySelectorAll("#ask-list .askitem");
+    if (!sawChoosing && $("ai-status").textContent === "답을 다 썼어요. 이어서 물어볼 질문을 고르는 중…" && it.length === 1 &&
+        !it[0].querySelector(".aska.live") && /견적서는 금요일까지/.test(it[0].querySelector(".aska").textContent) &&
+        /고르는 중/.test((it[0].querySelector(".asknext .note") || {}).textContent || "")) {
+      sawChoosing = true;
+      sawNextOnServer = (await server("/api/record?id=" + RID)).asks;
+    }
     await sleep(80);
   }
   check("the question shows at once and the answer streams in", sawLive && sawEmptyHidden);
+  check("the finished answer shows (not dashed) while the next questions are picked", sawChoosing);
+  check("the answer is already stored while the next questions are picked", !!sawNextOnServer && sawNextOnServer.length === 1 && sawNextOnServer[0].next.length === 0, sawNextOnServer);
   check("answer in the list when done", await until(() => d.querySelectorAll("#ask-list .askitem").length === 1 && !d.querySelector("#ask-list .aska.live"), 5000));
   const ans = d.querySelector("#ask-list .aska");
   check("answer text kept, late time mark dropped", /견적서는 금요일까지/.test(ans.textContent) && !/9:59:59/.test(ans.textContent), ans.textContent);
@@ -121,7 +130,14 @@ function makeRecord(rid, title, script, duration, extra) {
   }
   check("question tab gets a dot", !!$("tab-ask").querySelector(".dot"));
   check("starters hide once there is a list", !vis("ask-empty"));
-  check("stored on the server", (await server("/api/record?id=" + RID)).asks.length === 1);
+  const stored1 = (await server("/api/record?id=" + RID)).asks;
+  check("stored on the server", stored1.length === 1);
+  const NEXT1 = ["회의실 예약은 누가 하나요?", "다음 회의는 언제인가요?", "견적서는 누구에게 보내나요?"];
+  const nb = Array.from(d.querySelectorAll("#ask-list .askitem .asknext .js-ask-next"));
+  check("three next questions as buttons under the answer (cleaned, no repeat of the question)", nb.map(b => b.textContent).join("|") === NEXT1.join("|"), nb.map(b => b.textContent));
+  check("next buttons sit under the answer and are on while nothing runs", nb.length === 3 && nb.every(b => b.closest(".askitem") === d.querySelector("#ask-list .askitem") && !b.disabled && b.type === "button") &&
+    !d.querySelector("#ask-list .asknext .note"));
+  check("next questions are stored with the entry", JSON.stringify(stored1[0].next) === JSON.stringify(NEXT1), stored1[0]);
 
   // 입력해서 묻고, 도중에 그만두기
   $("ask-input").value = "회의실 예약은 누가 하나요?";
@@ -134,12 +150,28 @@ function makeRecord(rid, title, script, duration, extra) {
   await sleep(300);
   $("btn-ai-cancel").click();
   check("stop returns to ready and keeps the old list", await until(() => vis("ai-ready") && !vis("ai-run"), 8000) && d.querySelectorAll("#ask-list .askitem").length === 1);
+  check("next buttons come back on after the stop", d.querySelectorAll("#ask-list .js-ask-next").length === 3 && !d.querySelector("#ask-list .js-ask-next").disabled);
+
+  // 이어서 물어보기 단추를 누르면 바로 묻는다. 질문을 고르는 동안 그만두면 답은 남고 질문은 보이지 않는다
+  const nAsked = asked.length;
+  d.querySelectorAll("#ask-list .js-ask-next")[1].click();
+  check("pressing a next question asks it at once", asked.length === nAsked + 1 && JSON.parse(asked[nAsked][1]).q === "다음 회의는 언제인가요?" && JSON.parse(asked[nAsked][1]).id === RID, asked.slice(nAsked));
+  check("all question buttons are off while it answers", await until(() => vis("ai-run"), 5000) && Array.from(d.querySelectorAll(".js-ask-next")).every(b => b.disabled) && $("btn-ask").disabled);
+  check("it reaches the picking step", await until(() => $("ai-status").textContent === "답을 다 썼어요. 이어서 물어볼 질문을 고르는 중…", 30000), $("ai-status").textContent);
+  $("btn-ai-cancel").click();
+  check("stopping while picking keeps the answer", await until(() => vis("ai-ready") && !vis("ai-run") && d.querySelectorAll("#ask-list .askitem").length === 2, 10000), $("ask-list").textContent);
+  const it2 = d.querySelectorAll("#ask-list .askitem")[1];
+  check("the kept answer has no next questions and is not dashed", it2.querySelector(".askq").textContent === "다음 회의는 언제인가요?" && !!it2.querySelector(".aska").textContent.trim() &&
+    !it2.querySelector(".aska.live") && !it2.querySelector(".asknext"), it2.textContent);
+  const stored2 = (await server("/api/record?id=" + RID)).asks;
+  check("the stopped one is stored with no next questions", stored2.length === 2 && stored2[1].q === "다음 회의는 언제인가요?" && stored2[1].next.length === 0 && stored2[0].next.length === 3, stored2);
 
   // 다른 기록에는 그 기록의 질문만
   await w.sorigul.openRecord(RID2);
   await until(() => $("rec-title") && vis("view-rec"), 3000);
   w.sorigul.setDocTab("ask");
   check("another record shows its own list", await until(() => d.querySelectorAll("#ask-list .askitem").length === 1 && /예전 답/.test($("ask-list").textContent), 3000), $("ask-list").textContent);
+  check("an old entry without next questions shows no next buttons", !d.querySelector("#ask-list .asknext"));
 
   // 문서 탭은 그대로: 질문 탭에서 돌아오면 글과 아래 단추가 다시 보인다
   $("tab-summary").click();
@@ -171,6 +203,7 @@ function makeRecord(rid, title, script, duration, extra) {
   await until(() => vis("ai-ready") && !vis("ai-run"), 8000);
 
   // 휴대폰 너비: 탭 줄이 넘치면 옆으로 밀린다
+  check("next buttons wrap and stay inside a phone-width answer", /\.asknext \{[^}]*flex-wrap: wrap;/.test(html) && /\.asknext button \{[^}]*max-width: 100%;[^}]*white-space: normal;/.test(html));
   check("phone width rules for the tab row", /@media \(max-width: 760px\)[\s\S]*?\.tabs \{ overflow-x: auto; \}/.test(html));
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));

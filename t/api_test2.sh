@@ -101,6 +101,8 @@ check "state lists cohere engine (not installed)" "$(C "$B/api/state" | J 'd["en
 check "state models has cohere" "$(C "$B/api/state" | J '[d["models"]["cohere"], d["model_mb"]["cohere"], sorted(d["models"])]')" '[false, 933, ["accurate", "cohere", "fast"]]'
 check "start cohere not installed -> 400 + text" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&quality=cohere"; echo -n ' '; body | J '"Cohere 엔진 설치" in d["error"] and "설치되지 않았어요" in d["error"]')" "400 true"
 check "start unknown quality still 400" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&quality=best")" "400"
+check "start bad summary form" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&auto=summary&form=essay"; echo -n ' '; body | J 'd["error"]')" "400 설정이 올바르지 않아요."
+check "start 내 틀 with no saved headings" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&auto=all&form=custom"; echo -n ' '; body | J '"내 틀" in d["error"]')" "400 true"
 check "server still fine after refused cohere" "$(C "$B/api/ping" | J 'd["app"]')" "sorigul"
 check "no job after rejected starts" "$(C "$B/api/state" | J 'd["job"]')" "null"
 
@@ -108,7 +110,7 @@ echo "== start with folder + vocab + memo + auto=all (AI model not pulled yet)"
 MEMO_ENC=$($PY -c 'import urllib.parse; print(urllib.parse.quote("첫 메모 & 둘째=줄\n끝"))')
 check "start ok" "$(C -X POST --data-binary @"$ROOT/t/녹음_테스트.m4a" "$B/api/start?name=%EC%A3%BC%EA%B0%84%ED%9A%8C%EC%9D%98.M4A&lang=ko&quality=fast&folder=%ED%9A%8C%EC%82%AC&vocab=1&auto=all&memo=$MEMO_ENC" | J 'd["ok"]')" "true"
 check "job hotwords (FAKE view)" "$(C "$B/api/state" | J 'd["job"]["hotwords"]')" "소리글 김민지"
-check "job options in view" "$(C "$B/api/state" | J '[d["job"]["folder"], d["job"]["vocab"], d["job"]["auto"]]')" '["회사", true, "all"]'
+check "job options in view" "$(C "$B/api/state" | J '[d["job"]["folder"], d["job"]["vocab"], d["job"]["auto"], d["job"]["form"]]')" '["회사", true, "all", "meeting"]'
 wait_job done
 ST=$(C "$B/api/state")
 check "ai job already there at done" "$(echo "$ST" | J 'd["ai_job"] is not None and d["ai_job"]["kinds"]')" '["summary", "minutes", "tasks"]'
@@ -118,6 +120,7 @@ echo "record: $RID"
 check "busy upload while auto AI runs" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3")" "409"
 wait_ai done
 check "auto AI made three docs" "$(C "$B/api/state" | J 'd["ai_job"]["done_kinds"]')" '["summary", "minutes", "tasks"]'
+check "auto summary in the meeting form when none is given" "$(C "$B/api/state" | J 'd["ai_job"]["form"]')" "meeting"
 C -X POST "$B/api/ai/reset" >/dev/null; C -X POST "$B/api/reset" >/dev/null
 C "$B/api/record?id=$RID" > "$TMPF/rec.json"
 check "record docs all filled" "$(J 'all(d["docs"][k]["text"] for k in ("summary","minutes","tasks"))' < "$TMPF/rec.json")" "true"

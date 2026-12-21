@@ -908,8 +908,9 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords="", speakers="", terms=None):
+                 hotwords="", speakers="", terms=None, form="meeting"):
         self.id = uuid.uuid4().hex
+        self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
         self.speakers = speakers  # 말한 사람 나누기: "" (안 함), "auto", "2".."8"
         self.spk_progress = 0.0
@@ -966,7 +967,7 @@ class Job:
                 "n_segments": len(self.segments), "segments": self.segments[since:],
                 "quality": self.quality, "lang": self.lang,
                 "folder": self.folder, "vocab": bool(self.vocab), "auto": self.auto,
-                "auto_started": self.auto_started,
+                "auto_started": self.auto_started, "form": self.form,
                 "speakers": self.speakers, "spk_progress": round(self.spk_progress, 3),
                 "spk_count": self.spk_count, "spk_error": self.spk_error,
                 "terms": len(self.terms),
@@ -4102,13 +4103,17 @@ def auto_ai(job, rec):
         model = ai_status_view()["chosen"]
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model or ""):
             return
+        form = getattr(job, "form", "meeting")
+        if form == "custom" and not get_settings()["summary_heads"]:
+            log("auto ai skipped: no custom headings")    # 시작한 뒤에 '내 틀' 소제목을 모두 지운 경우
+            return
         with _state_lock:
             if _ai_job is not None and _ai_job.active:
                 return
-            ai = AiJob(rec["id"], kinds, model)
+            ai = AiJob(rec["id"], kinds, model, form)
             _ai_job = ai
         update_settings({"ai_model": model})
-        log("auto ai job start:", rec["id"], ",".join(kinds), model)
+        log("auto ai job start:", rec["id"], ",".join(kinds), model, form)
         threading.Thread(target=run_ai_job, args=(ai,), daemon=True).start()
         job.set(auto_started=True)
     except Exception:
@@ -4130,6 +4135,9 @@ ASK_TOKENS = 400            # 답의 길이(토큰)
 ASK_NEAR = 30               # 답의 시각 표시가 읽힌 부분에서 이만큼(초) 넘게 벗어나면 뗀다
 ASK_NOT_FOUND = "이 녹음에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
 ASK_BUSY = "AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."
+ASK_NEXT_MAX = 3            # 답 아래에 보여 주는 '이어서 물어보기' 질문의 수
+ASK_NEXT_CHARS = 40         # 그 질문 하나의 글자 수
+ASK_NEXT_TOKENS = 80        # 그 질문들을 고르는 짧은 부탁의 길이(토큰)
 
 _ASK_HEAD = re.compile(r"^\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]\s?(.*)$", re.S)
 _ASK_SPK = re.compile(r"^([^:\[\]\n]{1,20}): ")
@@ -4271,7 +4279,8 @@ def ask_context(rec, question):
     return {"chunks": ask_pick(chunks, question), "summary": ask_summary(rec)}
 
 
-def prompt_ask(rec, question, ctx):
+def ask_head(rec, question, ctx):
+    """답을 쓸 때와 이어서 물어볼 질문을 고를 때 똑같이 앞에 두는 부분. 앞부분이 같으면 Ollama 가 읽어 둔 것을 다시 쓴다."""
     p = ("아래는 녹음을 받아쓴 글에서 질문과 관련 있어 보이는 부분만 시간 순서대로 뽑은 것입니다. "
          "부분과 부분 사이에는 빠진 이야기가 있을 수 있습니다.\n%s\n\n" % meeting_header(rec))
     p += spk_rule(rec)
@@ -4279,6 +4288,11 @@ def prompt_ask(rec, question, ctx):
         p += "[이미 만든 요약]\n%s\n[요약 끝]\n\n" % ctx["summary"]
     p += "[뽑은 부분]\n%s\n[뽑은 부분 끝]\n\n" % "\n…\n".join(c["text"] for c in ctx.get("chunks") or [])
     p += "[질문]\n%s\n\n" % question
+    return p
+
+
+def prompt_ask(rec, question, ctx):
+    p = ask_head(rec, question, ctx)
     p += ("위 [뽑은 부분]%s에 있는 내용만으로 [질문]에 답하세요.\n"
           "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
           "- 근거가 된 부분의 시각 표시를 [12:40] 이나 [1:02:03] 처럼 대괄호째 문장 끝에 붙이세요. "
@@ -4328,14 +4342,83 @@ def record_asks(rec):
     for a in items:
         if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str):
             at = a.get("at")
-            out.append({"q": a["q"], "a": a["a"], "at": at if isinstance(at, (int, float)) else 0})
+            nxt = a.get("next") if isinstance(a.get("next"), list) else []
+            out.append({"q": a["q"], "a": a["a"], "at": at if isinstance(at, (int, float)) else 0,
+                        "next": [x for x in nxt if isinstance(x, str) and x.strip()][:ASK_NEXT_MAX]})
     return out[-ASK_KEEP:]
 
 
-def add_ask(rid, q, a):
+def add_ask(rid, q, a, at=None):
+    at = time.time() if at is None else at
+
     def change(rec):
-        rec["asks"] = (record_asks(rec) + [{"q": q, "a": a, "at": time.time()}])[-ASK_KEEP:]
+        rec["asks"] = (record_asks(rec) + [{"q": q, "a": a, "at": at, "next": []}])[-ASK_KEEP:]
     return update_record(rid, change)
+
+
+def set_ask_next(rid, q, at, nxt):
+    """이미 저장한 답에 '이어서 물어보기' 질문을 붙인다. 그 사이에 목록을 지웠으면 아무것도 하지 않는다."""
+    def change(rec):
+        items = record_asks(rec)
+        for a in items:
+            if a["q"] == q and a["at"] == at:
+                a["next"] = list(nxt)[:ASK_NEXT_MAX]
+        rec["asks"] = items
+    return update_record(rid, change)
+
+
+_NEXT_NUM = re.compile(r"^\s*(?:[-*•·▪◦]+|\(?\d{1,2}[.)．、]|\d{1,2}\s*[.)]|[①-⑩])\s*")
+_NEXT_LABEL = re.compile(r"^(?:다음\s*)?(?:추천\s*)?질문\s*\d*\s*[:：]\s*")
+_NEXT_QUOTES = "\"'“”‘’「」『』`*"
+_NEXT_END = re.compile(r"(?:나요|까요|가요|은가|는가|을까|를까|인가|던가|는지요|니|냐)$")   # 물음표를 빠뜨린 질문
+
+
+def _ask_key(text):
+    return re.sub(r"[\s?？.!,~·…'\"“”‘’]+", "", text or "")
+
+
+def clean_next_questions(text, question, asked=()):
+    """AI가 고른 '이어서 물어보기' 질문 다듬기: 한 줄에 하나, 물음표로 끝나는 진짜 질문, ASK_NEXT_CHARS 자 안쪽.
+    번호와 따옴표는 떼고, 방금 물은 질문(그리고 이미 물어본 질문)이나 서로 같은 것은 뺀다. 쓸 만한 것이 없으면 []."""
+    out, seen = [], set(_ask_key(q) for q in list(asked) + [question])
+    for line in (text or "").split("\n"):
+        t = CTRL_RE.sub(" ", line).strip()
+        for _ in range(3):
+            t = _NEXT_NUM.sub("", t)
+            t = _NEXT_LABEL.sub("", t)
+            t = t.strip().strip(_NEXT_QUOTES).strip()
+        t = STAMP_RE.sub("", t)
+        t = " ".join(t.split()).replace("？", "?")
+        t = re.sub(r"\s+\?", "?", t)
+        t = t.strip(_NEXT_QUOTES).strip()
+        if not t.endswith("?"):
+            if not _NEXT_END.search(t.rstrip(".!")):
+                continue
+            t = t.rstrip(".!") + "?"
+        t = re.sub(r"\?+$", "?", t)
+        body = t[:-1].strip()
+        if len(body) < 3 or len(t) > ASK_NEXT_CHARS or "?" in body or not re.search(r"[가-힣A-Za-z]", body):
+            continue
+        key = _ask_key(t)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(t)
+        if len(out) >= ASK_NEXT_MAX:
+            break
+    return out
+
+
+def prompt_next(rec, question, ctx, answer):
+    """답을 쓴 뒤 이어서 물어볼 만한 질문을 고르는 짧은 부탁. 앞부분은 답을 쓸 때와 똑같다."""
+    p = ask_head(rec, question, ctx)
+    p += "[답]\n%s\n\n" % answer
+    p += ("[이어서 물어볼 질문]\n위 [질문]과 [답]을 읽은 사람이 이 녹음에 이어서 물어볼 만한 질문을 세 개 쓰세요.\n"
+          "- [뽑은 부분]%s에 답이 있을 만한 것만 쓰세요.\n"
+          "- 한 줄에 질문 하나, 물음표로 끝나는 짧은 한국어 질문으로 쓰고, 한 질문은 30자 안쪽으로 쓰세요.\n"
+          "- [질문]과 같은 질문은 쓰지 마세요. 번호, 따옴표, 머리말, 설명은 쓰지 마세요."
+          % ("이나 [이미 만든 요약]" if ctx.get("summary") else ""))
+    return p
 
 
 def clear_asks(rid):
@@ -4348,12 +4431,14 @@ class AskJob(AiJob):
         AiJob.__init__(self, rid, ["ask"], model)
         self.question = question
         self.answer = ""
+        self.next = []            # 이어서 물어볼 질문 (답을 쓴 뒤 고른다)
 
     def snapshot(self):
         d = AiJob.snapshot(self)
         with self.lock:
             d["question"] = self.question
             d["answer"] = self.answer
+            d["next"] = list(self.next)
         return d
 
 
@@ -4374,9 +4459,31 @@ def run_ask_job(job):
             job.set(status="writing", kind="ask", text="", step=0, steps=0)
             reply = ai_chat(job, prompt_ask(rec, job.question, ctx), max_tokens=ASK_TOKENS)
             answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
-        add_ask(job.rid, job.question, answer)
-        job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
-        log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
+        at = time.time()
+        rec = add_ask(job.rid, job.question, answer, at)
+        if answer == ASK_NOT_FOUND:
+            job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
+            log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
+            return
+        # 답은 이미 저장했고 화면에도 보인다 (status "next"). 이어서 물어볼 질문은 짧은 부탁 하나로 따로 고른다.
+        # 이 부탁이 실패하거나 멈춰도 답은 그대로 남고, 질문을 보이지 않을 뿐이다.
+        job.set(answer=answer, text=answer, done_kinds=["ask"], status="next", kind="next")
+        nxt = []
+        try:
+            reply = ai_chat(job, prompt_next(rec, job.question, ctx, answer), max_tokens=ASK_NEXT_TOKENS, live=False)
+            nxt = clean_next_questions(reply, job.question, [a["q"] for a in record_asks(rec)])
+        except Cancelled:
+            log("ask next cancelled:", job.rid)
+        except Exception:
+            log("ask next failed:", traceback.format_exc())
+        if nxt:
+            try:
+                set_ask_next(job.rid, job.question, at, nxt)
+            except Exception:
+                log("ask next save failed:", traceback.format_exc())
+                nxt = []
+        job.set(next=nxt, status="done", t_end=time.time())
+        log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "%d next" % len(nxt), "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
         job.set(status="cancelled", t_end=time.time())
         log("ask cancelled:", job.rid)
@@ -6625,9 +6732,13 @@ class Handler(BaseHTTPRequestHandler):
         except UserError as e:
             self._drain()
             return self._send(400, {"error": str(e)})
-        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None:
+        form = q.get("form") or "meeting"       # 자동으로 만드는 요약의 틀. 없으면 회의 (예전과 같다)
+        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS:
             self._drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
+        if form == "custom" and auto != "none" and not get_settings()["summary_heads"]:
+            self._drain()
+            return self._send(400, {"error": "‘내 틀’의 소제목을 먼저 적고 저장해 주세요."})
         if speakers and not speakers_ready():
             self._drain()
             return self._send(400, {"error": SPK_MISSING})
@@ -6660,7 +6771,7 @@ class Handler(BaseHTTPRequestHandler):
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms)
+                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form)
                 _current = job
         if busy:
             self._drain()
@@ -6686,7 +6797,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self._send(500, {"error": job.error})
-        log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto,
+        log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto, "form=" + form,
             "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms))
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})

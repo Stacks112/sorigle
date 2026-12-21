@@ -191,8 +191,64 @@ class Clean(unittest.TestCase):
         self.assertEqual(len(s.clean_question("가" * s.ASK_Q_MAX)), s.ASK_Q_MAX)
 
 
+class Next(unittest.TestCase):
+    """답 아래의 '이어서 물어보기' 질문."""
+    def test_cleanup(self):
+        reply = ("1. 견적서는 언제까지 보내나요?\n2) \"회의실 예약은 누가 하나요?\"\n- 다음 회의는 언제인가요\n"
+                 "3. 회의실 예약은 누가 하나요?\n이 질문은 아주 길어서 사십 자를 훌쩍 넘어 버리기 때문에 빠져야 하는 질문인가요?\n"
+                 "견적서 금액이 정리돼 있습니다.\n4. 견적서는 누구에게 보내나요?\n5. 예산은 얼마인가요?\n")
+        got = s.clean_next_questions(reply, "견적서는 언제까지 보내나요?")
+        self.assertEqual(got, ["회의실 예약은 누가 하나요?", "다음 회의는 언제인가요?", "견적서는 누구에게 보내나요?"])
+        for q in got:
+            self.assertLessEqual(len(q), s.ASK_NEXT_CHARS)
+            self.assertTrue(q.endswith("?"))
+            self.assertNotIn("\n", q)
+
+    def test_marks_quotes_stamps_and_labels_are_removed(self):
+        reply = "질문 1: 「예산은 누가 보나요？」\n② ‘회의는 몇 시에 끝났나요?’ [00:12]\n**다음 일정은 언제야?**\n- 정말요? 그럼 언제요?"
+        self.assertEqual(s.clean_next_questions(reply, "무엇을 정했나요?"),
+                         ["예산은 누가 보나요?", "회의는 몇 시에 끝났나요?", "다음 일정은 언제야?"])
+
+    def test_repeats_of_the_question_or_of_earlier_ones_are_dropped(self):
+        reply = "견적서는 언제 까지 보내나요\n회의실은 누가 잡나요?\n회의실은 누가  잡나요?"
+        self.assertEqual(s.clean_next_questions(reply, "견적서는 언제까지 보내나요?", ["회의실은 누가 잡나요?"]), [])
+        self.assertEqual(s.clean_next_questions(reply, "다른 질문?"), ["견적서는 언제 까지 보내나요?", "회의실은 누가 잡나요?"])
+
+    def test_nothing_usable(self):
+        for reply in ("", "잘 모르겠습니다.", "?", "1. ?\n2. 가?", "녹음에서 이 내용은 찾지 못했어요."):
+            self.assertEqual(s.clean_next_questions(reply, "무엇을 정했나요?"), [], reply)
+
+    def test_prompt_shares_the_answer_prompt_head(self):
+        rec = {"title": "지어낸 회의", "segments": []}
+        ctx = {"chunks": [{"start": 5, "end": 9, "text": "[00:05] 가: 하나"}], "summary": ""}
+        ask = s.prompt_ask(rec, "무엇을 정했나요?", ctx)
+        nxt = s.prompt_next(rec, "무엇을 정했나요?", ctx, "하나를 정했어요. [00:05]")
+        head = s.ask_head(rec, "무엇을 정했나요?", ctx)
+        self.assertTrue(ask.startswith(head) and nxt.startswith(head))      # 앞부분이 같아 Ollama 가 읽어 둔 것을 다시 쓴다
+        self.assertIn("[답]\n하나를 정했어요. [00:05]", nxt)
+        self.assertIn("[이어서 물어볼 질문]", nxt)
+        self.assertIn("세 개", nxt)
+        self.assertNotIn("[이어서 물어볼 질문]", ask)
+
+
 class Store(unittest.TestCase):
     RID = "20261219-100000-aaaaaa"
+
+    def test_next_is_kept_with_the_entry(self):
+        rid = "20261219-100002-cccccc"
+        old = [{"q": "예전 질문", "a": "예전 답", "at": 5}, {"q": "깨진 다음", "a": "답", "at": 6, "next": "문자열"},
+               {"q": "섞인 다음", "a": "답", "at": 7, "next": ["좋은 질문인가요?", 3, "", "둘째?", "셋째?", "넷째?"]}]
+        make_record(s.RECORDS_DIR, rid, "[00:00] 가: 나", 10, asks=old)
+        got = s.record_view(s.load_record(rid))["asks"]
+        self.assertEqual([x["next"] for x in got], [[], [], ["좋은 질문인가요?", "둘째?", "셋째?"]])   # 예전 기록에는 없다
+        rec = s.add_ask(rid, "새 질문", "새 답", 123.5)
+        self.assertEqual(s.record_asks(rec)[-1], {"q": "새 질문", "a": "새 답", "at": 123.5, "next": []})
+        rec = s.set_ask_next(rid, "새 질문", 123.5, ["하나?", "둘?"])
+        self.assertEqual(s.record_asks(rec)[-1]["next"], ["하나?", "둘?"])
+        self.assertEqual(s.record_asks(rec)[0], {"q": "예전 질문", "a": "예전 답", "at": 5, "next": []})
+        s.clear_asks(rid)
+        rec = s.set_ask_next(rid, "새 질문", 123.5, ["하나?"])          # 그 사이에 지웠으면 아무것도 되살리지 않는다
+        self.assertEqual(s.record_asks(rec), [])
 
     def test_keep_newest_and_clear(self):
         old = [{"q": "q%d" % i, "a": "a%d" % i, "at": i} for i in range(s.ASK_KEEP)] + ["깨진 것", {"q": 1, "a": "x"}]
@@ -332,12 +388,20 @@ class Api(unittest.TestCase):
         self.assertTrue(s.STAMP_RE.search(job["answer"]), job["answer"])        # 뽑은 부분의 시각은 남고
         self.assertNotIn("9:59:59", job["answer"])                              # 녹음보다 늦은 시각은 뗐다
         chats = srv.chats()[before:]
-        self.assertEqual(len(chats), 1)
+        self.assertEqual(len(chats), 2)                                          # 답 하나, 그리고 이어서 물어볼 질문을 고르는 짧은 부탁 하나
         self.assertLessEqual(chats[0]["chars"], s.ASK_BUDGET + 1500)            # 받아쓴 글을 통째로 보내지 않는다
         self.assertEqual(chats[0]["options"]["num_predict"], s.ASK_TOKENS)
+        self.assertEqual(chats[1]["options"]["num_predict"], s.ASK_NEXT_TOKENS)
+        self.assertEqual(chats[1]["head"], chats[0]["head"])
+        # 답은 다음 질문을 고르기 전에 이미 저장되고 보인다
+        nexting = [x for x in seen if x and x["status"] == "next"]
+        self.assertTrue(nexting)
+        self.assertEqual((nexting[0]["answer"], nexting[0]["text"], nexting[0]["next"]), (job["answer"], job["answer"], []))
+        self.assertEqual(job["next"], ["회의실 예약은 누가 하나요?", "다음 회의는 언제인가요?", "견적서는 누구에게 보내나요?"])
         rec = srv.get("/api/record?id=" + RID)
         self.assertEqual(len(rec["asks"]), 1)
         self.assertEqual((rec["asks"][0]["q"], rec["asks"][0]["a"]), ("견적서는 언제까지 보내나요?", job["answer"]))
+        self.assertEqual(rec["asks"][0]["next"], job["next"])
         self.assertGreater(rec["asks"][0]["at"], 0)
         self.assertEqual(rec["docs"]["summary"], {"text": ""})                   # 문서는 건드리지 않았다
 
@@ -366,14 +430,14 @@ class Api(unittest.TestCase):
         self.assertEqual(job["status"], "done", job)
         self.assertIn("[00:20]", job["answer"])
         chat = srv.chats()[before:]
-        self.assertEqual(len(chat), 1)
+        self.assertEqual([c["options"]["num_predict"] for c in chat], [s.ASK_TOKENS, s.ASK_NEXT_TOKENS])
 
     def test_5_nothing_found_does_not_ask_the_ai(self):
         srv = self.srv
         before = len(srv.chats())
         self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "Zebra Quokka"})[0], 200)
         job, _ = srv.wait_ai()
-        self.assertEqual((job["status"], job["answer"]), ("done", s.ASK_NOT_FOUND))
+        self.assertEqual((job["status"], job["answer"], job["next"]), ("done", s.ASK_NOT_FOUND, []))
         self.assertEqual(len(srv.chats()), before)
         self.assertEqual(srv.get("/api/record?id=" + RID)["asks"][-1]["a"], s.ASK_NOT_FOUND)
 
@@ -383,6 +447,36 @@ class Api(unittest.TestCase):
         srv.wait_ai()
         asks = srv.get("/api/record?id=" + RID_FULL)["asks"]
         self.assertEqual((len(asks), asks[0]["q"], asks[-1]["q"]), (s.ASK_KEEP, "q1", "Zebra"))
+
+    def test_6b_cancel_while_choosing_next_keeps_the_answer(self):
+        srv = self.srv
+        n = len(srv.get("/api/record?id=" + RID)["asks"])
+        self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "다음 회의는 언제인가요?"})[0], 200)
+        end = time.time() + 30
+        while time.time() < end:
+            job = srv.get("/api/state")["ai_job"]
+            if job["status"] in ("next", "done", "error", "cancelled"):
+                break
+            time.sleep(0.05)
+        self.assertEqual(job["status"], "next", job)
+        self.assertTrue(job["answer"])
+        asks = srv.get("/api/record?id=" + RID)["asks"]                     # 고르는 동안 이미 저장돼 있다
+        self.assertEqual((len(asks), asks[-1]["a"], asks[-1]["next"]), (n + 1, job["answer"], []))
+        self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "또"})[1]["error"], s.ASK_BUSY)
+        self.assertEqual(srv.post("/api/ai/cancel")[0], 200)
+        job, _ = srv.wait_ai()
+        self.assertEqual((job["status"], job["next"]), ("done", []))         # 멈춰도 답은 남는다
+        asks = srv.get("/api/record?id=" + RID)["asks"]
+        self.assertEqual((len(asks), asks[-1]["q"], asks[-1]["next"]), (n + 1, "다음 회의는 언제인가요?", []))
+
+    def test_6c_nothing_usable_shows_none(self):
+        srv = self.srv
+        before = len(srv.chats())
+        self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "견적서 아무거나 알려 줘"})[0], 200)
+        job, _ = srv.wait_ai()
+        self.assertEqual((job["status"], job["next"]), ("done", []))
+        self.assertEqual(len(srv.chats()) - before, 2)
+        self.assertEqual(srv.get("/api/record?id=" + RID)["asks"][-1]["next"], [])
 
     def test_7_bad_requests(self):
         srv = self.srv

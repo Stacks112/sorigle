@@ -207,6 +207,10 @@ Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|aut
 - `folder`: "" or an existing folder name; unknown -> 400 `"그런 폴더가 없어요."`
 - `vocab`: `0` | `1` (default 0). With 1 and a non-empty word list the words are passed to Whisper as hotwords.
 - `auto`: `none` | `summary` | `all` (default none). Other values -> 400 `"설정이 올바르지 않아요."`
+- `form` (요약 틀 of the automatic 요약): `meeting` (default when missing or empty) | `lecture` | `interview` | `call` |
+  `custom`. Other values -> 400 `"설정이 올바르지 않아요."`. `custom` with `auto=summary|all` and no saved `summary_heads`
+  -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."` (the same text as `/api/ai/start`). The job keeps it and shows
+  `"form"` in `/api/state`'s `job`. With `auto=none` it is checked but changes nothing.
 - `memo`: URL-encoded UTF-8 text, max 5000 chars, else 400 `"메모가 너무 길어요. 5000자까지 쓸 수 있어요."`
   (`encodeURIComponent` it; the whole URL must stay under ~60 KB).
 `folder` and `memo` are copied into the new record.
@@ -229,6 +233,8 @@ with the chosen model (`ai.chosen`: last used model, else the default). It is st
 transcription job turns `done`, so the first `/api/state` that shows `job.status == "done"` already shows
 `ai_job` (status `starting`/`pulling`/`writing`...). If the AI is not running or the script is shorter
 than 20 chars, nothing is started (no error). Note: while that AI job runs, a new upload gets 409.
+The automatic job uses the job's `form` exactly as `/api/ai/start&form=` would (for `custom` the headings saved when the
+AI job starts; if they were all removed while transcribing, no AI job is started). `meeting` gives the same 요약 as before.
 
 ## GET /api/state?since=N[&ai=1]
 `{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
@@ -389,15 +395,23 @@ The page can ask a question about one record; the local AI answers from the tran
   `/api/ai/start` and `/api/start` answer 409 while a question is being answered (their existing texts).
 - The work is an ordinary `ai_job` in `/api/state` (one AI job at a time): `kinds` = `["ask"]`, `kind` = `"ask"` while
   writing, `text` grows as the answer streams, plus `"question"` and `"answer"` (the cleaned answer once `done`). Statuses
-  `starting|pulling|writing|done|error|cancelled`. Cancel with `POST /api/ai/cancel`, forget with `POST /api/ai/reset`.
-  On `done` the pair is already stored in the record; on `error`/`cancelled` nothing is stored.
+  `starting|pulling|writing|next|done|error|cancelled`. Cancel with `POST /api/ai/cancel`, forget with `POST /api/ai/reset`.
+  On `next` and `done` the pair is already stored in the record; on `error`/`cancelled` nothing is stored.
+- Next questions (이어서 물어보기): once the answer is stored the job turns `next` (`kind` `"next"`, `answer`/`text` = the
+  answer, `next` = `[]`, still active, so other AI work waits) and makes ONE more short call (`prompt_next`, same head as
+  `prompt_ask` plus `[답]`, `num_predict` = `ASK_NEXT_TOKENS` = 80, not streamed into `text`). The reply is cleaned
+  (`clean_next_questions`): one per line, numbering/bullets/labels/quotes/stamps removed, must end in `?` (a Korean
+  question ending without `?` gets one), at most `ASK_NEXT_CHARS` = 40 chars, no repeat of the question, of earlier
+  questions of this record or of each other; at most `ASK_NEXT_MAX` = 3. They are saved on the entry (`set_ask_next`)
+  and the job ends `done` with `"next": [...]`. Nothing usable, a failure or a cancel during `next` -> `done` with
+  `next: []`; the answer stays. `ASK_NOT_FOUND` answers skip the extra call.
 
 ### POST /api/ask/clear   (JSON body `{"id"}`)
 -> 200 `{"ok": true, "asks": []}`. 404 unknown id; 409 `"답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."` while this record's
 question is being answered.
 
 ### Record
-`GET /api/record` adds `"asks": [{"q", "a", "at" (unix s)}, ...]`, oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
+`GET /api/record` adds `"asks": [{"q", "a", "at" (unix s), "next": [str, ...]}, ...]` (`next` is `[]` for older entries), oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
 Stored on disk under the same key; records without it give `[]`; malformed entries are skipped.
 
 ### How an answer is made (`run_ask_job`)
@@ -426,7 +440,7 @@ was put to sleep while answering never restarts documents or re-asks the questio
   (면담·인터뷰), `call` (통화·상담), `custom` (내 틀). Anything else -> 400 `"요약 틀이 올바르지 않아요."`.
   `custom` with `summary` in `kinds` and no saved `summary_heads` -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`.
   The form is checked even when `kinds` has no `summary`, but then it changes nothing. 회의록 and 할 일 never use it.
-  `/api/start`'s automatic summary (`auto=summary|all`) always uses `meeting`.
+  `/api/start`'s automatic summary (`auto=summary|all`) uses `/api/start`'s `form` (default `meeting`).
 - `ai_job` snapshot adds `"form"`. The job keeps the form, and for `custom` the headings saved when it started.
 - The written 요약 is stored as `docs.summary = {"text", "made", "model", "form", "heads"?}` (`heads` only for `custom`:
   the headings it was written under). `GET /api/record` returns it as is; records made before this have no `form`
@@ -460,7 +474,8 @@ was put to sleep while answering never restarts documents or re-asks the questio
   is cached anywhere, so a form never gets another form's 요약.
 - Web version: `ai_inflight` adds `"form"`; `resumePlan` returns it; `missingDocs(record, kinds, form)` counts a
   요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
-  same form; the resume call sends `&form=`.
+  same form; the resume call sends `&form=`. A transcription cut off by sleep restarts with its whole `/api/start`
+  query (`job_inflight.q`), `form` included, and its automatic 요약 writes `ai_inflight.form` like any other.
 
 ## Translated copies (번역본) — added after 1.4.1, VERSION not bumped
 
