@@ -177,7 +177,9 @@ class ReadFile(unittest.TestCase):
         self.assertEqual(out["terms"], ["가나", "다라"])
         self.assertEqual(list(out["docs"]), ["summary"])
         self.assertEqual(out["docs"]["summary"], {"text": "요약", "made": 0.0})
-        self.assertEqual(out["asks"], [{"q": "가", "a": "나", "at": 0.0, "next": []}])
+        aid = out["asks"][0]["id"]              # id 가 없던 것에는 새로 붙는다
+        self.assertRegex(aid, r"^old-[0-9a-f]{16}$")
+        self.assertEqual(out["asks"], [{"id": aid, "thread": aid, "q": "가", "a": "나", "at": 0.0, "next": []}])
         self.assertEqual((out["quiz"]["items"][0]["t"], len(out["quiz"]["items"])), (359999.0, 1))
         self.assertEqual([len(b) for b in out["slides"]["items"][0]["bullets"]], [200] * 8)
         self.assertEqual(out["rewrites"], {"mail": {"made": 0.0, "text": "가", "of": "minutes"}})

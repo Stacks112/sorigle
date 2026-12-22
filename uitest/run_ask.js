@@ -166,12 +166,50 @@ function makeRecord(rid, title, script, duration, extra) {
   const stored2 = (await server("/api/record?id=" + RID)).asks;
   check("the stopped one is stored with no next questions", stored2.length === 2 && stored2[1].q === "다음 회의는 언제인가요?" && stored2[1].next.length === 0 && stored2[0].next.length === 3, stored2);
 
+  // 이어서 묻기: 추천 질문은 그 답에 이어지고, 한 대화로 묶여 보인다
+  const threads = () => Array.from(d.querySelectorAll("#ask-list .askthread")).map(t => Array.from(t.querySelectorAll(".askitem")).map(x => (x.classList.contains("askfollow") ? ">" : "") + x.querySelector(".askq").textContent));
+  const bar = () => vis("ask-after") ? $("ask-after").firstChild.textContent : "";
+  const typed = q => { $("ask-input").value = q; $("ask-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); };
+  const lastBody = () => JSON.parse(asked[asked.length - 1][1]);
+  const Q1 = "무엇이 결정됐나요?", Q2 = "다음 회의는 언제인가요?", Q3 = "커피는 어땠나요?", Q4 = "그럼 그건 누가 하기로 했어?";
+  check("a plain question carries no after", asked.slice(0, nAsked).every(x => !("after" in JSON.parse(x[1]))), asked);
+  check("a suggested question continues its thread", JSON.parse(asked[nAsked][1]).after === stored2[0].id && stored2[1].after === stored2[0].id && stored2[1].thread === stored2[0].id, stored2);
+  check("the follow-up is attached under its first question", JSON.stringify(threads()) === JSON.stringify([[Q1, ">" + Q2]]), threads());
+  check("the box says what the next question continues", bar() === "앞의 답에 이어서 묻는 중 · “" + Q2 + "”", bar());
+  check("each answer has a continue button", d.querySelectorAll("#ask-list .js-ask-more").length === 2);
+  $("btn-ask-fresh").click();
+  check("새로 묻기 leaves the thread", !vis("ask-after") && d.activeElement === $("ask-input"));
+  typed(Q3);
+  check("a question typed afterwards starts anew", !("after" in lastBody()), lastBody());
+  await until(() => $("ai-status").textContent === "답을 다 썼어요. 이어서 물어볼 질문을 고르는 중…", 30000);
+  $("btn-ai-cancel").click();
+  check("two threads, the newer one last", await until(() => vis("ai-ready") && !vis("ai-run") && JSON.stringify(threads()) === JSON.stringify([[Q1, ">" + Q2], [Q3]]), 10000), threads());
+  check("no continue state after a fresh question", !vis("ask-after"));
+  d.querySelectorAll("#ask-list .js-ask-more")[0].click();
+  check("이어서 묻기 picks that answer and moves to the box", bar() === "앞의 답에 이어서 묻는 중 · “" + Q1 + "”" && d.activeElement === $("ask-input"), bar());
+  typed(Q4);
+  check("the typed follow-up carries after", lastBody().after === stored2[0].id && lastBody().q === Q4, lastBody());
+  check("while it is answered it shows inside its thread, at the bottom", await until(() => JSON.stringify(threads()) === JSON.stringify([[Q3], [Q1, ">" + Q2, ">" + Q4]]) && !!d.querySelector("#ask-list .askfollow .aska.live"), 8000), threads());
+  await until(() => $("ai-status").textContent === "답을 다 썼어요. 이어서 물어볼 질문을 고르는 중…", 30000);
+  const chatLog = (await (await fetch("http://127.0.0.1:" + OPORT + "/__log")).json()).filter(x => x.chat);
+  const last = chatLog.filter(x => x.follow).pop();
+  check("the earlier turn reached the model", !!last && last.turns.length === 2 && last.turns[0] === Q1 && /견적서는 금요일까지/.test(last.turns[1]) && !/\[\d/.test(last.turns[1]), last);
+  $("btn-ai-cancel").click();
+  check("the next question would continue the new answer", await until(() => vis("ai-ready") && !vis("ai-run") && bar().indexOf(Q4) > 0, 10000), bar());
+  check("the long bar and follow-ups stay inside a phone-width box", /\.askafter > span \{[^}]*max-width: 100%;[^}]*text-overflow: ellipsis;/.test(html) && /\.askfollow \{[^}]*min-width: 0;/.test(html));
+  const nBefore = asked.length;
+  await fetch(base + "/api/ask/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: RID }) });      // 다른 창에서 지운 것처럼
+  typed("이것도요?");
+  check("an answer deleted elsewhere: told so, back to a fresh question", await until(() => vis("ai-error") && /새로 물어봐 주세요/.test($("ai-error").textContent) && !vis("ask-after"), 5000) && asked.length === nBefore + 1, $("ai-error").textContent);
+
   // 다른 기록에는 그 기록의 질문만
   await w.sorigul.openRecord(RID2);
   await until(() => $("rec-title") && vis("view-rec"), 3000);
   w.sorigul.setDocTab("ask");
   check("another record shows its own list", await until(() => d.querySelectorAll("#ask-list .askitem").length === 1 && /예전 답/.test($("ask-list").textContent), 3000), $("ask-list").textContent);
   check("an old entry without next questions shows no next buttons", !d.querySelector("#ask-list .asknext"));
+  d.querySelector("#ask-list .js-ask-more").click();
+  check("an old entry can be continued too", vis("ask-after") && /예전 질문/.test($("ask-after").textContent));
 
   // 문서 탭은 그대로: 질문 탭에서 돌아오면 글과 아래 단추가 다시 보인다
   $("tab-summary").click();
@@ -190,6 +228,7 @@ function makeRecord(rid, title, script, duration, extra) {
   confirmAnswer = true;
   $("btn-ask-clear").click();
   check("clear empties the list", await until(() => d.querySelectorAll("#ask-list .askitem").length === 0 && vis("ask-empty"), 3000));
+  check("clearing also ends the continue state", !vis("ask-after"));
   check("cleared on the server", (await server("/api/record?id=" + RID2)).asks.length === 0);
   check("dot goes away", !$("tab-ask").querySelector(".dot"));
 

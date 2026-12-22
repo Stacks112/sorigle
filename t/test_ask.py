@@ -242,10 +242,13 @@ class Store(unittest.TestCase):
         got = s.record_view(s.load_record(rid))["asks"]
         self.assertEqual([x["next"] for x in got], [[], [], ["좋은 질문인가요?", "둘째?", "셋째?"]])   # 예전 기록에는 없다
         rec = s.add_ask(rid, "새 질문", "새 답", 123.5)
-        self.assertEqual(s.record_asks(rec)[-1], {"q": "새 질문", "a": "새 답", "at": 123.5, "next": []})
+        new = s.record_asks(rec)[-1]
+        self.assertRegex(new["id"], r"^[0-9a-f]{32}$")
+        self.assertEqual(new, {"id": new["id"], "thread": new["id"], "q": "새 질문", "a": "새 답", "at": 123.5, "next": []})
         rec = s.set_ask_next(rid, "새 질문", 123.5, ["하나?", "둘?"])
         self.assertEqual(s.record_asks(rec)[-1]["next"], ["하나?", "둘?"])
-        self.assertEqual(s.record_asks(rec)[0], {"q": "예전 질문", "a": "예전 답", "at": 5, "next": []})
+        first = s.record_asks(rec)[0]
+        self.assertEqual(first, {"id": got[0]["id"], "thread": got[0]["id"], "q": "예전 질문", "a": "예전 답", "at": 5, "next": []})
         s.clear_asks(rid)
         rec = s.set_ask_next(rid, "새 질문", 123.5, ["하나?"])          # 그 사이에 지웠으면 아무것도 되살리지 않는다
         self.assertEqual(s.record_asks(rec), [])
@@ -265,6 +268,143 @@ class Store(unittest.TestCase):
     def test_old_record_has_no_asks(self):
         make_record(s.RECORDS_DIR, "20261219-100001-bbbbbb", "[00:00] 가: 나", 10)
         self.assertEqual(s.record_view(s.load_record("20261219-100001-bbbbbb"))["asks"], [])
+
+
+# 이어서 묻기를 넣기 전의 코드가 보내던 요청의 몸통 (SHA-256). 이어서 묻지 않으면 글자 하나 달라지지 않아야 한다.
+GOLD = {
+    "rec": ["b9de7044d32554ef089fba7b91d665f657f780a378be7fe63ddbd922cabe2cb6", "04901ddca0d3e12b27e71aec38ef3dedbb4cdb0e8d7edd7a4ddc7b4e43bd306d"],
+    "doc": ["967c2f975aa8d61550da980bed6516677910d46327e4247a9de65587f08eac22", "736f00ae49290e5d132ca41e0e07a399885339f92e60ff93e8bb8a024ae0bc18"],
+}
+
+
+def talk(*pairs):
+    """앞뒤로 이어진 질문과 답 목록: 첫째부터 i1, i2, …"""
+    return [dict({"id": "i%d" % n, "q": q, "a": a, "thread": "i1"}, **({"after": "i%d" % (n - 1)} if n > 1 else {}))
+            for n, (q, a) in enumerate(pairs, 1)]
+
+
+class Thread(unittest.TestCase):
+    """이어서 묻기: 앞의 대화 모으기, 부탁, 부분 고르기, 저장."""
+    def run_job(self, job, reply="견적서는 언제까지 보내나요?"):
+        sent, keep = [], {k: getattr(s, k) for k in ("ollama_stream", "start_ollama", "model_present", "refresh_ai_status")}
+
+        def stream(_job, _path, payload, on_item, timeout=3600):
+            sent.append(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+            on_item({"message": {"content": reply}})
+        s.ollama_stream, s.start_ollama, s.model_present, s.refresh_ai_status = stream, lambda: True, lambda *a: True, lambda: {"models": []}
+        try:
+            s.run_ask_job(job)
+        finally:
+            for k, v in keep.items():
+                setattr(s, k, v)
+        self.assertEqual(job.status, "done", job.error)
+        return sent
+
+    def small(self, rid, doc=False, asks=None):
+        rec = make_record(s.RECORDS_DIR, rid, "", 120, asks=asks)
+        rec.update({"title": "지어낸 회의", "script": "[00:05] 참석자 1: 견적서는 금요일까지 보냅니다.\n\n[00:40] 참석자 2: 회의실은 제가 잡을게요.",
+                    "docs": {"summary": {"text": "## 한눈에 보기\n- 견적서 이야기 [00:20]"}}})
+        if doc:
+            rec.update({"title": "지어낸 문서", "script": "[p.1] 표지입니다.\n\n[p.2] 견적서 쓰는 법을 적었습니다.", "source": "doc", "pages": 2,
+                        "duration": 0, "segments": [], "docs": {}})
+        (s.RECORDS_DIR / (rid + ".json")).write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
+
+    def test_without_after_the_request_is_the_same_as_before(self):
+        import hashlib
+        for name, rid in (("rec", "20261219-130000-aaaaaa"), ("doc", "20261219-130001-bbbbbb")):
+            self.small(rid, name == "doc")
+            sent = self.run_job(s.AskJob(rid, "견적서는 언제까지 보내나요?", "m"))
+            self.assertEqual([hashlib.sha256(b).hexdigest() for b in sent], GOLD[name])
+
+    def test_chain_is_the_last_three_turns_without_marks(self):
+        items = talk(*[("질문 %d?" % i, "답 %d [00:1%d] [p.3] 끝 [기록 2 12:40]" % (i, i)) for i in range(1, 6)])
+        self.assertEqual(s.ask_turns(items, items[-1]), [{"q": "질문 %d?" % i, "a": "답 %d 끝" % i} for i in (3, 4, 5)])
+        self.assertEqual(s.ask_turns(items, items[0]), [{"q": "질문 1?", "a": "답 1 끝"}])
+        self.assertEqual(s.ask_turns(items, None), [])
+
+    def test_answers_and_the_whole_are_trimmed_oldest_first(self):
+        items = talk(("하나?", "가" * 900), ("둘?", "나" * 900), ("셋?", "다" * 900))
+        got = s.ask_turns(items, items[-1])
+        self.assertEqual([len(t["a"]) for t in got], [s.ASK_TURN_CHARS] * 3)
+        self.assertTrue(got[0]["a"].endswith("…"))
+        items = talk(*[("%d" % i + "물" * 299, "답" * 900) for i in range(3)])
+        got = s.ask_turns(items, items[-1])
+        self.assertEqual([t["q"][0] for t in got], ["1", "2"])                    # 자리가 모자라면 오래된 것부터 빠진다
+        self.assertLessEqual(sum(len(t["q"]) + len(t["a"]) for t in got), s.ASK_THREAD_CHARS)
+
+    def test_holes_and_circles(self):
+        items = talk(("하나?", "1"), ("둘?", "2"), ("셋?", "3"))
+        self.assertEqual([t["q"] for t in s.ask_turns([items[0], items[2]], items[2])], ["셋?"])     # 가운데가 없으면 거기까지
+        items[0]["after"] = "i3"
+        self.assertEqual([t["q"] for t in s.ask_turns(items, items[2])], ["하나?", "둘?", "셋?"])
+        self.assertEqual(s.ask_turns([{"id": "x", "q": "가?", "a": "[00:10]"}], {"id": "x", "q": "가?", "a": "[00:10]"}), [{"q": "가?", "a": "…"}])
+
+    def test_pointing_question_finds_the_earlier_passage(self):
+        chunks = s.ask_chunks(long_script(), 90 * 60)
+        for before, q, want in (("견적서는 언제까지 보내나요?", "그럼 그건 누가 하기로 했어?", FACTS[13]), ("회의실 예약은 누가 하나요?", "그건 왜요?", FACTS[53])):
+            turns = [{"q": before, "a": "답"}]
+            self.assertNotIn(want, "\n".join(c["text"] for c in s.ask_pick(chunks, q)), q)        # 혼자서는 못 찾는다
+            self.assertIn(want, "\n".join(c["text"] for c in s.ask_pick(chunks, q, turns=turns)), q)
+
+    def test_earlier_words_weigh_less(self):
+        turns = [{"q": "창문 색깔은요?", "a": ""}, {"q": "견적서 금액은요?", "a": ""}]
+        w = s.ask_query("그럼 회의실은 언제 써요?", turns)
+        self.assertEqual((w["회의"], w["견적"], w["창문"]), (1.0, s.ASK_PREV_WEIGHT, s.ASK_PREV_WEIGHT / 2))
+        self.assertNotIn("그럼", w)
+        self.assertNotIn("언제", w)
+        self.assertIn("그럼", s.ask_query("그럼 회의실은 언제 써요?"))                 # 이어서 묻지 않으면 예전 그대로
+        self.assertEqual(s.ask_query("견적서는?", turns)["견적"], 1.0)                 # 새 질문에도 있는 말은 제 무게
+
+    def test_turns_reach_the_model_and_facts_stay_with_the_record(self):
+        rid = "20261219-130002-cccccc"
+        for doc in (False, True):
+            self.small(rid, doc, asks=[{"q": "견적서는 언제까지 보내나요?", "a": "녹음 시각은 금요일이에요. [00:05]", "at": 9}])
+            items = s.record_asks(s.load_record(rid))
+            job = s.AskJob(rid, "그건 누가 해요?", "m", items[0], items)
+            sent = [json.loads(b) for b in self.run_job(job)]
+            self.assertEqual(len(sent), 2)                                             # 답과, 이어서 물어볼 질문
+            for x in sent:
+                self.assertEqual([m["role"] for m in x["messages"]], ["system", "user", "assistant", "user"])
+                self.assertEqual([m["content"] for m in x["messages"][1:3]], ["견적서는 언제까지 보내나요?", "녹음 시각은 금요일이에요."])
+            p = sent[0]["messages"][-1]["content"]
+            self.assertIn("앞에서 주고받은 대화에 이어지는 질문", p)
+            self.assertIn("앞의 답은 근거가 아닙니다. 답에 쓰는 내용은 위 [뽑은 부분]%s에서만" % ("" if doc else "과 [이미 만든 요약]"), p)
+            self.assertIn("견적서", p.split("[뽑은 부분]")[1])
+            self.assertNotIn("녹음 시각은 금요일이에요", p)
+            got = s.record_asks(s.load_record(rid))
+            self.assertEqual((got[1]["id"], got[1]["after"], got[1]["thread"]), (job.id, got[0]["id"], got[0]["id"]))
+            self.assertNotIn("after", got[0])
+
+    def test_block_for_a_model_that_takes_one_message(self):
+        self.assertEqual(s.ask_turn_block([]), "")
+        self.assertEqual(s.ask_turn_block([{"q": "가?", "a": "나"}, {"q": "다?", "a": "라"}]),
+                         "[앞의 대화]\n물음: 가?\n답: 나\n물음: 다?\n답: 라\n[앞의 대화 끝]\n\n")
+
+    def test_old_and_odd_entries(self):
+        old = [{"q": "가", "a": "나", "at": 1}, {"q": "가", "a": "나", "at": 1}, {"q": "다", "a": "라", "at": 2, "id": "../x", "after": 3, "thread": "빈칸 있음"},
+               {"q": "마", "a": "바", "at": 3, "id": "ok1", "after": "ok1", "thread": "ok0"}]
+        got = s.record_asks({"asks": old})
+        self.assertEqual(len({x["id"] for x in got}), 4)                              # id 는 저마다 다르고
+        self.assertEqual([x["thread"] for x in got], [x["id"] for x in got[:3]] + ["ok0"])   # 예전 것은 혼자인 대화
+        self.assertFalse(any("after" in x for x in got))
+        self.assertEqual(got, s.record_asks({"asks": old}))                            # 읽을 때마다 같다
+        self.assertEqual(got, s.record_asks({"asks": got}))
+
+    def test_after_pushed_out_by_the_cap(self):
+        rid = "20261219-130003-dddddd"
+        make_record(s.RECORDS_DIR, rid, "[00:00] 가: 나", 10, asks=[{"id": "k%d" % i, "q": "q%d" % i, "a": "a", "at": i} for i in range(s.ASK_KEEP)])
+        rec = s.add_ask(rid, "새 질문", "새 답", 99, "new1", "k0", "k0")
+        got = s.record_asks(rec)
+        self.assertEqual((len(got), got[0]["id"], got[-1]["after"], got[-1]["thread"]), (s.ASK_KEEP, "k1", "k0", "k0"))
+        self.assertEqual(s.ask_turns(got, got[-1]), [{"q": "새 질문", "a": "새 답"}])
+
+    def test_import_keeps_threads(self):
+        rid = "20261219-130004-eeeeee"
+        make_record(s.RECORDS_DIR, rid, "[00:00] 가: 나", 10, asks=talk(("하나?", "1"), ("둘?", "2")))
+        rec = s.import_record(json.loads(json.dumps(s.record_file(s.load_record(rid)))))
+        got = s.record_asks(s.load_record(rec["id"]))
+        self.assertNotEqual(rec["id"], rid)
+        self.assertEqual([(x["id"], x.get("after"), x["thread"]) for x in got], [("i1", None, "i1"), ("i2", "i1", "i1")])
 
 
 # ---------------------------------------------------------------------------- 서버
@@ -477,6 +617,39 @@ class Api(unittest.TestCase):
         self.assertEqual((job["status"], job["next"]), ("done", []))
         self.assertEqual(len(srv.chats()) - before, 2)
         self.assertEqual(srv.get("/api/record?id=" + RID)["asks"][-1]["next"], [])
+
+    def test_6d_follow_up(self):
+        srv = self.srv
+        srv.post("/api/ask/clear", {"id": RID})
+        self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "견적서는 언제까지 보내나요?"})[0], 200)
+        one, _ = srv.wait_ai()
+        self.assertEqual((one["after"], one["thread"]), ("", one["id"]))
+        self.assertEqual([(c["roles"], c["turns"], c["follow"]) for c in srv.chats()[-2:]], [(["system", "user"], [], False)] * 2)
+        before = len(srv.chats())
+        code, j = srv.post("/api/ask", {"id": RID, "q": "그럼 그건 누가 하기로 했어?", "after": one["id"]})
+        self.assertEqual(code, 200, j)
+        two, _ = srv.wait_ai()
+        self.assertEqual((two["id"], two["status"], two["after"], two["thread"]), (j["id"], "done", one["id"], one["id"]))
+        chats = srv.chats()[before:]
+        self.assertEqual(len(chats), 2)
+        for c in chats:
+            self.assertEqual(c["roles"], ["system", "user", "assistant", "user"])
+            self.assertEqual(c["turns"][0], "견적서는 언제까지 보내나요?")
+            self.assertIn("견적서는 금요일까지 다시 보내기로 했어요.", c["turns"][1])
+            self.assertNotRegex(c["turns"][1], r"\[\d")                              # 앞의 답의 시각은 근거로 쓰지 못하게 뗐다
+        self.assertEqual([c["follow"] for c in chats], [True, False])
+        self.assertIn(FACTS[13], chats[0]["part"])                                    # 앞 질문의 말로 맞는 곳을 찾았다
+        srv.post("/api/ask", {"id": RID, "q": "언제까지요?", "after": two["id"]})
+        three, _ = srv.wait_ai()
+        self.assertEqual(len(srv.chats()[-1]["turns"]), 4)
+        asks = srv.get("/api/record?id=" + RID)["asks"]
+        self.assertEqual([(x["id"], x.get("after"), x["thread"]) for x in asks],
+                         [(one["id"], None, one["id"]), (two["id"], one["id"], one["id"]), (three["id"], two["id"], one["id"])])
+        n = len(srv.chats())
+        self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "가", "after": "없는것"}), (404, {"error": s.ASK_AFTER_GONE}))
+        self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "가", "after": 3})[0], 400)
+        self.assertEqual(srv.post("/api/ask", {"id": RID_FULL, "q": "가", "after": one["id"]})[0], 404)      # 다른 기록의 질문에는 잇지 못한다
+        self.assertEqual(len(srv.chats()), n)
 
     def test_7_bad_requests(self):
         srv = self.srv

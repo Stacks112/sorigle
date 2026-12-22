@@ -50,11 +50,6 @@ PATCHES = [
      '"웹판에서는 단어장의 말 " + n + "개를 받아쓴 뒤 ‘낱말 바로잡기’에서 써요."', 1),
     # 웹의 받아쓰기 모델은 언어를 스스로 알아내지 못한다
     ('<option value="zh">중국어</option><option value="auto">자동으로 알아내기</option>', '<option value="zh">중국어</option>', 1),
-    # 자주 나온 낱말에 문단 앞의 말한 사람 이름이 끼지 않게 (설치판도 다음 판에서 고칠 것)
-    ('topWords(rec && rec.script || "", 10)',
-     'topWords((rec && rec.script || "").split("\\n").map(function (ln) { var ns = (rec.speaker_names || []); '
-     'for (var i = 0; i < ns.length; i++) { var m = ln.indexOf(ns[i].name + ": "); '
-     'if (m >= 0 && m < 12) return ln.slice(0, m) + ln.slice(m + ns[i].name.length + 2); } return ln; }).join("\\n"), 10)', 1),
     # AI 모델 크기를 모를 때
     ('(c.ready ? "" : " · 처음에 약 " + c.gb + "GB 내려받기")',
      '(c.ready ? "" : c.gb ? " · 처음에 약 " + c.gb + "GB 내려받기" : " · 처음에 한 번 내려받기")', 1),

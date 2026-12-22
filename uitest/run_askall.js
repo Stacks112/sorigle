@@ -169,6 +169,31 @@ function makeRecord(rid, title, script, duration, extra) {
   items()[0].querySelector(".js-askall-del").click();
   await until(() => items().length === 4, 3000);
 
+  // 이어서 묻기
+  const threads = () => Array.from(d.querySelectorAll("#askall-list .askthread")).map(t => Array.from(t.querySelectorAll(".askall-item")).map(x => x.getAttribute("data-id")));
+  const bar = () => vis("askall-after") ? $("askall-after").firstChild.textContent : "";
+  check("answers asked apart stand apart", threads().length === 4 && threads().every(t => t.length === 1) && !d.querySelector("#askall-list .askfollow"), threads());
+  const parent = items().filter(x => /바깥일 폴더에서/.test(x.textContent))[0], pid = parent.getAttribute("data-id");
+  parent.querySelector(".js-ask-more").click();
+  check("이어서 묻기: says so, takes the scope of that answer", bar() === "앞의 답에 이어서 묻는 중 · “견적서”" && $("askall-scope").value === "f:바깥일" && d.activeElement === $("askall-q"), [bar(), $("askall-scope").value]);
+  $("btn-askall-toggle").click();
+  check("the state stays in sight when the list is folded", !vis("askall-body") && vis("askall-after"));
+  $("askall-q").value = "그럼 그건 누가 하기로 했어?"; submit();
+  const fbody = asked[asked.length - 1][1];
+  check("follow-up request carries after", JSON.stringify(fbody) === JSON.stringify({ q: "그럼 그건 누가 하기로 했어?", model: "gemma3:4b", folder: "바깥일", after: pid }), fbody);
+  check("it is answered inside its thread, on top", await until(() => { const t = d.querySelector("#askall-list .askthread"); return t.querySelectorAll(".askall-item").length === 2 && t.querySelector(".askall-item").getAttribute("data-id") === pid && !!t.querySelector(".askfollow .aska.live"); }, 8000));
+  check("done: grouped, first question first", await until(() => items().length === 5 && !vis("askall-run") && threads().length === 4 && threads()[0].length === 2 && threads()[0][0] === pid, 40000), threads());
+  const fid = threads()[0][1], fsaved = (await server("/api/ask/all")).items[0];
+  check("the source of the earlier answer was read again", fsaved.id === fid && fsaved.after === pid && fsaved.thread === pid && fsaved.sources.length === 1 && fsaved.sources[0].rid === R2, fsaved);
+  const log = (await (await fetch("http://127.0.0.1:" + OPORT + "/__log")).json()).filter(x => x.follow).pop();
+  check("the earlier turn reached the model without its cites", !!log && log.turns.length === 2 && log.turns[0] === "견적서" && !/\[기록/.test(log.turns[1]), log);
+  check("the next question would continue the new answer", /그럼 그건 누가/.test(bar()), bar());
+  items()[0].querySelector(".js-askall-del").click();
+  check("deleting the first question leaves the follow-up standing", await until(() => items().length === 4 && threads()[0].length === 1 && threads()[0][0] === fid && !d.querySelector("#askall-list .askfollow"), 3000) && /그럼 그건 누가/.test(bar()), threads());
+  $("btn-askall-fresh").click();
+  check("새로 묻기 ends it", !vis("askall-after") && d.activeElement === $("askall-q"));
+  $("askall-q").blur();          // 진짜 브라우저에서는 다음 단추를 누를 때 초점이 옮겨 간다
+
   // 지우기
   items()[0].querySelector(".js-askall-del").click();
   check("× removes one answer", await until(() => items().length === 3, 3000) && (await server("/api/ask/all")).items.length === 3);
