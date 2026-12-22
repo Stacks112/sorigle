@@ -2,9 +2,16 @@
 <html lang="ko" data-theme="light">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>소리글</title>
 <link rel="icon" href="icon.ico">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="소리글">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script>
   try { if (localStorage.getItem("sorigul.theme") === "dark") document.documentElement.setAttribute("data-theme", "dark"); } catch (e) {}
 </script>
@@ -601,7 +608,14 @@
     #print-view .p-person { break-inside: avoid; page-break-inside: avoid; margin-bottom: 8pt; }
   }
 </style>
-<style>#btn-open-folder, #gone { display: none !important; }</style>
+<style>
+#btn-open-folder, #gone { display: none !important; }
+.app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+.modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }
+.dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+.toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
+#web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+</style>
 </head>
 <body>
 <div class="app">
@@ -682,6 +696,8 @@
               <button type="button" id="vw-list" aria-pressed="true">목록</button>
               <button type="button" id="vw-cal" aria-pressed="false">달력</button>
             </div>
+            <button type="button" id="btn-import-rec" title="내보낸 기록 파일 (.sorigul.json)을 새 기록으로 가져와요"><i data-icon="upload"></i>기록 가져오기</button>
+            <input type="file" id="import-file" class="hidden" accept=".json,application/json">
           </div>
           <table class="rtable" id="rec-table">
             <colgroup><col><col style="width:84px"><col style="width:100px"><col style="width:112px"><col style="width:48px"></colgroup>
@@ -1255,6 +1271,16 @@
         <p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니, 남겨 둘 글은 기록 화면의 ‘내보내기’로 내려받아 두세요.</p>
         <button type="button" id="btn-open-folder"><i data-icon="folder"></i>저장 폴더 열기</button>
       </div>
+      <div class="set-sec" id="set-install">
+        <h3>휴대폰에서 앱처럼 쓰기</h3>
+        <div id="install-how">
+          <p class="optnote">안드로이드 크롬: 메뉴(⋮) → ‘홈 화면에 추가’ 또는 ‘앱 설치’</p>
+          <p class="optnote">아이폰 사파리: 공유 단추 → ‘홈 화면에 추가’</p>
+          <button type="button" id="btn-install" class="hidden" style="margin-top:10px">앱으로 설치</button>
+        </div>
+        <p class="hidden" id="install-done" role="status">앱으로 설치되어 있어요</p>
+        <p class="optnote" style="margin-top:10px">휴대폰에서는 받아쓰기가 PC보다 훨씬 오래 걸리고, 긴 녹음은 끝까지 받아쓰지 못할 수 있어요.</p>
+      </div>
     </div>
     <div class="dlg-foot"><span class="note" id="ver"></span><button type="button" class="primary" id="set-done">닫기</button></div>
   </div>
@@ -1445,8 +1471,9 @@
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261221d"></script>
-<script src="backend.js?v=20261221d"></script>
+<script src="lib.js?v=20261222a"></script>
+<script src="backend.js?v=20261222a"></script>
+<script src="install.js?v=20261222a"></script>
 <script>
 (function () {
   "use strict";
@@ -2725,7 +2752,11 @@
       { sep: true },
       { text: "슬라이드 글 파일 (.txt)", icon: "download", id: "btn-save-slides", disabled: !slideItems().length, run: slidesSave },
       { text: "슬라이드를 PDF로 저장", icon: "print", id: "btn-pdf-slides", disabled: !slideItems().length, run: function () { if (slidesEditingCheck()) printDoc("slides"); } },
-      { text: "슬라이드 파일 (.pptx)", icon: "download", id: "btn-pptx-slides", disabled: !slideItems().length, run: slidesPptx }
+      { text: "슬라이드 파일 (.pptx)", icon: "download", id: "btn-pptx-slides", disabled: !slideItems().length, run: slidesPptx },
+      { sep: true },
+      { label: "다른 사람에게 보내기 · 다른 기기로 옮기기" },
+      { text: "공유용 파일 (.html)", icon: "download", id: "btn-share-html", run: shareHtml },
+      { text: "기록 파일 (.sorigul.json)", icon: "download", id: "btn-export-rec", run: exportRec }
     ].filter(function (it) {      // 문서: 자막과 회의록·할 일은 없고, 스크립트는 '본문'
       if (!isDocRec()) return true;
       if (it.id === "btn-save") { it.text = "본문 글 파일 (.txt)"; it.run = function () { download(scriptShownText(), fileStem() + "_본문" + transSuffix("script") + ".txt"); }; }
@@ -2738,6 +2769,42 @@
       .then(function (t) { download(t, fileStem() + "_자막.srt"); })
       .catch(function () { toast("자막 파일을 만들지 못했어요."); });
   }
+  // 공유용 파일과 기록 파일: 고치던 글을 먼저 저장하고 서버가 만든 파일을 내려받는다
+  function saveRecFile(path, type, ext, msg, failMsg) {
+    if (!rec) return;
+    var id = rec.id, name = fileStem() + ext;
+    flushSave().then(function () { return api("GET", path + "?id=" + enc(id)); })
+      .then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (t) { downloadBlob(new Blob([t], { type: type }), name, msg); })
+      .catch(function () { toast(failMsg); });
+  }
+  function shareHtml() {
+    saveRecFile("/api/record/share.html", "text/html;charset=utf-8", ".html",
+      "다운로드 폴더에 저장했어요. 받은 사람은 프로그램 없이 열어 볼 수 있어요.", "공유용 파일을 만들지 못했어요.");
+  }
+  function exportRec() {
+    saveRecFile("/api/record/export", "application/json;charset=utf-8", ".sorigul.json",
+      "다운로드 폴더에 저장했어요. 녹음 소리는 들어 있지 않아요.", "기록 파일을 만들지 못했어요.");
+  }
+  // 기록 파일 가져오기: 늘 새 기록이 된다 (있던 기록은 그대로)
+  function importRec(f) {
+    if (f.size > 20 * 1048576) { toast("기록 파일이 너무 커요. 20MB까지 가져올 수 있어요."); return; }
+    var btn = $("btn-import-rec"); btn.disabled = true;
+    api("POST", "/api/record/import", f).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.id) { toast(j.error || "기록을 가져오지 못했어요."); return; }
+        var open = function () { return openRecord(j.id, { note: j.brief && j.brief.doc ? "가져온 기록이에요." : "가져온 기록이에요. 녹음 소리는 들어 있지 않아요." }); };
+        loadRecords();
+        if (view !== "records") { toast("기록을 가져왔어요.", "열기", open); return; }
+        return open().then(function () { toast("기록을 가져왔어요."); });
+      });
+    }).catch(function () { toast("기록을 가져오지 못했어요."); }).then(function () { btn.disabled = false; });
+  }
+  $("btn-import-rec").addEventListener("click", function () { $("import-file").click(); });
+  $("import-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (f) importRec(f);
+  });
   function openResults() { api("POST", "/api/open-results").then(function () { toast("저장 폴더를 열었어요."); }).catch(function () {}); }
 
   // ---------------------------------------------------------------- 문서 기록: 녹음에만 있는 것은 감추고 말을 바꾼다
