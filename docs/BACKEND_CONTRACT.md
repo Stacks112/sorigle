@@ -724,3 +724,49 @@ items (fixed zip dates).
 `sorigul_web.py` runs an awaited twin of `run_slides_job` (`_slides_job_wrap`), like the quiz: **no** `ai_inflight` mark, and
 `bridge.working(true/false)` while it runs. `slides.pptx` comes back through `web/backend.js` as raw bytes (`Response` over the
 `Uint8Array`), so the page's `r.blob()` download is the same in both versions.
+
+## Share file and record export/import — added after 1.5.0, VERSION not bumped
+
+One record as one file: a read-only page for other people, or a record file that another 소리글 (installed or web) can take in.
+Neither holds audio.
+
+### GET /api/record/share.html?id=[&parts=script,summary,minutes,tasks]
+-> 200 `text/html; charset=utf-8`, `Content-Disposition: attachment; filename="record.html"; filename*=UTF-8''<title>.html`
+(`download_stem`: characters Windows refuses become `_`, no leading/trailing dot or space, at most 100 chars, `_` before reserved
+names such as `CON`; 녹음/문서 without a title). 404 unknown id. `parts` leaves pieces out; its order does not matter; an unknown name
+-> 400 `"공유할 내용을 다시 골라 주세요."`. Without `parts`: everything that exists (an empty piece is skipped).
+
+`share_html(rec, parts)` builds the page: `<header>` (title; date and length, or `문서 · N쪽`; `말한 사람: …`), `<nav>` with links to the
+sections (only when there are two or more), `<section id="summary|minutes|tasks|script">` in that order, `<footer>`. Inline CSS only (light theme,
+760px column), **no script, no external address, no picture**, plus a CSP meta (`default-src 'none'; style-src 'unsafe-inline'`). All
+text is escaped before any markup is added. Documents follow the page's `renderMarkdown` rules (headings, lists, paragraphs, `**bold**`);
+items starting with `★` get `class="key"`; time stamps and `[p.N]` are plain text (`<span class="t">`). Tasks are grouped by person as on the page.
+The script is the stored (edited) one, a paragraph per line with its time and speaker; document records get a `[p.N]` head per page.
+The memo, the 참석자 field, questions, translations, quiz and slides are **not** in the page. A web address that is part of the user's
+own text stays as text.
+
+### GET /api/record/export?id=
+-> 200 `application/json; charset=utf-8`, `Content-Disposition` with `<title>.sorigul.json`. 404 unknown id.
+```
+{"app": "sorigul", "kind": "record", "format": 1, "version": "<VERSION>", "record": {...the stored record...}}
+```
+Left out of `record` (`REC_FILE_SKIP`, and any key with `voice` in its name): `id`, `audio`, `updated`, `spk_voices`, `spk_auto`,
+the AI's re-makeable notes (`digest`, `notes`, `todo_notes`) and the one-step undo of word fixes (`fix_undo`). `filename` is cut to its last part.
+Raise `REC_FILE_FORMAT` when a later change makes older versions misread the file.
+
+### POST /api/record/import  (body = that file, UTF-8, a BOM is fine)
+-> 200 `{"ok": true, "id": "<new id>", "brief": <as in /api/records>}`. Always a new id, so nothing is overwritten and importing twice makes two
+records. `has_audio` is false. `created` and `date` are kept. The folder is kept only when a folder with that name exists here
+(none is created). Errors are all 400:
+- not JSON, wrong `app`/`kind`/`format`: `REC_FILE_BAD`; a higher `format`: `REC_FILE_NEW`; over `REC_FILE_MAX_BYTES` = 20 MB: `REC_FILE_TOO_BIG`.
+- `REC_FILE_BROKEN`: no `segments` list, `script`/`title` not a string, a segment without `text` or with times that are not numbers, a document
+  whose page numbers do not go up, over 100,000 segments or 5,000,000 script chars. (A document over 500 pages: `DOCREC_TOO_MANY`.)
+
+Everything else is made safe instead of refused (`read_record_file`): only known keys are copied (so voices, audio names and unknown keys
+cannot come in), text is length-capped and characters that cannot be stored are removed, numbers must be finite and are clamped
+(NaN/Infinity -> default), items with a wrong shape are dropped. Hashes (`src`) are kept, so 'stale' marks stay right.
+A new key stored in a record has to be added to `read_record_file`, or it is lost on import.
+
+### Page
+내보내기 menu: `btn-share-html`, `btn-export-rec` (unsaved edits are saved first). 내 기록: `btn-import-rec` with the hidden picker
+`import-file`. The web version needs no code of its own: `web/backend.js` passes these routes through.

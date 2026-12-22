@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
@@ -563,6 +564,28 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(req("GET", "/api/record/text?id=" + did + "&ts=0").text.indexOf("달빛 화단 모임 안내\n\n화단에") === 0, "web doc: text export without page marks");
   ok(req("GET", "/api/records").json.records.some((x) => x.id === did && x.doc && x.pages === 2), "web doc: listed with the page count");
   ok(req("POST", "/api/record/delete?id=" + did).code === 200, "web doc: delete");
+}
+
+// ---- 공유용 파일과 기록 파일: 설치판과 같은 길로 나오고, 다시 가져오면 녹음 없는 새 기록이 된다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const keep0 = calls.keep.length, persist0 = req("GET", "/api/records").json.records.length;
+  const old = req("GET", "/api/record?id=" + rid).json;
+  let r = req("GET", "/api/record/share.html?id=" + rid);
+  ok(r.code === 200 && r.ct === "text/html; charset=utf-8" && r.json === null, "share: html comes back with its type");
+  ok(r.text.startsWith("<!DOCTYPE html>") && r.text.includes("달빛보드 일정부터 볼게요.") && r.text.includes('<section id="script">') && !/<script|https?:\/\//i.test(r.text), "share: self-contained page with the script text");
+  ok(req("GET", "/api/record/share.html?id=" + rid + "&parts=memo").code === 400 && req("GET", "/api/record/share.html?id=20991231-000000-ffffff").code === 404, "share: bad parts and unknown id refused");
+  r = req("GET", "/api/record/export?id=" + rid);
+  ok(r.code === 200 && r.json.app === "sorigul" && r.json.kind === "record" && r.json.format === 1 && r.json.record.script === old.script, "export: the record file");
+  ok(!("id" in r.json.record) && !("audio" in r.json.record) && !/voice/.test(Object.keys(r.json.record).join()), "export: no id, audio name or voices");
+  const bytes = W.handle("GET", "/api/record/export?id=" + rid, new Uint8Array(0), "").toJs()[2];
+  r = req("POST", "/api/record/import", bytes, "application/json");
+  ok(r.code === 200 && r.json.ok && r.json.id !== rid && r.json.brief.has_audio === false, "import: a new record without audio");
+  const now = req("GET", "/api/record?id=" + r.json.id).json;
+  ok(["title", "script", "docs", "speaker_names", "marks", "asks", "times"].every((k) => isDeepStrictEqual(now[k], old[k])), "import: the content is the same");
+  ok(!JSON.parse(String(W.audio_ids())).includes(r.json.id) && calls.keep.length === keep0, "import: no audio placeholder is made");
+  ok(req("POST", "/api/record/import", J({ app: "x" }), "application/json").code === 400 && req("POST", "/api/record/import", new Uint8Array([1, 2]), "").code === 400, "import: other files refused");
+  ok(req("GET", "/api/records").json.records.length === persist0 + 1 && req("POST", "/api/record/delete?id=" + r.json.id).code === 200, "import: listed, then deleted");
 }
 
 // ---- 지우기, 내보내기

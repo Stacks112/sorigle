@@ -30,6 +30,8 @@
 
 - (1.5.0) **설치판 1.5.0**: 1.4.1 뒤에 `sorigul.py`·`index.html` 에 넣은 것(PDF로 저장, 책갈피, 질문과 이어서 물어볼 질문, 할 일 고르기, 긴 녹음의 요약·회의록을 부분으로 나눠 쓰기, 요약 틀, 기록 달력, 화면 소리 녹음, 목소리 기억하기, 번역본, 문서 올리기, 퀴즈, 슬라이드 초안)을 설치판 zip 에 담고 `VERSION` 을 1.5.0 으로 올렸습니다. 모두 가짜 Whisper·가짜 Ollama·가짜 sherpa-onnx 로만 시험했습니다. **문서 올리기의 PDF 읽기는 설치판에서도 pdf.js 를 `cdn.jsdelivr.net` 에서 그때그때 불러오므로 인터넷이 필요합니다**(문서 내용은 보내지 않음, .txt/.md 는 인터넷 없이 됨). 웹판에만 있는 것: 작은 소리 키우기(`web/lib.js`), 더 큰 요약 모델 고르기(웹판의 모델 목록; 설치판은 예전부터 `gemma3:12b` ‘더 꼼꼼하게’), 끝나면 알림·‘탭을 열어 두세요’ 안내, 끊긴 작업 다시 시작(`web/backend.js`).
 
+- (1.5.0 뒤, 버전은 그대로) **공유용 파일과 기록 옮기기**: 내보내기 메뉴의 `공유용 파일 (.html)`은 요약·회의록·할 일·스크립트를 프로그램 없이 브라우저로 열어 보는 읽기 전용 한 장으로 저장하고(스크립트·바깥 주소·녹음 없음, 메모와 질문은 넣지 않음), `기록 파일 (.sorigul.json)`은 기록 하나를 통째로 저장합니다(녹음과 목소리 정보는 뺌). 다른 기기나 웹판의 내 기록에서 `기록 가져오기`로 넣으면 늘 새 기록이 되고, 폴더는 같은 이름이 있을 때만 들어갑니다. API 는 `docs/BACKEND_CONTRACT.md` "Share file and record export/import". 시험: `t/test_share.py`, `uitest/run_share.js`, `web/test/backend.test.mjs`. **진짜 브라우저와 휴대폰에서 공유용 파일이 어떻게 보이는지는 확인하지 못했습니다.**
+
 아직 없는 것: 유튜브 링크 받아쓰기, 여러 기록을 한꺼번에 두고 묻기.
 
 ## 폴더 구성
@@ -70,6 +72,7 @@ venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 �
 venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (25개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 11개
 node uitest/run_ask.js                                # 질문 탭 화면(기록 파일을 직접 만들어 엶, 가짜 AI)
+node uitest/run_share.js                              # 공유용 파일, 기록 파일 내보내기·가져오기(기록 파일을 직접 만들어 엶): 25개
 node uitest/run_capture.js                            # 기록 달력과 화면 소리 녹음(demo 를 새로 만들어 날짜를 2026-12-12 로 고정, 마이크·화면 공유는 흉내): 56개
 venv/bin/python -I t/test_ask.py                      # 질문 탭: 조각 고르기, 프롬프트, 시각 다듬기, 저장, API (api_test2.sh 안에서도 돎)
 bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(출력을 읽어서 확인)

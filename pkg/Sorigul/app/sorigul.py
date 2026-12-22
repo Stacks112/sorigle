@@ -7,6 +7,7 @@
 녹음 파일과 글은 밖으로 나가지 않습니다.
 """
 import hashlib
+import html
 import importlib.util
 import inspect
 import io
@@ -5925,6 +5926,422 @@ def slides_pptx(items, title=""):
 
 
 # ----------------------------------------------------------------------------
+# 공유용 파일(.html)과 기록 파일(.sorigul.json): 기록 하나를 파일 하나로 내보내고, 기록 파일은 다시 가져온다
+# (/api/record/share.html, /api/record/export, /api/record/import)
+# ----------------------------------------------------------------------------
+SHARE_PARTS = ("summary", "minutes", "tasks", "script")      # 화면에 나오는 순서
+REC_FILE_FORMAT = 1
+REC_FILE_MAX_BYTES = 20 * 1024 * 1024
+REC_FILE_BAD = "소리글 기록 파일이 아니에요. ‘기록 파일 (.sorigul.json)’로 내보낸 파일을 골라 주세요."
+REC_FILE_NEW = "더 새로운 소리글에서 만든 기록 파일이에요. 소리글을 새 판으로 바꾼 뒤 다시 가져와 주세요."
+REC_FILE_BROKEN = "기록 파일의 내용이 올바르지 않아요."
+REC_FILE_TOO_BIG = "기록 파일이 너무 커요. 20MB까지 가져올 수 있어요."
+REC_FILE_MAX_SEGMENTS = 100000
+REC_FILE_MAX_SCRIPT = 5000000           # 스크립트의 글자 수 (넘으면 자르지 않고 받지 않는다)
+REC_FILE_MAX_DOC = 1000000              # 요약·회의록·번역본 하나의 글자 수
+REC_FILE_MAX_TIME = 359999.0            # 시각(초): 99:59:59
+# 내보내지 않는 칸: 이 기기에서만 뜻이 있는 것(id, 녹음 파일 이름), 목소리에서 나온 것, 다시 만들 수 있는 AI 메모, 되돌리기용 옛 글
+REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "fix_undo")
+_WIN_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
+
+
+def download_stem(rec):
+    """내려받는 파일 이름: 기록 제목에서 윈도우가 받지 않는 글자를 뺀 것."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", rec.get("title") or "").strip(" .")[:100].strip(" .")
+    if not name:
+        return "문서" if is_doc(rec) else "녹음"
+    return "_" + name if _WIN_RESERVED.match(name) else name
+
+
+def disposition(fallback, name):
+    return "attachment; filename=\"%s\"; filename*=UTF-8''%s" % (fallback, urllib.parse.quote(name))
+
+
+def _sh(text):
+    """HTML 에 넣을 글: 제어 문자를 빼고 이스케이프한다."""
+    return html.escape(re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(text or "")), quote=True)
+
+
+def _sh_inline(text):
+    """한 줄: **굵게** 와 근거 표시([12:40], [p.3])만 꾸민다. 이스케이프한 뒤라 글이 태그가 되지 않는다."""
+    out = STAMP_RE.sub(lambda m: '<span class="t">%s</span>' % m.group(0), _sh(text))
+    return re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
+
+
+def _sh_li(text):
+    return "<li%s>%s</li>" % (' class="key"' if text.lstrip("* ").startswith(KEY_MARK) else "", _sh_inline(text))
+
+
+def share_markdown(text):
+    """AI가 쓴 글을 HTML 로. 화면의 renderMarkdown 과 같은 규칙: 제목, 목록, 문단."""
+    out, kind, para = [], "", []
+
+    def flush(new=""):
+        nonlocal kind
+        if para:
+            out.append("<p>%s</p>" % "<br>".join(para))
+            del para[:]
+        if kind != new:
+            if kind:
+                out.append("</%s>" % kind)
+            if new:
+                out.append("<%s>" % new)
+            kind = new
+    for line in re.split(r"\r?\n", text or ""):
+        line = line.rstrip()
+        if not line.strip():
+            flush()
+            continue
+        m = re.match(r"^\s*(#{1,6})\s+(.*)$", line)
+        if m:
+            flush()
+            tag = "h%d" % min(5, len(m.group(1)) + 2)
+            out.append("<%s>%s</%s>" % (tag, _sh_inline(m.group(2)), tag))
+            continue
+        m = re.match(r"^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$", line)
+        if m:
+            flush("ol" if m.group(1) else "ul")
+            out.append(_sh_li(m.group(2)))
+            continue
+        if kind:
+            flush()
+        para.append(_sh_inline(line.strip()))
+    flush()
+    return "\n".join(out)
+
+
+def share_tasks(text):
+    """할 일: 화면의 parseTasks 처럼 '담당자 | 할 일 | 기한 | 근거' 줄을 담당자마다 모은다. 그런 줄이 없으면 글 그대로."""
+    people = {}
+    for line in (text or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
+        if line.startswith("|"):
+            line = line[1:]
+        if line.endswith("|"):
+            line = line[:-1]
+        cells = [c.strip() for c in line.split("|")]
+        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or re.match(r"^[-:\s]*$", "".join(cells)):
+            continue
+        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
+        why = " | ".join(cells[3:])
+        bare = [re.sub(r"[^0-9A-Za-z가-힣]", "", STAMP_RE.sub("", t)) for t in (why, cells[1])]
+        if why in ("-", "없음"):
+            why = ""
+        elif bare[0] and bare[1] and (bare[0] in bare[1] or bare[1] in bare[0]):     # 할 일을 되풀이한 근거는 시각만 남긴다
+            why = " ".join(STAMP_RE.findall(why))
+        people.setdefault(cells[0].replace("**", ""), []).append((cells[1], due, why))
+    if not people:
+        return share_markdown(text)
+    out = []
+    for who in sorted(people, key=lambda w: w == "미정"):         # 담당자가 없는 일은 맨 뒤에
+        out.append("<h3>%s (%d)</h3>\n<ul>" % (_sh(who), len(people[who])))
+        for what, due, why in people[who]:
+            li = _sh_li(what)[:-len("</li>")]
+            if due:
+                li += ' <span class="due">· %s</span>' % _sh_inline(due)
+            if why:
+                li += '<span class="why">%s</span>' % _sh_inline(why)
+            out.append(li + "</li>")
+        out.append("</ul>")
+    return "\n".join(out)
+
+
+def share_script(rec):
+    """스크립트: 줄마다 시각, 말한 사람, 글. 문서는 쪽이 시작하는 곳에 [p.N] 머리."""
+    script = rec.get("script") or to_text(rec.get("segments") or [], timestamps=True, names=rec.get("spk_names"))
+    names = sorted((x["name"] for x in speaker_names(rec)), key=len, reverse=True)
+    out = []
+    for line in script.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if is_doc(rec):
+            m = re.match(r"^(\[p\.\d{1,4}\])\s*(.*)$", line)
+            if m:
+                out.append('<h3 class="page">%s</h3>' % m.group(1))
+                line = m.group(2)
+            if line:
+                out.append("<p>%s</p>" % _sh(line))
+            continue
+        m = re.match(r"^(\[(?:\d{1,2}:)?\d{1,2}:\d{2}\])\s*(.*)$", line)
+        head = ""
+        if m:
+            head, line = '<span class="t">%s</span> ' % m.group(1)[1:-1], m.group(2)
+        who = next((n for n in names if line.startswith(n + ": ")), None)
+        if who:
+            head += '<b class="who">%s</b> ' % _sh(who)
+            line = line[len(who) + 2:]
+        out.append('<p>%s%s</p>' % ('<span class="meta">%s</span>' % head.strip() if head else "", _sh(line)))
+    return "\n".join(out)
+
+
+SHARE_CSS = """
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#111;font:16px/1.7 -apple-system,BlinkMacSystemFont,"Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif;overflow-wrap:anywhere;word-break:keep-all}
+main{max-width:760px;margin:0 auto;padding:28px 18px 40px}
+h1{font-size:24px;line-height:1.35;margin:0 0 8px}
+h2{font-size:19px;margin:0 0 12px}
+h3,h4,h5{font-size:16px;margin:20px 0 6px}
+p{margin:0 0 12px}
+ul,ol{margin:0 0 14px;padding-left:22px}
+li{margin:0 0 5px}
+.info{color:#666;font-size:14px;margin:0 0 4px}
+nav{position:sticky;top:0;background:#fff;border-bottom:1px solid #ddd;margin:18px 0 0;padding:10px 0;display:flex;flex-wrap:wrap;gap:6px}
+nav a{color:#111;text-decoration:none;font-size:14px;font-weight:600;border:1px solid #ccc;border-radius:8px;padding:4px 12px}
+section{padding:24px 0 8px;border-bottom:1px solid #eee;scroll-margin-top:54px}
+.t{color:#777;font-size:13px;font-variant-numeric:tabular-nums}
+.meta{display:block;line-height:1.5}
+.who{font-size:14px}
+.key{font-weight:700}
+.due{color:#555;font-weight:400}
+.why{display:block;color:#777;font-size:14px;font-weight:400}
+.page{color:#555;border-top:1px solid #eee;padding-top:14px}
+footer{color:#777;font-size:13px;padding-top:18px}
+@media print{nav{display:none}}
+"""
+
+
+def share_date(rec):
+    day = (rec.get("date") or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", day):
+        return day.replace("-", ".")
+    return day or time.strftime("%Y.%m.%d", time.localtime(rec.get("created") or time.time()))
+
+
+def share_length(rec):
+    if is_doc(rec):
+        return "문서 · %d쪽" % doc_pages(rec)
+    sec = max(0, int(round(float(rec.get("duration") or 0))))
+    h, m, s = sec // 3600, sec % 3600 // 60, sec % 60
+    return "녹음 길이 " + ("%d시간 %d분" % (h, m) if h else "%d분 %d초" % (m, s) if m else "%d초" % s)
+
+
+def share_html(rec, parts=SHARE_PARTS):
+    """기록 하나를 읽기 전용 HTML 한 장으로. 스크립트도 바깥 주소도 쓰지 않는다. 메모와 질문은 넣지 않는다."""
+    doc = is_doc(rec)
+    title = " ".join((rec.get("title") or "").split()) or ("문서" if doc else "녹음")
+    names = {"summary": "요약", "minutes": "회의록", "tasks": "할 일", "script": "본문" if doc else "스크립트"}
+    body = []
+    for kind in SHARE_PARTS:
+        if kind not in parts or (doc and kind in ("minutes", "tasks")):
+            continue
+        if kind == "script":
+            content = share_script(rec)
+        else:
+            text = trans_source(rec, kind)
+            content = share_tasks(text) if kind == "tasks" else share_markdown(text)
+        if content:
+            body.append((kind, content))
+    info = '<p class="info">%s</p>' % _sh("%s · %s" % (share_date(rec), share_length(rec)))
+    who = [x["name"] for x in speaker_names(rec)]
+    if who:
+        info += '\n<p class="info">%s</p>' % _sh("말한 사람: " + ", ".join(who))
+    nav = ""
+    if len(body) > 1:
+        nav = "<nav>%s</nav>\n" % "".join('<a href="#%s">%s</a>' % (k, names[k]) for k, _c in body)
+    main = "\n".join('<section id="%s">\n<h2>%s</h2>\n%s\n</section>' % (k, names[k], c) for k, c in body) \
+        or "<p>담긴 내용이 없어요.</p>"
+    return ('<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">\n'
+            '<title>%s</title>\n<style>%s</style>\n</head>\n<body>\n<main>\n<header>\n<h1>%s</h1>\n%s\n</header>\n%s%s\n'
+            '<footer>소리글로 만든 기록이에요.%s</footer>\n</main>\n</body>\n</html>\n'
+            % (_sh(title), SHARE_CSS, _sh(title), info, nav, main, "" if doc else " 녹음 소리는 들어 있지 않아요."))
+
+
+def _base_name(name):
+    return re.split(r"[\\/]", name)[-1] if isinstance(name, str) else ""
+
+
+def record_file(rec):
+    """기록 파일의 내용: 머리말 + 저장된 기록 그대로 (REC_FILE_SKIP 과 목소리 칸은 뺀다)."""
+    out = {k: v for k, v in rec.items() if k not in REC_FILE_SKIP and "voice" not in k}
+    out["filename"] = _base_name(out.get("filename"))
+    return {"app": APP_ID, "kind": "record", "format": REC_FILE_FORMAT, "version": VERSION, "record": out}
+
+
+def _in_str(v, limit):
+    """가져온 글: 글자열이 아니면 "". 저장할 수 없는 글자(짝 없는 서로게이트, NUL)를 빼고 limit 자에서 자른다."""
+    return v.encode("utf-8", "ignore").decode("utf-8").replace("\x00", "")[:limit] if isinstance(v, str) else ""
+
+
+def _in_line(v, limit):
+    return CTRL_RE.sub(" ", _in_str(v, limit)).strip()
+
+
+def _in_num(v, lo=0.0, hi=1e11, default=0.0):
+    """가져온 수: 수가 아니거나 NaN·무한대면 default, 나머지는 lo~hi 안으로."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return default
+    if v != v or v in (float("inf"), float("-inf")):
+        return default
+    return min(max(v, lo), hi)
+
+
+def _in_list(v, limit):
+    return v[:limit] if isinstance(v, list) else []
+
+
+def _in_dict(v):
+    return v if isinstance(v, dict) else {}
+
+
+def _in_made(x, keys=("model", "src")):
+    """만든 때, 모델 이름, 원문 표시(해시)처럼 결과마다 똑같이 붙는 칸."""
+    out = {"made": _in_num(x["made"])} if "made" in x else {}
+    for k in keys:
+        if isinstance(x.get(k), str):
+            out[k] = _in_line(x[k], 200)
+    return out
+
+
+def _in_segments(items, doc):
+    """조각 목록. 문서는 {"page", "text"}, 녹음은 {"start", "end", "text"[, "spk"]}. 하나라도 틀리면 UserError."""
+    if len(items) > (DOCREC_MAX_PAGES if doc else REC_FILE_MAX_SEGMENTS):
+        raise UserError(DOCREC_TOO_MANY if doc else REC_FILE_BROKEN)
+    out, last = [], 0
+    for s in items:
+        if not isinstance(s, dict) or not isinstance(s.get("text"), str):
+            raise UserError(REC_FILE_BROKEN)
+        text = _in_str(s["text"], REC_FILE_MAX_DOC)
+        if doc:
+            n = s.get("page")
+            if isinstance(n, bool) or not isinstance(n, int) or not last < n <= 9999:
+                raise UserError(REC_FILE_BROKEN)
+            last = n
+            out.append({"page": n, "text": text})
+            continue
+        a = _in_num(s.get("start"), hi=REC_FILE_MAX_TIME, default=None)
+        b = _in_num(s.get("end"), hi=REC_FILE_MAX_TIME, default=None)
+        if a is None or b is None:
+            raise UserError(REC_FILE_BROKEN)
+        seg = {"start": a, "end": max(a, b), "text": text}
+        spk = s.get("spk")
+        if isinstance(spk, int) and not isinstance(spk, bool) and 1 <= spk <= 99:
+            seg["spk"] = spk
+        out.append(seg)
+    return out
+
+
+def read_record_file(data):
+    """기록 파일을 확인하고 다듬어 새 기록으로 만든다 (저장은 import_record). 틀리면 UserError.
+    아는 칸만 옮겨 담으므로 모르는 칸, 목소리, 녹음 파일 이름은 들어오지 못한다."""
+    if not isinstance(data, dict) or data.get("app") != APP_ID or data.get("kind") != "record":
+        raise UserError(REC_FILE_BAD)
+    fmt = data.get("format")
+    if isinstance(fmt, bool) or not isinstance(fmt, int) or fmt < 1:
+        raise UserError(REC_FILE_BAD)
+    if fmt > REC_FILE_FORMAT:
+        raise UserError(REC_FILE_NEW)
+    src = data.get("record")
+    if not isinstance(src, dict) or not isinstance(src.get("segments"), list) \
+            or not isinstance(src.get("script", ""), str) or not isinstance(src.get("title", ""), str):
+        raise UserError(REC_FILE_BROKEN)
+    if len(src.get("script") or "") > REC_FILE_MAX_SCRIPT:
+        raise UserError(REC_FILE_BROKEN)
+    doc = src.get("source") == "doc"
+    segs = _in_segments(src["segments"], doc)
+    now = time.time()
+    created = _in_num(src.get("created"))
+    rec = {
+        "title": _in_line(src.get("title"), 200) or ("문서" if doc else "녹음"),
+        "filename": _in_line(_base_name(src.get("filename")), 200),
+        "created": created if 0 < created <= now + 86400 else now,
+        "date": _in_line(src.get("date"), 40), "people": _in_line(src.get("people"), 500),
+        "duration": 0 if doc else _in_num(src.get("duration"), hi=REC_FILE_MAX_TIME),
+        "lang": src["lang"] if isinstance(src.get("lang"), str) and re.match(r"^[a-z]{2,5}\Z", src["lang"]) else "",
+        "quality": src["quality"] if isinstance(src.get("quality"), str) and src["quality"] in MODELS else "",
+        "engine": src["engine"] if src.get("engine") in ("whisper", "cohere") else "",
+        "segments": segs, "docs": {}, "folder": _in_line(src.get("folder"), FOLDER_MAX_LEN),
+        "star": src.get("star") is True, "memo": _in_str(src.get("memo"), 20000), "audio": "", "terms": [],
+    }
+    if doc:
+        top = segs[-1]["page"] if segs else 0
+        rec.update(source="doc", pages=int(_in_num(src.get("pages"), lo=top, hi=9999, default=top)))
+    ids = speaker_ids(segs)
+    names = {}
+    for k, v in _in_dict(src.get("spk_names")).items():
+        name = clean_spk_name(_in_line(v, 100))
+        if name and k in [str(n) for n in ids]:
+            names[k] = name
+    if names:
+        rec["spk_names"] = names
+    script = _in_str(src.get("script"), REC_FILE_MAX_SCRIPT)
+    rec["script"] = script if script.strip() else to_text(segs, timestamps=True, names=names)
+    for w in _in_list(src.get("terms"), MAX_TERMS):
+        try:
+            rec["terms"] = clean_terms(rec["terms"] + [_in_str(w, 100)])
+        except UserError:
+            pass
+    for kind in DOC_KINDS:
+        d = _in_dict(_in_dict(src.get("docs")).get(kind))
+        if not isinstance(d.get("text"), str):
+            continue
+        entry = dict(_in_made(d), text=_in_str(d["text"], REC_FILE_MAX_DOC))
+        if isinstance(d.get("form"), str) and d["form"] in SUMMARY_FORMS:
+            entry["form"] = d["form"]
+        if d.get("edited"):
+            entry["edited"] = _in_num(d["edited"], default=now)
+        try:
+            heads = clean_heads([_in_str(h, 200) for h in _in_list(d.get("heads"), 100)])
+            if heads:
+                entry["heads"] = heads
+        except UserError:
+            pass
+        rec["docs"][kind] = entry
+    asks = [{"q": _in_str(a["q"], ASK_Q_MAX), "a": _in_str(a["a"], 20000), "at": _in_num(a.get("at")),
+             "next": [_in_line(x, 200) for x in _in_list(a.get("next"), ASK_NEXT_MAX)]}
+            for a in _in_list(src.get("asks"), 1000)
+            if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str)]
+    if asks:
+        rec["asks"] = record_asks({"asks": asks})
+    trans = {}
+    for of in TRANS_KINDS:
+        t = _in_dict(_in_dict(src.get("trans")).get(of))
+        if isinstance(t.get("text"), str) and isinstance(t.get("lang"), str) and t["lang"] in TRANS_LANGS:
+            trans[of] = dict(_in_made(t), lang=t["lang"], text=_in_str(t["text"], REC_FILE_MAX_SCRIPT))
+    if trans:
+        rec["trans"] = trans
+    z = _in_dict(src.get("quiz"))
+    seen = record_quiz(dict(rec, quiz=z))       # 모양이 틀린 문제는 여기서 빠진다
+    if seen:
+        items = [{"q": _in_str(it["q"], 1000), "choices": [_in_str(c, 1000) for c in it["choices"]], "answer": int(it["answer"]),
+                  "why": _in_str(it["why"], 2000), "t": _in_num(it["t"], hi=REC_FILE_MAX_TIME, default=None)}
+                 for it in seen["items"][:100]]
+        rec["quiz"] = dict(_in_made(z), items=items)
+    z = _in_dict(src.get("slides"))
+    items = [{"title": _in_line(it["title"], SLIDES_TITLE_MAX) or "슬라이드",
+              "bullets": [_in_line(b, SLIDES_BULLET_MAX) for b in it["bullets"][:SLIDES_BULLETS_MAX]]}
+             for it in _slide_items(z.get("items"))[:SLIDES_MAX]]
+    if items:
+        rec["slides"] = dict(_in_made(z), items=items, of="summary" if z.get("of") == "summary" else "script")
+        if z.get("edited"):
+            rec["slides"]["edited"] = _in_num(z["edited"], default=now)
+    if not doc:
+        marks = [_in_num(m, hi=REC_FILE_MAX_TIME, default=None) for m in _in_list(src.get("marks"), MAX_MARKS)]
+        marks = [m for m in marks if m is not None]
+        if marks:
+            rec["marks"] = marks                # 스크립트의 줄과 맞지 않는 것은 save_record 가 버린다
+    return rec
+
+
+def import_record(data):
+    """기록 파일로 새 기록을 만든다. 늘 새 id 를 붙이므로 있던 기록을 덮어쓰지 않는다. 폴더는 같은 이름이 있을 때만 넣는다."""
+    rec = read_record_file(data)
+    with _meta_lock, _rec_lock:
+        if rec["folder"] not in load_folders():
+            rec["folder"] = ""
+        while True:
+            rid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+            if not rec_path(rid).exists():
+                break
+        rec = dict({"id": rid}, **rec)
+        save_record(rec)
+    return rec
+
+
+# ----------------------------------------------------------------------------
 # 창이 닫히면 프로그램도 끝내기
 # ----------------------------------------------------------------------------
 _last_seen = time.time()
@@ -7155,6 +7572,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/record/slides.pptx":
                 touch()
                 return self._slides_pptx(q)
+            if path in ("/api/record/share.html", "/api/record/export"):
+                touch()
+                return self._share_get(path, q)
             if path in ("/api/record", "/api/record/text", "/api/record/srt"):
                 touch()
                 try:
@@ -7216,6 +7636,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._ask_post(path)
             if path == "/api/record/slides/save":
                 return self._slides_save(q)
+            if path == "/api/record/import":
+                return self._record_import()
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
@@ -7945,6 +8367,44 @@ class Handler(BaseHTTPRequestHandler):
         name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", (rec.get("title") or "").strip()) or ("문서" if is_doc(rec) else "녹음")
         disp = "attachment; filename=\"slides.pptx\"; filename*=UTF-8''" + urllib.parse.quote(name + "_슬라이드.pptx")
         return self._send(200, slides_pptx(z["items"], rec.get("title") or ""), PPTX_CT, {"Content-Disposition": disp})
+
+    def _share_get(self, path, q):
+        """공유용 파일: /api/record/share.html?id=[&parts=script,summary,minutes,tasks], 기록 파일: /api/record/export?id="""
+        try:
+            rec = load_record(q.get("id", ""))
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        stem = download_stem(rec)
+        if path == "/api/record/export":
+            return self._send(200, record_file(rec), "application/json; charset=utf-8",
+                              {"Content-Disposition": disposition("record.sorigul.json", stem + ".sorigul.json")})
+        parts = SHARE_PARTS
+        if "parts" in q:
+            parts = [p.strip() for p in q["parts"].split(",") if p.strip()]
+            if not parts or any(p not in SHARE_PARTS for p in parts):
+                return self._send(400, {"error": "공유할 내용을 다시 골라 주세요."})
+        return self._send(200, share_html(rec, parts), "text/html; charset=utf-8",
+                          {"Content-Disposition": disposition("record.html", stem + ".html")})
+
+    def _record_import(self):
+        """기록 파일 가져오기: 몸통은 /api/record/export 가 준 JSON. 새 기록의 id 를 돌려준다."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > REC_FILE_MAX_BYTES:
+            self._drain()
+            return self._send(400, {"error": REC_FILE_TOO_BIG if length > 0 else REC_FILE_BAD})
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8-sig"))
+        except Exception:
+            return self._send(400, {"error": REC_FILE_BAD})
+        try:
+            rec = import_record(data)
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        log("record imported:", rec["id"], "%d segments" % len(rec["segments"]), "%d chars" % len(rec["script"]))
+        return self._send(200, {"ok": True, "id": rec["id"], "brief": record_brief(rec)})
 
     def _quiz_clear(self, q):
         """퀴즈 지우기: /api/record/quiz/clear?id="""
