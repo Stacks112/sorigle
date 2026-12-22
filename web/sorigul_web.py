@@ -389,6 +389,21 @@ async def _quiz_job_wrap(job):
         _persist()
 
 
+async def _rewrite_job_wrap(job):
+    """보낼 글 만들기: 퀴즈처럼 ai_inflight 표시를 적지 않는다. 탭이 잠들어 끊기면 새 글은 남지 않고(예전 글은 그대로)
+    다시 열었을 때 이어서 쓰지도 않는다."""
+    _working(True)
+    try:
+        await S.web_run_rewrite_job(job)
+    except Exception:
+        S.log("web rewrite job failed:", traceback.format_exc())
+        if job.active:
+            job.set(status="error", t_end=time.time(), error="AI가 보낼 글을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
+    finally:
+        _working(False)
+        _persist()
+
+
 def web_refresh_ai_status():
     st = {"running": bool(FLAGS["ai_ok"]), "installed": bool(FLAGS["ai_ok"]), "version": "web",
           "models": sorted(FLAGS["ai_models"]), "checked": time.time()}
@@ -598,10 +613,12 @@ def install(bridge):
         ("ask_breath()", "await web_ask_breath()"), ("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_trans_job = _async_twin(S.run_trans_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_quiz_job = _async_twin(S.run_quiz_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_run_rewrite_job = _async_twin(S.run_rewrite_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_slides_job = _async_twin(S.run_slides_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap,
                   run_askall_job=_askall_job_wrap,
                   run_trans_job=_trans_job_wrap, run_quiz_job=_quiz_job_wrap,
+                  run_rewrite_job=_rewrite_job_wrap,
                   run_slides_job=_slides_job_wrap, run_title_job=_title_job_wrap)
     web_refresh_ai_status()
     return S.VERSION

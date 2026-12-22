@@ -20,7 +20,18 @@ const check = (name, ok, extra) => {
 const procs = [];
 process.on("exit", () => procs.forEach(p => { try { process.kill(p.pid); } catch (e) {} }));
 
-const RID = "20261221-140000-abcdef", RID2 = "20261221-140001-abcdee", RID3 = "20261221-140002-abcded";
+const RID = "20261221-140000-abcdef", RID2 = "20261221-140001-abcdee", RID3 = "20261221-140002-abcded", RID4 = "20261221-140003-abcdec";
+// 단답형 채점: [정답, 다른 표현, 적은 답, 맞았는지]
+const GRADES = [
+  ["금요일", [], " 금요일 ", true], ["금요일", [], "금요일까지요", true], ["금요일까지", [], "금요일에", true], ["Blue Pot", [], "blue-pot!", true],
+  ["초록 받침", [], "초록받침", true], ["초록 받침", ["그린 받침"], "그린받침이에요", true], ["이번 주 금요일", [], "금요일", true], ["금요일", [], "아마 금요일 같아요", true],
+  ["1,200원", [], "1200원", true], ["오후 3시", [], "3시", true], ["물", [], "물", true], ["고양이", [], "고양이", true],
+  ["금요일", [], "목요일", false], ["금요일", [], "금", false], ["금요일", [], "금요일이 아니에요", false], ["3월 12일", [], "3월 13일", false],
+  ["30만 원", [], "30원", false], ["3.5배", [], "35배", false], ["물", [], "물건", false], ["화분 받침 교체 작업", [], "작업", false],
+  ["30만", [], "30", false], ["금요일", [], "월요일 화요일 수요일 목요일 금요일 토요일", false]
+];
+const SHORTQ = { items: GRADES.map((g, i) => ({ type: "short", q: "채점 문제 " + i, answer: g[0], accept: g[1], why: "까닭 " + i, t: i })).concat([
+  { q: "섞인 객관식", choices: ["가", "나", "다", "라"], answer: 2, why: "", t: null }]), made: 2, model: "gemma3:4b", src: "옛날 글" };
 const OLD = { items: [0, 1, 2].map(i => ({ q: "예전 질문 " + i + "은 무엇인가요?", choices: ["가" + i, "나" + i, "다" + i, "라" + i], answer: i, why: "예전 해설 " + i, t: null })),
   made: 1, model: "gemma3:4b", src: "옛날 글" };
 function makeRecord(rid, title, script, extra) {
@@ -42,6 +53,8 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   fs.writeFileSync(WORK + "/Sorigul/기록/" + RID + ".json", JSON.stringify(makeRecord(RID, "화분 회의", paras.join("\n\n"))));
   fs.writeFileSync(WORK + "/Sorigul/기록/" + RID2 + ".json", JSON.stringify(makeRecord(RID2, "예전 퀴즈", paras.slice(0, 20).join("\n\n"), { quiz: OLD })));
   fs.writeFileSync(WORK + "/Sorigul/기록/" + RID3 + ".json", JSON.stringify(makeRecord(RID3, "짧은 회의", "[00:00] 참석자 1: 짧은 이야기입니다.")));
+
+  fs.writeFileSync(WORK + "/Sorigul/기록/" + RID4 + ".json", JSON.stringify(makeRecord(RID4, "단답 회의", paras.slice(0, 40).join("\n\n"), { quiz: SHORTQ })));
 
   const PORT = await freePort(), OPORT = await freePort(), base = "http://127.0.0.1:" + PORT;
   const env = Object.assign({}, process.env, { SORIGUL_FAKE: "1", SORIGUL_OLLAMA: "http://127.0.0.1:" + OPORT });
@@ -195,7 +208,67 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   $("btn-quiz-make").click();
   check("too short: Korean error shown", await until(() => vis("ai-error") && $("ai-error").textContent === "퀴즈를 만들 글이 너무 짧아요.", 4000), $("ai-error").textContent);
 
+  // 단답형: 채점, 고쳐 치기, 점수, 내보내기
+  await w.sorigul.openRecord(RID4);
+  await until(() => vis("view-rec"), 4000);
+  $("tab-quiz").click();
+  await until(() => cards().length === GRADES.length + 1, 4000);
+  const answer = (i, text) => { const inp = cards()[i].querySelector(".js-quiz-input"); inp.value = text; inp.dispatchEvent(new w.Event("input", { bubbles: true })); cards()[i].querySelector("form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); };
+  check("short question: a box and a check button, answer not shown yet", !!cards()[0].querySelector(".js-quiz-input") && cards()[0].querySelector(".js-quiz-check").textContent === "확인" && !cards()[0].querySelector(".js-quiz-choice") && cards()[0].textContent.indexOf("금요일") < 0);
+  check("mixed quiz: score line and type select follow the quiz", $("quiz-score").textContent === (GRADES.length + 1) + "문제가 있어요. 답을 고르거나 적어 보세요." && $("quiz-type").value === "mixed" && $("quiz-type-new").value === "mixed", $("quiz-score").textContent);
+  answer(0, "  ");
+  check("an empty answer is not checked", !cards()[0].querySelector(".quizres"));
+  const draft = cards()[1].querySelector(".js-quiz-input"); draft.value = "적던 답"; draft.dispatchEvent(new w.Event("input", { bubbles: true }));
+  answer(0, GRADES[0][2]);
+  check("another card keeps what was being typed", cards()[1].querySelector(".js-quiz-input").value === "적던 답" && !cards()[1].querySelector(".quizres"));
+  for (let i = 1; i < GRADES.length; i++) answer(i, GRADES[i][2]);
+  const wrongly = GRADES.filter((g, i) => /맞았어요/.test(cards()[i].querySelector(".quizres").textContent) !== g[3]);
+  check("lenient local grading", wrongly.length === 0, wrongly);
+  check("answer and explanation shown either way", GRADES.every((g, i) => cards()[i].querySelector(".key").textContent.indexOf("정답: " + g[0]) === 0 && cards()[i].querySelector(".why").textContent === "까닭 " + i) &&
+    cards()[5].querySelector(".key").textContent === "정답: 초록 받침 (또는 그린 받침)" && cards()[0].querySelector(".js-quiz-input").disabled && !cards()[0].querySelector(".js-quiz-check"));
+  check("source time button on a short question", cards()[3].querySelector(".js-quiz-seek").textContent === "이 부분 듣기 (00:03)");
+  const good = GRADES.filter(g => g[3]).length, scoreIs = n => $("quiz-score").textContent.indexOf("지금까지 " + n + "문제 맞혔어요.") > 0;
+  check("score counts short answers", scoreIs(good), $("quiz-score").textContent);
+  const badAt = GRADES.findIndex(g => !g[3]), flip = i => cards()[i].querySelector(".js-quiz-flip");
+  check("override labels", flip(0).textContent === "틀린 것으로 하기" && flip(badAt).textContent === "맞은 것으로 하기");
+  flip(badAt).click();
+  check("marked right by hand: score goes up", scoreIs(good + 1) && /맞았어요/.test(cards()[badAt].textContent) && cards()[badAt].querySelector(".js-quiz-input").value === GRADES[badAt][2]);
+  flip(badAt).click(); flip(0).click();
+  check("and back, and marked wrong by hand", scoreIs(good - 1) && /아쉬워요/.test(cards()[0].textContent));
+  flip(0).click();
+  cards()[GRADES.length].querySelectorAll(".js-quiz-choice")[2].click();
+  check("both kinds count in the final score", $("quiz-score").textContent === (GRADES.length + 1) + "문제 중 " + (good + 1) + "문제 맞혔어요.", $("quiz-score").textContent);
+  $("btn-quiz-copy").click(); await sleep(50);
+  const clip2 = w.__clip || "", keyAt = clip2.indexOf("정답과 해설");
+  check("copy: blank line for the answer, answers only in the key", clip2.indexOf("1. 채점 문제 0\n   답: ____") > 0 && clip2.indexOf("초록 받침") > keyAt && clip2.indexOf("6. 초록 받침 (또는 그린 받침) — 까닭 5 [00:05]") > keyAt && clip2.indexOf("③ 다", keyAt) > 0, clip2.slice(0, 200));
+  const printed0 = printed.length;
+  $("btn-export").click(); $("btn-pdf-quiz").click();
+  await until(() => printed.length === printed0 + 1, 3000);
+  const page = printed[printed0], lists = page ? page.querySelectorAll(".p-quiz ul") : [];
+  check("PDF: short answers in the answer section", !!page && page.querySelectorAll(".p-quiz > p").length === GRADES.length + 1 && /^답: _+$/.test(lists[0].textContent) && lists[lists.length - 1].textContent.indexOf("금요일 — 까닭 0") > 0);
+  w.dispatchEvent(new w.Event("afterprint"));
+  $("btn-quiz-reset").click();
+  check("again: boxes are empty", cards().every(x => !x.querySelector(".quizres")) && cards()[1].querySelector(".js-quiz-input").value === "");
+
+  // 유형을 골라 만들기
+  $("quiz-type-new").value = "short"; $("quiz-type-new").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("both type selects stay together", $("quiz-type").value === "short" && Array.from($("quiz-type").options).map(o => o.textContent).join("|") === "객관식|주관식(단답)|섞어서");
+  const started0 = started.length;
+  $("quiz-n").value = "5"; $("btn-quiz-new").click();
+  check("request carries the type", await until(() => started.length === started0 + 1, 3000) && /type=short/.test(started[started0]) && /type=choice/.test(started[0]), started[started0]);
+  check("short quiz made", await until(() => cards().length === 5 && cards().every(x => x.querySelector(".js-quiz-input")), 20000), cards().length);
+  const z4 = (await server("/api/record?id=" + RID4)).quiz;
+  answer(0, z4.items[0].answer);
+  check("made question can be answered", /맞았어요/.test(cards()[0].textContent) && $("quiz-type-new").value === "short");
+  await w.sorigul.openRecord(RID2);
+  await until(() => vis("view-rec") && $("rec-title").value === "예전 퀴즈", 4000);
+  $("tab-quiz").click(); await until(() => cards().length === 3, 4000);
+  check("a quiz without types is still multiple choice", cards().every(x => x.querySelectorAll(".js-quiz-choice").length === 4) && $("quiz-type").value === "choice");
+
   // AI가 꺼져 있으면 만들기 단추가 꺼진다
+  await w.sorigul.openRecord(RID3);
+  await until(() => vis("view-rec") && $("rec-title").value === "짧은 회의", 4000);
+  $("tab-quiz").click();
   await fetch("http://127.0.0.1:" + OPORT + "/__stop").catch(() => {});
   stub.kill();
   check("AI off: make button off with a note", await until(() => $("btn-quiz-make").disabled && $("quiz-make-note").textContent === "AI가 준비되면 만들 수 있어요.", 20000), $("quiz-make-note").textContent);

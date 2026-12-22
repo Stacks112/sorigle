@@ -62,7 +62,8 @@ def full_record():
             "quiz": {"items": [{"q": "색은?", "choices": ["초록", "파랑", "빨강", "노랑"], "answer": 0, "why": "정했어요", "t": 0}],
                      "made": 9.0, "model": "gemma3:4b", "src": h},
             "slides": {"items": [{"title": "화분 회의", "bullets": ["2026.12.22"]}, {"title": "색", "bullets": ["초록", "받침"]}],
-                       "made": 10.0, "model": "gemma3:4b", "of": "script", "src": h, "edited": 11.0}}
+                       "made": 10.0, "model": "gemma3:4b", "of": "script", "src": h, "edited": 11.0},
+            "rewrites": {"messenger": {"text": "초록 받침으로 정했어요.", "of": "summary", "made": 12.0, "model": "gemma3:4b", "src": s.trans_hash(SUMMARY)}}}
 
 
 def doc_record():
@@ -164,7 +165,8 @@ class ReadFile(unittest.TestCase):
                                                                     "tasks": {"text": 3}, "evil": {"text": "x"}},
                "asks": [1, {"q": "가", "a": "나", "at": float("inf"), "next": "x"}, {"q": 1, "a": 2}], "trans": {"summary": {"lang": ["en"], "text": "x"}},
                "quiz": {"items": [{"q": "가", "choices": ["1", "2", "3", "4"], "answer": 1, "t": big}, {"q": "나"}]},
-               "slides": {"items": [{"title": "가" * 500, "bullets": ["나" * 999] * 50}, 3], "of": 4}}
+               "slides": {"items": [{"title": "가" * 500, "bullets": ["나" * 999] * 50}, 3], "of": 4},
+               "rewrites": {"mail": {"text": "가\x00", "of": "minutes", "made": float("nan"), "x": 1}, "messenger": {"text": "가", "of": ["summary"]}, "fax": {"text": "가", "of": "summary"}}}
         out = s.read_record_file(wrap(rec))
         json.dumps(out, ensure_ascii=False, allow_nan=False).encode("utf-8")
         self.assertEqual(len(out["title"]), 200)
@@ -178,6 +180,7 @@ class ReadFile(unittest.TestCase):
         self.assertEqual(out["asks"], [{"q": "가", "a": "나", "at": 0.0, "next": []}])
         self.assertEqual((out["quiz"]["items"][0]["t"], len(out["quiz"]["items"])), (359999.0, 1))
         self.assertEqual([len(b) for b in out["slides"]["items"][0]["bullets"]], [200] * 8)
+        self.assertEqual(out["rewrites"], {"mail": {"made": 0.0, "text": "가", "of": "minutes"}})
         for k in ("id", "zzz", "trans", "spk_names", "spk_voices", "spk_auto"):
             self.assertNotIn(k, out)
         view = s.record_view(dict(out, id=RID))
@@ -321,7 +324,7 @@ class Http(unittest.TestCase):
         self.assertEqual(new["speaker_auto"], [])
         self.assertEqual(new["filename"], "화분.m4a")
         same = set(old) - {"id", "has_audio", "speaker_voices", "speaker_auto", "filename", "can_undo_fix"}
-        for k in ("script", "docs", "speaker_names", "marks", "asks", "trans", "quiz", "slides", "times", "memo", "terms", "created"):
+        for k in ("script", "docs", "speaker_names", "marks", "asks", "trans", "quiz", "slides", "rewrites", "times", "memo", "terms", "created"):
             self.assertIn(k, same)
         for k in sorted(same):
             self.assertEqual(new[k], old[k], k)

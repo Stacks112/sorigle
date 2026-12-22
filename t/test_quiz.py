@@ -137,7 +137,49 @@ class Read(unittest.TestCase):
         self.assertEqual(it["why"], "")
 
 
+PART = "참석자 1: 받침은 초록 플라스틱 화분으로 정했고 값은 1,200원입니다. 금요일까지 사기로 했습니다."
+SHORT = "문제: 받침은 언제까지 사나요?\n정답: 금요일\n다른 표현: 금요일까지, 이번 주 금요일\n해설: 금요일까지 사기로 했어요."
+
+
+class ReadShort(unittest.TestCase):
+    def test_good(self):
+        self.assertEqual(s.read_quiz_short(SHORT, PART), {
+            "type": "short", "q": "받침은 언제까지 사나요?", "answer": "금요일", "accept": ["금요일까지", "이번 주 금요일"],
+            "why": "금요일까지 사기로 했어요."})
+
+    def test_chatter_markdown_and_stamps(self):
+        it = s.read_quiz_short("네, 만들었어요.\n**문제:** 받침은 어떤 것인가요? [00:12]\n- **정답:** \"초록 플라스틱화분\" [00:12].\n다른 표현: 없음", PART)
+        self.assertEqual((it["answer"], it["accept"], it["why"]), ("초록 플라스틱화분", [], ""))
+        it = s.read_quiz_short("문제: 값은 얼마인가요?\n정답: 1200원\n다른 표현: 1,200원, 1200 원, 천이백 원, , 없음", PART)
+        self.assertEqual((it["answer"], it["accept"]), ("1200원", ["천이백 원"]))         # 정답과 같은 표현은 뺀다
+
+    def test_bad_ones_are_dropped(self):
+        bad = ["", SHORT.replace("받침은 언제까지 사나요?", ""), SHORT.replace("정답: 금요일\n", "정답: \n"), SHORT.replace("정답: 금요일\n", ""),
+               SHORT.replace("정답: 금요일\n", "정답: ...\n"),
+               SHORT.replace("정답: 금요일\n", "정답: 목요일\n"),                                   # 부분에 없는 말
+               SHORT.replace("정답: 금요일\n", "정답: " + PART[7:50] + "\n"),                       # 너무 길다
+               SHORT.replace("정답: 금요일\n", "정답: 값은 1,200원입니다. 금요일까지 사기로 했습니다\n"),
+               SHORT.replace("언제까지", "금요일까지"),                                              # 문제에 정답이 있다
+               SHORT.replace("정답: 금요일\n", "1) 금요일\n2) 목요일\n정답: 금요일\n"),              # 보기가 있다
+               "정답: 금요일\n해설: 문제가 없다", "문제: " + "가" * 301 + "\n정답: 금요일"]
+        for b in bad:
+            self.assertIsNone(s.read_quiz_short(b, PART), b)
+
+    def test_prompt(self):
+        p = s.prompt_quiz_short("화분 받침 이야기")
+        self.assertIn("[퀴즈 부분]\n화분 받침 이야기\n[퀴즈 부분 끝]", p)
+        for w in ("문제:", "정답:", "다른 표현:", "해설:", "단답형"):
+            self.assertIn(w, p)
+        job = type("J", (), {"doc": True})()          # 문서 기록이어도 부분의 글은 그대로 읽힌다 (정답을 글에서 찾아야 하므로)
+        self.assertIn("\n녹음 시각을 적었다\n", s.ai_prompt(job, s.prompt_quiz_short("녹음 시각을 적었다"))[1])
+
+
 class Spread(unittest.TestCase):
+    def test_short_ones_do_not_take_a_place(self):
+        short = {"type": "short", "q": "짧은 질문", "answer": "초록", "accept": [], "why": ""}
+        out = s.quiz_spread([self.item(0), short, self.item(1), dict(short)])
+        self.assertEqual([x["answer"] for x in out], [0, "초록", 1])
+
     def item(self, k, ans=0):
         return {"q": "질문%d" % k, "choices": ["A%d" % k, "B", "C", "D"], "answer": ans, "why": ""}
 
@@ -178,6 +220,20 @@ class Stored(unittest.TestCase):
         self.assertIsNone(s.record_quiz({"script": script}))
         self.assertIsNone(s.record_quiz({"script": script, "quiz": {"items": []}}))
         self.assertIsNone(s.record_quiz({"script": script, "quiz": "x"}))
+
+
+    def test_short_items(self):
+        items = [{"type": "short", "q": "언제?", "answer": "금요일", "accept": ["이번 금요일", 3, " "], "why": "왜", "t": 30},
+                 {"q": "예전 객관식", "choices": ["a", "b", "c", "d"], "answer": 1},
+                 {"type": "short", "q": "정답 없음", "answer": " . "}, {"type": "short", "q": " ", "answer": "가"}, {"type": "short", "q": "수", "answer": 3}]
+        v = s.record_quiz({"script": "가", "quiz": {"items": items, "src": s.trans_hash("가")}})
+        self.assertEqual(v["items"][0], {"type": "short", "q": "언제?", "answer": "금요일", "accept": ["이번 금요일"], "why": "왜", "t": 30})
+        self.assertEqual(len(v["items"]), 2)
+        self.assertNotIn("type", v["items"][1])
+        rec = s.read_record_file({"app": s.APP_ID, "kind": "record", "format": 1, "version": "x",
+                                  "record": {"title": "가", "segments": [], "script": "가", "quiz": {"items": items, "made": 1, "src": "x"}}})
+        self.assertEqual(rec["quiz"]["items"][0], v["items"][0])
+        self.assertEqual(rec["quiz"]["items"][1]["answer"], 1)
 
 
 def free_port():
@@ -356,6 +412,30 @@ class Api(unittest.TestCase):
         self.assertEqual(extra, 1)
         self.assertEqual(len(z["items"]), job["steps"] - extra)          # 두 번 다 틀린 그 부분은 건너뛰었다
         self.assertTrue(all(x["t"] is None for x in z["items"]))              # 시각이 없는 기록
+
+    def test_4b_short_and_mixed(self):
+        srv = self.srv
+        code, j = srv.post(start(RID_SOME, 5) + "&type=essay")
+        self.assertEqual((code, j["error"]), (400, "문제 유형을 다시 골라 주세요."))
+        before = len(srv.chats())
+        self.assertEqual(srv.post(start(RID_SOME, 10) + "&type=short")[0], 200)
+        job, _ = srv.wait_ai()
+        self.assertEqual((job["status"], job["type"]), ("done", "short"), job)
+        z = srv.get("/api/record?id=" + RID_SOME)["quiz"]
+        extra = len(srv.chats()[before:]) - job["steps"]
+        self.assertEqual(extra, 1)                                            # 글에 없는 정답은 한 번 더 묻고 건너뛴다
+        self.assertEqual(len(z["items"]), job["steps"] - 1)
+        script = srv.get("/api/record?id=" + RID_SOME)["script"]
+        for x in z["items"]:
+            self.assertEqual((x["type"], x["accept"]), ("short", ["첫 " + x["answer"]]))
+            self.assertIn(x["answer"], script)
+        self.assertEqual(srv.post(start(RID, 5) + "&type=mixed")[0], 200)
+        job, _ = srv.wait_ai()
+        self.assertEqual((job["status"], job["type"]), ("done", "mixed"), job)
+        z = srv.get("/api/record?id=" + RID)["quiz"]
+        self.assertEqual([x.get("type", "choice") for x in z["items"]], ["choice", "short"] * 2 + ["choice"])
+        self.assertEqual([x["answer"] for x in z["items"] if "choices" in x], [0, 1, 2])
+        self.assertTrue(all(isinstance(x["t"], (int, float)) for x in z["items"]))
 
     def test_5_clear(self):
         srv = self.srv

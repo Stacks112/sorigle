@@ -181,6 +181,24 @@ class Clean(unittest.TestCase):
         self.check("", s.ASKALL_NOT_FOUND)
 
 
+class Free(unittest.TestCase):
+    def test_scope(self):
+        self.assertEqual(s.askall_scope({"scope": "none"}), ({"kind": "none", "count": 0}, []))
+        self.assertEqual(s.askall_scope({"scope": "none", "folder": ""})[0]["kind"], "none")
+        for body in ({"scope": "none", "folder": FOLDER}, {"scope": "none", "ids": [R_SHORT]}, {"scope": "none", "ids": []}):
+            with self.assertRaises(s.UserError):
+                s.askall_scope(body)
+
+    def test_prompt_has_no_record(self):
+        p = s.prompt_askfree("물은 몇 도에서 끓나요?")
+        self.assertIn("[질문]\n물은 몇 도에서 끓나요?\n", p)
+        self.assertNotIn("뽑은 부분", p)
+        job = s.AskAllJob("가", "m", {"kind": "none", "count": 0}, [])
+        self.assertEqual(s.ai_prompt(job, p), (s.ASKALL_FREE_SYSTEM, p))
+        self.assertIn("모른다고", s.ASKALL_FREE_SYSTEM)
+        self.assertEqual(s.ai_prompt(s.AskAllJob("가", "m", {"kind": "all", "count": 1}, [R_SHORT]), p)[0], s.AI_SYSTEM)
+
+
 class Store(unittest.TestCase):
     def setUp(self):
         s.ASKALL_PATH.unlink(missing_ok=True)
@@ -375,6 +393,23 @@ class Api(unittest.TestCase):
         self.assertEqual(len(self.srv.chats()), before)
         it = self.items()
         self.assertEqual((len(it), it[0]["a"], it[0]["sources"]), (n + 1, s.ASKALL_NOT_FOUND, []))
+
+    def test_3b_without_records(self):
+        srv = self.srv
+        before, n = len(srv.chats()), len(self.items())
+        for body in ({"q": "가", "scope": "none", "folder": FOLDER}, {"q": "가", "scope": "none", "ids": [R_SHORT]}, {"q": " ", "scope": "none"}):
+            self.assertEqual(srv.post("/api/ask/all", body)[0], 400, body)
+        job, seen = self.ask(q="Zebra Quokka", scope="none", model="gemma3:4b")       # 기록과 겹치지 않아도 AI에게 묻는다
+        self.assertEqual((job["scope"], job["kinds"]), ({"kind": "none", "count": 0}, ["askall"]))
+        self.assertFalse(any(x and x["status"] == "notes" for x in seen))             # 기록을 훑지 않는다
+        chats = srv.chats()[before:]
+        self.assertEqual(len(chats), 1)
+        self.assertLess(chats[0]["chars"], 400)
+        self.assertEqual(chats[0]["sys_head"], s.ASKALL_FREE_SYSTEM[:12])
+        it = self.items()
+        self.assertEqual(len(it), n + 1)
+        self.assertEqual((it[0]["scope"], it[0]["sources"]), ({"kind": "none", "count": 0}, []))
+        self.assertEqual(it[0]["a"], "물은 해수면에서 100도에 끓어요.\n- 높은 산에서는 더 낮은 온도에서 끓어요.")   # 지어낸 표시는 뗐다
 
     def test_4_cancel_stores_nothing(self):
         n = len(self.items())
