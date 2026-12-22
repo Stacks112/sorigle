@@ -7,6 +7,7 @@
 - `backend.js`: 화면의 `/api/…` 요청을 가로채 브라우저 안의 파이썬으로 넘기고, 받아쓰기·말한 사람 나누기·AI 글쓰기 일꾼을 부립니다.
 - `worker.js` + `lib.js`: 받아쓰기 (Whisper / Cohere, Transformers.js).
 - `spk-worker.js` + `speakers.js`: 말한 사람 나누기 (pyannote 구간 모델 + WeSpeaker 목소리 모델).
+- `install.js`: 설정의 ‘휴대폰에서 앱처럼 쓰기’ (아래 "홈 화면에 추가").
 - `ai-worker.js`: 요약·회의록·할 일을 쓰는 AI (Gemma, WebGPU. 그래픽 가속이 없으면 작은 모델을 CPU 로).
 
 녹음과 글은 브라우저 밖으로 나가지 않습니다. 기록은 브라우저 저장소(IndexedDB)에 남고, 모델은 처음 쓸 때 한 번 Hugging Face 에서, Pyodide 와 Transformers.js 는 jsDelivr 에서 내려받습니다.
@@ -26,6 +27,7 @@ python3 web/build.py <나올 폴더>       # 그 폴더를 gh-pages 에 그대�
 python3 web/test/build.test.py         # 바꿔 끼우기 시험
 node web/test/lib.test.js              # 받아쓰기 쪽 순수 함수
 node web/test/speakers.test.js         # 말한 사람 나누기 계산
+node web/test/install.test.js          # 홈 화면에 추가 안내 (jsdom 은 uitest/ 에 깔린 것을 씀)
 PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/backend.test.mjs   # 뒷부분 (흉내 낸 엔진)
 ```
 
@@ -47,6 +49,16 @@ Cohere 를 그래픽 가속으로 돌릴 때는 그래프끼리 주고받는 상
 받아쓰기와 글 만들기가 도는 동안에는 화면 아래에 ‘끝날 때까지 이 탭을 화면에 열어 두세요’를 띄웁니다 (`backend.js` 의 `workStart`·`workEnd`, 글귀는 `lib.js` 의 `workHint`). 거기 있는 ‘끝나면 알림 받기’를 눌러 브라우저 알림을 허용해 두면, 탭이 보이지 않을 때 일이 끝났다고 알려 줍니다 (`shouldNotifyDone`).
 설치판의 기본은 그대로 ‘정확하게’입니다.
 
+## 홈 화면에 추가
+
+휴대폰의 홈 화면에 추가하면 주소창 없이 앱처럼 열립니다. 안드로이드 크롬은 메뉴(⋮) → ‘홈 화면에 추가’ 또는 ‘앱 설치’, 아이폰 사파리는 공유 단추 → ‘홈 화면에 추가’입니다. 같은 안내가 웹판의 설정 맨 아래에 있습니다.
+
+- 앱 정보는 `manifest.webmanifest`, 머리에 넣는 줄과 설정의 안내는 `build.py` 의 `HEAD`·`INSTALL` 입니다. 설치판 화면에는 넣지 않습니다. 주소는 모두 상대 주소라 `/sorigle/` 같은 아래 폴더에서도 됩니다.
+- 브라우저가 설치 창을 건네주면(`beforeinstallprompt`) 설정에 ‘앱으로 설치’ 단추가 보이고, 누를 때만 설치 창을 엽니다. 앱으로 열었을 때는 ‘앱으로 설치되어 있어요’로 바뀝니다 (`install.js`).
+- **서비스 워커는 없습니다.** 인터넷 없이 열리지 않고, 새 판은 지금처럼 `?v=` 로 받아 갑니다.
+- 노치와 홈 막대에 단추가 가려지지 않게 `viewport-fit=cover` 와 `env(safe-area-inset-*)` 로 그만큼 비웁니다 (`build.py` 의 `EXTRA_CSS`. PC 에서는 0).
+- 아이콘은 `icons/` 에 만들어 둔 것을 복사만 합니다. 다시 만들려면 `python3 web/tools/make_icons.py` (Pillow 필요). `icon.ico` 와 같은 그림을 크게 다시 그리며, 어긋나면 멈춥니다.
+
 ## 시험용 주소 꼬리표
 
 - `?debug=1` 화면 아래에 일지 줄을 보입니다.
@@ -56,3 +68,4 @@ Cohere 를 그래픽 가속으로 돌릴 때는 그래프끼리 주고받는 상
 ## 확인하지 못한 것
 
 WebGPU 로 도는 AI 글쓰기, 한국어 회의 녹음에서의 말한 사람 나누기, 실제 휴대폰, 긴 녹음에서의 속도와 메모리.
+홈 화면에 추가하기도 실제 휴대폰에서 해 보지 못했습니다: 설치 창, 홈 화면의 아이콘 모양, 앱으로 열었을 때 노치·홈 막대 둘레의 빈 곳, 브라우저에서 만든 기록이 앱에서도 보이는지(아이폰은 저장소가 따로일 수 있음).

@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """웹판 만들기 시험.  python3 web/test/build.test.py"""
 import importlib.util
+import json
+import re
+import struct
 import sys
 import tempfile
 from pathlib import Path
@@ -19,6 +22,20 @@ def check(cond, name):
         bad += 1
         print("FAIL:", name)
 
+APP_HTML = WEB.parent / "pkg/Sorigul/app/index.html"
+HEAD_TAGS = ['<link rel="manifest" href="manifest.webmanifest">', '<meta name="theme-color" content="#ffffff">',
+             '<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">', '<meta name="apple-mobile-web-app-capable" content="yes">',
+             '<meta name="mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-title" content="소리글">',
+             '<meta name="apple-mobile-web-app-status-bar-style" content="default">']
+
+def png(path):
+    """PNG 머리에서 (너비, 높이, 색 종류). 색 종류 2 는 투명 없음, 6 은 투명 있음."""
+    head = path.read_bytes()[:26]
+    if head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">II", head[16:24]) + (head[25],)
+
+app_before = APP_HTML.read_bytes()
 with tempfile.TemporaryDirectory() as d:
     out = Path(d) / "site"
     v = build.build(out)
@@ -36,7 +53,8 @@ with tempfile.TemporaryDirectory() as d:
     check('href="/icon.ico"' not in html, "아이콘 주소")
     check("#btn-open-folder, #gone { display: none !important; }" in html, "설치판 전용 단추 감춤")
     check((out / "app" / "sorigul.py").read_bytes() == (WEB.parent / "pkg/Sorigul/app/sorigul.py").read_bytes(), "뒷부분은 설치판 그대로")
-    for name in ["index.html", "backend.js", "sorigul_web.py", "ai-worker.js", "spk-worker.js", "speakers.js"]:
+    for name in ["index.html", "backend.js", "sorigul_web.py", "ai-worker.js", "spk-worker.js", "speakers.js",
+                 "install.js", "manifest.webmanifest"]:
         text = (out / name).read_text(encoding="utf-8")
         check("다글로" not in text and "daglo" not in text.lower(), name + ": 남의 이름 없음")
     worker = (out / "worker.js").read_text(encoding="utf-8")
@@ -49,6 +67,38 @@ with tempfile.TemporaryDirectory() as d:
     check('quality: window.SORIGUL_WEB.pickQuality(o), auto:' in html, "바로 녹음한 것도 같은 기본 엔진으로")
     check("시험용" not in html.split('id="quality"')[1].split("</div>")[0] and html.index('value="cohere"') < html.index('value="accurate"'), "Cohere 가 첫 선택지이고 시험용 글귀가 없음")
     check("pickQuality: function (opts) { return L.pickQuality(opts, gpu); }" in backend, "기본 엔진은 그래픽 가속을 보고 정함")
+
+    # 홈 화면에 추가
+    m = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
+    check(m["name"] == m["short_name"] == "소리글" and m["lang"] == "ko" and m["display"] == "standalone", "앱 정보: 이름과 여는 방식")
+    check(m["description"] == "녹음을 글로 받아쓰고 요약·회의록·할 일을 만드는 프로그램", "앱 정보: 설명")
+    check(m["start_url"] == "./" and m["scope"] == "./", "앱 정보: 주소는 상대 주소 (/sorigle/ 아래에서도)")
+    light = re.search(r'\[data-theme="light"\] \{[^}]*?--bg: (#[0-9a-f]{6})', html).group(1)
+    check(m["background_color"] == "#ffffff" and m["theme_color"] == light, "앱 정보: 색은 밝은 화면의 바탕색")
+    check(sorted((i["sizes"], i["purpose"]) for i in m["icons"]) == [("192x192", "any"), ("512x512", "any"), ("512x512", "maskable")], "앱 정보: 아이콘 세 가지")
+    for i in m["icons"]:
+        path = out / i["src"]
+        check(i["type"] == "image/png" and not i["src"].startswith("/") and path.exists() and png(path) is not None
+              and "%dx%d" % png(path)[:2] == i["sizes"], i["src"] + " 크기")
+    check(png(out / "icons/apple-touch-icon.png") == (180, 180, 2), "아이폰 아이콘 180, 투명 없음")
+    check(png(out / "icons/icon-maskable-512.png") == (512, 512, 2), "잘라 쓰는 아이콘은 투명 없음")
+    head = html[:html.index("</head>")]
+    for tag in HEAD_TAGS:
+        check(html.count(tag) == 1 and tag in head, "머리에 한 번: " + tag)
+    for key in ['rel="manifest"', 'name="theme-color"', 'rel="apple-touch-icon"', 'name="viewport"']:
+        check(html.count(key) == 1, "하나뿐: " + key)
+    check("viewport-fit=cover" in head and "#web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px))" in head, "노치와 홈 막대만큼 비움")
+    check('src="install.js?v=%s"' % v in html and (out / "install.js").exists(), "install.js 를 실음")
+    check(html.count('id="set-install"') == 1 and html.count('id="btn-install"') == 1, "설정에 홈 화면에 추가하는 법")
+    check("@HEAD@" not in html and "@INSTALL@" not in html and "@V@" not in html, "바꿔 끼울 표시가 남지 않음")
+    check(APP_HTML.read_bytes() == app_before, "설치판 화면은 그대로")
+    app_html = app_before.decode("utf-8")
+    for key in HEAD_TAGS + ["manifest.webmanifest", "apple-mobile-web-app", "theme-color", "viewport-fit", "set-install", "install.js"]:
+        check(key not in app_html, "설치판에는 없음: " + key)
+    for path in out.rglob("*"):
+        if path.suffix in (".html", ".js", ".mjs", ".py", ".webmanifest"):
+            text = path.read_text(encoding="utf-8")
+            check("serviceWorker" not in text and "service-worker" not in text, "서비스 워커 없음: " + path.name)
 
 print("RESULT: %d passed, %d failed" % (ok, bad))
 sys.exit(1 if bad else 0)
