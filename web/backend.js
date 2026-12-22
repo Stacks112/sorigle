@@ -97,7 +97,7 @@
   function audioKeys() { return audioTx("readonly", function (s) { return s.getAllKeys(); }); }
   function audioDelete(id) { return audioTx("readwrite", function (s) { return s.delete(id); }); }
   var STASH = "__inflight__";      // 받아쓰는 동안만 따로 맡아 두는 녹음 (탭이 잠들었다 깨면 여기서 다시 시작)
-  // 기록을 지우면 그 녹음도 지웁니다. 기록 목록을 못 읽었을 때는 아무것도 지우지 않습니다.
+  // 기록을 아주 지우면 그 녹음도 지웁니다 (휴지통에 있는 동안에는 남겨 둡니다). 기록 목록을 못 읽었을 때는 아무것도 지우지 않습니다.
   function reconcileAudio() {
     var keep;
     try { keep = JSON.parse(String(web.audio_ids())); } catch (e) { return; }
@@ -513,6 +513,8 @@
       if (!keep || !item || !item.blob) return;
       audioPut(String(rid), { blob: item.blob, name: item.name || "" }).catch(function (e) { log("keep audio failed:", e); });
     },
+    // 휴지통에서 기한이 지난 기록을 지웠을 때 (목록을 읽다가 일어나므로 파이썬이 끝난 뒤에 치웁니다)
+    trashPurged: function () { setTimeout(reconcileAudio, 0); persistSoon(); },
     // 받아쓰기 일이 (잘 끝났든 아니든) 끝나면 파이썬이 부릅니다: 다시 시작하려고 맡아 둔 것을 치웁니다.
     jobEnded: function () { clearStash(); workEnd(); },
     // 질문에 답을 쓰는 동안: 안내만 띄웁니다. 끊겨도 다시 시작하지 않으므로 ai_inflight 에는 적지 않습니다.
@@ -587,7 +589,7 @@
     if (name === "/api/cancel") { if (run) run.stop(); if (spkRun) spkRun.stop(); }
     else if (name === "/api/speakers/cancel") { if (spkRun) spkRun.stop(); }
     else if (name === "/api/ai/cancel") { if (aiCall) aiCall.stop(); }
-    else if (name === "/api/record/delete") reconcileAudio();
+    else if (name === "/api/record/delete" || name === "/api/trash/empty") reconcileAudio();
     persistSoon();
   }
   function routeSync(method, path, bytes, ctype) {

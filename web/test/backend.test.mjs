@@ -24,7 +24,9 @@ py.runPython('import sys; sys.path.insert(0, "/sorigul/app"); import sorigul, so
 const W = py.pyimport("sorigul_web");
 
 // ---- 흉내 낸 엔진
-const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
+const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 backend.js 의 IndexedDB)
+const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
+const calls = { purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null;
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
@@ -34,7 +36,8 @@ const bridge = {
   remember(key, json) { calls.marks.push([String(key), JSON.parse(String(json))]); },
   jobEnded() { calls.ended++; },
   working(on) { calls.work.push(!!on); },
-  keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); },
+  keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); if (keep) blobs.add(String(rid)); },
+  trashPurged() { calls.purged++; reconcile(); },
   async transcribe(quality, lang, hotwords, cb) {
     calls.transcribe.push({ quality: String(quality), lang: String(lang), hotwords: String(hotwords) });
     cb("download", 5, 10, ""); await sleep(5);
@@ -809,7 +812,39 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
 // ---- 지우기, 내보내기
 ok(/첫 문장입니다/.test(req("GET", "/api/record/text?id=" + imp).text), "text export");
 ok(/-->/.test(req("GET", "/api/record/srt?id=" + rid).text), "srt export");
-ok(req("POST", "/api/record/delete?id=" + imp).code === 200 && !JSON.parse(String(W.audio_ids())).includes(imp), "delete removes the record and its audio placeholder");
+ok(req("POST", "/api/record/delete?id=" + imp).code === 200 && req("GET", "/api/record?id=" + imp).code === 404 && JSON.parse(String(W.audio_ids())).includes(imp), "delete moves the record to the trash and keeps its audio placeholder");
+ok(req("POST", "/api/record/delete?id=" + imp + "&forever=1").code === 200 && !JSON.parse(String(W.audio_ids())).includes(imp), "delete removes the record and its audio placeholder");
+
+// ---- 사람 목록과 휴지통
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (u, o) => req("POST", u, J(o || {}), "application/json");
+  let r = post("/api/people/save", { name: "이하늘", org: "초록상사", email: "sky@test.invalid" });
+  const pid = r.json.person.id;
+  ok(r.code === 200 && req("GET", "/api/people").json.people.length === 1 && post("/api/people/save", { name: "이하늘" }).code === 409, "people: saved once");
+  ok(py.FS.analyzePath("/sorigul/기록/_people.json").exists, "people: kept with the records in browser storage");
+  r = post("/api/record/people?id=" + rid, { ids: [pid], extra: "손님 두 분" });
+  ok(r.json.people === "이하늘(초록상사), 손님 두 분" && req("GET", "/api/record?id=" + rid).json.people === r.json.people, "people: attendees of a record");
+  const file = req("GET", "/api/record/export?id=" + rid).text;
+  ok(file.includes("이하늘(초록상사)") && !file.includes(pid) && !file.includes("sky@test.invalid"), "people: no ids or addresses in the record file");
+  ok(req("GET", "/api/records").json.records.some((x) => x.id === rid), "people file is not taken for a record");
+
+  ok(req("POST", "/api/trash/empty").code === 200 && req("GET", "/api/records").json.trash === 0, "trash: emptied");      // 앞에서 지운 기록들
+  blobs.clear(); blobs.add(rid);
+  const n = req("GET", "/api/records").json.records.length;
+  ok(req("POST", "/api/record/delete?id=" + rid).json.trashed === true, "trash: deleted"); reconcile();
+  ok(blobs.has(rid) && req("GET", "/api/records").json.records.length === n - 1 && req("GET", "/api/trash").json.records[0].id === rid, "trash: sound kept, record hidden");
+  ok(req("GET", "/api/record?id=" + rid).code === 404 && req("GET", "/api/record?trash=1&id=" + rid).code === 200, "trash: opened only with trash=1");
+  ok(req("POST", "/api/trash/restore?id=" + rid).code === 200, "trash: restored"); reconcile();
+  ok(blobs.has(rid) && /\.m4a$/.test(String(W.audio_name(rid))) && req("GET", "/api/record?id=" + rid).json.has_audio, "trash: a restored record can be played");
+  req("POST", "/api/record/delete?id=" + rid);
+  py.runPython("import json, sorigul\np = sorigul.trash_path('" + rid + "')\nd = json.loads(p.read_text(encoding='utf-8'))\nd['trashed'] -= 31 * 86400\np.write_text(json.dumps(d), encoding='utf-8')");
+  const before = calls.purged;
+  ok(req("GET", "/api/records").json.trash === 0 && calls.purged === before + 1 && !blobs.has(rid), "trash: purge after 30 days frees the sound");
+  ok(req("GET", "/api/trash").json.records.length === 0 && calls.purged === before + 1, "trash: nothing more to purge");
+  const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
+  ok(/"\/api\/record\/delete" \|\| name === "\/api\/trash\/empty"\) reconcileAudio\(\)/.test(src) && /trashPurged: function \(\) \{ setTimeout\(reconcileAudio, 0\); persistSoon\(\); \}/.test(src), "trash: backend.js frees sounds after destroy, empty and purge");
+}
 ok(req("GET", "/api/settings").json.keep_audio === true, "settings read");
 ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ keep_audio: false })), "application/json").code === 200 && req("GET", "/api/settings").json.keep_audio === false, "settings write to the records folder");
 ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file sits where it is saved with the records");

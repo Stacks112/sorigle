@@ -89,7 +89,9 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
 - Web version: passed through `web/backend.js` like every other `/api/...` call (no list to update).
 
 ### POST /api/record/delete?id=
-200 `{"ok": true}`; also deletes the kept audio file. 409 while the AI is writing for this record. 404 bad id.
+After 1.5.0: moves the record to the trash (see "Trash"). 200 `{"ok": true, "trashed": true}`; the kept audio file stays until the
+record is destroyed. `&forever=1` destroys the record and its audio at once (a trashed or a live one): 200 `{"ok": true}`.
+409 while the AI is writing for this record, or while its speakers are being split. 404 bad id.
 
 ### GET /api/record/text?id=&ts=0|1 , GET /api/record/srt?id=   (unchanged, text/plain)
 After 1.5.0 both carry the user's edits to the script (see "Edited script and the timed segments").
@@ -972,3 +974,49 @@ Dates are read from the due column (`parse_due`), or, when it is empty, from wor
 ### Page
 Calendar view of 내 기록: `#btn-events-import`, `#events-file`, `#events-msg`, `#btn-events-clear`, `#cal-day-events`; home: `#home-events`; new transcription dialog: `#new-title` (shown only when it was
 opened from an event); to-do tab: `#tasks-ics`, `#btn-tasks-ics`, `#tasks-ics-note`. Several files for one event get numbered titles and the event is linked to the first.
+
+## People list (사람 목록) — added after 1.5.0, VERSION not bumped
+A list of people reused as attendees (참석자) across records. It stays on this device/in this browser: no export, prompt or log holds
+ids, addresses or notes from it. Only the composed `people` text of a record goes where that text already went.
+
+### Storage
+`기록/_people.json` `{"people": [{"id", "name", "org", "email", "note", "made", "used"}]}`, at most `PEOPLE_MAX` = 500. Every text is one
+line (control characters and repeated spaces dropped): name 1-60, org 60, email 120, note 300 characters. Names are unique, case ignored.
+In a record: `people_ids` (chosen people, in order), `people_was` (`{id: [name, org]}` as they were when chosen), `people_extra` (the free
+text) and `people`, the composed text `"이름(소속), 이름, <extra>"`. All consumers (`meeting_header`, minutes header, print, exports) read only
+`people`. Without chosen people the three extra keys are absent and `people` is plain text, as in older records.
+Renaming or deleting a person changes no record; the text is composed again when that record's attendees are next set (a person deleted
+from the list but still in the record keeps the old name).
+
+### GET /api/people[?counts=0]
+`{"people": [{...stored fields, "records": <records with this person, trash not counted>}], "max": 500}`, by name. `counts=0` leaves out
+`records` (which reads every record file).
+### POST /api/people/save   `{"id"?, "name", "org"?, "email"?, "note"?}`
+Without `id` creates, with `id` updates (missing keys are kept). 200 `{"ok": true, "person": {...}}`; 409 `{"error", "same_id"}` when the
+name exists; 404 unknown `id`; 400 empty name, too long, bad address, list full.
+### POST /api/people/delete   `{"id"}` -> `{"ok": true}`; 404 unknown.
+### POST /api/record/people?id=   `{"ids": [...], "extra": "..."}`
+Sets the attendees and composes `people` (at most 500 characters, else 400). 400 for an id that is neither in the list nor already in the
+record. 200 `{"ok": true, "people", "people_ids", "people_extra", "attendees", "rewrites"}`.
+`POST /api/record/save` with `people` still works as before; a text different from the stored one unlinks the chosen people.
+### POST /api/start: two more parameters
+`attend=<id,id,...>` (unknown ids are skipped) and `people=<free text>`; together over 500 characters -> 400. The new record gets them.
+### Changes elsewhere
+- `GET /api/record` adds `people_ids`, `attendees` (`[{"id", "name", "org"}]`) and `people_extra` (the whole text when no one is chosen).
+- `rewrites.mail.text` (and the finished rewrite job's `text`) starts with `받는 사람: <addresses>` when a chosen attendee has an address.
+  The line is added when read and is never stored in the record, so a record file has no addresses. Nothing is sent.
+- `export.md` and `share.html` list `참석자: <people>` when the record has that text; without it `export.md` lists the named speakers as before.
+- `export` (record file) leaves out `people_ids`, `people_was`, `people_extra`.
+
+## Trash (휴지통) — added after 1.5.0, VERSION not bumped
+A deleted record is `기록/<id>.trash.json`: the whole record plus `trashed` (unix seconds). The audio `기록/<id>.<ext>` stays where it is.
+The name does not match a record file, so lists, search, calendar, `/api/ask/all`, counts, folders and an event's `rid` leave it out, and
+every record route answers 404. Renaming a folder renames it in trashed records too.
+- `GET /api/records` adds `"trash": <count>`.
+- `GET /api/record?id=&trash=1` opens a trashed record (adds `trashed`); without `trash=1` 404.
+- `GET /api/trash` -> `{"records": [<brief> + {"trashed", "days_left"}], "days": 30}`, last deleted first.
+- `POST /api/trash/restore?id=` -> `{"ok": true, "brief"}`; the folder is kept when it still exists, else "". 404 when not in the trash.
+- `POST /api/trash/empty` -> `{"ok": true, "deleted": <count>}`.
+- Records older than `TRASH_DAYS` = 30 days are destroyed when `GET /api/trash` or `GET /api/records` is answered (no timer).
+- Web: the empty placeholder audio file stays with a trashed record, so `audio_ids()` still names it and the sound in IndexedDB is kept.
+  `backend.js` frees sounds without a placeholder after `/api/record/delete` and `/api/trash/empty`, and after a purge (`bridge.trashPurged`).

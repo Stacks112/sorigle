@@ -314,6 +314,8 @@ post_json /api/settings '{"keep_audio":true}' >/dev/null
 
 echo "== delete removes audio"
 check "delete ok" "$(C -X POST "$B/api/record/delete?id=$RID" | J 'd["ok"]')" "true"
+check "audio kept while in the trash" "$(ls "$REC" | grep -c "^$RID\.m4a$")" "1"
+check "destroy ok" "$(C -X POST "$B/api/record/delete?id=$RID&forever=1" | J 'd["ok"]')" "true"
 check "audio file gone" "$(ls "$REC" | grep -c "^$RID")" "0"
 check "deleted record 404" "$(code "$B/api/record?id=$RID")" "404"
 check "delete bad id 404" "$(C -o /dev/null -w '%{http_code}' -X POST "$B/api/record/delete?id=..%2Fx")" "404"
@@ -442,6 +444,11 @@ echo "== calendar files: events in, tasks out (t/test_events.py)"
 TEV=$($PY -I -B "$ROOT/t/test_events.py" 2>&1)
 echo "$TEV" | grep -E '(FAIL|ERROR)' | head -5
 check "test_events.py all passed" "$(echo "$TEV" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== people list and trash (t/test_people_trash.py, fake AI)"
+TPT=$($PY -I -B "$ROOT/t/test_people_trash.py" 2>&1)
+echo "$TPT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_people_trash.py all passed" "$(echo "$TPT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)

@@ -929,7 +929,7 @@ def selfcheck_cohere():
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
                  hotwords="", speakers="", terms=None, form="meeting", titled=False,
-                 title="", event=""):
+                 title="", event="", attend=None, people=""):
         self.id = uuid.uuid4().hex
         self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
@@ -941,6 +941,8 @@ class Job:
         self.filename = filename
         self.titled = titled      # 파일 이름이 사용자가 직접 적은 제목인가 (마이크 녹음)
         self.title = title        # 파일 이름 대신 쓸 제목 (일정으로 받아쓸 때). 비면 파일 이름에서
+        self.attend = list(attend or [])    # 사람 목록에서 고른 참석자의 id
+        self.people = people      # 그 밖의 참석자 (자유롭게 적은 이름)
         self.event = event        # 이 녹음을 시작한 일정의 id (기록이 생기면 그 일정에 이어 둔다)
         self.path = path
         self.lang = lang
@@ -1247,12 +1249,15 @@ def new_record(job):
         "terms": list(job.terms),
         "title_by": "user" if job.titled else "auto",
     }
+    if job.attend or job.people:
+        set_people(rec, job.attend, job.people, fit=True)
     voices = getattr(job, "spk_voices", None)
     if voices and speaker_count(rec["segments"]):
         rec["spk_voices"] = voices          # 참석자마다의 목소리 벡터 (이 기기 안에만, 화면에는 보내지 않음)
         if apply_voice_names(rec):           # 기억한 목소리와 닮은 참석자에게 이름을 붙인다
             rec["script"] = to_text(rec["segments"], timestamps=True, names=rec["spk_names"])
     save_record(rec)
+    touch_people(rec.get("people_ids"))
     if job.event:
         try:
             link_event(job.event, rid)
@@ -1328,6 +1333,7 @@ def record_view(rec):
     v["folder"] = rec["folder"]
     v["star"] = rec["star"]
     v["memo"] = rec["memo"]
+    v.update(people_view(rec))                             # 참석자: 목록에서 고른 사람(people_ids, attendees)과 따로 적은 이름(people_extra)
     v["title_ai"] = has_ai_title(rec)                      # AI가 지은 제목인가 (참이면 '원래 제목으로'를 보인다)
     v["title_auto_from"] = rec["title_auto_from"] if v["title_ai"] else ""
     p = audio_path(rec)
@@ -2086,6 +2092,14 @@ def _move_records(mapping):
             if rec["folder"] in mapping:
                 rec["folder"] = mapping[rec["folder"]]
                 save_record(rec)
+        for p in trash_files():         # 휴지통의 기록도 새 이름의 폴더로 되살아나게
+            try:
+                rec = load_trashed(p.name[:-len(TRASH_SUFFIX)])
+            except Exception:
+                continue
+            if rec["folder"] in mapping:
+                rec["folder"] = mapping[rec["folder"]]
+                _write_record(p, rec)
 
 
 def save_folders(items):
@@ -6460,7 +6474,7 @@ def record_rewrites(rec):
         if not (isinstance(x, dict) and isinstance(x.get("text"), str) and x["text"].strip() and x.get("of") in REWRITE_OF):
             continue
         made = x.get("made")
-        out[to] = {"text": x["text"], "of": x["of"], "made": made if isinstance(made, (int, float)) else 0,
+        out[to] = {"text": (mail_to_line(rec) if to == "mail" else "") + x["text"], "of": x["of"], "made": made if isinstance(made, (int, float)) else 0,
                    "model": x.get("model") if isinstance(x.get("model"), str) else "",
                    "stale": x.get("src") != trans_hash(trans_source(rec, x["of"]))}
     return out
@@ -6518,6 +6532,8 @@ def run_rewrite_job(job):
             raise UserError(REWRITE_NONE)
         entry = {"text": text, "of": job.of, "made": time.time(), "model": job.model, "src": trans_hash(src)}
         update_record(job.rid, lambda r: set_rewrite(r, job.to, entry))
+        if job.to == "mail":        # 받는 사람은 기록에 남기지 않고 보일 때마다 붙인다 (record_rewrites)
+            text = mail_to_line(rec) + text
         job.set(text=text, done_kinds=["rewrite"], status="done", t_end=time.time())
         log("rewrite done:", job.rid, job.of, job.to, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
@@ -7089,7 +7105,8 @@ REC_FILE_MAX_SCRIPT = 5000000           # 스크립트의 글자 수 (넘으면 
 REC_FILE_MAX_DOC = 1000000              # 요약·회의록·번역본 하나의 글자 수
 REC_FILE_MAX_TIME = 359999.0            # 시각(초): 99:59:59
 # 내보내지 않는 칸: 이 기기에서만 뜻이 있는 것(id, 녹음 파일 이름), 목소리에서 나온 것, 다시 만들 수 있는 AI 메모, 되돌리기용 옛 글
-REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "fix_undo")
+REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "fix_undo",
+                 "people_ids", "people_was", "people_extra", "trashed")     # 사람 목록과 이어진 참석자: 글로 쓴 people 만 나간다
 _WIN_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 
 
@@ -7288,6 +7305,9 @@ def share_html(rec, parts=SHARE_PARTS):
         if content:
             body.append((kind, content))
     info = '<p class="info">%s</p>' % _sh("%s · %s" % (share_date(rec), share_length(rec)))
+    people = "" if doc else _flat(rec.get("people") or "")
+    if people:
+        info += '\n<p class="info">%s</p>' % _sh("참석자: " + people)
     who = [x["name"] for x in speaker_names(rec)]
     if who:
         info += '\n<p class="info">%s</p>' % _sh("말한 사람: " + ", ".join(who))
@@ -7407,7 +7427,12 @@ def record_markdown(rec, parts=SHARE_PARTS):
     elif _in_num(rec.get("duration")) > 0:
         info.append("길이: " + share_length(rec).replace("녹음 길이 ", ""))
     named = [x["name"] for x in speaker_names(rec) if x["name"] != SPK_LABEL % x["n"]]
-    if named:
+    people = "" if doc else _flat(rec.get("people") or "")
+    if people:
+        info.append("참석자: " + people)
+        if any(x not in people for x in named):
+            info.append("말한 사람: " + ", ".join(named))
+    elif named:
         info.append("참석자: " + ", ".join(named))
     if rec.get("folder"):
         info.append("폴더: " + rec["folder"])
@@ -7617,11 +7642,326 @@ def import_record(data):
             rec["folder"] = ""
         while True:
             rid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
-            if not rec_path(rid).exists():
+            if not rec_path(rid).exists() and not trash_path(rid).exists():
                 break
         rec = dict({"id": rid}, **rec)
         save_record(rec)
     return rec
+
+
+# ----------------------------------------------------------------------------
+# 사람 목록: 여러 기록에서 함께 쓰는 참석자 (기록/_people.json). 이 기기 안에만 두고, 내보내는 파일에는 넣지 않는다.
+# 기록에는 고른 사람의 id(people_ids), 고를 때의 이름과 소속(people_was), 따로 적은 이름(people_extra)과 함께
+# 그것을 이어 쓴 글(people)을 둔다. AI 부탁, 회의록 머리, 내보내기는 예전처럼 people 만 읽는다.
+# 목록에서 이름을 고치거나 지워도 기록의 글은 그대로이고, 그 기록의 참석자를 다시 고칠 때 새로 쓴다.
+# ----------------------------------------------------------------------------
+PEOPLE_PATH = RECORDS_DIR / "_people.json"
+PEOPLE_MAX = 500
+PEOPLE_LIMITS = {"name": 60, "org": 60, "email": 120, "note": 300}
+PEOPLE_TEXT_MAX = 500           # 기록 하나의 참석자 글 (/api/record/save 의 people 과 같다)
+PEOPLE_BAD = "요청이 올바르지 않아요."
+PEOPLE_TOO_LONG = "참석자가 너무 많아요. 모두 합쳐 %d자까지 적을 수 있어요." % PEOPLE_TEXT_MAX
+_EMAIL_RE = re.compile(r"^[^\s@,;<>\"]+@[^\s@,;<>\"]+$")
+_people_lock = threading.RLock()        # _rec_lock 을 쥔 채로 잡지 않는다
+
+
+class SamePerson(UserError):
+    """이름이 같은 사람이 이미 있다 (pid)."""
+    def __init__(self, pid, name):
+        UserError.__init__(self, "‘%s’은(는) 이미 목록에 있어요. 다른 사람이면 이름 뒤에 구분할 말을 붙여 주세요." % name)
+        self.pid = pid
+
+
+def load_people():
+    """사람 목록 (이름 차례). 모양이 이상한 것은 뺀다."""
+    try:
+        with open(PEOPLE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log("unreadable:", PEOPLE_PATH.name)
+        return []
+    items = d.get("people") if isinstance(d, dict) else None
+    out = [x for x in items if isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]
+           and all(isinstance(x.get(k), str) for k in PEOPLE_LIMITS) and x["name"]] if isinstance(items, list) else []
+    return sorted(out, key=lambda x: (x["name"].casefold(), x["id"]))
+
+
+def _people_line(value, limit):
+    """한 줄 글: 제어 문자와 겹친 빈칸을 없앤다."""
+    if not isinstance(value, str):
+        raise UserError(PEOPLE_BAD)
+    value = " ".join(CTRL_RE.sub(" ", value).split())
+    if len(value) > limit:
+        raise UserError("글이 너무 길어요. %d자까지 쓸 수 있어요." % limit)
+    return value
+
+
+def save_person(data):
+    """사람 하나를 더하거나(id 없음) 고친다(id). 고칠 때 없는 칸은 그대로 둔다. 그런 id 가 없으면 KeyError."""
+    pid = data.get("id") or ""
+    if not isinstance(pid, str):
+        raise UserError(PEOPLE_BAD)
+    got = {k: _people_line(data[k], limit) for k, limit in PEOPLE_LIMITS.items() if k in data}
+    if got.get("email") and not _EMAIL_RE.match(got["email"]):
+        raise UserError("메일 주소를 다시 확인해 주세요.")
+    with _people_lock:
+        items = load_people()
+        p = next((x for x in items if x["id"] == pid), None) if pid else None
+        if pid and p is None:
+            raise KeyError(pid)
+        if p is None:
+            p = dict({k: "" for k in PEOPLE_LIMITS}, id=uuid.uuid4().hex[:12], made=time.time(), used=0)
+        p = dict(p, **got)
+        if not p["name"]:
+            raise UserError("이름을 적어 주세요.")
+        same = next((x for x in items if x["id"] != p["id"] and x["name"].casefold() == p["name"].casefold()), None)
+        if same:
+            raise SamePerson(same["id"], same["name"])
+        if not pid and len(items) >= PEOPLE_MAX:
+            raise UserError("사람은 %d명까지 넣을 수 있어요." % PEOPLE_MAX)
+        _write_list(PEOPLE_PATH, "people", [x for x in items if x["id"] != p["id"]] + [p])
+    return p
+
+
+def delete_person(pid):
+    with _people_lock:
+        items = load_people()
+        left = [x for x in items if x["id"] != pid]
+        if len(left) == len(items):
+            raise KeyError(pid)
+        _write_list(PEOPLE_PATH, "people", left)
+
+
+def touch_people(ids):
+    """참석자로 고른 때를 적는다 (고를 때 최근에 쓴 사람부터 보이려고)."""
+    ids = set(ids or [])
+    if not ids:
+        return
+    with _people_lock:
+        items = load_people()
+        if any(x["id"] in ids for x in items):
+            _write_list(PEOPLE_PATH, "people", [dict(x, used=time.time()) if x["id"] in ids else x for x in items])
+
+
+def people_list(counts=True):
+    """화면에 보낼 목록. records: 그 사람을 참석자로 고른 기록의 수 (휴지통은 세지 않는다)."""
+    items, n = load_people(), {}
+    if counts and items:
+        for p in record_files():
+            try:
+                for pid in set(record_people_ids(load_record(p.stem))):
+                    n[pid] = n.get(pid, 0) + 1
+            except Exception:
+                continue
+    return {"people": [dict(x, records=n.get(x["id"], 0)) if counts else x for x in items], "max": PEOPLE_MAX}
+
+
+def person_label(name, org):
+    return "%s(%s)" % (name, org) if org else name
+
+
+def record_people_ids(rec):
+    ids = rec.get("people_ids")
+    return [x for x in ids if isinstance(x, str)] if isinstance(ids, list) else []
+
+
+def _people_was(rec):
+    """고를 때 적어 둔 이름과 소속: {id: (이름, 소속)}"""
+    was = rec.get("people_was") if isinstance(rec.get("people_was"), dict) else {}
+    return {k: (v[0], v[1]) for k, v in was.items()
+            if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v) and v[0]}
+
+
+def set_people(rec, ids, extra, fit=False):
+    """기록의 참석자를 정하고 글(people)을 새로 쓴다: "이름(소속), 이름, 따로 적은 이름". 목록에서 지운 사람은 이미 이 기록에
+    있던 것이면 그때의 이름으로 남긴다. fit: 목록에 없는 사람은 건너뛰고, 글이 너무 길면 뒤에서부터 뺀다 (새 기록을 만들 때)."""
+    if not isinstance(ids, list) or len(ids) > PEOPLE_MAX or not all(isinstance(x, str) for x in ids) or not isinstance(extra, str):
+        raise UserError(PEOPLE_BAD)
+    extra = " ".join(CTRL_RE.sub(" ", extra).split())
+    if fit:
+        extra = extra[:PEOPLE_TEXT_MAX].strip()
+    have = _people_was(rec)
+    have.update((x["id"], (x["name"], x["org"])) for x in load_people())
+    ids = list(dict.fromkeys(ids))
+    if fit:
+        ids = [x for x in ids if x in have]
+    elif any(x not in have for x in ids):
+        raise UserError("목록에 없는 사람이 있어요. 참석자를 다시 골라 주세요.")
+    while True:
+        text = ", ".join([person_label(*have[x]) for x in ids] + ([extra] if extra else []))
+        if len(text) <= PEOPLE_TEXT_MAX:
+            break
+        if not fit:
+            raise UserError(PEOPLE_TOO_LONG)
+        ids.pop()
+    rec["people"] = text
+    if ids:
+        rec.update(people_ids=ids, people_was={x: list(have[x]) for x in ids}, people_extra=extra)
+    else:
+        unlink_people(rec)
+
+
+def unlink_people(rec):
+    """참석자를 글로만 둔다 (예전 기록과 같은 모양)."""
+    for k in ("people_ids", "people_was", "people_extra"):
+        rec.pop(k, None)
+
+
+def people_view(rec):
+    """화면에 보낼 참석자. 고른 사람이 없으면 글 전체가 '그 밖의 참석자'(people_extra)다."""
+    was = _people_was(rec)
+    ids = [x for x in record_people_ids(rec) if x in was]
+    if not ids:
+        text = rec.get("people")
+        return {"people_ids": [], "attendees": [], "people_extra": text if isinstance(text, str) else ""}
+    extra = rec.get("people_extra")
+    return {"people_ids": ids, "attendees": [{"id": x, "name": was[x][0], "org": was[x][1]} for x in ids],
+            "people_extra": extra if isinstance(extra, str) else ""}
+
+
+def mail_to_line(rec):
+    """메일로 보낼 글의 첫 줄: 고른 참석자 가운데 메일 주소가 있는 사람. 없으면 ""."""
+    ids = record_people_ids(rec)
+    if not ids:
+        return ""
+    mails = {x["id"]: x["email"] for x in load_people() if x["email"]}
+    to = list(dict.fromkeys(mails[x] for x in ids if x in mails))
+    return "받는 사람: %s\n" % ", ".join(to) if to else ""
+
+
+# ----------------------------------------------------------------------------
+# 휴지통: 지운 기록은 <id>.json 을 <id>.trash.json 으로 바꿔 두고 "trashed"(지운 때)를 적는다. 녹음 파일은 제자리에 둔다.
+# 이름이 기록 파일 모양이 아니어서 목록, 찾기, 달력, 모든 기록에 묻기, 일정의 '기록 보기'에서 저절로 빠진다.
+# TRASH_DAYS 가 지난 것은 목록을 볼 때 아주 지운다 (따로 도는 시계는 없다).
+# ----------------------------------------------------------------------------
+TRASH_DAYS = 30
+TRASH_SUFFIX = ".trash.json"
+
+
+def trash_path(rid):
+    return rec_path(rid).with_name(rid + TRASH_SUFFIX)
+
+
+def trash_files():
+    """휴지통에 있는 기록 파일. 같은 id 의 기록이 살아 있으면 뺀다 (녹음 파일을 함께 쓰므로 건드리면 안 된다)."""
+    try:
+        return [p for p in RECORDS_DIR.iterdir() if p.name.endswith(TRASH_SUFFIX) and REC_ID_RE.match(p.name[:-len(TRASH_SUFFIX)])
+                and not rec_path(p.name[:-len(TRASH_SUFFIX)]).exists()]
+    except OSError:
+        return []
+
+
+def load_trashed(rid):
+    try:
+        with _rec_lock, open(trash_path(rid), "r", encoding="utf-8") as f:
+            rec = json.load(f)
+    except FileNotFoundError:
+        raise KeyError(rid)
+    rec.setdefault("docs", {})
+    rec.setdefault("segments", [])
+    return rec_defaults(rec)
+
+
+def _write_record(path, rec):
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def trash_record(rid):
+    """기록을 휴지통으로 옮긴다. 그런 기록이 없으면 False."""
+    with _rec_lock:
+        p = rec_path(rid)
+        try:
+            rec = load_record(rid)
+            rec["trashed"] = time.time()
+            _write_record(p, rec)
+        except KeyError:
+            return False
+        except Exception:       # 읽을 수 없는 기록도 버리지 않고 옮긴다. 기한은 파일의 시각으로 센다
+            log("record read before delete failed:", traceback.format_exc())
+            os.utime(p)
+        os.replace(p, trash_path(rid))
+        return True
+
+
+def restore_record(rid):
+    """휴지통에서 되살린다. 있던 폴더가 없어졌으면 폴더 없이. 휴지통에 없으면 KeyError."""
+    with _meta_lock, _rec_lock:
+        p = trash_path(rid)
+        if rec_path(rid).exists():
+            raise KeyError(rid)
+        rec = load_trashed(rid)
+        rec.pop("trashed", None)
+        if rec["folder"] not in load_folders():
+            rec["folder"] = ""
+        _write_record(p, rec)
+        os.replace(p, rec_path(rid))
+        return rec
+
+
+def destroy_record(rid):
+    """기록(휴지통에 있는 것도)과 딸린 녹음을 아주 지운다."""
+    with _rec_lock:
+        for p in (rec_path(rid), trash_path(rid)):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    rec = json.load(f)
+                delete_audio(rec)
+            except FileNotFoundError:
+                continue
+            except Exception:
+                log("record read before delete failed:", traceback.format_exc())
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+
+
+def trash_purged():
+    """기한이 지난 기록을 저절로 지운 뒤에 부른다. 설치판은 할 것이 없고, 웹판은 여기서 따로 둔 녹음 소리를 치운다."""
+
+
+def list_trash():
+    """휴지통 목록 (늦게 지운 것부터). 기한이 지난 것은 여기서 아주 지운다."""
+    now, out, gone = time.time(), [], 0
+    with _rec_lock:
+        for p in trash_files():
+            rid, at, brief = p.name[:-len(TRASH_SUFFIX)], None, None
+            try:
+                rec = load_trashed(rid)
+                if rec.get("id") != rid:
+                    raise ValueError("bad record")
+                at, brief = rec.get("trashed"), record_brief(rec)
+            except Exception:
+                log("trashed record unreadable:", p.name)
+            try:
+                if isinstance(at, bool) or not isinstance(at, (int, float)):
+                    at = p.stat().st_mtime
+                left = at + TRASH_DAYS * 86400 - now
+                if left <= 0:
+                    destroy_record(rid)
+                    gone += 1
+                elif brief:
+                    out.append(dict(brief, trashed=at, days_left=min(TRASH_DAYS, int(left // 86400) + 1)))
+            except OSError:
+                log("trash purge failed:", traceback.format_exc())
+    if gone:
+        log("trash purged:", gone)
+        trash_purged()
+    out.sort(key=lambda r: r["trashed"], reverse=True)
+    return out
+
+
+def empty_trash():
+    with _rec_lock:
+        rids = [p.name[:-len(TRASH_SUFFIX)] for p in trash_files()]
+        for rid in rids:
+            destroy_record(rid)
+    return len(rids)
 
 
 # ----------------------------------------------------------------------------
@@ -9407,7 +9747,13 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if path == "/api/records":
                 touch()
-                return self._send(200, {"records": list_records()})
+                return self._send(200, {"records": list_records(), "trash": len(list_trash())})
+            if path == "/api/trash":
+                touch()
+                return self._send(200, {"records": list_trash(), "days": TRASH_DAYS})
+            if path == "/api/people":
+                touch()
+                return self._send(200, people_list(q.get("counts") != "0"))
             if path == "/api/record/audio":
                 touch()
                 return self._audio(q)
@@ -9443,6 +9789,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     rec = load_record(q.get("id", ""))
                 except KeyError:
+                    if path == "/api/record" and q.get("trash") == "1":
+                        try:            # 휴지통에 있는 기록은 이렇게 물을 때만 보인다
+                            rec = load_trashed(q.get("id", ""))
+                            return self._send(200, dict(record_view(rec), trashed=rec.get("trashed") or 0))
+                        except KeyError:
+                            pass
                     return self._send(404, {"error": "기록을 찾지 못했어요."})
                 if path == "/api/record":
                     return self._send(200, record_view(rec))
@@ -9508,9 +9860,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._record_import()
             if path in ("/api/events/import", "/api/events/clear", "/api/events/link"):
                 return self._events_post(path)
+            if path in ("/api/people/save", "/api/people/delete", "/api/record/people"):
+                return self._people_post(path, q)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
+            if path == "/api/trash/restore":
+                try:
+                    rec = restore_record(q.get("id", ""))
+                except KeyError:
+                    return self._send(404, {"error": "휴지통에서 그 기록을 찾지 못했어요."})
+                log("record restored:", rec["id"])
+                return self._send(200, {"ok": True, "brief": record_brief(rec)})
+            if path == "/api/trash/empty":
+                n = empty_trash()
+                log("trash emptied:", n)
+                return self._send(200, {"ok": True, "deleted": n})
             if path == "/api/record/title/restore":
                 try:
                     rec = restore_title(q.get("id", ""))
@@ -9848,6 +10213,8 @@ class Handler(BaseHTTPRequestHandler):
                 rec["memo"] = data["memo"]
             if isinstance(data.get("title"), str) and data["title"].strip()[:200] != (rec.get("title") or ""):
                 title_by_user(rec)
+            if isinstance(data.get("people"), str) and data["people"].strip()[:500] != (rec.get("people") or ""):
+                unlink_people(rec)      # 참석자를 글로 다시 적었다: 목록에서 고른 것과는 떼어 놓는다
             for key, limit in (("title", 200), ("people", 500), ("date", 40)):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
@@ -9960,23 +10327,54 @@ class Handler(BaseHTTPRequestHandler):
         ai = _ai_job
         if ai is not None and ai.active and ai.rid == q.get("id"):
             return self._send(409, {"error": "이 기록으로 AI가 글을 만드는 중이에요. 끝난 뒤에 지워 주세요."})
+        rid, sj = q.get("id", ""), _spk_job
+        if sj is not None and sj.active and sj.rid == rid:
+            return self._send(409, {"error": "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 지워 주세요."})
         try:
-            p = rec_path(q.get("id", ""))
+            rec_path(rid)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
-        with _rec_lock:
-            try:
-                delete_audio(load_record(p.stem))
-            except KeyError:
-                pass
-            except Exception:
-                log("record read before delete failed:", traceback.format_exc())
-            try:
-                os.remove(p)
-            except FileNotFoundError:
-                pass
-        log("record deleted:", p.name)
-        return self._send(200, {"ok": True})
+        if q.get("forever") == "1":
+            destroy_record(rid)
+            log("record destroyed:", rid)
+            return self._send(200, {"ok": True})
+        if not trash_record(rid):       # 이미 휴지통에 있거나 없는 기록
+            return self._send(200, {"ok": True, "trashed": trash_path(rid).is_file()})
+        log("record trashed:", rid)
+        return self._send(200, {"ok": True, "trashed": True})
+
+    def _people_post(self, path, q):
+        """사람 목록: 더하기·고치기({id?, name, org, email, note}), 지우기({id}), 기록의 참석자 정하기(?id=, {ids, extra})"""
+        data = self._read_json(64 * 1024, PEOPLE_BAD)
+        if data is None:
+            return None
+        try:
+            if path == "/api/people/save":
+                return self._send(200, {"ok": True, "person": save_person(data)})
+            if path == "/api/people/delete":
+                if not isinstance(data.get("id"), str):
+                    return self._send(400, {"error": PEOPLE_BAD})
+                delete_person(data["id"])
+                return self._send(200, {"ok": True})
+        except KeyError:
+            return self._send(404, {"error": "목록에서 그 사람을 찾지 못했어요."})
+        except SamePerson as e:
+            return self._send(409, {"error": str(e), "same_id": e.pid})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        old = []
+
+        def change(rec):
+            old.extend(record_people_ids(rec))
+            set_people(rec, data.get("ids"), data.get("extra", ""))
+        try:
+            rec = update_record(q.get("id", ""), change)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        touch_people(set(record_people_ids(rec)) - set(old))
+        return self._send(200, dict(people_view(rec), ok=True, people=rec["people"], rewrites=record_rewrites(rec)))
 
     def _ai_install(self):
         global _ai_install
@@ -10605,6 +11003,13 @@ class Handler(BaseHTTPRequestHandler):
         except UserError as e:
             self._drain()
             return self._send(400, {"error": str(e)})
+        attend, people = [x for x in (q.get("attend") or "").split(",") if x], q.get("people") or ""
+        try:
+            known = {x["id"] for x in load_people()} if attend else ()
+            set_people({}, [x for x in attend if x in known], people)       # 너무 길면 받아쓰기 전에 알린다
+        except UserError as e:
+            self._drain()
+            return self._send(400, {"error": str(e)})
         form = q.get("form") or "meeting"       # 자동으로 만드는 요약의 틀. 없으면 회의 (예전과 같다)
         if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS:
             self._drain()
@@ -10645,7 +11050,8 @@ class Handler(BaseHTTPRequestHandler):
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
                           auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
-                          title=title, event=(q.get("event") or "")[:64])
+                          title=title, event=(q.get("event") or "")[:64],
+                          attend=attend, people=people)
                 _current = job
         if busy:
             self._drain()
