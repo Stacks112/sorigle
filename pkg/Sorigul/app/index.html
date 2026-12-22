@@ -233,6 +233,11 @@
   .rec-top .title-input { flex: 1 1 auto; min-width: 0; font-size: 20px; font-weight: 700; border-color: transparent; background: transparent; padding: 4px 10px; }
   .rec-top .title-input:hover { border-color: var(--line-strong); }
   .rec-top .title-input:focus { background: var(--field); border-color: transparent; }
+  @media (max-width: 560px) {
+    .rec-top { flex-wrap: wrap; }
+    .rec-top .title-input { order: 1; flex: 1 1 100%; }
+    .rec-top .savestate { flex: 1 1 0; min-width: 0; }
+  }
   .savestate { font-size: 13px; color: var(--muted); white-space: nowrap; min-width: 56px; text-align: right; }
   .rec-meta { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-top: 8px; padding-left: 2px; }
   .mfield { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
@@ -817,7 +822,9 @@
           <button type="button" class="icon-btn ghost star-btn" id="rec-star" aria-pressed="false" aria-label="중요 표시"><i data-icon="star"></i></button>
           <span class="savestate" id="save-state" aria-live="polite"></span>
           <button type="button" id="btn-export" aria-haspopup="menu" aria-expanded="false"><i data-icon="download"></i>내보내기</button>
+          <button type="button" class="icon-btn ghost" id="btn-rec-more" aria-label="기록 메뉴" aria-haspopup="menu" aria-expanded="false"><i data-icon="more"></i></button>
         </div>
+        <p class="voice-note hidden" id="title-note"><span>AI가 지은 제목이에요.</span><button type="button" id="btn-title-undo">원래 제목으로</button></p>
         <div class="rec-meta">
           <label class="mfield date">날짜<input id="rec-date" type="date"></label>
           <label class="mfield grow" id="rec-people-field"><span>참석자 <em>· 적어 두면 회의록과 할 일이 더 정확해져요</em></span><input id="rec-people" maxlength="300" placeholder="예: 김민지, 박준호, 이서연"></label>
@@ -1046,6 +1053,7 @@
           </div>
           <div class="pane-body memo-panel hidden" id="memo-panel" role="tabpanel" aria-labelledby="tab-memo">
             <label class="note" for="memo">이 기록에 남겨 둘 메모예요. 적는 대로 자동으로 저장돼요.</label>
+            <p class="optnote" id="memo-hint"></p>
             <textarea id="memo" class="editor" placeholder="예: 다음 회의 전에 견적 다시 확인하기"></textarea>
           </div>
         </section>
@@ -1218,7 +1226,7 @@
               </div>
             </div>
           </div>
-          <label class="field">메모 <span class="optnote">(선택) 기록에 함께 남겨 둘 내용</span><textarea id="new-memo" maxlength="5000" rows="2" style="min-height:64px"></textarea></label>
+          <label class="field">메모 <span class="optnote">(선택) 기록에 함께 남겨 둘 내용</span><textarea id="new-memo" maxlength="5000" rows="2" style="min-height:64px" aria-describedby="new-memo-hint"></textarea><span class="optnote" id="new-memo-hint">적어 둔 이름이나 중요한 점은 요약, 회의록, 할 일을 만들 때 반영돼요.</span></label>
         </div>
       </div>
     </div>
@@ -1302,6 +1310,13 @@
           <label><input type="radio" name="ai-speed" value="full" id="speed-full"><b>꼼꼼하게</b><span>글을 빠짐없이 읽혀요 · 시간이 훨씬 더 걸려요</span></label>
         </div>
         <p class="optnote" style="margin-top:6px">요약·회의록·할 일을 만들 때 써요. 몇 분짜리 짧은 녹음은 어느 쪽이든 글을 통째로 읽혀서 차이가 없어요.</p>
+      </div>
+      <div class="set-sec">
+        <div class="toggle-row">
+          <label for="set-ai-title"><b>AI가 기록 제목 짓기</b></label>
+          <span class="switch"><input type="checkbox" id="set-ai-title" role="switch"><span></span></span>
+        </div>
+        <p class="optnote" style="margin-top:6px">첫 요약이나 회의록을 만들면 파일 이름 대신 내용에 맞는 짧은 제목을 붙여요. 직접 적은 제목은 바꾸지 않아요.</p>
       </div>
       <div class="set-sec">
         <h3 id="style-label">회의록 말투 따라 쓰기</h3>
@@ -2004,8 +2019,23 @@
     items.push({ text: "폴더 없음", icon: "list", current: !r.folder, run: function () { saveBrief(r, { folder: "" }); } });
     folders.forEach(function (f) { items.push({ text: f, icon: "folder", current: r.folder === f, run: function () { saveBrief(r, { folder: f }); } }); });
     items.push({ sep: true });
+    items.push(titleItem(r.id, !!(r.has && (r.has.summary || r.has.minutes))));
     items.push({ text: "지우기", icon: "trash", danger: true, run: function () { deleteRecord(r); } });
     openMenu(anchor, items);
+  }
+  // AI로 제목 짓기: 목록의 ⋯ 메뉴와 기록 화면의 ⋯ 메뉴에서 함께 쓴다
+  function titleItem(id, made) {
+    return { text: "AI로 제목 짓기", icon: "spark", id: "btn-ai-title", disabled: !made || aiActive(), run: function () { startTitle(id); } };
+  }
+  function startTitle(id) {
+    if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
+    (rec && rec.id === id ? flushSave() : Promise.resolve()).then(function () {
+      if (rec && rec.id === id) rec.titleTouched = false;
+      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=title&model=" + enc(chosenModel()));
+    }).then(function (res) {
+      toast(res.ok ? "제목을 짓고 있어요." : res.j.error || "시작하지 못했어요.");
+      schedule(0);
+    }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
   }
   function saveBrief(r, change) {
     postJSON("/api/record/save?id=" + enc(r.id), change).then(function (res) {
@@ -2607,7 +2637,7 @@
     var url = "/api/start?name=" + enc(name) + "&lang=" + enc(o.lang || "ko") + "&quality=" + enc(o.quality || "accurate") +
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
               (o.auto && o.auto !== "none" && o.autoForm && o.autoForm !== "meeting" ? "&form=" + enc(o.autoForm) : "") +
-              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
+              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.titled ? "&titled=1" : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
               (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "");
     api("POST", url, blob).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
@@ -2885,7 +2915,7 @@
       if (!show("rec")) return;
       rec = j; rec.docs = rec.docs || {}; dirty = {}; scriptEdited = false; aiSelectSig = ""; docSig = "";
       rec.trans = rec.trans || {}; transOn = {}; transRowsSig = ""; transNoteSrc();
-      $("rec-title").value = rec.title || "";
+      $("rec-title").value = rec.title || ""; renderTitleNote();
       $("rec-date").value = /^\d{4}-\d{2}-\d{2}$/.test(rec.date || "") ? rec.date : "";
       $("rec-people").value = rec.people || "";
       renderRecMeta();
@@ -2952,7 +2982,37 @@
   }
   $("rec-title").addEventListener("input", function () {
     rec.title = $("rec-title").value; markDirty("title", rec.title);
+    rec.title_ai = false; rec.titleTouched = true; renderTitleNote();
     document.title = (rec.title || "기록") + " · 소리글";
+  });
+  // AI가 지은 제목이면 제목 아래에 알리고, 원래 제목으로 되돌릴 수 있게 한다
+  function renderTitleNote() {
+    var on = !!(rec && rec.title_ai);
+    $("title-note").classList.toggle("hidden", !on);
+    $("btn-title-undo").title = on ? rec.title_auto_from || "" : "";
+  }
+  // 서버의 제목을 받아 보인다. 그사이 사용자가 제목 칸을 고쳤으면 고친 것을 그대로 둔다
+  function takeTitle(j) {
+    if (rec.titleTouched || "title" in dirty) return;
+    rec.title = j.title; rec.title_ai = !!j.title_ai; rec.title_auto_from = j.title_auto_from || "";
+    $("rec-title").value = rec.title || ""; document.title = (rec.title || "기록") + " · 소리글";
+    renderTitleNote();
+  }
+  $("btn-title-undo").addEventListener("click", function () {
+    if (!rec) return;
+    var id = rec.id;
+    $("btn-title-undo").disabled = true;
+    postJSON("/api/record/title/restore?id=" + enc(id)).then(function (res) {
+      $("btn-title-undo").disabled = false;
+      if (!res.ok) { toast(res.j.error || "되돌리지 못했어요."); return; }
+      if (rec && rec.id === id) takeTitle({ title: res.j.title });
+      if (res.j.brief) records.forEach(function (x, i) { if (x.id === id) records[i] = res.j.brief; });
+      renderRecords(); renderHome();
+      toast("원래 제목으로 되돌렸어요.");
+    }).catch(function () { $("btn-title-undo").disabled = false; toast("되돌리지 못했어요."); });
+  });
+  $("btn-rec-more").addEventListener("click", function () {
+    if (rec) openMenu($("btn-rec-more"), [titleItem(rec.id, !!(docText("summary").trim() || docText("minutes").trim()))]);
   });
   $("rec-date").addEventListener("change", function () { rec.date = $("rec-date").value; markDirty("date", rec.date); });
   $("rec-people").addEventListener("input", function () { rec.people = $("rec-people").value; markDirty("people", rec.people); });
@@ -3046,6 +3106,8 @@
     $("script-rows").classList.toggle("docrows", doc);
     $("ask-empty-note").textContent = doc ? "이 문서에 궁금한 것을 물어보세요. AI가 본문에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 쪽을 알려 줘요." : ASK_REC.note;
     $("ask-note").textContent = doc ? "답은 문서에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 쪽 표시를 눌러 본문을 직접 확인해 보세요." : ASK_REC.foot;
+    $("memo-hint").textContent = doc ? "메모는 요약을 만들 때 반영돼요. 메모를 고친 뒤 요약을 다시 만들면 고친 메모가 반영돼요." :
+      "메모는 요약, 회의록, 할 일을 만들 때 반영돼요. 메모를 고친 뒤 다시 만들면 고친 메모가 반영돼요.";
     $("ask-input").placeholder = doc ? "예: 이 문서에서 꼭 기억할 날짜는 언제인가요?" : ASK_REC.ph;
     var docStarts = ["핵심 내용은 무엇인가요?", "중요한 날짜나 숫자는 무엇인가요?", "해야 할 일이 적혀 있나요?"];
     Array.prototype.forEach.call(document.querySelectorAll(".js-ask-start"), function (b, i) { b.textContent = doc ? docStarts[i] || b.textContent : ASK_REC.starts[i]; });
@@ -3896,7 +3958,7 @@
         s = "글을 나눠 읽는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
         if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
       } else if (aiJob.status === "writing") {
-        s = aiJob.kind === "ask" ? "답을 쓰는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
+        s = aiJob.kind === "ask" ? "답을 쓰는 중…" : aiJob.kind === "title" ? "제목을 짓는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
         if (aiJob.kind === "quiz") {
           s = "퀴즈를 만드는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
           if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
@@ -3909,7 +3971,7 @@
           s = TRANS_NAME[aiJob.of] + " 번역본(" + (TRANS_LANG[aiJob.to] || "") + ")을 만드는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
           if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
         }
-        if (aiJob.kinds.length > 1) s += " (" + (aiJob.done_kinds.length + 1) + "/" + aiJob.kinds.length + ")";
+        if (aiJob.kinds.length > 1 && aiJob.kind !== "title") s += " (" + (aiJob.done_kinds.length + 1) + "/" + aiJob.kinds.length + ")";
       } else if (aiJob.status === "next") s = "답을 다 썼어요. 이어서 물어볼 질문을 고르는 중…";
       if ($("btn-ai-cancel").disabled) s = "멈추는 중…";
       d = (d ? d + " · " : "") + "걸린 시간 " + fmtDur(aiJob.elapsed);
@@ -4611,7 +4673,19 @@
       toast("슬라이드 초안을 지웠어요.");
     }).catch(function () { toast("지우지 못했어요."); });
   });
+  // 요약을 쓴 일이 제목을 짓는 동안에도 다 쓴 글이 바로 보이게, 이때 기록을 한 번 받아 온다
+  var titlePhase = "";
+  function showWritten() {
+    if (!rec || !aiActive() || aiJob.rid !== rec.id || aiJob.kind !== "title" || aiJob.kinds[0] === "title" || titlePhase === aiJob.id) return;
+    titlePhase = aiJob.id;
+    getJSON("/api/record?id=" + enc(rec.id)).then(function (j) {
+      if (!rec || rec.id !== j.id) return;
+      KINDS.forEach(function (k) { if (!(dirty.docs && k in dirty.docs)) rec.docs[k] = j.docs[k]; });
+      docSig = ""; renderDots(); renderAi();
+    }).catch(function () {});
+  }
   function handleAi() {
+    showWritten();
     if (aiJob && !aiActive() && handledAi !== aiJob.id) {
       handledAi = aiJob.id; $("btn-ai-cancel").disabled = false;
       var job = aiJob;
@@ -4623,6 +4697,10 @@
         getJSON("/api/record?id=" + enc(rec.id)).then(function (j) {
           if (!rec || rec.id !== j.id) return;
           KINDS.forEach(function (k) { if (!(dirty.docs && k in dirty.docs)) rec.docs[k] = j.docs[k]; });
+          var named = rec.title;
+          takeTitle(j);
+          if (rec.title !== named) loadRecords();
+          if (job.kinds[0] === "title" && job.status === "done") toast(rec.title_ai ? "제목을 새로 지었어요." : "제목은 그대로예요.");
           rec.asks = j.asks || [];
           rec.trans = j.trans || {};
           rec.quiz = j.quiz || null;
@@ -4633,7 +4711,11 @@
           transNoteSrc(); renderTrans();
           docSig = ""; renderDots(); renderAi();
         }).catch(function () {});
-        if (job.kinds[0] === "translate") {
+        if (job.kinds[0] === "title") {
+          if (job.status === "cancelled") toast("제목 짓기를 멈췄어요.");
+          else if (job.status === "error") toast(job.error || "제목을 짓지 못했어요.");
+        }
+        else if (job.kinds[0] === "translate") {
           if (job.status === "done") toast(TRANS_NAME[job.of] + " 번역본(" + (TRANS_LANG[job.to] || "") + ")을 만들었어요.");
           else if (job.status === "cancelled") toast("번역을 멈췄어요. 전에 있던 번역본은 그대로예요.");
           else { var et = $("ai-error"); et.textContent = job.error || "문제가 생겼어요."; et.classList.remove("hidden"); }
@@ -4656,7 +4738,10 @@
         else if (job.status === "done") toast(job.kinds.length > 1 ? "요약, 회의록, 할 일을 다 만들었어요." : KIND_NAME[job.kinds[0]] + "을(를) 다 만들었어요.");
         else if (job.status === "cancelled") toast("만들기를 멈췄어요. 전에 있던 글은 그대로예요.");
         else { var e = $("ai-error"); e.textContent = job.error || "문제가 생겼어요."; e.classList.remove("hidden"); }
-      } else if (job.status === "done") loadRecords();
+      } else {
+        if (job.status === "done") loadRecords();
+        if (job.kinds[0] === "title") toast(job.status === "done" ? "제목을 새로 지었어요." : job.status === "cancelled" ? "제목 짓기를 멈췄어요." : job.error || "제목을 짓지 못했어요.");
+      }
     }
     renderAi();
     renderAskAll();
@@ -4681,12 +4766,12 @@
       if (!confirm("이미 만들어 둔 " + names + "을(를) 새로 만든 글로 바꿔요. 계속할까요?")) return;
     }
     if (docEditing) { docEditing = false; docSig = ""; }
-    flushSave();
+    var saved = flushSave();        // 방금 고친 메모까지 저장한 뒤에 시작한다
     $("ai-error").classList.add("hidden");
     var url = "/api/ai/start?id=" + enc(rec.id) + "&kinds=" + enc(kinds.join(",")) + "&model=" + enc(chosenModel());
     if (form) url += "&form=" + enc(form);
     $("btn-make").disabled = true; $("btn-make-all").disabled = true;
-    postJSON(url).then(function (res) {
+    saved.then(function () { return postJSON(url); }).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
@@ -5262,6 +5347,7 @@
     $("theme-dark").checked = settings.theme === "dark"; $("theme-light").checked = settings.theme !== "dark";
     syncSeg("theme");
     $("set-keep-audio").checked = settings.keep_audio !== false;
+    $("set-ai-title").checked = settings.ai_title !== false;
     $("speed-full").checked = settings.ai_speed === "full"; $("speed-fast").checked = settings.ai_speed !== "full";
     syncSeg("ai-speed");
     if (typeof renderNewStyle === "function") renderNewStyle();
@@ -5362,6 +5448,7 @@
   Array.prototype.forEach.call(document.querySelectorAll('input[name="theme"]'), function (r) {
     r.addEventListener("change", function () { syncSeg("theme"); settings.theme = r.value; applyTheme(r.value); saveSetting({ theme: r.value }); });
   });
+  $("set-ai-title").addEventListener("change", function () { saveSetting({ ai_title: $("set-ai-title").checked }); });
   $("set-keep-audio").addEventListener("change", function () { saveSetting({ keep_audio: $("set-keep-audio").checked }); });
   Array.prototype.forEach.call(document.querySelectorAll('input[name="ai-speed"]'), function (r) {
     r.addEventListener("change", function () { syncSeg("ai-speed"); settings.ai_speed = r.value; saveSetting({ ai_speed: r.value }); });
@@ -5574,7 +5661,8 @@
     }
     startUpload(blob, title + ".webm", {
       lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto: o.auto || (aiReady() ? "summary" : "none"), autoForm: form,
-      vocab: !!o.vocab && vocab.words.length > 0, folder: "", memo: $("recorder-memo").value.trim()
+      vocab: !!o.vocab && vocab.words.length > 0, folder: "", memo: $("recorder-memo").value.trim(),
+      titled: !/^\d{4}-\d{2}-\d{2} 녹음$/.test(title)      // 처음에 채워 둔 제목이 아니면 직접 적은 제목이다
     }, function (msg) {
       show("recorder"); recMsg(msg + " 녹음한 내용은 사라지지 않았어요.");
       $("rec-save").classList.remove("hidden");

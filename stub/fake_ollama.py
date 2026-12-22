@@ -16,6 +16,15 @@ TRANS_TAGS = {"English": "EN", "日本語": "JA", "简体中文": "ZH", "한국�
 
 
 def answer_for(prompt):
+    if "붙일 제목을 지으세요" in prompt:     # 기록 제목: 군더더기를 섞은 짧은 제목. 정리한 글에 '…제목'이 있으면 쓸 수 없는 답
+        part = prompt.split("[정리한 글]", 1)[1].split("[정리한 글 끝]", 1)[0]
+        if "빈 제목" in part:
+            return "  \n"
+        if "긴 제목" in part:
+            return "견적서를 다시 보내는 일과 회의실 예약과 다음 회의 날짜와 그 밖의 여러 이야기\n"
+        if "여러 줄 제목" in part:
+            return "견적서 발송\n회의실 예약\n"
+        return "**제목: \"견적서 발송과 회의실 예약.\"**\n"
     if "[슬라이드 부분]" in prompt and "[슬라이드 부분 끝]" in prompt:     # 슬라이드 한 장: 부분의 첫 세 낱말로 제목, 군말·번호·꾸밈·표시·너무 긴 줄을 섞는다
         part = prompt.split("[슬라이드 부분]", 1)[1].split("[슬라이드 부분 끝]", 1)[0].strip()   # '망가진 부분'이면 제목 줄이 없는 답
         if "망가진 부분" in part:
@@ -150,7 +159,9 @@ class H(BaseHTTPRequestHandler):
                 LOG.append({"chat": req.get("model"), "chars": len(prompt), "options": req.get("options"),
                             "system": req["messages"][0]["role"] == "system", "head": prompt[:60],
                             "sys_head": req["messages"][0]["content"][:12],
-                            "keep_alive": req.get("keep_alive")})
+                            "keep_alive": req.get("keep_alive"),
+                            "title": "붙일 제목을 지으세요" in prompt,      # 기록 제목을 짓는 부탁인지
+                            "memo": prompt.split("[참고]\n", 1)[1].split("\n[참고 끝]", 1)[0] if "[참고]\n" in prompt else ""})
                 if req.get("model") not in MODELS:
                     emit({"error": "model not found"})
                     return

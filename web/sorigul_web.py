@@ -493,6 +493,7 @@ def import_record(data):
     ext = str(d.get("ext") or "")
 
     def change(r):
+        S.title_by_user(r)      # 옮겨 온 기록의 제목은 AI가 스스로 바꾸지 않는다
         if isinstance(created, (int, float)) and created > 0:
             r["created"] = float(created)
         if d.get("has_audio") and S.AUDIO_EXT_RE.match(ext):
@@ -526,6 +527,20 @@ async def _slides_job_wrap(job):
         S.log("web slides job failed:", traceback.format_exc())
         if job.active:
             job.set(status="error", t_end=time.time(), error="AI가 슬라이드를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요.")
+    finally:
+        _working(False)
+        _persist()
+
+
+async def _title_job_wrap(job):
+    """AI로 제목 짓기: 퀴즈처럼 ai_inflight 표시를 적지 않는다. 끊기면 제목은 그대로다."""
+    _working(True)
+    try:
+        await S.web_run_title_job(job)
+    except Exception:
+        S.log("web title job failed:", traceback.format_exc())
+        if job.active:
+            job.set(status="error", t_end=time.time(), error="AI가 제목을 짓는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
         _working(False)
         _persist()
@@ -565,6 +580,8 @@ def install(bridge):
     S.web_tasks_by_parts = _async_twin(S.tasks_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_follow_tasks = _async_twin(S.make_follow_tasks, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_form_by_parts = _async_twin(S.form_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_auto_title = _async_twin(S.auto_title, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_run_title_job = _async_twin(S.run_title_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_ai_job = _async_twin(S.run_ai_job, [
         ("make_notes(job, rec, script, ", "await web_make_notes(job, rec, script, "),
         ("make_todo(job, rec, script, ", "await web_make_todo(job, rec, script, "),
@@ -572,6 +589,7 @@ def install(bridge):
         ("make_follow_tasks(job, rec, follow)", "await web_make_follow_tasks(job, rec, follow)"),
         ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
         ("make_digest(job, rec, source)", "await web_make_digest(job, rec, source)"),
+        ("auto_title(job)", "await web_auto_title(job)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
     S.web_run_ask_job = _async_twin(S.run_ask_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
@@ -584,7 +602,7 @@ def install(bridge):
     _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap,
                   run_askall_job=_askall_job_wrap,
                   run_trans_job=_trans_job_wrap, run_quiz_job=_quiz_job_wrap,
-                  run_slides_job=_slides_job_wrap)
+                  run_slides_job=_slides_job_wrap, run_title_job=_title_job_wrap)
     web_refresh_ai_status()
     return S.VERSION
 

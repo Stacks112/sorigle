@@ -918,7 +918,7 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords="", speakers="", terms=None, form="meeting"):
+                 hotwords="", speakers="", terms=None, form="meeting", titled=False):
         self.id = uuid.uuid4().hex
         self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
@@ -928,6 +928,7 @@ class Job:
         self.spk_error = ""
         self.spk_voices = None    # 참석자마다의 목소리 벡터 (목소리 기억하기)
         self.filename = filename
+        self.titled = titled      # 파일 이름이 사용자가 직접 적은 제목인가 (마이크 녹음)
         self.path = path
         self.lang = lang
         self.quality = quality
@@ -1231,6 +1232,7 @@ def new_record(job):
         "docs": {}, "folder": folder, "star": False, "memo": job.memo or "",
         "audio": keep_audio(job, rid),
         "terms": list(job.terms),
+        "title_by": "user" if job.titled else "auto",
     }
     voices = getattr(job, "spk_voices", None)
     if voices and speaker_count(rec["segments"]):
@@ -1305,6 +1307,8 @@ def record_view(rec):
     v["folder"] = rec["folder"]
     v["star"] = rec["star"]
     v["memo"] = rec["memo"]
+    v["title_ai"] = has_ai_title(rec)                      # AI가 지은 제목인가 (참이면 '원래 제목으로'를 보인다)
+    v["title_auto_from"] = rec["title_auto_from"] if v["title_ai"] else ""
     p = audio_path(rec)
     v["has_audio"] = bool(p and p.is_file())
     # 어느 엔진으로 받아썼는지 (1.3.0 부터 적는다. 예전 기록은 "")
@@ -1419,6 +1423,47 @@ def clean_doc_pages(pages):
     return out
 
 
+# ---- 기록의 제목은 누가 지었나 (AI가 기록 제목 짓기) ----
+# title_by: "auto"(파일 이름 그대로) / "user"(사용자가 적음, 가져온 기록) / "ai"(AI가 지음). AI는 "auto" 인 기록의 제목만 스스로 바꾼다.
+# 이 칸이 없는 예전 기록은 제목이 파일 이름과 똑같을 때만 "auto" 로 본다. 마이크 녹음은 제목 칸에 적은 말이 곧 파일 이름이 되었으므로
+# 처음에 채워져 있던 '2026-12-22 녹음' 꼴 그대로일 때만 "auto" 다.
+_MIC_TITLE_RE = re.compile(r"^\d{4}-\d{2}-\d{2} 녹음$")
+
+
+def is_auto_title(rec):
+    by = rec.get("title_by")
+    if by in ("auto", "user", "ai"):
+        return by == "auto"
+    title, name = rec.get("title") or "", rec.get("filename") or ""
+    if not title or not isinstance(name, str) or not name:
+        return False
+    if is_doc(rec):
+        return title in (doc_title(name), doc_title(name)[:120])
+    return title == safe_stem(name) and (not name.lower().endswith(".webm") or bool(_MIC_TITLE_RE.match(title)))
+
+
+def has_ai_title(rec):
+    """AI가 지은 제목이고, 되돌릴 원래 제목이 남아 있는가."""
+    return rec.get("title_by") == "ai" and bool(rec.get("title_auto_from")) and isinstance(rec["title_auto_from"], str)
+
+
+def title_by_user(rec):
+    """제목을 사용자가 정한 것으로 표시한다. 그 뒤로 AI는 스스로 이 제목을 바꾸지 않는다."""
+    rec["title_by"] = "user"
+    rec.pop("title_auto_from", None)
+    rec.pop("title_due", None)
+
+
+def restore_title(rid):
+    """AI가 지은 제목을 원래 제목으로 되돌린다. 되돌릴 것이 없으면 UserError."""
+    def change(rec):
+        if not has_ai_title(rec):
+            raise UserError("되돌릴 제목이 없어요.")
+        rec["title"] = rec["title_auto_from"]
+        title_by_user(rec)
+    return update_record(rid, change)
+
+
 def doc_title(name):
     """문서 기록의 제목: 문서 파일의 확장자(.pdf .txt .md)만 뗀다 ('v1.2 계획' 같은 이름은 그대로)."""
     name = re.sub(r"\.(?:pdf|txt|md)$", "", (name or "").strip(), flags=re.I).strip()
@@ -1441,6 +1486,7 @@ def new_doc_record(name, pages, folder="", filename=None):
         "segments": segs, "script": doc_script(segs),
         "docs": {}, "folder": folder, "star": False, "memo": "", "audio": "", "terms": [],
     }
+    rec["title_by"] = "auto" if is_auto_title(rec) else "user"     # 이름을 따로 적었으면 사용자가 지은 제목이다
     save_record(rec)
     return rec
 
@@ -1514,7 +1560,7 @@ DOC_WORDS = (
 # 바꾸지 않는다. 문서 본문에 '녹음'이나 '시각' 같은 말이 있어도 그대로 읽혀야 하므로.
 _DOC_KEEP = {"받아쓴 글": "받아쓴 글 끝", "메모": "메모 끝", "할 일 메모": "할 일 메모 끝", "목록": "목록 끝",
              "뽑은 부분": "뽑은 부분 끝", "옮길 줄": "옮길 줄 끝", "정리": "정리 끝", "이미 만든 요약": "요약 끝",
-             "할 일": "할 일 끝", "예전 회의록 보기": "예전 회의록 보기 끝", "질문": None, "답": None}
+             "할 일": "할 일 끝", "예전 회의록 보기": "예전 회의록 보기 끝", "참고": "참고 끝", "정리한 글": "정리한 글 끝", "질문": None, "답": None}
 
 
 def _doc_swap(text):
@@ -2412,7 +2458,7 @@ def get_settings():
     except UserError:
         heads = []
     return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX], "ai_speed": speed,
-            "summary_heads": heads}
+            "summary_heads": heads, "ai_title": d.get("ai_title") is not False}
 
 
 def update_settings(change):
@@ -3094,6 +3140,30 @@ def meeting_header(rec):
     return "\n".join(lines)
 
 
+# 기록의 메모 (memo): 사용자가 적어 둔 말을 요약·회의록·할 일의 부탁에 함께 보인다. 이름과 결정, 강조할 것을 알려 주는 귀띔이다.
+# 부탁의 다른 곳에서 '메모'는 AI가 뽑은 메모를 가리키므로 여기서는 [참고]라고 부른다. 메모가 비어 있으면 부탁은 예전과 똑같다.
+# 받아쓴 글을 조각마다 읽히는 단계(prompt_notes, prompt_todo)에는 넣지 않는다: 메모를 고칠 때마다 긴 녹음을 처음부터 다시 읽혀야 하기 때문이다.
+MEMO_USE = 1500
+
+
+def memo_text(rec):
+    memo = rec.get("memo") if isinstance(rec.get("memo"), str) else ""
+    memo = "\n".join(CTRL_RE.sub(" ", line).rstrip() for line in memo.splitlines()).replace("[참고 끝]", "")
+    return memo.strip()[:MEMO_USE].rstrip()
+
+
+def memo_hint(rec):
+    memo = memo_text(rec)
+    if not memo:
+        return ""
+    return (
+        "[참고]\n%s\n[참고 끝]\n"
+        "위 [참고]는 사용자가 따로 적어 둔 것이고, 녹음에서 나온 말이 아닙니다. 무엇이 중요한지(이름, 결정, 강조할 것) 알려 주는 귀띔으로만 쓰세요. "
+        "[참고]에 적힌 것 가운데 녹음 내용으로 확인되는 것은 빠뜨리지 말고 반영하고, 확인되지 않는 것은 쓰지 마세요. "
+        "[참고]의 글을 녹음에서 한 말처럼 옮겨 적지 말고, 서로 어긋나면 녹음 내용을 따르세요.\n\n"
+    ) % memo
+
+
 STAMP_RULE = (
     "받아쓴 글의 문단 앞에는 [12:40] 이나 [1:02:03] 같은 시각 표시가 있습니다. "
     "항목마다 줄 끝에 그 내용이 나온 부분의 시각 표시를 대괄호째 붙이세요. 예: - 출시 일정을 3분기로 미룸 [12:40]\n"
@@ -3520,6 +3590,7 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
         head += spk_rule(rec)
     # 글을 먼저, 부탁을 뒤에 둔다 (1.4.1): 요약·회의록·할 일을 잇달아 만들 때 앞부분이 같아서 AI가 글을 다시 읽지 않아도 된다.
     head += "[%s]\n%s\n[%s 끝]\n\n" % (label, source, label)
+    head += memo_hint(rec)
     stamps = STAMP_RULE.replace("받아쓴 글의 문단 앞에는", "%s에는" % ("받아쓴 글의 문단 앞" if label == "받아쓴 글"
                                                               else "메모의 줄 끝"))
     if kind == "summary" and form_spec(form, heads):
@@ -3709,7 +3780,7 @@ def drop_cut_tail(text):
 
 def prompt_part(rec, part, i, n):
     return (
-        "회의를 받아쓴 글에서 차례대로 뽑은 메모의 일부(%d/%d)입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n"
+        "회의를 받아쓴 글에서 차례대로 뽑은 메모의 일부(%d/%d)입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n%s"
         "위 [메모]를 주제별로 묶어 정리하세요. 아래 형식만 쓰고 다른 말은 쓰지 마세요.\n"
         "## (주제를 나타내는 짧은 소제목, 15자 안쪽)\n- (핵심 내용을 한 문장으로) [시각]\n"
         "소제목은 1~2개, 소제목마다 항목은 3~5개만 쓰세요. "
@@ -3717,7 +3788,7 @@ def prompt_part(rec, part, i, n):
         "'~에 대해 논의함'처럼 무엇을 이야기했는지만 쓰지 말고, 어떻게 하기로 했는지나 무엇이 문제인지 그 내용을 쓰세요.\n"
         "하기로 정한 것은 줄을 '- 결정: '으로, 다음 회의 날짜나 마감 같은 일정은 줄을 '- 일정: '으로 시작하세요.\n"
         "줄 끝의 [12:40] 같은 시각 표시는 메모에 있는 것을 그대로 붙이고, 메모에 없는 내용은 쓰지 마세요."
-    ) % (i, n, meeting_header(rec), part)
+    ) % (i, n, meeting_header(rec), part, memo_hint(rec))
 
 
 def parse_part(text, source=None):
@@ -3884,7 +3955,7 @@ def follow_lines(notes):
 
 def prompt_follow(rec, lines):
     return (
-        "회의 메모에서 뽑은 줄입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n"
+        "회의 메모에서 뽑은 줄입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n%s"
         "위 [메모]의 줄 가운데 회의가 끝난 뒤에 누군가 해야 하는 일만 골라 줄마다 한 가지씩 쓰세요: "
         "하기로 한 일, 부탁받은 일, 아직 정해지지 않아 확인·검토·결정이 필요한 것.\n"
         "이미 끝난 일이나 단순한 설명은 빼고, 같은 일은 한 줄로 합치세요.\n"
@@ -3894,7 +3965,7 @@ def prompt_follow(rec, lines):
         "- 기한: 메모에 나온 날짜나 때. 없으면 '-'\n"
         "- 시각: 그 줄에 붙은 [12:40] 같은 시각 표시 그대로\n"
         "다른 설명은 쓰지 말고 위 형식의 줄만 쓰세요. [메모]에 없는 내용은 쓰지 마세요."
-    ) % (meeting_header(rec), "\n".join("- " + l for l in lines))
+    ) % (meeting_header(rec), "\n".join("- " + l for l in lines), memo_hint(rec))
 
 
 def stamp_seconds(text):
@@ -3995,12 +4066,12 @@ def key_count(n):
 def prompt_key(rec, rows):
     listing = "\n".join("%d. %s%s" % (i, what, " (기한: %s)" % due if due else "") for i, (_who, what, due, _s) in enumerate(rows, 1))
     return (
-        "회의에서 나온 할 일 목록입니다.\n%s\n\n[할 일]\n%s\n[할 일 끝]\n\n"
+        "회의에서 나온 할 일 목록입니다.\n%s\n\n[할 일]\n%s\n[할 일 끝]\n\n%s"
         "이 가운데 회의가 끝난 뒤 꼭 챙겨야 하는 가장 중요한 일을 %d개 고르세요. "
         "기한이 있는 일, 다른 일이 그 결과를 기다리는 확인이나 결정, 만들어 내야 하는 결과물이 중요합니다. "
         "뜻이 흐릿한 일, 사소한 일, 다른 줄과 겹치는 일은 고르지 마세요.\n"
         "고른 번호만 쉼표로 나눠 한 줄로 쓰세요. 예: 2, 5, 9"
-    ) % (meeting_header(rec), listing, key_count(len(rows)))
+    ) % (meeting_header(rec), listing, memo_hint(rec), key_count(len(rows)))
 
 
 def read_key(reply, n_rows, want):
@@ -4085,10 +4156,10 @@ def make_follow_tasks(job, rec, lines):
 
 def prompt_lead(rec, text, what="회의"):
     return (
-        "아래는 %s 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n"
+        "아래는 %s 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n%s"
         "이 %s를 듣지 않은 사람이 바로 알 수 있게, 가장 중요한 내용 세 가지를 골라 '- '로 시작하는 한 문장씩 세 줄로 쓰세요. "
         "[정리]에 없는 내용은 쓰지 말고, 소제목이나 다른 말 없이 세 줄만 쓰세요."
-    ) % (what, meeting_header(rec), text, what)
+    ) % (what, meeting_header(rec), text, memo_hint(rec), what)
 
 
 def lead_lines(reply, topics):
@@ -4286,7 +4357,8 @@ def run_ai_job(job):
             # 긴 녹음은 메모를 통째로 읽히지 않는다. 할 일도 '할 일' 줄이 하나도 없으면 정리한 것을 읽힌다
             by_parts = label == "메모" and (kind != "tasks" or not (use_follow or task_lines(source)))
             if by_parts and topics is None:
-                h2 = script_hash(source, job.model + "\ndigest" + DIGEST_VER)
+                memo = memo_text(rec)   # 메모를 고쳤으면 새로 정리한다
+                h2 = script_hash(source, job.model + "\ndigest" + DIGEST_VER + ("\nmemo\n" + memo if memo else ""))
                 kept = rec.get("digest") or {}
                 if kept.get("hash") == h2 and kept.get("topics"):
                     topics = kept["topics"]
@@ -4336,6 +4408,7 @@ def run_ai_job(job):
             update_record(job.rid, lambda r, k=kind, d=doc: set_doc(r, k, d))   # 그 문서의 번역본은 지운다
             with job.lock:
                 job.done_kinds.append(kind)
+        auto_title(job)     # 글은 모두 저장했다. 제목 짓기는 실패해도 이 일은 잘 끝난 것이다
         job.set(status="done", t_end=time.time())
         log("ai job done:", job.rid, ",".join(job.kinds), job.model, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
@@ -4349,6 +4422,132 @@ def run_ai_job(job):
         log("ai job failed:", traceback.format_exc())
         job.set(status="error", t_end=time.time(),
                 error="AI가 글을 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
+# AI가 기록 제목 짓기: 첫 요약(또는 회의록)을 쓴 일의 끝에서 한 번, 짧은 부탁 하나로 짓는다 (auto_title).
+# 파일 이름 그대로인 제목만 바꾸고, 설정(ai_title)에서 끌 수 있다. 답이 제목답지 않으면 아무것도 바꾸지 않는다.
+# 사용자가 'AI로 제목 짓기'를 누르면 직접 적은 제목도 바꾼다 (/api/ai/start?kinds=title, run_title_job).
+# 바꾸기 전 제목은 title_auto_from 에 남아 '원래 제목으로' 되돌릴 수 있다.
+# ----------------------------------------------------------------------------
+TITLE_KINDS = ("summary", "minutes")
+TITLE_SRC_CHARS = 900       # 제목을 지을 때 읽히는 요약의 글자 수 (앞부분)
+TITLE_MAX = 30              # 제목의 글자 수
+TITLE_TOKENS = 48
+TITLE_NO_SRC = "요약이나 회의록을 먼저 만들어 주세요."
+TITLE_NONE = "알맞은 제목을 짓지 못했어요. 제목은 그대로예요. 다시 시도해 주세요."
+_TITLE_FORM_RE = re.compile(r"^#\s*회의록\s*$|^[-*]?\s*(?:회의명|일시|참석자)\s*:")
+_TITLE_EXT_RE = re.compile(r"\.(?:mp3|m4a|mp4|aac|wav|ogg|oga|opus|webm|flac|pdf|txt|md|docx?|hwpx?)$", re.I)
+_TITLE_TALK_RE = re.compile(     # 제목이 아니라 문장이나 거절하는 말
+    r"(?:니다|[^\W필수개중주소민동가]요|까|한다|했다|된다|됐다|이다|없다|있다)$|죄송|수 없|드립니다|습니다|입니다")
+_TITLE_PLAIN = frozenset(("요약", "회의록", "회의", "녹음", "문서", "없음", "무제", "미정", "한눈에보기", "주요내용"))
+
+
+def title_source(rec):
+    """제목을 지을 때 읽힐 글: 요약(없으면 회의록)의 앞부분. 회의명·일시·참석자 줄은 옛 제목을 따라 쓰게 되므로 뺀다."""
+    for kind in TITLE_KINDS:
+        text = ((rec.get("docs") or {}).get(kind) or {}).get("text") or ""
+        lines = [l.rstrip() for l in STAMP_RE.sub("", text).splitlines() if l.strip() and not _TITLE_FORM_RE.match(l.strip())]
+        text = "\n".join(lines).strip()
+        if len(text) >= 10:
+            return text[:TITLE_SRC_CHARS]
+    return ""
+
+
+def prompt_title(text):
+    return (
+        "아래는 녹음 내용을 정리한 글의 앞부분입니다.\n\n[정리한 글]\n%s\n[정리한 글 끝]\n\n"
+        "이 녹음에 붙일 제목을 지으세요. 무엇에 관한 녹음인지 목록에서 바로 알아볼 수 있는 짧은 한국어 이름으로, "
+        "문장이 아니라 명사로 끝나게, %d자 안쪽으로 쓰세요. 따옴표, 마침표, 설명 없이 제목 한 줄만 쓰세요. 예: 봄 행사 준비 일정과 예산"
+    ) % (text, TITLE_MAX)
+
+
+def clean_title(reply):
+    """AI의 답에서 제목을 읽는다. 여러 줄이거나 너무 길거나 문장·거절이면 "" (제목을 바꾸지 않는다)."""
+    lines = [l.strip() for l in (reply or "").splitlines() if l.strip()]
+    if len(lines) != 1:
+        return ""
+    t = CTRL_RE.sub("", STAMP_RE.sub("", lines[0]))
+    t = re.sub(r"^[#>*\-•\s]+", "", t)
+    t = re.sub(r"^\**제목\**\s*[:：]\s*", "", t)
+    t = re.sub(r"[\"'`“”‘’「」『』《》<>*]", "", t)
+    if re.search(r"[?？]\s*$", t):
+        return ""
+    t = _TITLE_EXT_RE.sub("", " ".join(t.split()).rstrip(" .。!！,，:：;…~·-"))
+    t = t.rstrip(" .。!！,，:：;…~·-")
+    if not 2 <= len(t) <= TITLE_MAX or not re.search(r"[가-힣]", t) or _TITLE_TALK_RE.search(t) \
+            or re.sub(r"\s", "", t) in _TITLE_PLAIN:
+        return ""
+    return t
+
+
+def set_ai_title(rid, title, seen, force=False):
+    """AI가 지은 제목을 넣는다. seen: 짓기 시작할 때의 제목. 그사이 사용자가 제목을 고쳤으면 그대로 둔다."""
+    def change(rec):
+        rec.pop("title_due", None)
+        if not title or title == rec.get("title") or (rec.get("title") or "") != seen or not (force or is_auto_title(rec)):
+            return
+        if not has_ai_title(rec):
+            rec["title_auto_from"] = rec.get("title") or ("문서" if is_doc(rec) else "녹음")
+        rec["title"] = title
+        rec["title_by"] = "ai"
+    return update_record(rid, change)
+
+
+def auto_title(job):
+    """요약이나 회의록을 처음 쓴 일의 끝에서 제목을 지어 본다. 문서는 이미 저장했으므로 어떤 실패도 밖으로 내지 않는다."""
+    try:
+        rec = load_record(job.rid)
+        if job.cancel.is_set() or not rec.get("title_due") or not get_settings()["ai_title"] or not is_auto_title(rec):
+            return
+        text = title_source(rec)
+        if not text:
+            return
+        job.set(kind="title", text="", step=0, steps=0, eta_at=None)
+        title = clean_title(ai_chat(job, prompt_title(text), max_tokens=TITLE_TOKENS, live=False))
+        set_ai_title(job.rid, title, rec.get("title") or "")
+        log("ai title:", job.rid, "%d chars" % len(title))
+    except Cancelled:
+        log("ai title cancelled:", job.rid)
+    except Exception:
+        log("ai title failed:", traceback.format_exc())
+
+
+class TitleJob(AiJob):
+    """'AI로 제목 짓기'를 눌렀을 때의 AI 일. 문서·퀴즈와 같은 자리(_ai_job)를 쓴다."""
+    def __init__(self, rid, model):
+        AiJob.__init__(self, rid, ["title"], model)
+
+
+def run_title_job(job):
+    try:
+        rec = load_record(job.rid)
+        job.doc = is_doc(rec)
+        text = title_source(rec)
+        if not text:
+            raise UserError(TITLE_NO_SRC)
+        if not start_ollama():
+            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+        if not model_present(job.model, set(refresh_ai_status()["models"])):
+            ai_pull(job)
+        job.set(status="writing", kind="title", text="", step=0, steps=0)
+        title = clean_title(ai_chat(job, prompt_title(text), max_tokens=TITLE_TOKENS, live=False))
+        if not title:
+            raise UserError(TITLE_NONE)
+        rec = set_ai_title(job.rid, title, rec.get("title") or "", force=True)
+        job.set(text=rec.get("title") or "", done_kinds=["title"], status="done", t_end=time.time())
+        log("title done:", job.rid, "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("title cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("title failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 제목을 짓는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
 
 
 AUTO_KINDS = {"summary": ["summary"], "all": list(DOC_KINDS)}
@@ -5357,7 +5556,10 @@ def record_trans(rec):
 
 def set_doc(rec, kind, doc):
     """AI가 새로 쓴 문서를 넣는다. 그 문서의 번역본은 옛 글을 옮긴 것이라 지운다."""
-    rec.setdefault("docs", {})[kind] = doc
+    docs = rec.setdefault("docs", {})
+    if kind in TITLE_KINDS and not any((docs.get(k) or {}).get("made") for k in TITLE_KINDS):
+        rec["title_due"] = True     # 이 기록의 첫 요약(또는 회의록): 일이 끝날 때 제목을 지어 본다 (auto_title)
+    docs[kind] = doc
     if isinstance(rec.get("trans"), dict):
         rec["trans"].pop(kind, None)
 
@@ -6568,6 +6770,7 @@ def read_record_file(data):
         "engine": src["engine"] if src.get("engine") in ("whisper", "cohere") else "",
         "segments": segs, "docs": {}, "folder": _in_line(src.get("folder"), FOLDER_MAX_LEN),
         "star": src.get("star") is True, "memo": _in_str(src.get("memo"), 20000), "audio": "", "terms": [],
+        "title_by": "user",         # 가져온 기록의 제목은 AI가 스스로 바꾸지 않는다
     }
     if doc:
         top = segs[-1]["page"] if segs else 0
@@ -7961,6 +8164,14 @@ class Handler(BaseHTTPRequestHandler):
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
+            if path == "/api/record/title/restore":
+                try:
+                    rec = restore_title(q.get("id", ""))
+                except KeyError:
+                    return self._send(404, {"error": "기록을 찾지 못했어요."})
+                except UserError as e:
+                    return self._send(409, {"error": str(e)})
+                return self._send(200, {"ok": True, "title": rec["title"], "brief": record_brief(rec)})
             if path == "/api/record/trans/clear":
                 return self._trans_clear(q)
             if path == "/api/record/quiz/clear":
@@ -8155,6 +8366,10 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(data["keep_audio"], bool):
                     return self._send(400, {"error": "설정이 올바르지 않아요."})
                 change["keep_audio"] = data["keep_audio"]
+            if "ai_title" in data:
+                if not isinstance(data["ai_title"], bool):
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                change["ai_title"] = data["ai_title"]
             if "minutes_style" in data:
                 style = data["minutes_style"]
                 if not isinstance(style, str):
@@ -8282,6 +8497,8 @@ class Handler(BaseHTTPRequestHandler):
                 rec["star"] = data["star"]
             if isinstance(data.get("memo"), str):
                 rec["memo"] = data["memo"]
+            if isinstance(data.get("title"), str) and data["title"].strip()[:200] != (rec.get("title") or ""):
+                title_by_user(rec)
             for key, limit in (("title", 200), ("people", 500), ("date", 40)):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
@@ -8565,6 +8782,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._quiz_start(q)
         if (q.get("kinds") or "") == "slides":
             return self._slides_start(q)
+        if (q.get("kinds") or "") == "title":
+            return self._title_start(q)
         kinds = [k for k in (q.get("kinds") or "").split(",") if k in DOC_KINDS]
         kinds = [k for k in DOC_KINDS if k in kinds]
         if not kinds:
@@ -8694,6 +8913,33 @@ class Handler(BaseHTTPRequestHandler):
         update_settings({"ai_model": model})
         log("slides start:", rid, n, model)
         threading.Thread(target=run_slides_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _title_start(self, q):
+        """AI로 제목 짓기: /api/ai/start?id=&kinds=title[&model=]. 요약이나 회의록이 있어야 한다."""
+        global _ai_job
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        if not title_source(rec):
+            return self._send(409, {"error": TITLE_NO_SRC})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            job = TitleJob(rid, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("title start:", rid, model)
+        threading.Thread(target=run_title_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 
     def _slides_busy(self, rid):
@@ -8928,7 +9174,7 @@ class Handler(BaseHTTPRequestHandler):
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form)
+                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1")
                 _current = job
         if busy:
             self._drain()

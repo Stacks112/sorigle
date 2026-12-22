@@ -37,6 +37,8 @@ process.on("exit", () => procs.forEach(p => { try { process.kill(p.pid); } catch
   for (let i = 0; i < 60 && !up; i++) { try { up = (await fetch(base + "/api/ping")).ok; } catch (e) {} if (!up) await sleep(250); }
   if (!up) { console.log("FAIL server did not start"); process.exit(1); }
   const server = async p => (await fetch(base + p)).json();
+  // 이 시험은 기록을 파일 이름으로 찾으므로 'AI가 기록 제목 짓기'는 끈다 (그 기능은 run_title.js 에서 본다)
+  await fetch(base + "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ai_title: false }) });
 
   const errors = [], starts = [];      // starts: { q, status } 보낸 차례대로
   let offline = false, breakName = "";

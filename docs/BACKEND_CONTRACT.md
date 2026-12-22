@@ -281,7 +281,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full", "summary_heads": [str]}` (defaults light / true / "" / fast / []; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`; summary forms add `summary_heads`)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full", "summary_heads": [str], "ai_title": true|false}` (defaults light / true / "" / fast / []; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`; summary forms add `summary_heads`)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys
@@ -823,3 +823,35 @@ Awaited twin of `run_askall_job` (`ask_breath()` between records becomes a real 
 `내 기록`: `#askall-box` (`#askall-q`, `#askall-scope` with values `""` / `f:<folder>`, `#btn-askall`, `#btn-askall-toggle`, `#askall-body`,
 `#askall-run`, `#btn-askall-cancel`, `#askall-error`, `#askall-list` > `.askall-item`, `#btn-askall-clear`). One line until the question gets focus,
 the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`).
+
+## Memo in the prompts, record titles — added after 1.5.0, VERSION not bumped
+
+### Memo in the summary, minutes and tasks prompts
+- `memo_hint(rec)` puts the first `MEMO_USE` = 1500 chars of the record's `memo` in a `[참고]` … `[참고 끝]` block after the source text, with
+  the rule that it is the user's hint, not something said in the recording. Empty memo -> `""`, and every prompt is the same as before.
+- Used by `prompt_doc` (all kinds and forms), `prompt_part`, `prompt_follow`, `prompt_key`, `prompt_lead`. Not by the chunk reading steps
+  (`prompt_notes`, `prompt_todo`), so editing the memo does not make a long script be read again. The kept `digest` depends on the memo.
+- Nothing is regenerated when the memo changes. `#memo-hint` tells the user to press `다시 만들기`.
+
+### Record titles
+Stored: `title_by` = `"auto"` (file name) | `"user"` | `"ai"`; `title_auto_from` = the title before the AI's; `title_due` = the first summary or
+minutes was written and naming has not been tried yet.
+- `is_auto_title`: `title_by` decides. Without it (older records) the title must equal the one made from `filename`; for `.webm` it must also be
+  the prefilled `YYYY-MM-DD 녹음`, because a title typed in the recorder became the file name.
+- `user` is set by a changed `title` in `/api/record/save`, by restore, by import, by `titled=1` on `/api/start` (title typed in the recorder) and
+  by a `name` in `/api/doc/start` that differs from the file name.
+- `auto_title(job)` runs at the end of `run_ai_job`, after all documents are saved, with `kind` = `"title"` in the snapshot (`kinds` unchanged). One
+  `ai_chat` call (`TITLE_TOKENS` = 48) on the first 900 chars of the summary (else minutes). `clean_title` returns `""` for an empty, multi-line,
+  over 30 chars, sentence-like or non-Korean answer -> title kept. Failures are logged and never change the job's result.
+- Setting `ai_title` (bool, default true): off -> no automatic naming. Not a bool -> 400 `"설정이 올바르지 않아요."`.
+- `GET /api/record` adds `title_ai` (bool) and `title_auto_from` (`""` unless `title_ai`).
+
+### POST /api/ai/start?id=&kinds=title[&model=<tag>]
+Names the record on request, hand-made titles included, whatever the setting is. Same slot and 409s as the other AI jobs; 409
+`"요약이나 회의록을 먼저 만들어 주세요."` without a summary or minutes. Unusable answer -> job `error`, title kept. A title edited meanwhile is kept.
+
+### POST /api/record/title/restore?id=
+-> 200 `{"ok": true, "title": "...", "brief": {...}}`, and the title counts as `user`. 409 `"되돌릴 제목이 없어요."`, 404 unknown id.
+
+### Web version
+Awaited twins of `auto_title` and `run_title_job`. The title job leaves no `ai_inflight` mark.

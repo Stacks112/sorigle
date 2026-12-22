@@ -26,6 +26,7 @@ const W = py.pyimport("sorigul_web");
 // ---- 흉내 낸 엔진
 const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null;
+let titleFail = false;      // 제목 짓는 부탁만 실패하게
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
   log(t) { calls.logs.push(String(t)); },
@@ -105,6 +106,7 @@ const bridge = {
       cb("piece", "## 시안 일정\n- 시안을 다시 그리기로 함 [00:05]\n- 결정: 시안은 화요일까지 [00:05]\n- 색은 그대로 둠 [9:59:59]\n- 쓰다 만", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("붙일 제목을 지으세요")) { if (titleFail) return JSON.stringify({ ok: false, error: "" }); cb("piece", "\"달빛보드 시안 일정\"", 0, 0); return JSON.stringify({ ok: true }); }   // 기록 제목
     if (String(prompt).includes("세 줄만 쓰세요")) { cb("piece", "- 시안을 화요일까지 다시 그린다.", 0, 0); return JSON.stringify({ ok: true }); }
     cb("piece", "## 정리\n", 0, 0); await sleep(2); cb("piece", "- 시안은 화요일까지", 0, 0);
     if (String(prompt).includes("받아쓴 글의 일부(")) cb("piece", " [00:05]", 0, 0);
@@ -130,6 +132,9 @@ async function until(fn, what, ms = 8000) {
   while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(10); }
   throw new Error("timeout: " + what);
 }
+
+// 아래 시험은 AI 부탁의 수와 파일 이름대로인 제목을 보므로 'AI가 기록 제목 짓기'는 끄고, 맨 끝의 제목 시험에서 켠다
+ok(req("POST", "/api/settings", new TextEncoder().encode('{"ai_title": false}'), "application/json").json.ai_title === false, "ai_title is saved");
 
 // ---- 기본 응답
 let st = req("GET", "/api/state?ai=1").json;
@@ -630,6 +635,55 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(!JSON.parse(String(W.audio_ids())).includes(r.json.id) && calls.keep.length === keep0, "import: no audio placeholder is made");
   ok(req("POST", "/api/record/import", J({ app: "x" }), "application/json").code === 400 && req("POST", "/api/record/import", new Uint8Array([1, 2]), "").code === 400, "import: other files refused");
   ok(req("GET", "/api/records").json.records.length === persist0 + 1 && req("POST", "/api/record/delete?id=" + r.json.id).code === 200, "import: listed, then deleted");
+}
+
+// ---- 메모 반영과 AI 제목: 설치판과 같은 부탁과 규칙이 run_ai_job, run_title_job 의 쌍둥이로 돈다
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (u, o) => req("POST", u, J(o), "application/json");
+  const ended = (want, what) => until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === want ? s : null; }, what);
+  const get = (id) => req("GET", "/api/record?id=" + id).json;
+  const isTitle = (c) => c.prompt.includes("붙일 제목을 지으세요");
+  const pages = [{ n: 1, text: "화단 안내서입니다. 씨앗은 3월 둘째 주에 뿌립니다. 물은 아침에 한 번 줍니다." }];
+  req("POST", "/api/ai/reset");
+  ok(post("/api/settings", { ai_title: true }).json.ai_title === true, "title: setting on");
+  let nChat = calls.chat.length;
+  const persist0 = calls.persist;
+  let r = post("/api/doc/start", { name: "화단 안내", filename: "화단 안내.pdf", pages, auto: "summary" });
+  const did = r.json.id;
+  let job = await ended("done", "first summary and title");
+  let cs = calls.chat.slice(nChat);
+  ok(cs.length === 2 && !isTitle(cs[0]) && isTitle(cs[1]) && cs[1].maxTokens === 48 && /이 문서에 붙일 제목/.test(cs[1].prompt), "title: one short extra call in the same job: " + cs.length);
+  let v = get(did);
+  ok(job.kinds.join() === "summary" && v.title === "달빛보드 시안 일정" && v.title_ai === true && v.title_auto_from === "화단 안내" && v.docs.summary.text, "title: named after the first summary");
+  ok(calls.persist > persist0, "title: storage is saved");
+  r = req("POST", "/api/record/title/restore?id=" + did);
+  ok(r.code === 200 && r.json.title === "화단 안내" && get(did).title_ai === false, "title: restored");
+  req("POST", "/api/ai/reset");
+  post("/api/record/save?id=" + did, { memo: "이서연 이름 확인" });
+  nChat = calls.chat.length;
+  req("POST", "/api/ai/start?id=" + did + "&kinds=summary" + M);
+  await ended("done", "second summary");
+  cs = calls.chat.slice(nChat);
+  ok(cs.length === 1 && cs[0].prompt.includes("[참고]\n이서연 이름 확인\n[참고 끝]") && get(did).title === "화단 안내", "memo: reaches the prompt; a restored title is not renamed");
+  req("POST", "/api/ai/reset");
+  const marks0 = calls.marks.filter((m) => m[0] === "ai_inflight").length, work0 = calls.work.length;
+  ok(req("POST", "/api/ai/start?id=" + did + "&kinds=title" + M).code === 200, "title: asked by hand");
+  job = await ended("done", "title job");
+  ok(job.kinds.join() === "title" && get(did).title === "달빛보드 시안 일정", "title: went through the twin of run_title_job");
+  ok(calls.marks.filter((m) => m[0] === "ai_inflight").length === marks0 && calls.work.slice(work0).join() === "true,false", "title: hint shown, no resume mark");
+  // 제목 짓기가 실패해도 요약은 잘 끝난다
+  req("POST", "/api/ai/reset");
+  r = post("/api/doc/start", { name: "화단 둘", filename: "화단 둘.pdf", pages, auto: "none" });
+  titleFail = true;
+  req("POST", "/api/ai/start?id=" + r.json.id + "&kinds=summary" + M);
+  await ended("done", "summary with a failing title");
+  titleFail = false;
+  ok(get(r.json.id).docs.summary.text && get(r.json.id).title === "화단 둘", "title: a failure never fails the summary");
+  req("POST", "/api/record/delete?id=" + r.json.id); req("POST", "/api/record/delete?id=" + did);
+  ok(py.runPython("import json, sorigul\nsorigul.load_record('" + imp + "')['title_by']") === "user", "title: records moved from the old trial count as hand-titled");
+  req("POST", "/api/ai/reset");
 }
 
 // ---- 지우기, 내보내기
