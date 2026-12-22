@@ -11,4 +11,5 @@ dist/
 demo/
 tmp-backend/
 tmp-ui/
+phone-shots/
 *.out
