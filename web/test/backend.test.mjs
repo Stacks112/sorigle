@@ -62,6 +62,13 @@ const bridge = {
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
     if (chatHold) await chatHold;
+    if (String(prompt).includes("[쓰는 언어]\n답은 모두 영어(English)로")) {   // 영어로 쓰라는 부탁
+      const p = String(prompt);
+      cb("piece", p.includes("[만든 글]") ? "Sure, here it is:\n**Subject:** Draft\n\nThe draft is due Tuesday." : p.includes("주제별로 묶어") ? "## Draft\n- They will redraw the draft [00:05]\n- Decision: Draft by Tuesday [00:05]\n- unfinished"
+        : p.includes("세 줄만 쓰세요") ? "- The draft is redrawn by Tuesday." : p.includes("담당자 | 할 일 | 기한 |") ? "Haneul | Send the draft | Tuesday | [00:10]\nTo be decided | Check the budget | None | -"
+        : p.includes("이 내용으로 회의록을 쓰세요") ? "# Meeting minutes\n## 안건\n1. Draft" : "## 한눈에 보기\n- The draft\n## Decisions\n- 없음", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[옮길 줄]")) {   // 번역본: 번호 줄마다 "[EN] 원문" (2번은 빠뜨린다)
       const rows = String(prompt).split("[옮길 줄]\n")[1].split("\n[옮길 줄 끝]")[0].split("\n");
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
@@ -807,6 +814,44 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   req("POST", "/api/record/delete?id=" + r.json.id); req("POST", "/api/record/delete?id=" + did);
   ok(py.runPython("import json, sorigul\nsorigul.load_record('" + imp + "')['title_by']") === "user", "title: records moved from the old trial count as hand-titled");
   req("POST", "/api/ai/reset");
+}
+
+// ---- 쓰는 언어: 기록에서 고른 언어가 쌍둥이들(짧은 글, 긴 글, 할 일, 보낼 글)까지 간다
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const post = (u, o) => req("POST", u, new TextEncoder().encode(JSON.stringify(o || {})), "application/json");
+  const get = (id) => req("GET", "/api/record?id=" + id).json;
+  const run = async (id, kinds, what) => {
+    req("POST", "/api/ai/reset");
+    const n0 = calls.chat.length, m0 = calls.marks.length;
+    const r = req("POST", "/api/ai/start?id=" + id + "&kinds=" + kinds + M);
+    ok(r.code === 200, what + " accepted " + r.text);
+    const s = await until(() => { const j = req("GET", "/api/state").json.ai_job; return j && ["done", "error"].includes(j.status) ? j : null; }, what, 15000);
+    ok(s.status === "done", what + ": " + s.error);
+    return { job: s, sent: calls.chat.slice(n0), marks: calls.marks.slice(m0).filter((m) => m[0] === "ai_inflight").map((m) => m[1]) };
+  };
+  post("/api/settings", { ai_title: false });
+  ok(get(rid).doc_lang === "ko" && req("GET", "/api/settings").json.doc_lang === "ko", "language: Korean by default");
+  ok(post("/api/record/save?id=" + rid, { doc_lang: "en" }).code === 200 && get(rid).doc_lang === "en" && req("GET", "/api/settings").json.doc_lang === "en", "language: saved on the record and as the default");
+  let x = await run(rid, "summary,minutes,tasks", "english documents"), docs = get(rid).docs;
+  ok(x.sent.length === 3 && x.sent.every((c) => c.prompt.includes("[쓰는 언어]\n답은 모두 영어(English)로") && c.system.includes("답은 영어(English)로") && !c.system.includes("한국어로")), "language: every prompt and system text asks for it");
+  ok(docs.summary.text === "## At a glance\n- The draft\n## Decisions\n- None" && docs.summary.lang === "en", "language: Korean headings left by the model are put right: " + docs.summary.text);
+  ok(docs.minutes.text === "# Meeting minutes\n## Agenda\n1. Draft" && docs.tasks.text === "Haneul | Send the draft | Tuesday | [00:10]\nTBD | Check the budget | -", "language: minutes and to-do rows: " + docs.tasks.text);
+  ok(x.job.doc_lang === "en" && x.marks.length === 2 && x.marks[0].lang === "en" && x.marks[1] === null, "language: the resume mark carries it");
+  const long = done2.job.record_id;
+  longScript = true;
+  post("/api/record/save?id=" + long, { doc_lang: "en" });
+  x = await run(long, "summary,minutes", "english documents of a long script");
+  docs = get(long).docs;
+  ok(x.sent.length >= 2 && x.sent.every((c) => c.prompt.includes("[쓰는 언어]") || c.prompt.startsWith("녹음을 받아쓴 글의 일부")), "language: long script, notes stay Korean and the rest is asked in English");
+  ok(docs.summary.text.startsWith("## At a glance\n- The draft is redrawn by Tuesday.\n\n## Draft\n- They will redraw the draft [00:05]\n") && docs.summary.text.includes("\n## Decisions\n- Draft by Tuesday [00:05]\n") && !/[가-힣]/.test(docs.summary.text), "language: long summary: " + docs.summary.text);
+  ok(docs.minutes.text.startsWith("# Meeting minutes\n- Meeting: ") && docs.minutes.text.includes("\n## Action items\n- ") && docs.minutes.text.endsWith("## Upcoming dates and other notes\n- To be confirmed"), "language: long minutes: " + docs.minutes.text);
+  longScript = false;
+  x = await run(rid, "rewrite&of=summary&to=mail", "english mail");
+  ok(x.sent[0].system.includes("답은 영어(English)로") && get(rid).rewrites.mail.text === "Subject: Draft\n\nThe draft is due Tuesday.", "language: the text to send follows its document: " + get(rid).rewrites.mail.text);
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=translate&of=summary&to=en" + M).code === 409, "language: no translation into the language it is in");
+  post("/api/settings", { doc_lang: "ko" });
 }
 
 // ---- 지우기, 내보내기

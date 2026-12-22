@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261222e";
+  var V = "20261222f";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -552,11 +552,11 @@
     if (plan.do === "docs") {
       audioDelete(STASH).catch(function () { /* 무시 */ });
       return window.fetch("/api/record?id=" + encodeURIComponent(plan.rid)).then(function (r) { return r.ok ? r.json() : null; }).then(function (rec) {
-        var kinds = rec ? L.missingDocs(rec.record || rec, plan.kinds, plan.form) : [];
+        var kinds = rec ? L.missingDocs(rec.record || rec, plan.kinds, plan.form, plan.lang) : [];
         if (!kinds.length) return null;
         log("resume after sleep: documents", kinds.join(","));
         return window.fetch("/api/ai/start?id=" + encodeURIComponent(plan.rid) + "&kinds=" + encodeURIComponent(kinds.join(",")) +
-          (plan.model ? "&model=" + encodeURIComponent(plan.model) : "") + (plan.form ? "&form=" + encodeURIComponent(plan.form) : ""), { method: "POST" }).then(function (r) { if (r.ok) noted(); return plan; });
+          (plan.model ? "&model=" + encodeURIComponent(plan.model) : "") + (plan.form ? "&form=" + encodeURIComponent(plan.form) : "") + (plan.lang ? "&doc_lang=" + encodeURIComponent(plan.lang) : ""), { method: "POST" }).then(function (r) { if (r.ok) noted(); return plan; });
       }).catch(function (e) { log("resume (documents) failed:", e); return null; });
     }
     return audioGet(STASH).then(function (item) {

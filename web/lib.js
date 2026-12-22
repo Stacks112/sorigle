@@ -1033,9 +1033,9 @@
   var SUMMARY_FORMS = ["meeting", "lecture", "interview", "call", "custom"];
   /**
    * 브라우저가 메모리를 아끼려고 탭을 재웠다가 다시 열었을 때, 하던 일을 어디서부터 다시 할지 정합니다.
-   * job: 받아쓰기를 시작할 때 적어 둔 표시 { q, name, t }, ai: 글 만들기를 시작할 때 적어 둔 표시 { rid, kinds, model, form, t },
+   * job: 받아쓰기를 시작할 때 적어 둔 표시 { q, name, t }, ai: 글 만들기를 시작할 때 적어 둔 표시 { rid, kinds, model, form, lang, t },
    * slept: 이번에 열린 것이 잠들었다 깬 것인지, resumes: 요즘 알아서 다시 시작한 시각들.
-   * 돌려주는 값: null(아무것도 안 함) | { do: "docs", rid, kinds, model, form } | { do: "transcribe", q, name }
+   * 돌려주는 값: null(아무것도 안 함) | { do: "docs", rid, kinds, model, form, lang } | { do: "transcribe", q, name }
    */
   function resumePlan(o) {
     o = o || {};
@@ -1048,7 +1048,8 @@
     if (fresh(ai) && typeof ai.rid === "string" && /^[A-Za-z0-9-]{1,80}$/.test(ai.rid) && Array.isArray(ai.kinds)) {
       var kinds = ai.kinds.filter(function (k) { return k === "summary" || k === "minutes" || k === "tasks"; });
       var form = SUMMARY_FORMS.indexOf(ai.form) >= 0 ? ai.form : "meeting";     // 요약 틀: 끊긴 요약을 같은 틀로 다시 쓴다
-      if (kinds.length) return { do: "docs", rid: ai.rid, kinds: kinds, model: typeof ai.model === "string" ? ai.model : "", form: form };
+      if (kinds.length) return { do: "docs", rid: ai.rid, kinds: kinds, model: typeof ai.model === "string" ? ai.model : "", form: form,
+        lang: ["en", "ja", "zh"].indexOf(ai.lang) >= 0 ? ai.lang : "ko" };      // 쓰는 언어: 끊긴 글을 같은 언어로 다시 쓴다
     }
     if (fresh(job) && typeof job.q === "string" && job.q) return { do: "transcribe", q: job.q, name: typeof job.name === "string" ? job.name : "" };
     return null;
@@ -1072,11 +1073,13 @@
   }
 
   /** 기록에서 아직 비어 있는 글 종류만 고릅니다. form 을 주면 다른 틀로 쓴 요약도 아직 없는 것으로 칩니다
-   *  (다른 틀로 다시 만들다 끊겼을 때 예전 요약이 남아 있으므로). 틀이 적혀 있지 않은 예전 요약은 회의 틀입니다. */
-  function missingDocs(record, kinds, form) {
+   *  (다른 틀로 다시 만들다 끊겼을 때 예전 요약이 남아 있으므로). 틀이 적혀 있지 않은 예전 요약은 회의 틀입니다.
+   *  lang 을 주면 다른 언어로 쓴 글도 아직 없는 것으로 칩니다 (언어가 적혀 있지 않은 예전 글은 한국어). */
+  function missingDocs(record, kinds, form, lang) {
     var docs = (record && record.docs) || {};
     return (kinds || []).filter(function (k) {
       if (!(docs[k] && String(docs[k].text || "").trim())) return true;
+      if (lang && (docs[k].lang || "ko") !== lang) return true;
       return k === "summary" && !!form && (docs[k].form || "meeting") !== form;
     });
   }
