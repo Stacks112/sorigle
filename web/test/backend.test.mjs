@@ -26,6 +26,7 @@ const W = py.pyimport("sorigul_web");
 // ---- 흉내 낸 엔진
 const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null;
+let titleFail = false;      // 제목 짓는 부탁만 실패하게
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
   log(t) { calls.logs.push(String(t)); },
@@ -61,6 +62,21 @@ const bridge = {
     if (String(prompt).includes("[옮길 줄]")) {   // 번역본: 번호 줄마다 "[EN] 원문" (2번은 빠뜨린다)
       const rows = String(prompt).split("[옮길 줄]\n")[1].split("\n[옮길 줄 끝]")[0].split("\n");
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("[만든 글]")) {   // 보낼 글: 군말·꾸밈·시각 표시를 섞는다
+      const mail = String(prompt).includes("메일로 보낼 글");
+      cb("piece", mail ? "**제목:** 시안 일정\n\n안녕하세요.\n* 시안은 화요일까지 [00:04]\n" : "네, 메신저용 글입니다:\n**결정:** 시안은 화요일까지 [00:04]\n", 0, 0); await sleep(2);
+      cb("piece", mail ? "\n감사합니다." : "1\n2\n3\n4\n5\n6", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("기록 없이, 아는 것만으로")) {   // 기록 없이 묻기: 지어낸 표시를 섞는다
+      cb("piece", "물은 100도에 끓어요. [기록 1 00:04]", 0, 0); await sleep(2); cb("piece", " [9:59:59]", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("[퀴즈 부분]") && String(prompt).includes("단답형 문제를 하나")) {   // 단답형: 부분의 '문단 N' 이 정답, '망가진 부분'이면 글에 없는 정답
+      const part = String(prompt).split("[퀴즈 부분]\n")[1].split("\n[퀴즈 부분 끝]")[0], no = /문단 \d+/.exec(part);
+      cb("piece", "문제: 몇째 문단인가요? (" + part.length + "/" + calls.chat.length + ")\n정답: " + (part.includes("망가진 부분") ? "없는 말" : no[0]) + "\n다른 표현: 없음\n해설: 글에 적혀 있어요.\n", 0, 0);
       return JSON.stringify({ ok: true });
     }
     if (String(prompt).includes("[퀴즈 부분]")) {   // 퀴즈: 정답은 늘 1번, '망가진 부분'이면 모양이 틀린 답
@@ -105,6 +121,7 @@ const bridge = {
       cb("piece", "## 시안 일정\n- 시안을 다시 그리기로 함 [00:05]\n- 결정: 시안은 화요일까지 [00:05]\n- 색은 그대로 둠 [9:59:59]\n- 쓰다 만", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("붙일 제목을 지으세요")) { if (titleFail) return JSON.stringify({ ok: false, error: "" }); cb("piece", "\"달빛보드 시안 일정\"", 0, 0); return JSON.stringify({ ok: true }); }   // 기록 제목
     if (String(prompt).includes("세 줄만 쓰세요")) { cb("piece", "- 시안을 화요일까지 다시 그린다.", 0, 0); return JSON.stringify({ ok: true }); }
     cb("piece", "## 정리\n", 0, 0); await sleep(2); cb("piece", "- 시안은 화요일까지", 0, 0);
     if (String(prompt).includes("받아쓴 글의 일부(")) cb("piece", " [00:05]", 0, 0);
@@ -130,6 +147,9 @@ async function until(fn, what, ms = 8000) {
   while (Date.now() - t0 < ms) { const v = fn(); if (v) return v; await sleep(10); }
   throw new Error("timeout: " + what);
 }
+
+// 아래 시험은 AI 부탁의 수와 파일 이름대로인 제목을 보므로 'AI가 기록 제목 짓기'는 끄고, 맨 끝의 제목 시험에서 켠다
+ok(req("POST", "/api/settings", new TextEncoder().encode('{"ai_title": false}'), "application/json").json.ai_title === false, "ai_title is saved");
 
 // ---- 기본 응답
 let st = req("GET", "/api/state?ai=1").json;
@@ -405,9 +425,55 @@ longScript = false;
   await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "cancelled"; }, "quiz cancelled");
   req("POST", "/api/ai/reset");
   ok(JSON.stringify(req("GET", "/api/record?id=" + rid).json.quiz) === JSON.stringify(z), "a cancelled quiz keeps the old one");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5&type=x" + M).code === 400, "quiz: an unknown type is refused");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=10&type=short" + M).code === 200, "a short-answer quiz starts");
+  job = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "short quiz done");
+  z = req("GET", "/api/record?id=" + rid).json.quiz;
+  ok(job.type === "short" && z.items.length >= 3 && z.items.length < job.steps && z.items.every((x) => x.type === "short" && /^문단 \d+$/.test(x.answer) && typeof x.t === "number"), "short answers come from the script, the broken part is skipped");
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=quiz&n=5&type=mixed" + M).code === 200, "a mixed quiz starts");
+  await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done"; }, "mixed quiz done");
+  z = req("GET", "/api/record?id=" + rid).json.quiz;
+  ok(z.items.some((x) => x.type === "short") && z.items.some((x) => !x.type && x.choices.length === 4), "a mixed quiz holds both kinds");
+  req("POST", "/api/ai/reset");
   ok(req("POST", "/api/record/save?id=" + rid, J({ script: orig }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.quiz.stale === true, "script changed -> quiz stale");
   r = req("POST", "/api/record/quiz/clear?id=" + rid);
   ok(r.code === 200 && r.json.quiz === null && req("GET", "/api/record?id=" + rid).json.quiz === null, "clear removes the quiz");
+}
+
+// ---- 보낼 글: 요약을 메신저·메일 글로. 받아쓴 글은 읽히지 않고, ai_inflight 를 적지 않는다.
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const start = (of, to) => req("POST", "/api/ai/start?id=" + rid + "&kinds=rewrite&of=" + of + "&to=" + to + M);
+  const ended = (st, what) => until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === st ? s : null; }, what);
+  const got = () => req("GET", "/api/record?id=" + rid).json.rewrites;
+  const orig = req("GET", "/api/record?id=" + rid).json.docs.summary.text;
+  req("POST", "/api/ai/reset");
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, work0 = calls.work.length, nChat = calls.chat.length;
+  ok(start("tasks", "mail").code === 400 && start("summary", "fax").code === 400, "rewrite: bad choices refused");
+  ok(req("POST", "/api/record/save?id=" + rid, J({ docs: { summary: "" } }), "application/json").code === 200 && start("summary", "mail").code === 409, "rewrite: no summary, refused");
+  req("POST", "/api/record/save?id=" + rid, J({ docs: { summary: "## 결정된 것\n- 시안은 화요일까지 [00:04]" } }), "application/json");
+  ok(start("summary", "messenger").code === 200 && start("summary", "mail").code === 409, "rewrite: starts, one AI job at a time");
+  let job = await ended("done", "rewrite done");
+  ok(job.kinds.join() === "rewrite" && job.of === "summary" && job.to === "messenger", "rewrite: job state");
+  const c = calls.chat[nChat];
+  ok(calls.chat.length === nChat + 1 && c.maxTokens === 300 && /보낼 글로 바꿔 쓰는/.test(c.system) && c.prompt.includes("- 시안은 화요일까지\n[만든 글 끝]") && !c.prompt.includes("달빛보드 일정부터"), "rewrite: one call through the awaited twin, summary only");
+  ok(got().messenger.text === "결정: 시안은 화요일까지\n1\n2\n3\n4" && got().messenger.stale === false, "rewrite: five plain lines stored: " + JSON.stringify(got()));
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0 && calls.work.slice(work0).join() === "true,false", "rewrite: no resume mark, tab hint shown");
+  req("POST", "/api/ai/reset");
+  start("summary", "mail"); await ended("done", "mail done"); req("POST", "/api/ai/reset");
+  ok(got().mail.text === "제목: 시안 일정\n\n안녕하세요.\n- 시안은 화요일까지\n\n감사합니다.", "rewrite: a mail with a subject line: " + JSON.stringify(got().mail));
+  let rel; chatHold = new Promise((res) => { rel = res; });
+  start("summary", "messenger"); await until(() => calls.chat.length === nChat + 3, "rewrite reaches the AI");
+  ok(req("POST", "/api/record/rewrite/clear?id=" + rid + "&to=messenger").code === 409, "rewrite: clearing while writing is refused");
+  const before = JSON.stringify(got());
+  req("POST", "/api/ai/cancel"); rel(); chatHold = null;
+  await ended("cancelled", "rewrite cancelled"); req("POST", "/api/ai/reset");
+  ok(JSON.stringify(got()) === before, "rewrite: a cancelled one keeps the old text");
+  req("POST", "/api/record/save?id=" + rid, J({ docs: { summary: orig } }), "application/json");
+  ok(got().mail.stale === true, "rewrite: summary changed -> stale");
+  ok(req("POST", "/api/record/rewrite/clear?id=" + rid + "&to=mail").code === 200 && Object.keys(got()).join() === "messenger", "rewrite: clear one");
 }
 
 // ---- 슬라이드 초안: 퀴즈처럼 같은 AI 자리를 쓰고, ai_inflight 를 적지 않는다. .pptx 바이트는 그대로 나온다.
@@ -607,6 +673,15 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   req("POST", "/api/record/delete?id=" + did);
   it = req("GET", "/api/ask/all").json.items[1];
   ok(it.sources.find((x) => x.rid === did).exists === false && it.sources.find((x) => x.rid === rid).exists === true, "askall: a deleted record is marked");
+  ok(post("/api/ask/all", { q: "가", scope: "none", ids: [rid] }).code === 400, "askall without records: not together with ids");
+  const nFree = calls.chat.length;
+  ok(post("/api/ask/all", { q: "물은 몇 도에서 끓나요?", scope: "none" }).code === 200, "askall without records: starts");
+  job = await ended("done", "askall without records done");
+  req("POST", "/api/ai/reset");
+  const free = req("GET", "/api/ask/all").json.items[0];
+  ok(calls.chat.length === nFree + 1 && /모른다고/.test(calls.chat[nFree].system) && !calls.chat[nFree].prompt.includes("뽑은 부분"), "askall without records: one call with its own system text");
+  ok(free.a === "물은 100도에 끓어요." && free.scope.kind === "none" && free.sources.length === 0, "askall without records: marks stripped, stored: " + JSON.stringify(free));
+  ok(post("/api/ask/all/clear", { id: free.id }).json.items.length === 2, "askall without records: cleared");
   ok(post("/api/ask/all/clear", { id: it.id }).json.items.length === 1 && post("/api/ask/all/clear", {}).json.items.length === 0, "askall: clear one, clear all");
 }
 
@@ -626,10 +701,59 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   r = req("POST", "/api/record/import", bytes, "application/json");
   ok(r.code === 200 && r.json.ok && r.json.id !== rid && r.json.brief.has_audio === false, "import: a new record without audio");
   const now = req("GET", "/api/record?id=" + r.json.id).json;
-  ok(["title", "script", "docs", "speaker_names", "marks", "asks", "times"].every((k) => isDeepStrictEqual(now[k], old[k])), "import: the content is the same");
+  ok(["title", "script", "docs", "speaker_names", "marks", "asks", "rewrites", "times"].every((k) => isDeepStrictEqual(now[k], old[k])), "import: the content is the same");
   ok(!JSON.parse(String(W.audio_ids())).includes(r.json.id) && calls.keep.length === keep0, "import: no audio placeholder is made");
   ok(req("POST", "/api/record/import", J({ app: "x" }), "application/json").code === 400 && req("POST", "/api/record/import", new Uint8Array([1, 2]), "").code === 400, "import: other files refused");
   ok(req("GET", "/api/records").json.records.length === persist0 + 1 && req("POST", "/api/record/delete?id=" + r.json.id).code === 200, "import: listed, then deleted");
+}
+
+// ---- 메모 반영과 AI 제목: 설치판과 같은 부탁과 규칙이 run_ai_job, run_title_job 의 쌍둥이로 돈다
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (u, o) => req("POST", u, J(o), "application/json");
+  const ended = (want, what) => until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === want ? s : null; }, what);
+  const get = (id) => req("GET", "/api/record?id=" + id).json;
+  const isTitle = (c) => c.prompt.includes("붙일 제목을 지으세요");
+  const pages = [{ n: 1, text: "화단 안내서입니다. 씨앗은 3월 둘째 주에 뿌립니다. 물은 아침에 한 번 줍니다." }];
+  req("POST", "/api/ai/reset");
+  ok(post("/api/settings", { ai_title: true }).json.ai_title === true, "title: setting on");
+  let nChat = calls.chat.length;
+  const persist0 = calls.persist;
+  let r = post("/api/doc/start", { name: "화단 안내", filename: "화단 안내.pdf", pages, auto: "summary" });
+  const did = r.json.id;
+  let job = await ended("done", "first summary and title");
+  let cs = calls.chat.slice(nChat);
+  ok(cs.length === 2 && !isTitle(cs[0]) && isTitle(cs[1]) && cs[1].maxTokens === 48 && /이 문서에 붙일 제목/.test(cs[1].prompt), "title: one short extra call in the same job: " + cs.length);
+  let v = get(did);
+  ok(job.kinds.join() === "summary" && v.title === "달빛보드 시안 일정" && v.title_ai === true && v.title_auto_from === "화단 안내" && v.docs.summary.text, "title: named after the first summary");
+  ok(calls.persist > persist0, "title: storage is saved");
+  r = req("POST", "/api/record/title/restore?id=" + did);
+  ok(r.code === 200 && r.json.title === "화단 안내" && get(did).title_ai === false, "title: restored");
+  req("POST", "/api/ai/reset");
+  post("/api/record/save?id=" + did, { memo: "이서연 이름 확인" });
+  nChat = calls.chat.length;
+  req("POST", "/api/ai/start?id=" + did + "&kinds=summary" + M);
+  await ended("done", "second summary");
+  cs = calls.chat.slice(nChat);
+  ok(cs.length === 1 && cs[0].prompt.includes("[참고]\n이서연 이름 확인\n[참고 끝]") && get(did).title === "화단 안내", "memo: reaches the prompt; a restored title is not renamed");
+  req("POST", "/api/ai/reset");
+  const marks0 = calls.marks.filter((m) => m[0] === "ai_inflight").length, work0 = calls.work.length;
+  ok(req("POST", "/api/ai/start?id=" + did + "&kinds=title" + M).code === 200, "title: asked by hand");
+  job = await ended("done", "title job");
+  ok(job.kinds.join() === "title" && get(did).title === "달빛보드 시안 일정", "title: went through the twin of run_title_job");
+  ok(calls.marks.filter((m) => m[0] === "ai_inflight").length === marks0 && calls.work.slice(work0).join() === "true,false", "title: hint shown, no resume mark");
+  // 제목 짓기가 실패해도 요약은 잘 끝난다
+  req("POST", "/api/ai/reset");
+  r = post("/api/doc/start", { name: "화단 둘", filename: "화단 둘.pdf", pages, auto: "none" });
+  titleFail = true;
+  req("POST", "/api/ai/start?id=" + r.json.id + "&kinds=summary" + M);
+  await ended("done", "summary with a failing title");
+  titleFail = false;
+  ok(get(r.json.id).docs.summary.text && get(r.json.id).title === "화단 둘", "title: a failure never fails the summary");
+  req("POST", "/api/record/delete?id=" + r.json.id); req("POST", "/api/record/delete?id=" + did);
+  ok(py.runPython("import json, sorigul\nsorigul.load_record('" + imp + "')['title_by']") === "user", "title: records moved from the old trial count as hand-titled");
+  req("POST", "/api/ai/reset");
 }
 
 // ---- 지우기, 내보내기

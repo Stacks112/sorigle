@@ -605,6 +605,7 @@ class Api(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.srv = Server()
+        cls.srv.post("/api/settings", {"ai_title": False})     # AI에게 부탁한 횟수를 세므로 제목 짓기는 끈다 (t/test_memo_title.py 에서 본다)
 
     @classmethod
     def tearDownClass(cls):

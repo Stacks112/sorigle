@@ -40,6 +40,8 @@ process.on("exit", stopAll);
   if (!up) { console.log("FAIL server did not start"); process.exit(1); }
 
   const server = async p => (await fetch(base + p)).json();
+  // 이 시험은 기록을 파일 이름으로 찾으므로 'AI가 기록 제목 짓기'는 끈다 (그 기능은 run_title.js 에서 본다)
+  await fetch(base + "/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ai_title: false }) });
   const errors = [], starts = [], aiStarts = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(String(e.stack || e)));
@@ -516,6 +518,7 @@ process.on("exit", stopAll);
   check("stop uploads", await until(() => starts.length === ns + 1, 3000) && w.__trackStopped === true);
   const rq = new URL(starts[ns], base).searchParams;
   check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모" && !rq.has("form"), starts[ns]);
+  check("recorder: the prefilled title does not count as typed by hand", !rq.has("titled"));
   check("recorder -> record view", await until(() => vis("view-rec") && $("rec-title").value === iso + " 녹음", 25000), $("rec-title").value);
   check("auto summary starts on new record", await until(() => vis("ai-run"), 5000) || (await server("/api/state")).ai_job !== null);
   check("auto summary finishes", await until(() => !vis("ai-run") && $("doc-view").querySelector("h4"), 60000));
