@@ -6,6 +6,9 @@
 요약·회의록·할 일은 이 컴퓨터에 설치한 무료 AI 프로그램(Ollama)에게 시킵니다.
 녹음 파일과 글은 밖으로 나가지 않습니다.
 """
+import collections
+import datetime
+import difflib
 import hashlib
 import html
 import importlib.util
@@ -119,24 +122,31 @@ def fmt_srt_time(t):
 
 
 def build_paragraphs(segments, gap=2.0, soft_len=300, hard_len=600):
-    """짧은 조각들을 문단으로 묶는다. 말이 2초 이상 끊기거나, 문단이 길어지거나, 말한 사람이 바뀌면 새 문단."""
+    """짧은 조각들을 문단으로 묶는다. 말이 2초 이상 끊기거나, 문단이 길어지거나, 말한 사람이 바뀌면 새 문단.
+    글을 고친 기록은 문단이 시작하는 조각에 "p" 가 적혀 있어(follow_script) 글 길이가 달라져도 그 자리에서만 나눈다.
+    문단마다의 "i" 는 첫 조각의 번호."""
     paras = []
     cur = None
-    for s in segments:
+    fixed = any(s.get("p") for s in segments)
+    new = False
+    for i, s in enumerate(segments):
+        new = new or bool(s.get("p"))
         text = (s.get("text") or "").strip()
         if not text:
             continue
         spk = s.get("spk") if isinstance(s.get("spk"), int) else None
         if cur is None:
-            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk}
+            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk, "i": i}
+            new = False
             continue
         length = sum(len(t) for t in cur["texts"])
         last = cur["texts"][-1]
         ends_sentence = last[-1] in ".?!。？！…"
-        if (spk != cur["spk"]) or (s["start"] - cur["end"] >= gap) or (length >= soft_len and ends_sentence) \
-                or length >= hard_len:
+        if new if fixed else (spk != cur["spk"]) or (s["start"] - cur["end"] >= gap) \
+                or (length >= soft_len and ends_sentence) or length >= hard_len:
             paras.append(cur)
-            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk}
+            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk, "i": i}
+            new = False
         else:
             cur["texts"].append(text)
             cur["end"] = s["end"]
@@ -918,7 +928,8 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords="", speakers="", terms=None, form="meeting", titled=False):
+                 hotwords="", speakers="", terms=None, form="meeting", titled=False,
+                 title="", event=""):
         self.id = uuid.uuid4().hex
         self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
@@ -929,6 +940,8 @@ class Job:
         self.spk_voices = None    # 참석자마다의 목소리 벡터 (목소리 기억하기)
         self.filename = filename
         self.titled = titled      # 파일 이름이 사용자가 직접 적은 제목인가 (마이크 녹음)
+        self.title = title        # 파일 이름 대신 쓸 제목 (일정으로 받아쓸 때). 비면 파일 이름에서
+        self.event = event        # 이 녹음을 시작한 일정의 id (기록이 생기면 그 일정에 이어 둔다)
         self.path = path
         self.lang = lang
         self.quality = quality
@@ -1224,7 +1237,7 @@ def new_record(job):
     with _meta_lock:
         folder = job.folder if job.folder in load_folders() else ""
     rec = {
-        "id": rid, "title": safe_stem(job.filename), "filename": job.filename,
+        "id": rid, "title": job.title or safe_stem(job.filename), "filename": job.filename,
         "created": time.time(), "date": time.strftime("%Y-%m-%d"), "people": "",
         "duration": round(job.duration, 1), "lang": job.lang, "quality": job.quality,
         "engine": MODELS.get(job.quality, {}).get("engine", ""),
@@ -1240,6 +1253,13 @@ def new_record(job):
         if apply_voice_names(rec):           # 기억한 목소리와 닮은 참석자에게 이름을 붙인다
             rec["script"] = to_text(rec["segments"], timestamps=True, names=rec["spk_names"])
     save_record(rec)
+    if job.event:
+        try:
+            link_event(job.event, rid)
+        except KeyError:        # 받아쓰는 사이에 일정을 지웠다
+            pass
+        except Exception:
+            log("event link failed:", traceback.format_exc())
     return rec
 
 
@@ -1295,6 +1315,7 @@ def record_view(rec):
     v = {k: rec.get(k) for k in ("id", "title", "filename", "created", "date", "people", "duration", "script")}
     v["docs"] = {k: (rec.get("docs") or {}).get(k) or {"text": ""} for k in DOC_KINDS}
     v["has_segments"] = bool(rec.get("segments"))
+    v["script_edited_loose"] = script_loose(rec)           # 고친 글 가운데 시각과 맞추지 못한 줄이 있는가 (자막 파일에 알린다)
     v["speakers"] = speaker_count(rec.get("segments"))   # 말한 사람 수 (0 = 나누지 않은 기록)
     v["speaker_names"] = speaker_names(rec)                # 번호 순서대로의 이름 (바꾼 이름이 있으면 그것)
     # 목소리 기억하기: 벡터는 보내지 않고, 목소리 정보가 있는 참석자 번호와 목소리로 알아본 이름만 보낸다
@@ -1646,6 +1667,313 @@ def record_marks(rec):
         if s is not None:
             out.add(s)
     return sorted(out)[:MAX_MARKS]
+
+
+# ----------------------------------------------------------------------------
+# 고친 글을 시각이 있는 조각에 옮기기: ‘고치기’는 스크립트 전체를 글로 저장하므로, 줄 앞의 시각으로 어느 조각의 글인지
+# 찾아 조각(segments)의 글도 바꾼다. 자막 파일(.srt)처럼 조각으로 만드는 것에 고친 글이 들어가게 하려는 것이다.
+# - 스크립트의 한 줄은 문단 하나이고, 문단 하나는 조각 여러 개다 (build_paragraphs). 줄 읽기는 to_text 의 거꾸로다.
+# - 줄의 시각과 말한 사람이 문단들과 차례대로 모두 같으면 하나씩 짝짓는다. 아니면 시각이 한 번만 나오고 바로 앞뒤 줄도
+#   그대로인 줄만 짝짓는다. 짝이 없는 줄의 조각은 그대로 두고, 그래서 말이 달라졌으면 "script_edited_loose" 를 True 로 적는다.
+# - 고친 문단의 말은 처음 받아쓴 말과 견주어 조각들에 나눠 담는다. 처음 말은 조각의 "o" 에 남겨, 여러 번 나눠 저장해도
+#   마지막 글만으로 같은 결과가 나온다. 문단이 시작하는 조각에는 "p" 를 적는다.
+# ----------------------------------------------------------------------------
+_TIMED_LINE_RE = re.compile(r"^[ \t]*\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\][ \t]?(.*)$", re.S)
+_PAGE_LINE_RE = re.compile(r"^[ \t]*\[p\.(\d{1,4})\][ \t]?(.*)$")
+FOLLOW_MAX_DIFF = 1000000       # 낱말 견주기(처음 낱말 수 x 고친 낱말 수)의 한도. 넘으면 글자 수 비율로 나눈다
+
+
+def _flat(text):
+    return " ".join((text or "").split())
+
+
+def _names_long_first(rec):
+    return sorted((x["name"] for x in speaker_names(rec)), key=len, reverse=True)
+
+
+def split_who(text, names):
+    """문단 앞의 '이름: ' 을 떼어 (이름 또는 None, 나머지) 로. names 는 긴 이름부터."""
+    for n in names:
+        if text.startswith(n + ": "):
+            return n, text[len(n) + 2:]
+        if text.rstrip() == n + ":":
+            return n, ""
+    return None, text
+
+
+def script_lines(script, names=()):
+    """스크립트를 줄마다 {"t": 초 또는 None, "rest": 시각을 뗀 글, "who", "body": 이름까지 뗀 글} 로 읽는다.
+    빈 줄 없이 바로 다음 줄에 시각 없이 이어진 글은 앞줄에 잇는다 (문단 안에서 줄만 바꾼 것)."""
+    out, blank = [], True
+    for raw in (script or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not raw.strip():
+            blank = True
+            continue
+        m = _TIMED_LINE_RE.match(raw)
+        if m:
+            t = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            out.append({"t": t, "rest": m.group(4)})
+        elif out and not blank:
+            out[-1]["rest"] += " " + raw.strip()
+        else:
+            out.append({"t": None, "rest": raw.strip()})
+        blank = False
+    for x in out:
+        x["who"], x["body"] = split_who(x["rest"], names)
+    return out
+
+
+def _starts_by_text(segs, lines):
+    """줄의 글과 조각의 글을 처음부터 맞춰 줄마다 첫 조각의 번호를 찾는다. 하나라도 어긋나면 None."""
+    live = [(i, _flat(s.get("text")), s.get("spk")) for i, s in enumerate(segs) if (s.get("text") or "").strip()]
+    k, starts = 0, []
+    for ln in lines:
+        want = _flat(ln["body"])
+        if not want:
+            continue
+        a, have, size = k, [], -1
+        while k < len(live) and size < len(want):
+            have.append(live[k][1])
+            size += len(live[k][1]) + 1
+            k += 1
+        if not have or " ".join(have) != want or len({x[2] for x in live[a:k]}) > 1:
+            return None
+        starts.append(live[a][0])
+    return starts if k == len(live) else None
+
+
+def _spread(refs, words):
+    """고친 문단의 낱말들을 처음 글이 refs 인 조각들에 차례대로 나눠 담는다. 빈틈 없이, 순서대로."""
+    old, owner = [], []
+    for i, t in enumerate(refs):
+        for w in t.split():
+            old.append(w)
+            owner.append(i)
+    out = [[] for _ in refs]
+    if not words:
+        return out
+    if not old:
+        out[0] = list(words)
+        return out
+    a = 0
+    while a < len(old) and a < len(words) and old[a] == words[a]:
+        a += 1
+    b = 0
+    while b < min(len(old), len(words)) - a and old[-1 - b] == words[-1 - b]:
+        b += 1
+    o, w = old[a:len(old) - b], words[a:len(words) - b]
+    if o and w and len(o) * len(w) <= FOLLOW_MAX_DIFF:
+        ops = difflib.SequenceMatcher(None, o, w, autojunk=False).get_opcodes()
+    else:
+        ops = [("replace" if o and w else "insert", 0, len(o), 0, len(w))]
+    where = owner[:a]
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "delete" or j1 == j2:
+            continue
+        mine = owner[a + i1:a + i2]
+        if tag == "insert" or not mine:
+            where += [owner[max(0, a + i1 - 1)]] * (j2 - j1)
+        elif len(mine) == j2 - j1:
+            where += mine
+        else:                                   # 낱말 수가 다르면 글자 자리의 비율로
+            ends, n = [], 0
+            for x in o[i1:i2]:
+                n += len(x)
+                ends.append(n)
+            total, at, k = float(sum(len(x) for x in w[j1:j2])), 0, 0
+            for x in w[j1:j2]:
+                mid = (at + len(x) / 2.0) / total * n
+                while k < len(ends) - 1 and ends[k] < mid:
+                    k += 1
+                where.append(mine[k])
+                at += len(x)
+    where += owner[len(owner) - b:] if b else []
+    for x, i in zip(words, where):
+        out[i].append(x)
+    if not out[0]:                              # 첫 조각이 비면 문단의 시작 시각이 밀린다
+        first = next(x for x in out if x)
+        out[0].append(first.pop(0))
+    return out
+
+
+def _runs(items):
+    """[(이름, 글)] 을 같은 사람끼리 이어 붙인다. 이름이 없는 줄은 앞사람의 말로 본다. 줄 나눔이 달라도 말이 같으면 같다."""
+    out, cur = [], None
+    for who, text in items:
+        cur = who or cur
+        if not text:
+            continue
+        if out and out[-1][0] == cur:
+            out[-1][1] += " " + text
+        else:
+            out.append([cur, text])
+    return out
+
+
+def _name_bare(lines, groups):
+    """글을 다 지워 시각만 남은 줄은 그 시각에 시작하는 문단의 사람으로 본다."""
+    for x in lines:
+        if x["t"] is not None and not x["rest"].strip():
+            same = [g for g in groups if g["t"] == x["t"]]
+            if len(same) == 1:
+                x["who"] = same[0]["who"]
+
+
+def _pair_lines(lines, groups):
+    """스크립트의 줄과 문단의 짝 [(줄, 문단)]. 확실한 것만."""
+    timed = [x for x in lines if x["t"] is not None]
+    if not timed:           # 시간 표시를 끈 글: 줄 수와 말한 사람이 모두 같고, 고친 줄도 처음 말과 닮았을 때만 차례대로
+        if len(lines) != len(groups) or any(x["who"] != g["who"] for x, g in zip(lines, groups)):
+            return []
+        for x, g in zip(lines, groups):
+            a, b = _flat(x["body"]), g["body"]
+            if a != b and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() < 0.5:
+                return []
+        return list(zip(lines, groups))
+    _name_bare(timed, groups)
+    lk, gk = [(x["t"], x["who"]) for x in timed], [(g["t"], g["who"]) for g in groups]
+    if lk == gk:
+        return list(zip(timed, groups))
+    count = collections.Counter(gk)
+    count.update(lk)
+    at = {k: i for i, k in enumerate(gk)}
+    out = []
+    for i, k in enumerate(lk):
+        g = at.get(k)
+        if g is None or count[k] != 2:
+            continue
+        if (lk[i - 1] if i else None) == (gk[g - 1] if g else None) and lk[i + 1:i + 2] == gk[g + 1:g + 2]:
+            out.append((timed[i], groups[g]))
+    return out
+
+
+def _para_groups(rec, starts, names):
+    """조각 번호 starts 에서 시작하는 문단들: 시각, 말한 사람, 글, 조각들. 시각과 사람은 to_text 가 쓴 줄을 읽었을 때와 같다."""
+    segs, smap = rec["segments"], rec.get("spk_names") if isinstance(rec.get("spk_names"), dict) else {}
+    out = []
+    for n, a in enumerate(starts):
+        part = segs[a:starts[n + 1] if n + 1 < len(starts) else len(segs)]
+        spk = segs[a].get("spk")
+        pre = spk_name(spk, smap) + ": " if isinstance(spk, int) and spk else ""
+        text = _flat(" ".join(s.get("text") or "" for s in part))
+        who, body = split_who(pre + text, names)
+        out.append({"t": max(0, int(segs[a]["start"])), "who": who, "body": body, "pre": pre, "text": text, "segs": part})
+    return out
+
+
+def _para_starts(rec, lines, names):
+    """문단이 시작하는 조각의 번호들. 적어 둔 자리("p")나 build_paragraphs 가 스크립트의 줄 lines 와 맞으면 그것,
+    아니면(줄을 합쳐 저장한 글 등) 글을 맞춰 찾은 자리."""
+    segs = rec["segments"]
+    starts = [i for i, s in enumerate(segs) if s.get("p")]
+    live = next((i for i, s in enumerate(segs) if (s.get("text") or "").strip()), None)
+    if not starts:
+        starts = [p["i"] for p in build_paragraphs(segs)]
+    elif live is not None and live < starts[0]:
+        starts.insert(0, live)
+    seen = {x["t"] for x in lines}
+    groups = [g for g in _para_groups(rec, starts, names) if g["text"] or g["t"] in seen]
+    _name_bare(lines, groups)
+    if [(g["t"], g["who"]) for g in groups] == [(x["t"], x["who"]) for x in lines]:
+        return starts
+    found = _starts_by_text(segs, lines)
+    return starts if found is None else found
+
+
+def _set_starts(segs, starts):
+    for s in segs:
+        s.pop("p", None)
+    for a in starts:
+        segs[a]["p"] = 1
+
+
+def follow_script(rec, old=None):
+    """rec["script"] 를 고친 뒤 부른다: 고친 글을 rec["segments"] 에 옮기고 rec["script_edited_loose"] 를 적는다.
+    old: 고치기 전의 스크립트 (문단이 어디서 나뉘어 있었는지 알아내는 데 쓴다)."""
+    if is_doc(rec):
+        return _follow_pages(rec)
+    segs = rec.get("segments") or []
+    rec["script_edited_loose"] = False
+    if not segs:
+        return None
+    script = rec.get("script") or ""
+    names = _names_long_first(rec)
+    lines = script_lines(script, names)
+    starts = _para_starts(rec, lines if old is None else script_lines(old, names), names)
+    seen = {x["t"] for x in lines}
+    groups = [g for g in _para_groups(rec, starts, names) if g["text"] or g["t"] in seen]
+    changed = False
+    for x, g in _pair_lines(lines, groups):
+        text = _flat(x["body"] if g["pre"] else x["rest"])
+        if text == g["text"]:
+            continue
+        i = next(k for k, y in enumerate(lines) if y is x) if x["t"] is not None else -1
+        if i >= 0 and i + 1 < len(lines) and lines[i + 1]["t"] is None:
+            continue        # 빈 줄을 두고 시각 없는 글이 뒤따른다: 나눈 것인지 더한 것인지 알 수 없다
+        refs = [s["o"] if isinstance(s.get("o"), str) else s.get("text") or "" for s in g["segs"]]
+        for s, ref, words in zip(g["segs"], refs, _spread(refs, text.split())):
+            new = " ".join(words)
+            if new == _flat(ref):
+                s["text"] = ref
+                s.pop("o", None)
+            else:
+                s["text"], s["o"] = new, ref
+        g["text"] = text
+        g["who"], g["body"] = split_who(g["pre"] + text, names)
+        changed = True
+    if changed:
+        _set_starts(segs, starts)
+    rec["script_edited_loose"] = _runs((x["who"], _flat(x["body"])) for x in lines) != _runs((g["who"], g["body"]) for g in groups)
+    return None
+
+
+def _follow_pages(rec):
+    """문서: 쪽 표시 [p.N] 부터 다음 표시까지가 그 쪽의 글이다. 표시가 한 번만 나오고 앞뒤 쪽도 그대로인 쪽만 바꾼다."""
+    segs, blocks = rec.get("segments") or [], []
+    if not is_page_segments(segs):
+        return
+    for raw in (rec.get("script") or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        m = _PAGE_LINE_RE.match(raw)
+        if m:
+            blocks.append((int(m.group(1)), []))
+            raw = m.group(2)
+        if raw.strip() and blocks:
+            blocks[-1][1].append(raw.strip())
+    marks = [n for n, _p in blocks]
+    segs = [s for s in segs if (s.get("text") or "").strip() or s.get("page") in marks]
+    pages = [s.get("page") for s in segs]
+    for i, (n, paras) in enumerate(blocks):
+        if marks.count(n) != 1 or n not in pages:
+            continue
+        k = pages.index(n)
+        if (marks[i - 1] if i else None) != (pages[k - 1] if k else None) or marks[i + 1:i + 2] != pages[k + 1:k + 2]:
+            continue
+        text = "\n\n".join(paras)
+        if doc_paragraphs(text) != doc_paragraphs(segs[k].get("text") or ""):
+            segs[k]["text"] = text
+
+
+def keep_up(rec, old=None):
+    """follow_script 를 부르되, 여기서 잘못되어도 글 저장은 막지 않는다."""
+    try:
+        follow_script(rec, old)
+    except Exception:
+        log("follow script failed:", traceback.format_exc())
+        rec["script_edited_loose"] = True
+
+
+def timed_record(rec):
+    """조각으로 내보낼 때 쓰는 기록. 예전 판에서 고치고 저장한 기록은 아직 조각에 옮기지 않았으므로 여기서 옮긴다 (저장하지는 않는다)."""
+    if "script_edited_loose" in rec or is_doc(rec) or not (rec.get("script") or "").strip():
+        return rec
+    rec = dict(rec, segments=[dict(s) for s in rec.get("segments") or []])
+    keep_up(rec)
+    return rec
+
+
+def script_loose(rec):
+    return not is_doc(rec) and bool(timed_record(rec).get("script_edited_loose"))
+
 
 
 def set_mark(rid, t, on):
@@ -2379,6 +2707,18 @@ def clean_fixes(items):
     return out
 
 
+def _fix_script(pat, dst, script, names):
+    """줄 앞의 시각과 참석자 이름은 두고 말만 바꾼다 (이름 표시까지 바꾸면 누구의 말인지 알 수 없게 된다). (글, 바뀐 곳 수)"""
+    out, total = [], 0
+    for line in script.split("\n"):
+        a = re.match(r"[ \t]*(?:%s[ \t]?)?" % STAMP_RE.pattern, line).end()
+        a = len(line) - len(split_who(line[a:], names)[1])
+        body, n = pat.subn(lambda m: dst, line[a:])
+        out.append(line[:a] + body)
+        total += n
+    return "\n".join(out), total
+
+
 def apply_fixes(rid, fixes):
     """고른 말을 스크립트와 처음 받아쓴 조각 양쪽에서 바꾼다. 바로 앞 상태는 한 번 되돌릴 수 있게 남겨 둔다.
     (기록, 바뀐 곳 수) 를 돌려준다."""
@@ -2388,9 +2728,12 @@ def apply_fixes(rid, fixes):
         script = rec.get("script") or ""
         segs = rec.get("segments") or []
         backup = {"script": script, "seg": [s.get("text") or "" for s in segs], "time": time.time()}
+        names = _names_long_first(rec)
+        if segs and not is_doc(rec):        # 말의 길이가 달라져도 문단은 그대로 두게 지금 나뉜 자리를 적어 둔다
+            _set_starts(segs, _para_starts(rec, script_lines(script, names), names))
         for src, dst in fixes:
             pat = _fix_pattern(src)
-            script, n = pat.subn(lambda m: dst, script)
+            script, n = _fix_script(pat, dst, script, names)
             counted[0] += n
             for s in segs:
                 t = s.get("text") or ""
@@ -2400,6 +2743,7 @@ def apply_fixes(rid, fixes):
             raise UserError("바꿀 곳을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요.")
         rec["script"] = script
         rec["fix_undo"] = backup
+        keep_up(rec, backup["script"])      # 두 조각에 걸친 말(소리 | 글)도 조각에서 바뀌게
     rec = update_record(rid, change)
     return rec, counted[0]
 
@@ -2417,6 +2761,7 @@ def undo_fixes(rid):
                 if isinstance(t, str):
                     s["text"] = t
         rec.pop("fix_undo", None)
+        keep_up(rec)
     return update_record(rid, change)
 
 
@@ -6813,8 +7158,8 @@ def share_markdown(text):
     return "\n".join(out)
 
 
-def share_tasks(text):
-    """할 일: 화면의 parseTasks 처럼 '담당자 | 할 일 | 기한 | 근거' 줄을 담당자마다 모은다. 그런 줄이 없으면 글 그대로."""
+def task_people(text):
+    """할 일: 화면의 parseTasks 처럼 '담당자 | 할 일 | 기한 | 근거' 줄을 담당자마다 모은다. [(담당자, [(할 일, 기한, 근거)])]"""
     people = {}
     for line in (text or "").splitlines():
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
@@ -6833,12 +7178,18 @@ def share_tasks(text):
         elif bare[0] and bare[1] and (bare[0] in bare[1] or bare[1] in bare[0]):     # 할 일을 되풀이한 근거는 시각만 남긴다
             why = " ".join(STAMP_RE.findall(why))
         people.setdefault(cells[0].replace("**", ""), []).append((cells[1], due, why))
+    return sorted(people.items(), key=lambda x: x[0] == "미정")         # 담당자가 없는 일은 맨 뒤에
+
+
+def share_tasks(text):
+    """할 일을 담당자마다 모은 HTML. 표로 읽을 수 있는 줄이 없으면 글 그대로."""
+    people = task_people(text)
     if not people:
         return share_markdown(text)
     out = []
-    for who in sorted(people, key=lambda w: w == "미정"):         # 담당자가 없는 일은 맨 뒤에
-        out.append("<h3>%s (%d)</h3>\n<ul>" % (_sh(who), len(people[who])))
-        for what, due, why in people[who]:
+    for who, items in people:
+        out.append("<h3>%s (%d)</h3>\n<ul>" % (_sh(who), len(items)))
+        for what, due, why in items:
             li = _sh_li(what)[:-len("</li>")]
             if due:
                 li += ' <span class="due">· %s</span>' % _sh_inline(due)
@@ -6953,6 +7304,126 @@ def share_html(rec, parts=SHARE_PARTS):
             % (_sh(title), SHARE_CSS, _sh(title), info, nav, main, "" if doc else " 녹음 소리는 들어 있지 않아요."))
 
 
+# --- 마크다운 파일(.md): 노트·위키 도구에 넣기 좋은 글 하나 (/api/record/export.md). 화면의 '마크다운으로 복사'(mdFromDoc)와 같은 규칙
+def _md(text):
+    """한 줄 글: 제어 문자를 빼고, 태그로 읽힐 '<' 만 막는다. 시각·쪽 표시는 글자 그대로."""
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(text or ""))
+    return re.sub(r"<(?=[A-Za-z/!?])", r"\\<", text)
+
+
+def md_doc(text, base=3, own=""):
+    """AI가 쓴 글을 깔끔한 마크다운으로: 가장 큰 제목을 base 단계로 맞추고, 목록 표시는 '- ', 문단 사이에는 빈 줄.
+    own: 이 글의 이름('회의록'). 첫 줄이 그 이름뿐인 제목이면 뺀다 (바로 위에 같은 제목이 있으므로)."""
+    lines = [x.rstrip() for x in re.split(r"\r?\n", text or "") if not re.match(r"^\s*(?:```|~~~)", x)]
+    first = next((i for i, x in enumerate(lines) if x.strip()), None)
+    if first is not None and own and re.sub(r"[#*\s:]", "", lines[first]) == re.sub(r"\s", "", own) and lines[first].lstrip()[:1] in "#*":
+        lines[first] = ""
+    head = re.compile(r"^\s*(#{1,6})\s+(.*?)\s*#*$")
+    levels = [len(m.group(1)) for m in map(head.match, lines) if m]
+    low = min(levels) if levels else 1
+    out, last, stack = [], "", []
+    for line in lines:
+        if not line.strip():
+            continue
+        m, li = head.match(line), re.match(r"^(\s*)(?:[-*+•]|(\d+)[.)])\s+(.*)$", line)
+        if m:
+            kind = "h"
+            row = "#" * min(6, base + len(m.group(1)) - low) + " " + _md(re.sub(r"\*\*", "", m.group(2)))
+        elif li:
+            kind = "li"
+            pad = len(li.group(1).replace("\t", "    "))
+            if last != "li":
+                stack = []
+            while stack and stack[-1] >= pad:
+                stack.pop()
+            row = "    " * len(stack) + (li.group(2) + ". " if li.group(2) else "- ") + _md(li.group(3))
+            stack.append(pad)
+        else:
+            kind = "row" if line.lstrip().startswith("|") else "p"
+            row = _md(line.strip())
+        if out and not (kind == last and kind in ("li", "row")):
+            out.append("")
+        out.append(row)
+        last = kind
+    return "\n".join(out)
+
+
+def md_tasks(text):
+    """할 일: '- [ ] 담당자: 할 일 (기한) [시각]'. 표로 읽을 수 있는 줄이 없으면 적힌 그대로."""
+    out = []
+    for who, items in task_people(text):
+        for what, due, why in items:
+            cite = why if not STAMP_RE.sub("", why).strip(" ,") else "— " + why
+            out.append(_md("- [ ] %s: %s%s%s" % (who, what, " (%s)" % due if due else "", " " + cite if why else "")))
+    if out:
+        return "\n".join(out)
+    return "" if (text or "").strip(" \n-*•.") in ("없음", "할 일 없음") else md_doc(text, own="할 일")
+
+
+def md_script(rec):
+    """받아쓴 글: 줄마다 '**화자** [mm:ss] 글' 문단. 문서는 쪽마다 '### N쪽' 제목 아래에."""
+    script = rec.get("script") or to_text(rec.get("segments") or [], timestamps=True, names=rec.get("spk_names"))
+    if is_doc(rec):
+        out, block = [], []
+
+        def flush():
+            if block:
+                out.append(md_doc("\n".join(block), base=4))
+                del block[:]
+        for line in script.splitlines():
+            m = _PAGE_LINE_RE.match(line)
+            if m:
+                flush()
+                out.append("### %d쪽" % int(m.group(1)))
+                line = m.group(2)
+            if line.strip():
+                block.append(line)
+        flush()
+        return "\n\n".join(x for x in out if x)
+    names, out = _names_long_first(rec), []
+    for line in script.splitlines():
+        if not line.strip():
+            continue
+        m = re.match(r"^\s*(\[(?:\d{1,2}:)?\d{1,2}:\d{2}\])\s*(.*)$", line)
+        head, line = (m.group(1), m.group(2)) if m else ("", line.strip())
+        who, line = split_who(line, names)
+        if not line.strip():
+            continue
+        if who:
+            head = ("**%s** %s" % (_md(who), head)).strip()
+        elif not head:                      # 시각도 이름도 없는 줄: 목록·제목으로 읽히지 않게
+            line = re.sub(r"^(\d+)(?=[.)]\s)", r"\1\\", re.sub(r"^(?=(?:#{1,6}|[-+*>])\s)", r"\\", line))
+        out.append((head + " " + _md(line)).strip())
+    return "\n\n".join(out)
+
+
+def record_markdown(rec, parts=SHARE_PARTS):
+    """기록 하나를 마크다운 한 장으로. 내용이 없는 칸은 뺀다. 메모와 질문은 넣지 않는다 (공유용 파일과 같다)."""
+    doc = is_doc(rec)
+    title = _md(_flat(rec.get("title"))) or ("문서" if doc else "녹음")
+    info = ["날짜: " + share_date(rec)]
+    if doc:
+        info.append("쪽 수: %d쪽" % doc_pages(rec))
+    elif _in_num(rec.get("duration")) > 0:
+        info.append("길이: " + share_length(rec).replace("녹음 길이 ", ""))
+    named = [x["name"] for x in speaker_names(rec) if x["name"] != SPK_LABEL % x["n"]]
+    if named:
+        info.append("참석자: " + ", ".join(named))
+    if rec.get("folder"):
+        info.append("폴더: " + rec["folder"])
+    out = ["# " + title, "\n".join("- " + _md(_flat(x)) for x in info)]
+    for kind in SHARE_PARTS:
+        if kind not in parts or (doc and kind in ("minutes", "tasks")):
+            continue
+        text = "" if kind == "script" else trans_source(rec, kind)
+        name = {"summary": "요약", "minutes": "회의록", "tasks": "할 일", "script": "본문" if doc else "받아쓴 글"}[kind]
+        body = md_script(rec) if kind == "script" else md_tasks(text) if kind == "tasks" else md_doc(text, own=name)
+        if body.strip():
+            out += ["## " + name, body]
+    return "\n\n".join(out) + "\n"
+
+
+
 def _base_name(name):
     return re.split(r"[\\/]", name)[-1] if isinstance(name, str) else ""
 
@@ -6961,6 +7432,8 @@ def record_file(rec):
     """기록 파일의 내용: 머리말 + 저장된 기록 그대로 (REC_FILE_SKIP 과 목소리 칸은 뺀다)."""
     out = {k: v for k, v in rec.items() if k not in REC_FILE_SKIP and "voice" not in k}
     out["filename"] = _base_name(out.get("filename"))
+    # 고치기 전에 받아쓴 말("o")은 넣지 않는다: 지운 말이 파일로 나가면 안 된다
+    out["segments"] = [{k: v for k, v in s.items() if k != "o"} for s in out.get("segments") or []]
     return {"app": APP_ID, "kind": "record", "format": REC_FILE_FORMAT, "version": VERSION, "record": out}
 
 
@@ -7023,6 +7496,8 @@ def _in_segments(items, doc):
         spk = s.get("spk")
         if isinstance(spk, int) and not isinstance(spk, bool) and 1 <= spk <= 99:
             seg["spk"] = spk
+        if s.get("p"):
+            seg["p"] = 1
         out.append(seg)
     return out
 
@@ -7183,6 +7658,573 @@ def monitor():
         if now - _last_seen > 30 * 60:
             log("no window for 30 min -> exit")
             os._exit(0)
+
+
+# ----------------------------------------------------------------------------
+# 일정 파일(.ics) 가져오기와 할 일을 일정 파일로 내보내기
+# 다른 캘린더 앱에서 내보낸 표준 일정 파일(iCalendar)을 읽어 기록/_events.json 에 둔다. 계정도 인터넷도 쓰지 않는다.
+# 시각은 가져올 때 이 기기의 시각으로 바꿔 글자("2026-12-12T14:00", 종일은 "2026-12-12")로 적는다.
+# ----------------------------------------------------------------------------
+EVENTS_PATH = RECORDS_DIR / "_events.json"
+EVENTS_KEEP = 2000              # 모두 합쳐 남겨 두는 일정의 수 (넘으면 오늘에서 먼 것부터 뺀다)
+EVENTS_MAX_BYTES = 2 * 1024 * 1024
+EVENTS_BACK, EVENTS_AHEAD = 30, 180     # 되풀이 일정은 오늘의 30일 전부터 180일 뒤까지만 펼친다
+EVENTS_REPEAT_MAX = 500         # 파일 하나에서 펼치는 되풀이 일정의 수
+EVENT_TITLE_MAX, EVENT_NOTE_MAX, EVENT_PEOPLE_MAX = 200, 500, 30
+EVENTS_BAD = "일정 파일이 아니에요. 캘린더 앱에서 내보낸 일정 파일(.ics)을 골라 주세요."
+EVENTS_EMPTY = "이 파일에는 일정이 들어 있지 않아요."
+EVENTS_TOO_BIG = "일정 파일이 너무 커요. 2MB까지 가져올 수 있어요."
+_events_lock = threading.RLock()
+
+# 시간대 자료(zoneinfo)가 없는 곳(윈도우의 설치판, 웹판)에서도 바르게 읽도록, 여름 시간이 없는 곳은 여기 적어 둔다 (시간 단위)
+_EV_FIXED = {"utc": 0, "etc/utc": 0, "gmt": 0, "etc/gmt": 0, "asia/seoul": 9, "korea standard time": 9, "asia/tokyo": 9,
+             "tokyo standard time": 9, "asia/shanghai": 8, "china standard time": 8, "asia/hong_kong": 8, "asia/taipei": 8,
+             "taipei standard time": 8, "asia/singapore": 8, "singapore standard time": 8, "asia/bangkok": 7, "asia/ho_chi_minh": 7}
+_EV_TIME_RE = re.compile(r"^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?$")
+_EV_DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+
+
+def events_today():
+    return datetime.date.today()
+
+
+def ics_lines(raw):
+    """접힌 줄을 펴서 (이름, 매개변수, 값) 으로 읽는다. 줄은 바이트로 접히므로 글자로 바꾸기 전에 편다."""
+    raw = re.sub(rb"\r?\n[ \t]", b"", raw)
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            text = raw.decode(enc)
+            break
+        except (UnicodeDecodeError, LookupError):
+            text = None
+    if text is None:
+        text = raw.decode("utf-8", "replace")
+    out = []
+    for line in re.split(r"\r\n|\n|\r", text):
+        m = re.match(r"([A-Za-z0-9-]+)((?:;[A-Za-z0-9-]+=(?:\"[^\"]*\"|[^\";:])*)*):(.*)$", line)
+        if m:
+            params = {k.upper(): v.replace('"', "") for k, v in
+                      re.findall(r";([A-Za-z0-9-]+)=((?:\"[^\"]*\"|[^\";:])*)", m.group(2))}
+            out.append((m.group(1).upper(), params, m.group(3)))
+    return out
+
+
+def ics_unescape(text):
+    return re.sub(r"\\(.)", lambda m: "\n" if m.group(1) in "nN" else m.group(1), text or "")
+
+
+def _ev_line(text, limit):
+    return " ".join(CTRL_RE.sub(" ", ics_unescape(text)).split())[:limit].strip()
+
+
+def _ev_zone(tzid, own):
+    """TZID 를 시간대로 바꾼다. 모르면 None. own: 파일 안의 VTIMEZONE 가운데 여름 시간이 없는 것의 시차(분)."""
+    name = tzid.strip()
+    tail = re.search(r"[A-Za-z_]+/[A-Za-z_]+$", name)
+    names = [name] + ([tail.group(0)] if tail else [])
+    for n in names:
+        if n.lower() in _EV_FIXED:
+            return datetime.timezone(datetime.timedelta(hours=_EV_FIXED[n.lower()]))
+    for n in names:
+        try:
+            import zoneinfo
+            return zoneinfo.ZoneInfo(n)
+        except Exception:       # 시간대 자료가 없거나 모르는 이름
+            pass
+    if own.get(name) is not None:
+        return datetime.timezone(datetime.timedelta(minutes=own[name]))
+    return None
+
+
+def _ev_when(params, value, zones):
+    """날짜·시각 하나: {"dt", "day"(종일인가), "tz", "guess"(시간대를 몰라 이 기기의 시각으로 읽었나)}. 읽지 못하면 None."""
+    m = _EV_TIME_RE.match(value.strip())
+    if not m:
+        return None
+    try:
+        y, mo, d = (int(x) for x in m.group(1, 2, 3))
+        if not 1900 <= y <= 2200:
+            return None
+        if m.group(4) is None:
+            return {"dt": datetime.datetime(y, mo, d), "day": True, "tz": None, "guess": False}
+        dt = datetime.datetime(y, mo, d, int(m.group(4)), int(m.group(5)), min(59, int(m.group(6) or 0)))
+    except ValueError:
+        return None
+    if m.group(7):
+        return {"dt": dt, "day": False, "tz": datetime.timezone.utc, "guess": False}
+    tzid = params.get("TZID", "").strip()
+    tz = _ev_zone(tzid, zones) if tzid else None
+    return {"dt": dt, "day": False, "tz": tz, "guess": bool(tzid) and tz is None}
+
+
+def _ev_local(dt, tz):
+    """그 시간대의 시각을 이 기기의 시각으로."""
+    if tz is None:
+        return dt
+    try:
+        return datetime.datetime.fromtimestamp(dt.replace(tzinfo=tz).timestamp())
+    except (OSError, OverflowError, ValueError):
+        return dt
+
+
+def _ev_key(dt, day):
+    return dt.strftime("%Y-%m-%d") if day else dt.strftime("%Y-%m-%dT%H:%M")
+
+
+def _ev_duration(text):
+    m = re.match(r"^\+?P(?:(\d{1,4})W)?(?:(\d{1,4})D)?(?:T(?:(\d{1,5})H)?(?:(\d{1,6})M)?(?:(\d{1,7})S)?)?$", (text or "").strip())
+    if not m or not any(m.groups()):
+        return None
+    w, d, h, mi, s = (int(x or 0) for x in m.groups())
+    return datetime.timedelta(weeks=w, days=d, hours=h, minutes=mi, seconds=s)
+
+
+def ics_rule(text, start):
+    """되풀이 규칙. 아는 모양(매일·매주·매달, 간격, 횟수, 끝나는 날, 매주의 요일)이 아니면 None."""
+    r = {}
+    for part in text.strip().strip(";").split(";"):
+        k, eq, v = part.partition("=")
+        if not eq or k.upper() in r:
+            return None
+        r[k.upper()] = v.strip().upper()
+    freq = r.pop("FREQ", "")
+    if freq not in ("DAILY", "WEEKLY", "MONTHLY"):
+        return None
+    out = {"freq": freq, "interval": 1, "count": None, "until": None, "days": [start["dt"].weekday()], "wkst": 0}
+    for k, v in r.items():
+        if k in ("INTERVAL", "COUNT") and re.match(r"^\d{1,5}$", v) and int(v) > 0:
+            out[k.lower()] = int(v)
+        elif k == "UNTIL":
+            out["until"] = _ev_when({}, v, {})
+            if out["until"] is None:
+                return None
+        elif k == "WKST" and v in _EV_DAYS:
+            out["wkst"] = _EV_DAYS.index(v)
+        elif k == "BYDAY" and freq == "WEEKLY" and v and all(x in _EV_DAYS for x in v.split(",")):
+            out["days"] = sorted({_EV_DAYS.index(x) for x in v.split(",")})
+        elif k == "BYMONTHDAY" and freq == "MONTHLY" and v == str(start["dt"].day):
+            pass        # '매달 그날'을 풀어 적은 것
+        else:
+            return None
+    return out
+
+
+def ics_expand(rule, start, lo, hi):
+    """되풀이 일정의 때 가운데 lo~hi(이 기기의 날짜) 안의 것. 규칙은 일정의 시간대에서 센다 (여름 시간이 바뀌어도 그 시각)."""
+    first, tz, step, count, until = start["dt"], start["tz"], rule["interval"], rule["count"], rule["until"]
+    day = datetime.timedelta(days=1)
+    a, b = lo - day, hi + day       # 시간대를 바꾸면 하루까지 어긋날 수 있다
+
+    def dates():
+        """(몇째 때인가, 때) 를 차례로. 오래전에 시작한 일정은 a 가까이까지 건너뛴다."""
+        if rule["freq"] == "DAILY":
+            i = max(0, (a - first.date()).days // step)
+            while True:
+                yield i, first + day * (i * step)
+                i += 1
+        elif rule["freq"] == "WEEKLY":
+            offs = sorted((d - rule["wkst"]) % 7 for d in rule["days"])
+            at = (first.weekday() - rule["wkst"]) % 7
+            week0, lead = first - day * at, [o for o in offs if o >= at]
+            w = max(0, (a - week0.date()).days // (7 * step))
+            n = 0 if w == 0 else len(lead) + (w - 1) * len(offs)
+            while True:
+                for o in lead if w == 0 else offs:
+                    yield n, week0 + day * (w * step * 7 + o)
+                    n += 1
+                w += 1
+        else:
+            n = m = 0
+            while True:
+                y, mo = divmod(first.year * 12 + first.month - 1 + m * step, 12)
+                try:
+                    when = first.replace(year=y, month=mo + 1)
+                except ValueError:      # 31일이 없는 달은 건너뛴다
+                    if y > 2300:
+                        return
+                else:
+                    yield n, when
+                    n += 1
+                m += 1
+    out = []
+    for n, when in dates():
+        if when.date() > b or (count is not None and n >= count):
+            break
+        if until is not None:
+            if until["day"]:
+                late = when.date() > until["dt"].date()
+            else:
+                late = _ev_local(when, tz) > _ev_local(until["dt"], until["tz"])
+            if late:
+                break
+        if lo <= _ev_local(when, tz).date() <= hi:
+            out.append(when)
+    return out
+
+
+def read_ics(raw, today=None):
+    """일정 파일을 읽는다. {"events": [...], "masters": 파일에 든 일정의 uid, "gone": 취소된 때의 id, 그리고 센 수들}"""
+    today = today or events_today()
+    lo, hi = today - datetime.timedelta(days=EVENTS_BACK), today + datetime.timedelta(days=EVENTS_AHEAD)
+    lines = ics_lines(raw)
+    if not any(n == "BEGIN" and v.strip().upper() == "VCALENDAR" for n, p, v in lines):
+        raise UserError(EVENTS_BAD)
+    stack, found, props = [], [], None
+    zones, zone = {}, None
+    for name, params, value in lines:
+        if name == "BEGIN":
+            stack.append(value.strip().upper())
+            if stack[-1] == "VEVENT":
+                props = {}
+            elif stack[-1] == "VTIMEZONE":
+                zone = {"id": "", "off": set(), "dst": False}
+            elif stack[-1] == "DAYLIGHT" and zone:
+                zone["dst"] = True
+        elif name == "END":
+            kind = value.strip().upper()
+            if kind == "VEVENT" and props is not None:
+                found.append(props)
+                props = None
+            elif kind == "VTIMEZONE" and zone:
+                if zone["id"] and not zone["dst"] and len(zone["off"]) == 1:
+                    zones[zone["id"]] = zone["off"].pop()
+                zone = None
+            if stack and stack[-1] == kind:
+                stack.pop()
+        elif stack and stack[-1] == "VEVENT" and props is not None:     # 그 안의 알림(VALARM)의 칸은 읽지 않는다
+            props.setdefault(name, []).append((params, value))
+        elif zone is not None and name == "TZID":
+            zone["id"] = value.strip()
+        elif zone is not None and name == "TZOFFSETTO":
+            m = re.match(r"^([+-])(\d\d)(\d\d)", value.strip())
+            if m and int(m.group(2)) < 24 and int(m.group(3)) < 60:
+                zone["off"].add((int(m.group(2)) * 60 + int(m.group(3))) * (-1 if m.group(1) == "-" else 1))
+    if not found:
+        raise UserError(EVENTS_EMPTY)
+    res = {"events": [], "masters": set(), "gone": set(), "skipped_rules": 0, "cancelled": 0, "capped": 0,
+           "out_of_range": 0, "bad": 0, "tz_unknown": 0, "lo": lo.isoformat()}
+    one, series, swaps = {}, [], {}
+    for p in found:
+        def get(name):
+            return p[name][0] if name in p else ({}, "")
+        start = _ev_when(*get("DTSTART"), zones)
+        title = _ev_line(get("SUMMARY")[1], EVENT_TITLE_MAX) or "제목 없는 일정"
+        uid = _ev_line(get("UID")[1], 500) or "x-" + hashlib.sha1((title + get("DTSTART")[1]).encode("utf-8")).hexdigest()[:20]
+        rid_at = _ev_when(*get("RECURRENCE-ID"), zones) if "RECURRENCE-ID" in p else None
+        off = get("STATUS")[1].strip().upper() == "CANCELLED"
+        if off:
+            res["cancelled"] += 1
+            if rid_at:
+                swaps[(uid, _ev_key(_ev_local(rid_at["dt"], rid_at["tz"]), rid_at["day"]))] = None
+            else:
+                res["masters"].add(uid)
+            continue
+        if start is None:
+            res["bad"] += 1
+            continue
+        begin = _ev_local(start["dt"], start["tz"])
+        end, span = _ev_when(*get("DTEND"), zones), None
+        if end is not None and end["day"] == start["day"]:
+            span = _ev_local(end["dt"], end["tz"]) - begin
+        elif "DURATION" in p:
+            span = _ev_duration(get("DURATION")[1])
+        zero = datetime.timedelta(0)
+        if start["day"]:        # 종일 일정의 끝은 '다음 날'로 적혀 있다: 마지막 날로 바꾼다
+            span = max(zero, datetime.timedelta(days=(span or zero).days - 1))
+        elif span is None or span < zero:
+            span = zero
+        people = []
+        for params, value in p.get("ORGANIZER", []) + p.get("ATTENDEE", []):
+            if params.get("CUTYPE", "").upper() in ("ROOM", "RESOURCE"):
+                continue
+            cn = _ev_line(params.get("CN", ""), 80)
+            cn = cn.split("@")[0] if re.match(r"^\S+@\S+$", cn) else cn
+            if cn and cn not in people:
+                people.append(cn)
+        base = {"uid": uid, "title": title, "all_day": start["day"], "place": _ev_line(get("LOCATION")[1], EVENT_TITLE_MAX),
+                "people": people[:EVENT_PEOPLE_MAX],
+                "note": re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", " ", ics_unescape(get("DESCRIPTION")[1])).strip()[:EVENT_NOTE_MAX],
+                "tz_guess": start["guess"], "repeat": False}
+
+        def make(at, key, repeat, base=base, span=span, start=start):
+            return dict(base, id=hashlib.sha1((base["uid"] + "\n" + key).encode("utf-8")).hexdigest()[:16],
+                        start=_ev_key(at, start["day"]), end=_ev_key(at + span, start["day"]), repeat=repeat)
+        res["tz_unknown"] += start["guess"]
+        if rid_at:              # 되풀이 일정 가운데 하루만 바꾼 것
+            key = _ev_key(_ev_local(rid_at["dt"], rid_at["tz"]), rid_at["day"])
+            swaps[(uid, key)] = make(begin, key, True)
+            continue
+        res["masters"].add(uid)
+        rule = ics_rule(get("RRULE")[1], start) if len(p.get("RRULE", [])) == 1 and "RDATE" not in p else None
+        if rule is None:
+            res["skipped_rules"] += "RRULE" in p or "RDATE" in p
+            one[uid] = make(begin, "", False)
+            continue
+        out = set()             # 빼는 날 (EXDATE)
+        for params, value in p.get("EXDATE", []):
+            for v in value.split(","):
+                x = _ev_when(params, v, zones)
+                if x:
+                    out.add(_ev_key(_ev_local(x["dt"], x["tz"]), x["day"]))
+        got = [w for w in ics_expand(rule, start, lo, hi) if w.strftime("%Y-%m-%d") not in out]
+        got = [_ev_local(w, start["tz"]) for w in got]
+        got = [w for w in got if _ev_key(w, start["day"]) not in out]
+        res["out_of_range"] += not got
+        series += [(uid, _ev_key(w, start["day"]), make(w, _ev_key(w, start["day"]), True)) for w in got]
+    many = {(uid, key): ev for uid, key, ev in series}
+    for at, ev in swaps.items():
+        many.pop(at, None)
+        if ev is None:
+            res["gone"].add(hashlib.sha1("\n".join(at).encode("utf-8")).hexdigest()[:16])
+        elif res["lo"] <= ev["start"][:10] <= hi.isoformat():
+            many[at] = ev
+    rows = sorted(many.values(), key=lambda e: _ev_far(e, today))
+    res["capped"] = max(0, len(rows) - EVENTS_REPEAT_MAX)
+    res["events"] = list(one.values()) + rows[:EVENTS_REPEAT_MAX]
+    return res
+
+
+def _ev_far(ev, today):
+    """오늘에서 며칠 떨어졌나 (같으면 앞으로 올 일정이 먼저)."""
+    n = (datetime.date.fromisoformat(ev["start"][:10]) - today).days
+    return (abs(n), n < 0, ev["start"])
+
+
+def load_events():
+    """가져온 일정 (이른 것부터). 모양이 이상한 것은 뺀다."""
+    try:
+        with open(EVENTS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log("unreadable:", EVENTS_PATH.name)
+        return []
+    items = d.get("events") if isinstance(d, dict) else None
+    out = []
+    for x in items if isinstance(items, list) else []:
+        if (isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "uid", "title", "start", "end", "place", "note"))
+                and isinstance(x.get("people"), list) and re.match(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$", x["start"])
+                and re.match(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$", x["end"])):
+            out.append(x)
+    return out
+
+
+def import_events(raw):
+    """일정 파일을 읽어 넣는다. 같은 일정(UID, 되풀이면 그때까지)은 새 내용으로 바꾸고, 이어 둔 기록은 그대로 둔다."""
+    today = events_today()
+    got = read_ics(raw, today)
+    with _events_lock:
+        have = {e["id"]: e for e in load_events()}
+        new = {e["id"]: e for e in got["events"]}
+        added = sum(1 for i in new if i not in have)
+        removed = 0
+        for i, e in list(have.items()):
+            if i in new or e.get("rid"):
+                continue
+            # 파일에서 없어진 때는 뺀다. 되풀이 일정의 지난 때는 펼치는 기간을 벗어났을 뿐이므로 남긴다
+            if i in got["gone"] or (e["uid"] in got["masters"] and not (e.get("repeat") and e["start"][:10] < got["lo"])):
+                del have[i]
+                removed += 1
+        for i, e in new.items():
+            old = have.get(i)
+            have[i] = dict(e, rid=old["rid"]) if old and old.get("rid") else e
+        rows = sorted(have.values(), key=lambda e: (not e.get("rid"), _ev_far(e, today)))
+        dropped = max(0, len(rows) - EVENTS_KEEP)
+        rows = sorted(rows[:EVENTS_KEEP], key=lambda e: (e["start"], e["title"]))
+        _write_list(EVENTS_PATH, "events", rows)
+    out = {k: int(got[k]) for k in ("skipped_rules", "cancelled", "capped", "out_of_range", "bad", "tz_unknown")}
+    return dict(out, added=added, updated=len(new) - added, removed=removed, dropped=dropped, total=len(rows))
+
+
+def event_last(ev):
+    """일정이 걸친 마지막 날. 자정에 끝나는 일정은 그 전날까지로 본다."""
+    if ev["end"].endswith("T00:00") and ev["end"] > ev["start"]:
+        return (datetime.date.fromisoformat(ev["end"][:10]) - datetime.timedelta(days=1)).isoformat()
+    return max(ev["end"][:10], ev["start"][:10])
+
+
+def events_view(lo="", hi=""):
+    """lo~hi (둘 다 그날까지, 비우면 끝없이) 에 걸친 일정. rid 는 그 기록이 아직 있을 때만 보낸다."""
+    items, out = load_events(), []
+    for e in items:
+        last = event_last(e)
+        if (not hi or e["start"][:10] <= hi) and (not lo or last >= lo):
+            rid = e.get("rid") or ""
+            out.append(dict(e, last=last, rid=rid if REC_ID_RE.match(rid) and rec_path(rid).is_file() else ""))
+    return {"events": out, "total": len(items), "max": EVENTS_KEEP}
+
+
+def clear_events(eid=None, uid=None):
+    """일정 하나(eid), 한 일정의 모든 때(uid), 또는 모두 지운다. 그런 일정이 없으면 KeyError."""
+    with _events_lock:
+        items = load_events()
+        left = [e for e in items if (e["id"] != eid if eid is not None else e["uid"] != uid)] if (eid, uid) != (None, None) else []
+        if (eid, uid) != (None, None) and len(left) == len(items):
+            raise KeyError(eid or uid)
+        _write_list(EVENTS_PATH, "events", left)
+
+
+def link_event(eid, rid):
+    """일정에 그 일정으로 만든 기록을 이어 둔다 (rid 가 비면 떼기). 그런 일정이나 기록이 없으면 KeyError."""
+    if rid and not rec_path(rid).is_file():
+        raise KeyError(rid)
+    with _events_lock:
+        items = load_events()
+        hit = [e for e in items if e["id"] == eid]
+        if not hit:
+            raise KeyError(eid)
+        hit[0]["rid"] = rid
+        _write_list(EVENTS_PATH, "events", items)
+
+
+# ---- 할 일의 기한을 날짜로 읽기, 일정 파일로 내보내기
+_DUE_NO = re.compile(r"지난|저번|작년|이후|매주|매달|매월|매일|격주|다음\s+[월화수목금토일]요일")
+_DUE_TAIL = re.compile(r"\s*(?:\([^)]*\))?\s*(?:오전|오후|아침|점심|저녁|밤|정오|낮)?\s*(?:\d{1,2}시(?:\s*(?:\d{1,2}분|반))?)?\s*$")
+_DUE_MD = r"(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*(?:일|$)"
+_DUE_FORMS = [      # (이름, 모양). 앞의 것부터 맞춰 본다
+    ("ymd", re.compile(r"(?<!\d)(\d{4})\s*(?:년|[-./])\s*(\d{1,2})\s*(?:월|[-./])\s*(\d{1,2})(?!\d)\s*일?")),
+    ("next_y", re.compile(r"내년\s*" + _DUE_MD)),
+    ("md", re.compile(_DUE_MD)),
+    ("month_d", re.compile(r"(이번\s?달|이달|다음\s?달|내달|익월)\s*(\d{1,2})\s*일")),
+    ("slash", re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})(?![\d/])")),
+    ("dot", re.compile(r"^\s*(\d{1,2})\.\s?(\d{1,2})\.?(?=\s*(?:\(|까지|$))")),
+    ("days", re.compile(r"(?<!\d)(\d{1,3})\s*일\s*(?:뒤|후|이내|안에|내)")),
+    ("weeks", re.compile(r"(?:(?<!\d)(\d{1,2})\s*주일?|일주일)\s*(?:뒤|후|이내|안에|내)")),
+    ("word", re.compile(r"내일\s?모레|모레|글피|내일|명일|오늘|금일")),
+    ("week", re.compile(r"(?:(다다음|다음|이번|차|금)\s?주\s*)?([월화수목금토일])요일")),
+    ("d", re.compile(r"(?<![\d월])(\d{1,2})일(?!\s*(?:간|째|차|동안|정도|마다|전|\d))")),
+]
+_DUE_WORDS = {"모레": 2, "글피": 3, "내일": 1, "명일": 1, "오늘": 0, "금일": 0}
+
+
+def _due_date(kind, m, base):
+    def on(y, mo, d):
+        return datetime.date(y, mo, d)
+
+    def ahead(mo, d):       # 해가 없으면 기준 날짜부터 처음 오는 그날 (2월 29일은 윤년까지)
+        for y in range(base.year, base.year + 5):
+            try:
+                if on(y, mo, d) >= base:
+                    return on(y, mo, d)
+            except ValueError:
+                if (mo, d) != (2, 29):
+                    raise
+        return None
+    day = datetime.timedelta(days=1)
+    if kind == "ymd":
+        return on(*(int(x) for x in m.groups()))
+    if kind == "next_y":
+        return on(base.year + 1, int(m.group(1)), int(m.group(2)))
+    if kind in ("md", "slash", "dot"):
+        return ahead(int(m.group(1)), int(m.group(2)))
+    if kind == "month_d":
+        n = base.year * 12 + base.month - 1 + (0 if m.group(1)[0] == "이" else 1)
+        return on(n // 12, n % 12 + 1, int(m.group(2)))
+    if kind == "days":
+        return base + day * int(m.group(1))
+    if kind == "weeks":
+        return base + day * 7 * int(m.group(1) or 1)
+    if kind == "word":
+        return base + day * _DUE_WORDS[re.sub(r"\s", "", m.group(0)).replace("내일모레", "모레")]
+    if kind == "week":
+        w = "월화수목금토일".index(m.group(2))
+        if not m.group(1):      # 기준 날짜부터 처음 오는 그 요일 (같은 요일이면 그날)
+            return base + day * ((w - base.weekday()) % 7)
+        return base + day * (w - base.weekday() + 7 * {"이번": 0, "금": 0, "다음": 1, "차": 1, "다다음": 2}[m.group(1)])
+    for n in range(12):         # '24일': 기준 날짜부터 처음 오는 24일
+        y, mo = divmod(base.year * 12 + base.month - 1 + n, 12)
+        try:
+            if on(y, mo + 1, int(m.group(1))) >= base:
+                return on(y, mo + 1, int(m.group(1)))
+        except ValueError:
+            pass
+    return None
+
+
+def parse_due(text, base, at_end=False):
+    """기한에 적힌 말을 날짜로. 알아볼 수 없으면 None. base: 기록의 날짜. at_end: 날짜가 글의 끝에 있을 때만."""
+    text = " ".join(unicodedata.normalize("NFKC", text or "").split())
+    if not text or _DUE_NO.search(text):
+        return None
+    if not at_end:
+        parts = [x for x in re.split(r"\s*(?:[~∼〜–]|부터)\s*", text) if x]
+        if len(parts) == 2:     # '12월 20일~24일': 기한은 끝나는 날
+            head = parse_due(parts[0], base)
+            return parse_due(parts[1], head or base) or head
+    for kind, form in _DUE_FORMS:
+        if at_end and kind in ("dot", "d", "days", "weeks"):
+            continue
+        for m in form.finditer(text):
+            if at_end and not _DUE_TAIL.match(text[m.end():]):
+                continue
+            try:
+                return _due_date(kind, m, base)
+            except (ValueError, OverflowError):     # 2월 30일 같은 날
+                return None
+    return None
+
+
+def dated_tasks(rec):
+    """할 일마다 {"n", "who", "what", "due"(적힌 말), "date"(날짜 또는 "")}. 줄은 화면의 parseTasks 처럼 읽는다."""
+    try:
+        base = datetime.date.fromisoformat(rec.get("date") or "")
+    except ValueError:
+        base = datetime.date.fromtimestamp(rec.get("created") or time.time())
+    out = []
+    for line in (((rec.get("docs") or {}).get("tasks") or {}).get("text") or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
+        line = line[1:] if line.startswith("|") else line
+        cells = [c.strip() for c in (line[:-1] if line.endswith("|") else line).split("|")]
+        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or re.match(r"^[-:\s]*$", "".join(cells)):
+            continue
+        what = STAMP_RE.sub("", cells[1]).replace("**", "").replace(KEY_MARK, "").strip()
+        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
+        date = parse_due(due, base)
+        if date is None and not due:        # 기한 칸이 비었으면 할 일 글의 '…까지' 바로 앞만 본다
+            for m in re.finditer("까지", what):
+                date = parse_due(what[max(0, m.start() - 24):m.start()], base, at_end=True)
+                if date:
+                    break
+        out.append({"n": len(out) + 1, "who": cells[0].replace("**", ""), "what": what, "due": due,
+                    "date": date.isoformat() if date else ""})
+    return out
+
+
+def ics_escape(text):
+    text = re.sub(r"\r\n?", "\n", str(text or ""))
+    text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]", " ", text)
+    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def ics_fold(line):
+    """한 줄을 75바이트 안쪽으로 접는다. 한글 한 글자의 가운데에서 자르지 않는다."""
+    out, cur, size = [], "", 0
+    for ch in line:
+        n = len(ch.encode("utf-8"))
+        if size + n > 75:
+            out.append(cur)
+            cur, size = " ", 1
+        cur += ch
+        size += n
+    return "\r\n".join(out + [cur])
+
+
+def tasks_ics(rec):
+    """날짜를 알아본 할 일마다 종일 일정 하나. 많은 캘린더 앱이 할 일(VTODO)은 가져오지 않아서 일정(VEVENT)으로 쓴다."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Sorigul//%s//KO" % VERSION, "CALSCALE:GREGORIAN"]
+    for x in dated_tasks(rec):
+        if not x["date"]:
+            continue
+        day = datetime.date.fromisoformat(x["date"])
+        note = "소리글 기록: " + (rec.get("title") or "녹음") + ("\n적힌 기한: " + x["due"] if x["due"] else "")
+        lines += ["BEGIN:VEVENT", "UID:%s-task-%d@sorigul" % (rec["id"], x["n"]), "DTSTAMP:" + stamp,
+                  "DTSTART;VALUE=DATE:" + day.strftime("%Y%m%d"),
+                  "DTEND;VALUE=DATE:" + (day + datetime.timedelta(days=1)).strftime("%Y%m%d"),
+                  "SUMMARY:" + ics_escape("%s: %s" % (x["who"], x["what"])), "DESCRIPTION:" + ics_escape(note),
+                  "TRANSP:TRANSPARENT", "END:VEVENT"]
+    return "".join(ics_fold(l) + "\r\n" for l in lines + ["END:VCALENDAR"])
 
 
 # ----------------------------------------------------------------------------
@@ -7661,7 +8703,8 @@ def assign_speakers(segments, turns, merge_small=True, labels=None):
     labels: dict 를 주면 {새 번호: turns 의 화자 번호} 를 채운다 (목소리 기억하기에서 목소리 벡터를 찾을 때 쓴다)."""
     turns = sorted(turns)
     for s in segments:
-        s.pop("spk", None)
+        for k in ("spk", "p", "o"):      # 문단 자리와 고치기 전 글(follow_script)도 새로 나누면 맞지 않는다
+            s.pop(k, None)
     if turns:
         split_mixed_segments(segments, turns)
     segs = [s for s in segments if (s.get("text") or "").strip()]
@@ -8204,6 +9247,8 @@ def run_spk_job(job):
         del audio
 
         def change(rec):
+            if "script_edited_loose" not in rec:
+                keep_up(rec)               # 예전 판에서 고친 글도 조각에 옮긴 다음 나눈다
             segs = rec.get("segments") or []
             labels = {}
             n = assign_speakers(segs, turns, merge_small=job.speakers == "auto", labels=labels)
@@ -8217,6 +9262,7 @@ def run_spk_job(job):
                     rec.pop("spk_voices", None)   # 예전 번호의 목소리는 새 번호와 맞지 않는다
                 apply_voice_names(rec)
                 rec["script"] = to_text(segs, timestamps=True, names=rec["spk_names"])
+                rec["script_edited_loose"] = False
                 rec.pop("fix_undo", None)
             job.count = n
         try:
@@ -8380,10 +9426,16 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ask/all":
                 touch()
                 return self._send(200, askall_view())
+            if path == "/api/events":
+                touch()
+                return self._events_get(q)
+            if path in ("/api/record/tasks.ics", "/api/record/tasks/dates"):
+                touch()
+                return self._tasks_ics(path, q)
             if path == "/api/record/slides.pptx":
                 touch()
                 return self._slides_pptx(q)
-            if path in ("/api/record/share.html", "/api/record/export"):
+            if path in ("/api/record/share.html", "/api/record/export.md", "/api/record/export"):
                 touch()
                 return self._share_get(path, q)
             if path in ("/api/record", "/api/record/text", "/api/record/srt"):
@@ -8400,6 +9452,7 @@ class Handler(BaseHTTPRequestHandler):
                     script = rec.get("script") or ""
                     return self._send(200, script if q.get("ts") == "1" else doc_text_plain(script),
                                       "text/plain; charset=utf-8")
+                rec = timed_record(rec)
                 if path == "/api/record/srt":
                     return self._send(200, to_srt(rec["segments"], rec.get("spk_names")), "text/plain; charset=utf-8")
                 return self._send(200, to_text(rec["segments"], timestamps=q.get("ts") == "1",
@@ -8453,6 +9506,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._slides_save(q)
             if path == "/api/record/import":
                 return self._record_import()
+            if path in ("/api/events/import", "/api/events/clear", "/api/events/link"):
+                return self._events_post(path)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
@@ -8797,9 +9852,12 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
             if isinstance(data.get("script"), str):
+                old = rec.get("script") or ""
                 if data["script"] != rec.get("script"):
                     rec.pop("fix_undo", None)   # 글을 손으로 고친 뒤에는 낱말 바로잡기를 되돌리지 않는다
                 rec["script"] = data["script"]
+                if data["script"] != old or "script_edited_loose" not in rec:
+                    keep_up(rec, old)           # 고친 글을 시각이 있는 조각(자막 파일)에도 옮긴다
             docs = data.get("docs")
             if isinstance(docs, dict):
                 for kind in DOC_KINDS:
@@ -8815,7 +9873,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         except UserError as e:
             return self._send(400, {"error": str(e)})
-        return self._send(200, {"ok": True, "brief": record_brief(rec)})
+        out = {"ok": True, "brief": record_brief(rec)}
+        if isinstance(data.get("script"), str):
+            out["script_edited_loose"] = script_loose(rec)
+        return self._send(200, out)
 
     def _terms_extract(self, q):
         """자료 파일(또는 붙여 넣은 글)을 받아 낱말을 골라 준다. 자료는 저장하지 않는다."""
@@ -9324,6 +10385,65 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": str(e)})
         return self._send(200, {"ok": True, "slides": record_slides(rec)})
 
+    def _events_get(self, q):
+        """가져온 일정: /api/events?from=YYYY-MM-DD&to=YYYY-MM-DD (둘 다 그날까지. 빼면 끝없이)"""
+        lo, hi = q.get("from", ""), q.get("to", "")
+        for x in (lo, hi):
+            try:
+                if x and datetime.date.fromisoformat(x).isoformat() != x:
+                    raise ValueError(x)
+            except ValueError:
+                return self._send(400, {"error": "날짜가 올바르지 않아요."})
+        return self._send(200, events_view(lo, hi))
+
+    def _events_post(self, path):
+        """일정 파일 가져오기(몸통은 .ics 파일 그대로), 지우기({} | {id} | {uid}), 기록 잇기({id, rid})"""
+        if path == "/api/events/import":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > EVENTS_MAX_BYTES:
+                self._drain()
+                return self._send(400, {"error": EVENTS_TOO_BIG if length > 0 else EVENTS_BAD})
+            try:
+                res = import_events(self.rfile.read(length))
+            except UserError as e:
+                return self._send(400, {"error": str(e)})
+            log("events imported:", "%(added)d new, %(updated)d updated, %(removed)d removed, %(total)d in all" % res)
+            return self._send(200, dict(res, ok=True))
+        bad = "요청이 올바르지 않아요."
+        data = self._read_json(64 * 1024, bad)
+        if data is None:
+            return None
+        if any(k in data and not isinstance(data[k], str) for k in ("id", "uid", "rid")):
+            return self._send(400, {"error": bad})
+        try:
+            if path == "/api/events/link":
+                if not data.get("id") or "rid" not in data:
+                    return self._send(400, {"error": bad})
+                link_event(data["id"], data["rid"])
+            else:
+                clear_events(data.get("id"), data.get("uid"))
+        except KeyError:
+            return self._send(404, {"error": "그 일정이나 기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "total": len(load_events())})
+
+    def _tasks_ics(self, path, q):
+        """할 일을 일정 파일로: /api/record/tasks.ics?id= , 날짜를 알아본 할 일과 못 알아본 할 일의 수: /api/record/tasks/dates?id="""
+        try:
+            rec = load_record(q.get("id", ""))
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        rows = dated_tasks(rec)
+        dated = sum(1 for x in rows if x["date"])
+        if path == "/api/record/tasks/dates":
+            return self._send(200, {"dated": dated, "undated": len(rows) - dated, "tasks": rows})
+        if not dated:
+            return self._send(404, {"error": "날짜를 알아볼 수 있는 할 일이 없어요."})
+        return self._send(200, tasks_ics(rec), "text/calendar; charset=utf-8",
+                          {"Content-Disposition": disposition("tasks.ics", download_stem(rec) + "_할일.ics")})
+
     def _slides_pptx(self, q):
         """슬라이드 파일: /api/record/slides.pptx?id="""
         try:
@@ -9338,7 +10458,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, slides_pptx(z["items"], rec.get("title") or ""), PPTX_CT, {"Content-Disposition": disp})
 
     def _share_get(self, path, q):
-        """공유용 파일: /api/record/share.html?id=[&parts=script,summary,minutes,tasks], 기록 파일: /api/record/export?id="""
+        """공유용 파일: /api/record/share.html?id=[&parts=script,summary,minutes,tasks], 마크다운 파일: /api/record/export.md (칸 같음),
+        기록 파일: /api/record/export?id="""
         try:
             rec = load_record(q.get("id", ""))
         except KeyError:
@@ -9352,6 +10473,9 @@ class Handler(BaseHTTPRequestHandler):
             parts = [p.strip() for p in q["parts"].split(",") if p.strip()]
             if not parts or any(p not in SHARE_PARTS for p in parts):
                 return self._send(400, {"error": "공유할 내용을 다시 골라 주세요."})
+        if path == "/api/record/export.md":
+            return self._send(200, record_markdown(rec, parts), "text/markdown; charset=utf-8",
+                              {"Content-Disposition": disposition("record.md", stem + ".md")})
         return self._send(200, share_html(rec, parts), "text/html; charset=utf-8",
                           {"Content-Disposition": disposition("record.html", stem + ".html")})
 
@@ -9474,6 +10598,7 @@ class Handler(BaseHTTPRequestHandler):
         vocab = q.get("vocab", "0")
         auto = q.get("auto", "none")
         memo = q.get("memo") or ""
+        title = " ".join(CTRL_RE.sub(" ", q.get("title") or "").split())[:100]
         speakers = parse_speakers(q.get("speakers", ""))
         try:
             terms = clean_terms(q["terms"].split("\n")) if q.get("terms") else []
@@ -9519,7 +10644,8 @@ class Handler(BaseHTTPRequestHandler):
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1")
+                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
+                          title=title, event=(q.get("event") or "")[:64])
                 _current = job
         if busy:
             self._drain()
