@@ -4505,14 +4505,17 @@ def ask_query(question):
 def ask_scores(chunks, question):
     """조각마다 점수: 질문과 겹치는 글자 묶음의 무게 × 드문 정도(조각 수에 비해 적게 나올수록 크다)."""
     q = ask_query(question)
-    grams = [ask_grams(c["text"]) for c in chunks]
-    n = len(chunks)
+    return ask_hit_scores([ask_grams(c["text"]) & q.keys() for c in chunks], q, len(chunks))
+
+
+def ask_hit_scores(hits, q, n):
+    """hits: 조각마다 질문과 겹친 글자 묶음, q: ask_query 의 무게, n: 견준 조각의 수 (겹치지 않은 조각까지)."""
     df = {}
-    for gs in grams:
-        for g in gs & q.keys():
+    for gs in hits:
+        for g in gs:
             df[g] = df.get(g, 0) + 1
     idf = {g: math.log(1.0 + n / df[g]) for g in df}
-    return [sum(q[g] * idf[g] for g in gs & q.keys()) for gs in grams]
+    return [sum(q[g] * idf[g] for g in gs) for gs in hits]
 
 
 def ask_pick(chunks, question, budget=ASK_BUDGET):
@@ -4541,10 +4544,14 @@ def ask_summary(rec, limit=ASK_SUMMARY_CHARS):
     return "\n".join(out).strip()
 
 
-def ask_context(rec, question):
+def ask_rec_chunks(rec, size=ASK_CHUNK):
+    """기록 하나의 조각: 문서는 쪽마다, 녹음은 시각마다. 스크립트가 비었으면 받아쓴 조각(segments)으로."""
     script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or [], timestamps=True).strip()
-    chunks = ask_doc_chunks(script) if is_doc(rec) else ask_chunks(script, rec.get("duration"))
-    return {"chunks": ask_pick(chunks, question), "summary": ask_summary(rec)}
+    return ask_doc_chunks(script, size) if is_doc(rec) else ask_chunks(script, rec.get("duration"), size)
+
+
+def ask_context(rec, question):
+    return {"chunks": ask_pick(ask_rec_chunks(rec), question), "summary": ask_summary(rec)}
 
 
 def ask_head(rec, question, ctx):
@@ -4809,6 +4816,312 @@ def run_ask_job(job):
         job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
     except Exception:
         log("ask failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 답을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
+# 모든 기록에 묻기 (내 기록 화면): 질문 하나를 여러 기록에 한꺼번에 묻는다.
+# 기록마다 조각을 나누고 점수를 매기는 것은 질문 탭과 같다. 다만 조각의 드문 정도를 모든 기록의 조각에 대어 재고, 한 기록에서
+# 몇 조각까지만, 많아야 몇 기록에서만 고른다. 긴 기록 하나가 다른 기록을 밀어내지 않게, 그리고 부탁의 길이가 늘 한 기록에
+# 물을 때를 넘지 않게. 답의 근거 표시는 [기록 2 12:40] / [기록 3 p.4] 이고, 읽히지 않은 기록이나 시각을 가리키면 뗀다.
+# 질문과 답은 기록이 아니라 기록/_askall.json 에 남는다 (기록 하나에 딸린 것이 아니므로).
+# ----------------------------------------------------------------------------
+ASKALL_PATH = RECORDS_DIR / "_askall.json"
+ASKALL_KEEP = 50            # 남겨 두는 질문과 답의 수 (새것부터)
+ASKALL_IDS_MAX = 200        # ids 로 고를 수 있는 기록의 수
+ASKALL_CHUNK = 400          # 조각 하나의 글자 수: 질문 탭(600)보다 잘게 나눠 여러 기록이 들어갈 자리를 만든다
+ASKALL_PER_REC = 3          # 한 기록에서 고르는 조각의 수
+ASKALL_RECS = 6             # 고르는 기록의 수
+ASKALL_TITLE = 60           # AI에게 보여 주는 기록 제목의 글자 수
+ASKALL_NOT_FOUND = "고른 기록들에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
+ASKALL_BAD = "요청이 올바르지 않아요."
+_askall_lock = threading.RLock()
+
+_ASKALL_TIME = r"(?:\d{1,2}:)?\d{1,2}:\d{2}"
+_ASKALL_PAGE = r"[pP]\s*\.?\s*\d{1,4}|\d{1,4}\s*쪽"
+_ASKALL_CITE_RE = re.compile(r"[\[(]\s*(기록\s*\d{1,3}(?!\d)[^\[\]()\n]*)[\])]")
+_ASKALL_PART_RE = re.compile(r"기록\s*(?P<n>\d{1,3})|(?P<t>%s)|(?P<p>%s)" % (_ASKALL_TIME, _ASKALL_PAGE))
+_ASKALL_LINE_RE = re.compile(r"(?m)^\[(%s|p\.\d{1,4})\]" % _ASKALL_TIME)
+
+
+def ask_breath():
+    """기록을 하나씩 읽는 사이의 숨. 설치판은 따로 도는 일이라 할 것이 없고, 웹판은 여기서 화면에 차례를 넘긴다."""
+
+
+def askall_scope(data):
+    """어느 기록에 묻는지: (scope, [기록 id, 새것부터]). 이상하면 UserError."""
+    folder, ids = data.get("folder"), data.get("ids")
+    if folder is not None and not isinstance(folder, str):
+        raise UserError(ASKALL_BAD)
+    if ids is not None:
+        if folder or not isinstance(ids, list) or not ids or not all(isinstance(x, str) and REC_ID_RE.match(x) for x in ids):
+            raise UserError(ASKALL_BAD)
+        if len(ids) > ASKALL_IDS_MAX:
+            raise UserError("기록은 한 번에 %d개까지 고를 수 있어요." % ASKALL_IDS_MAX)
+        rids = [x for x in dict.fromkeys(ids) if rec_path(x).is_file()]
+        scope = {"kind": "ids"}
+    elif folder:
+        if folder not in load_folders():
+            raise UserError("그 폴더를 찾지 못했어요.")
+        rids = [b["id"] for b in list_records() if b["folder"] == folder]
+        scope = {"kind": "folder", "folder": folder}
+    else:
+        rids = sorted((p.stem for p in record_files()), reverse=True)
+        scope = {"kind": "all"}
+    if not rids:
+        raise UserError("물어볼 기록이 없어요.")
+    scope["count"] = len(rids)
+    return scope, rids
+
+
+def askall_scan(pool, rid, weights):
+    """기록 하나를 조각내어 질문과 겹치는 조각만 pool 에 담는다. pool["n"] 은 겹치지 않은 것까지 센 조각의 수.
+    기록이 많아도 메모리를 적게 쓰도록 겹치지 않는 조각과 기록은 바로 버린다. 그 사이에 지워졌거나 깨진 기록은 건너뛴다."""
+    try:
+        rec = load_record(rid)
+        chunks = ask_rec_chunks(rec, ASKALL_CHUNK)
+        src = {"rid": rid, "title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "date": rec.get("date") or "",
+               "doc": is_doc(rec), "duration": rec.get("duration"), "speakers": bool(speaker_count(rec.get("segments")))}
+    except KeyError:
+        return
+    except Exception:
+        log("record unreadable:", rid)
+        return
+    pool["n"] += len(chunks)
+    for i, c in enumerate(chunks):
+        hits = ask_grams(c["text"]) & weights.keys()
+        if hits:
+            pool["found"].append((src, i, c, hits))
+
+
+def askall_tagged(text, n):
+    """조각의 줄 앞 표시에 기록 번호를 붙인다: [12:40] 이름: … -> [기록 2 12:40] 이름: …"""
+    return _ASKALL_LINE_RE.sub(lambda m: "[기록 %d %s]" % (n, m.group(1)), text)
+
+
+def askall_head(src, n):
+    title = " ".join(str(src["title"]).split())[:ASKALL_TITLE]
+    return "■ 기록 %d: %s%s%s" % (n, title, " (%s)" % src["date"] if src["date"] else "", " · 문서" if src["doc"] else "")
+
+
+def askall_where(src):
+    """그 기록에서 읽힌 곳: ' · 12:00~13:10, 40:05~41:00' 또는 ' · 3쪽, 5쪽'."""
+    if src["doc"]:
+        parts = ["%d쪽" % p for p in sorted(ask_pages(src))]
+    else:
+        parts = ["%s~%s" % (fmt_stamp(c["start"]), fmt_stamp(c["end"])) for c in src["chunks"] if c["start"] is not None]
+    return " · " + ", ".join(parts) if parts else ""
+
+
+def askall_pick(pool, weights, budget=ASK_BUDGET):
+    """모든 기록의 조각 가운데 점수가 높은 것부터 고른다: 한 기록에서 ASKALL_PER_REC 조각, ASKALL_RECS 기록, 글자 수는
+    제목 줄과 기록 번호까지 쳐서 budget 안쪽. 가장 잘 맞는 기록이 '기록 1'. 기록마다 조각은 앞에서부터.
+    [{"n", "rid", "title", "date", "doc", "duration", "speakers", "chunks"}]"""
+    found = pool["found"]
+    scores = ask_hit_scores([f[3] for f in found], weights, pool["n"])
+    order = sorted((i for i, sc in enumerate(scores) if sc > 0), key=lambda i: (-scores[i], i))
+    out, used = {}, 0
+    for i in order:
+        src, at, chunk, _hits = found[i]
+        got = out.get(src["rid"])
+        if (len(got["at"]) >= ASKALL_PER_REC) if got else (len(out) >= ASKALL_RECS):
+            continue
+        # 조각 하나가 차지하는 자리: 글, 사이의 '…', 제목 줄에 적을 시각(많아야 20자). 새 기록이면 제목 줄까지
+        size = len(askall_tagged(chunk["text"], 1)) + 23 + (0 if got else len(askall_head(src, 1)) + 4)
+        if used + size > budget:
+            continue
+        used += size
+        if not got:
+            got = out[src["rid"]] = dict(src, n=len(out) + 1, at={})
+        got["at"][at] = chunk
+    for src in out.values():
+        at = src.pop("at")
+        src["chunks"] = [at[i] for i in sorted(at)]
+    return list(out.values())
+
+
+def prompt_askall(question, picked):
+    docs, talks = any(x["doc"] for x in picked), any(not x["doc"] for x in picked)
+    p = ("아래는 여러 기록에서 질문과 관련 있어 보이는 부분만 뽑은 것입니다. 기록마다 번호와 제목, 날짜를 적었습니다. "
+         "부분과 부분 사이에는 빠진 이야기가 있을 수 있습니다.\n\n")
+    if any(x["speakers"] for x in picked):
+        p += SPK_RULE.rstrip("\n") + " 기록이 다르면 '참석자 1'도 서로 다른 사람입니다.\n\n"
+    p += "[뽑은 부분]\n%s\n[뽑은 부분 끝]\n\n" % "\n\n".join(
+        askall_head(x, x["n"]) + askall_where(x) + "\n" + "\n…\n".join(askall_tagged(c["text"], x["n"]) for c in x["chunks"])
+        for x in picked)
+    p += "[질문]\n%s\n\n" % question
+    p += ("위 [뽑은 부분]에 있는 내용만으로 [질문]에 답하세요.\n"
+          "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
+          "- 근거가 된 부분의 표시를 %s 처럼 기록 번호와 함께 대괄호째 문장 끝에 붙이세요. "
+          "표시는 [뽑은 부분]에 실제로 있는 것만 적힌 모양 그대로 쓰고, 새로 만들거나 바꾸지 마세요.\n"
+          "- 기록마다 내용이 다르면 어느 기록의 이야기인지 나눠 쓰세요.\n"
+          "- 답이 들어 있지 않으면 지어내지 말고 '기록에서 이 내용은 찾지 못했어요.'라고만 쓰세요."
+          % " 이나 ".join((["[기록 1 12:40]"] if talks else []) + (["[기록 2 p.3]"] if docs else [])))
+    return p
+
+
+def clean_askall_answer(text, picked, not_found=ASKALL_NOT_FOUND):
+    """근거 표시를 [기록 N 12:40] / [기록 N p.3] 로 맞추고, 읽히지 않은 기록·시각·쪽을 가리키는 것은 뗀다.
+    표시 하나하나가 맞는지는 질문 탭과 같은 clean_ask_answer 로 본다."""
+    by_n = {x["n"]: x for x in picked}
+
+    def mark(src, body):
+        """body(시각 또는 p.N)가 그 기록에서 읽힌 곳이면 표시, 아니면 ""."""
+        if body.startswith("p.") != src["doc"]:
+            return ""                    # 녹음에는 쪽이, 문서에는 시각이 없다
+        if src["doc"]:
+            ok = clean_ask_answer("[%s]" % body, 0, [], pages=ask_pages(src), not_found="")
+        else:
+            ok = clean_ask_answer("[%s]" % body, src["duration"], ask_spans(src), not_found="")
+        return "[기록 %d %s]" % (src["n"], ok[1:-1]) if STAMP_RE.fullmatch(ok) else ""
+
+    def cite(m):
+        out, src = [], None
+        for x in _ASKALL_PART_RE.finditer(re.sub(r"[~∼–—-]\s*%s" % _ASKALL_TIME, "", m.group(1))):   # '12:40~13:10' 은 앞 시각만
+            if x.group("n"):
+                src = by_n.get(int(x.group("n")))
+                continue
+            body = x.group("t") or "p.%s" % re.sub(r"\D", "", x.group("p"))
+            got = mark(src, body) if src else ""
+            if got and got not in out:
+                out.append(got)
+        return " ".join(out)
+
+    def bare(m):
+        """기록 번호를 빠뜨린 표시: 맞는 기록이 하나뿐이면 번호를 붙이고, 아니면 뗀다."""
+        fits = [x for x in (mark(src, m.group(0)[1:-1]) for src in picked) if x]
+        return fits[0] if len(fits) == 1 else ""
+
+    text = re.sub(r"\[(\s*기록\s*\d[^\[\]\n]*)$", r"[\1]", text or "", flags=re.M)           # 닫히지 않은 표시
+    text = re.sub(r"\[\s*(기록\s*\d{1,3})\s*\]\s*\[\s*(%s|%s)\s*\]" % (_ASKALL_TIME, _ASKALL_PAGE), r"[\1 \2]", text)   # [기록 1] [12:40]
+    done = []          # 고친 표시는 잠시 빼 두어 번호 없는 표시를 고칠 때 다시 건드리지 않는다
+
+    def keep(m):
+        if m.group(0)[0] == "(" and not re.search(r"%s|%s" % (_ASKALL_TIME, _ASKALL_PAGE), m.group(1)):
+            only = re.fullmatch(r"기록\s*(\d+)\s*", m.group(1))      # '(기록 3건 중)' 같은 말은 표시가 아니므로 둔다
+            return "" if only and int(only.group(1)) not in by_n else m.group(0)
+        got = cite(m)
+        if not got:
+            return ""
+        done.append(got)
+        return "\x00%d\x00" % (len(done) - 1)
+    text = _ASKALL_CITE_RE.sub(keep, text.replace("\x00", ""))
+    text = STAMP_RE.sub(bare, split_page_cites(text))
+    text = re.sub("\x00(\\d+)\x00", lambda m: done[int(m.group(1))], text)
+    text = re.sub(r"\][ \t]*,[ \t]*(?=\[기록 )", "] ", text)
+    text = "\n".join(re.sub(r"[ \t]{2,}", " ", line).rstrip() for line in text.split("\n"))
+    text = re.sub(r"\s+([.,!?])", r"\1", text).strip()
+    return text or not_found
+
+
+def askall_source(src):
+    """기록해 둘 근거 하나. 제목과 날짜는 답을 쓸 때의 것을 적어 두어 나중에 기록을 지워도 읽힌다."""
+    out = {"n": src["n"], "rid": src["rid"], "title": src["title"], "date": src["date"]}
+    if src["doc"]:
+        out["pages"] = sorted(ask_pages(src))
+    else:
+        out["spans"] = [[c["start"], c["end"]] for c in src["chunks"] if c["start"] is not None]
+    return out
+
+
+def load_askall():
+    """모든 기록에 물어본 것과 답 (새것부터). 모양이 이상한 것은 뺀다."""
+    try:
+        with open(ASKALL_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log("unreadable:", ASKALL_PATH.name)
+        return []
+    items = d.get("items") if isinstance(d, dict) else None
+    out = []
+    for x in items if isinstance(items, list) else []:
+        if (isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "q", "a"))
+                and isinstance(x.get("scope"), dict) and isinstance(x.get("sources"), list)
+                and all(isinstance(y, dict) and isinstance(y.get("rid"), str) and isinstance(y.get("n"), int) for y in x["sources"])):
+            out.append(x)
+    return out[:ASKALL_KEEP]
+
+
+def add_askall(entry):
+    with _askall_lock:
+        _write_list(ASKALL_PATH, "items", ([entry] + load_askall())[:ASKALL_KEEP])
+
+
+def clear_askall(eid=None):
+    """답 하나(eid) 또는 모두 지운다. 그런 답이 없으면 KeyError."""
+    with _askall_lock:
+        items = load_askall()
+        left = [x for x in items if x["id"] != eid] if eid is not None else []
+        if eid is not None and len(left) == len(items):
+            raise KeyError(eid)
+        _write_list(ASKALL_PATH, "items", left)
+
+
+def askall_view():
+    """화면에 보낼 목록. 근거마다 그 기록이 아직 있는지(exists)를 붙인다."""
+    have = {p.stem for p in record_files()}
+    return {"items": [dict(x, sources=[dict(y, exists=y["rid"] in have) for y in x["sources"]]) for x in load_askall()],
+            "max": ASKALL_KEEP}
+
+
+class AskAllJob(AiJob):
+    """여러 기록에 묻는 AI 일. 질문 탭과 같은 자리(_ai_job)를 쓴다. 한 기록에 딸린 일이 아니라 rid 는 비어 있다."""
+    def __init__(self, question, model, scope, rids):
+        AiJob.__init__(self, "", ["askall"], model)
+        self.question = question
+        self.scope = scope
+        self.rids = rids
+        self.answer = ""
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        with self.lock:
+            d["question"] = self.question
+            d["answer"] = self.answer
+            d["scope"] = dict(self.scope)
+        return d
+
+
+def run_askall_job(job):
+    try:
+        weights = ask_query(job.question)
+        pool = {"n": 0, "found": []}
+        job.set(status="notes", kind="askall", steps=len(job.rids))      # 기록을 하나씩 훑는다 (step/steps = 몇째 기록인지)
+        for i, rid in enumerate(job.rids):
+            if job.cancel.is_set():
+                raise Cancelled()
+            job.set(step=i + 1)
+            askall_scan(pool, rid, weights)
+            ask_breath()
+        picked = askall_pick(pool, weights)
+        if not picked:
+            answer = ASKALL_NOT_FOUND        # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
+        else:
+            job.set(status="starting", step=0, steps=0)
+            if not start_ollama():
+                raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+            if not model_present(job.model, set(refresh_ai_status()["models"])):
+                ai_pull(job)
+            job.set(status="writing", kind="askall", text="")
+            reply = ai_chat(job, prompt_askall(job.question, picked), max_tokens=ASK_TOKENS)
+            answer = clean_askall_answer(reply, picked)
+        if job.cancel.is_set():
+            raise Cancelled()
+        add_askall({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": job.model,
+                    "scope": dict(job.scope), "sources": [askall_source(x) for x in picked]})
+        job.set(answer=answer, text=answer, done_kinds=["askall"], status="done", step=0, steps=0, t_end=time.time())
+        log("askall done:", "%d records," % len(job.rids), "%d chunks," % pool["n"], "%d picked" % len(picked),
+            "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("askall cancelled")
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except Exception:
+        log("askall failed:", traceback.format_exc())
         job.set(status="error", t_end=time.time(),
                 error="AI가 답을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
 
@@ -7569,6 +7882,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/voices":
                 touch()
                 return self._send(200, voices_view())
+            if path == "/api/ask/all":
+                touch()
+                return self._send(200, askall_view())
             if path == "/api/record/slides.pptx":
                 touch()
                 return self._slides_pptx(q)
@@ -7632,6 +7948,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._terms_extract(q)
             if path in ("/api/record/fix-suggest", "/api/record/fix-apply", "/api/record/fix-undo"):
                 return self._fix_post(path)
+            if path == "/api/ask/all":
+                return self._askall_start()
+            if path == "/api/ask/all/clear":
+                return self._askall_clear()
             if path in ("/api/ask", "/api/ask/clear"):
                 return self._ask_post(path)
             if path == "/api/record/slides/save":
@@ -8136,6 +8456,68 @@ class Handler(BaseHTTPRequestHandler):
             if _ai_job is not None and not _ai_job.active:
                 _ai_job = None
 
+    def _ask_model(self, data):
+        """질문에 쓸 AI 모델. 비었으면 지금 고른 것. 이름이 이상하면 400을 보내고 None."""
+        model = data.get("model") if isinstance(data.get("model"), str) else ""
+        model = model.strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+            return None
+        return model
+
+    @staticmethod
+    def _ask_busy():
+        """지금 물어볼 수 없는 까닭 (없으면 ""). _state_lock 을 쥐고 부른다."""
+        if _current is not None and _current.active:
+            return "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."
+        if _ai_job is not None and _ai_job.active:
+            return ASK_BUSY
+        if _spk_job is not None and _spk_job.active:
+            return "말한 사람을 나누는 중이에요. 끝난 뒤에 물어봐 주세요."
+        return ""
+
+    def _askall_start(self):
+        """모든 기록에 묻기: 질문 하나에 답 쓰기 시작 (POST /api/ask/all)."""
+        global _ai_job
+        data = self._read_json(64 * 1024, ASKALL_BAD)
+        if data is None:
+            return None
+        try:
+            question = clean_question(data.get("q"))
+            scope, rids = askall_scope(data)
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        model = self._ask_model(data)
+        if model is None:
+            return None
+        with _state_lock:
+            busy = self._ask_busy()
+            if busy:
+                return self._send(409, {"error": busy})
+            job = AskAllJob(question, model, scope, rids)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("askall start:", scope["kind"], "%d records" % len(rids), model)
+        threading.Thread(target=run_askall_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _askall_clear(self):
+        """모든 기록에 물어본 답 하나({"id"}) 또는 모두({}) 지우기."""
+        data = self._read_json(64 * 1024, ASKALL_BAD)
+        if data is None:
+            return None
+        eid = data.get("id")
+        if eid is not None and (not isinstance(eid, str) or not eid):
+            return self._send(400, {"error": ASKALL_BAD})
+        with _state_lock:
+            if eid is None and isinstance(_ai_job, AskAllJob) and _ai_job.active:
+                return self._send(409, {"error": "답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."})
+            try:
+                clear_askall(eid)
+            except KeyError:
+                return self._send(404, {"error": "그 답을 찾지 못했어요."})
+        return self._send(200, dict(askall_view(), ok=True))
+
     def _ask_post(self, path):
         """녹음에 물어보기: 질문 하나에 답 쓰기 시작 (/api/ask), 질문과 답 모두 지우기 (/api/ask/clear)."""
         global _ai_job
@@ -8161,17 +8543,13 @@ class Handler(BaseHTTPRequestHandler):
             question = clean_question(data.get("q"))
         except UserError as e:
             return self._send(400, {"error": str(e)})
-        model = data.get("model") if isinstance(data.get("model"), str) else ""
-        model = model.strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        model = self._ask_model(data)
+        if model is None:
+            return None
         with _state_lock:
-            if _current is not None and _current.active:
-                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."})
-            if _ai_job is not None and _ai_job.active:
-                return self._send(409, {"error": ASK_BUSY})
-            if _spk_job is not None and _spk_job.active:
-                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 물어봐 주세요."})
+            busy = self._ask_busy()
+            if busy:
+                return self._send(409, {"error": busy})
             job = AskJob(rid, question, model)
             _ai_job = job
         update_settings({"ai_model": model})

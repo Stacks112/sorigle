@@ -770,3 +770,56 @@ A new key stored in a record has to be added to `read_record_file`, or it is los
 ### Page
 내보내기 menu: `btn-share-html`, `btn-export-rec` (unsaved edits are saved first). 내 기록: `btn-import-rec` with the hidden picker
 `import-file`. The web version needs no code of its own: `web/backend.js` passes these routes through.
+
+## Asking across records (모든 기록에 묻기) — added after 1.5.0, VERSION not bumped
+
+One question, many records (recordings and document records mixed). Builds on "Asking a recording"; nothing leaves the device.
+
+### POST /api/ask/all   (JSON body)
+`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...]}` -> 200 `{"ok": true, "id": "<job id>"}`.
+- Scope: `ids` (1..`ASKALL_IDS_MAX` = 200; ids that no longer exist and repeats are skipped), or `folder` (a name from
+  `/api/folders`), or everything when both are missing (`folder: ""` counts as missing).
+- `q` and `model`: same rules and texts as `/api/ask`.
+- 400: bad JSON, bad question/model, `folder` not text or unknown (`"그 폴더를 찾지 못했어요."`), `ids` empty / not a list / a malformed
+  id / more than 200, `ids` together with `folder`, no record in the scope (`"물어볼 기록이 없어요."`).
+- 409: same cases and texts as `/api/ask` (one AI job slot).
+- `ai_job` in `/api/state`: `rid` = `""`, `kinds` = `["askall"]`, `kind` = `"askall"`, plus `question`, `answer`, `scope`. Status `notes`
+  with `step`/`steps` = records looked through / in scope, then `starting|pulling|writing`, then `done|error|cancelled` (no `next`: no
+  follow-up questions). Stored only on `done`. Cancel/forget with `/api/ai/cancel`, `/api/ai/reset`.
+
+### GET /api/ask/all
+-> `{"items": [...], "max": 50}`, newest first. One item:
+`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids", "folder"?, "count"}, "sources": [{"n", "rid", "title",
+"date", "spans": [[start, end], ...] | "pages": [n, ...], "exists": bool}]}`.
+- `sources` are the records whose excerpts the AI read, best match first; `n` is the number in the answer's cites. `spans` (seconds) for
+  recordings, `pages` for document records. Title and date are copied when the answer is made. `exists` is worked out on reading, not stored.
+- Cites in `a`: `[기록 2 12:40]` / `[기록 2 1:02:03]` / `[기록 3 p.4]`, one place each, always pointing to an entry of `sources`.
+
+### POST /api/ask/all/clear   (JSON body)
+`{"id": "<item id>"}` removes one, `{}` removes all -> 200 `{"ok": true, "items": [...], "max": 50}`. 404 `"그 답을 찾지 못했어요."`; 400 bad body
+or `id`; 409 (only for `{}`) while such a question is being answered.
+
+### Storage
+`기록/_askall.json` = `{"items": [...]}`, newest first, at most `ASKALL_KEEP` = 50, written atomically like `_voices.json`. Malformed entries
+are skipped. Records themselves are not touched, and a deleted record's answers stay.
+
+### How an answer is made (`run_askall_job`)
+- Every record is cut with `ask_chunks` / `ask_doc_chunks` at `ASKALL_CHUNK` = 400 chars (600 for a single record). Scores are those of the
+  question tab (`ask_hit_scores`), with rarity counted over the chunks of all records in scope. Records are read one at a time and only
+  matching chunks are kept in memory.
+- `askall_pick`: best first, at most `ASKALL_PER_REC` = 3 chunks per record and `ASKALL_RECS` = 6 records, within `ASK_BUDGET` = 3000 chars
+  including the heading lines and record numbers. Summaries are not read. Nothing matches -> `ASKALL_NOT_FOUND` without asking the AI.
+- Prompt (`prompt_askall`): each record under `■ 기록 N: title (date) · times or pages`, line stamps rewritten to `[기록 N 12:40]`.
+  `num_predict` = `ASK_TOKENS` = 400.
+- Cleanup (`clean_askall_answer`): cites are put in one shape (several places in one bracket are split, a range keeps its start, a mark
+  without a record number gets it when exactly one record fits). Each is checked with `clean_ask_answer` against its own record's
+  excerpts (30 s of slack, exact pages); all others are dropped.
+
+### Web version
+Awaited twin of `run_askall_job` (`ask_breath()` between records becomes a real pause so the page stays responsive). Like the question tab: no
+`ai_inflight` mark, `bridge.working` while it runs.
+
+### Page
+`내 기록`: `#askall-box` (`#askall-q`, `#askall-scope` with values `""` / `f:<folder>`, `#btn-askall`, `#btn-askall-toggle`, `#askall-body`,
+`#askall-run`, `#btn-askall-cancel`, `#askall-error`, `#askall-list` > `.askall-item`, `#btn-askall-clear`). One line until the question gets focus,
+the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`).
