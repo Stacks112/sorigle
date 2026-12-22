@@ -4,6 +4,7 @@ import json
 import re
 import sys
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODELS = set(a for a in sys.argv[2:] if not a.startswith("--"))
@@ -16,6 +17,22 @@ TRANS_TAGS = {"English": "EN", "日本語": "JA", "简体中文": "ZH", "한국�
 
 
 def answer_for(prompt):
+    if "[만든 글]" in prompt and "[만든 글 끝]" in prompt:     # 보낼 글: 군말·꾸밈·시각 표시를 섞고, 메신저용은 5줄을 넘긴다 ('망가진 부분'이 있으면 쓸 내용이 없는 답)
+        if "망가진 부분" in prompt.split("[만든 글]\n", 1)[1].split("[만든 글 끝]", 1)[0]:
+            return "---\n"
+        if "메일로 보낼 글" in prompt:
+            return ("메일 초안입니다:\n**제목:** 견적 회의 결과 [00:03]\n\n안녕하세요.\n\n## 정해진 것\n* 금요일까지 견적서를 다시 보내기로 했습니다. [00:03]\n\n\n"
+                    "할 일\n- 김민지: 견적서 다시 보내기 (금요일)\n- 회의실 예약\n\n감사합니다.\n")
+        return ("네, 메신저용 글입니다:\n**결정:** 견적서는 금요일까지 다시 보내요. [00:03]\n* 김민지: 견적서 다시 보내기 (금요일)\n\n- 박준호: 회의실 예약\n"
+                "- 다음 회의는 월요일이에요.\n- 예산은 그대로예요.\n- 여섯째 줄이라 빠져야 해요.\n")
+    if "기록 없이, 아는 것만으로" in prompt:     # 기록 없이 묻기: 모델이 지어낸 기록·시각 표시를 섞는다
+        return "물은 해수면에서 100도에 끓어요. [기록 1 00:10]\n- 높은 산에서는 더 낮은 온도에서 끓어요. [기록 2 p.3] [9:59:59]\n"
+    if "[퀴즈 부분]" in prompt and "단답형 문제를 하나" in prompt:     # 단답형 퀴즈: 부분에 있는 세 글자 넘는 첫 낱말이 정답 ('망가진 부분'이면 부분에 없는 정답)
+        part = prompt.split("[퀴즈 부분]", 1)[1].split("[퀴즈 부분 끝]", 1)[0].strip()
+        words = [w for w in re.findall(r"[^\s.,?!:]+", part) if len(w) >= 3 and w != "참석자"]
+        ans = "어디에도 없는 말" if "망가진 부분" in part or not words else words[0]
+        return ("네, 문제입니다.\n**문제:** 이 부분에서 처음 다룬 것은 무엇인가요? (%d)\n정답: %s [00:12]\n다른 표현: 첫 %s, 없음\n해설: 이 부분은 그 이야기로 시작해요.\n"
+                % (zlib.crc32(part.encode("utf-8")) % 100000, ans, ans))
     if "[슬라이드 부분]" in prompt and "[슬라이드 부분 끝]" in prompt:     # 슬라이드 한 장: 부분의 첫 세 낱말로 제목, 군말·번호·꾸밈·표시·너무 긴 줄을 섞는다
         part = prompt.split("[슬라이드 부분]", 1)[1].split("[슬라이드 부분 끝]", 1)[0].strip()   # '망가진 부분'이면 제목 줄이 없는 답
         if "망가진 부분" in part:

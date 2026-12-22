@@ -609,18 +609,20 @@ condense a document (no filler-word removal).
 
 ## Quiz (퀴즈) — added after 1.4.1, VERSION not bumped
 
-The user can make one multiple-choice quiz from a record's script and solve it on the page (퀴즈 tab). Making a new quiz
+The user can make one quiz (multiple choice, short answer, or both) from a record's script and solve it on the page (퀴즈 tab). Making a new quiz
 replaces the old one. The answers the user picks are kept on the page only (not stored). Nothing leaves the device.
 
-### POST /api/ai/start?id=&kinds=quiz&n=5|10[&model=<tag>]
+### POST /api/ai/start?id=&kinds=quiz&n=5|10[&type=choice|short|mixed][&model=<tag>]
 -> 200 `{"ok": true, "id": "<job id>"}`. `kinds=quiz` must be the whole value (it is not combined with document kinds).
+- `type` (`QUIZ_TYPES`): `choice` (default when missing/empty), `short`, or `mixed` (choice and short in turn, choice first).
+  Anything else -> 400 `"문제 유형을 다시 골라 주세요."`.
 - `n` anything but `5` or `10` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10 가운데에서 골라 주세요."`.
 - Unknown/bad id -> 404. `model`: missing/empty -> `ai.chosen`; bad -> 400 `"AI 모델 이름이 올바르지 않아요."`; remembered as `ai_model`.
 - Script shorter than `QUIZ_MIN_CHARS` = 200 chars -> 409 `"퀴즈를 만들 글이 너무 짧아요."` (`QUIZ_SHORT`). The source is the same as
   the script translation's (`quiz_source` = `trans_source(rec, "script")`: `script`, or the segments as text when it is empty).
 - 409 with the same texts as the document kinds while a transcription, any AI job (documents, a question, a translation, another
   quiz) or a speaker split runs; and the other way round (`/api/ai/start`, `/api/ask`, `/api/start` answer 409 while making a quiz).
-- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"`.
+- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"` and `"type"`.
   Statuses `starting|pulling|writing|done|error|cancelled`. `steps` = number of script parts (usually `n`, fewer for a short
   script), `step` = the part being asked about; `text` is a short progress line (`"3문제 만들었어요."`). Cancel with
   `POST /api/ai/cancel`, forget with `POST /api/ai/reset`. The quiz is stored only on `done`; on `cancelled`/`error` the previous
@@ -635,6 +637,8 @@ replaces the old one. The answers the user picks are kept on the page only (not 
 On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "answer": 0..3, "why": "...", "t": <seconds>|null}],
 "made": <unix s>, "model": "<tag>", "src": "<sha1 of the script>"}`. `t` is the start of the script part the question came from
 (the time stamp of its first paragraph) when the record has timed segments, else `null`.
+A short-answer item is `{"type": "short", "q", "answer": "<text>", "accept": ["<other accepted wording>", ...], "why", "t"}`. Multiple-choice
+items carry no `type`, so older quizzes read as multiple choice.
 `GET /api/record` adds `"quiz": {"items", "made", "model", "stale"}` or `null` (malformed items are skipped; no valid item -> `null`).
 `stale` is true when the script no longer has the hash it had when the quiz was made; the quiz is kept and the page says so.
 
@@ -650,7 +654,15 @@ On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "
 - `read_quiz` reads it strictly (chatter before `문제:` and `**`/list marks are ignored): no question, not exactly the choices 1–4,
   two equal choices, a choice over 200 chars or an answer outside 1–4 -> the item is dropped and that part is asked once more; if it
   fails again the part is skipped. A missing `해설` is allowed (`why` = `""`).
-- `quiz_spread`: duplicate questions are kept once. Only when the model put the right answer first in every item, the choices of
+- Short answer: `prompt_quiz_short` asks for 4 lines (`문제`, `정답`, `다른 표현`, `해설`); `read_quiz_short(reply, part)` drops the item (same one
+  retry, then skip) when the question or answer is missing, there are choices, the answer is over `QUIZ_WORD_MAX` = 30 chars or
+  `QUIZ_WORDS_MAX` = 5 words or a sentence, it is not in the script part (compared by `quiz_bare`: letters and digits only), or the question
+  already contains it. Up to `QUIZ_ACCEPT_MAX` = 5 other wordings.
+- Grading is on the page only (`quizGrade` in `index.html`, no AI): equal to the answer or an accepted wording after NFKC, lower case,
+  dropping spaces/punctuation and one trailing particle; or one contains the other: typed text of 2+ chars that covers at least half of the
+  answer, or an answer of 2+ chars inside typed text at most 12 chars longer. Containment never applies when the numbers differ or the
+  typed text negates. The user can flip the verdict; nothing is stored.
+- `quiz_spread` (multiple choice only for the answer places): duplicate questions are kept once. Only when the model put the right answer first in every item, the choices of
   item k are rotated by `k % 4` (deterministic) so the answers are spread. Otherwise nothing is shuffled.
 
 ### Web version
@@ -771,12 +783,38 @@ A new key stored in a record has to be added to `read_record_file`, or it is los
 내보내기 menu: `btn-share-html`, `btn-export-rec` (unsaved edits are saved first). 내 기록: `btn-import-rec` with the hidden picker
 `import-file`. The web version needs no code of its own: `web/backend.js` passes these routes through.
 
+## Text to send (보낼 글 만들기) — added after 1.5.0, VERSION not bumped
+
+Rewrites a record's summary or minutes as plain text to paste into a chat or a mail. Nothing is sent anywhere.
+
+### POST /api/ai/start?id=&kinds=rewrite&of=summary|minutes&to=messenger|mail[&model=<tag>]
+-> 200 `{"ok": true, "id": "<job id>"}`. Bad `of`/`to` -> 400; unknown id -> 404; that document is empty -> 409 (`REWRITE_MISSING`); busy
+answers are the quiz's. `ai_job` (`RewriteJob`): `kinds` = `["rewrite"]`, `kind` = `"rewrite"` while writing, plus `of`, `to`; `text` grows as it
+is written. Stored only on `done`; on `cancelled`/`error` the previous text stays.
+
+### POST /api/record/rewrite/clear?id=&to=messenger|mail
+-> 200 `{"ok": true, "rewrites": {...}}` (nothing to clear is fine). 400 bad `to`, 404 unknown id, 409 while that one is being written.
+
+### Record
+`rewrites`: `{"messenger"?: {"text", "of", "made", "model", "src": "<sha1 of the document>"}, "mail"?: {...}}`, one per use. `GET /api/record` sends
+`{"text", "of", "made", "model", "stale"}` for each (`{}` when none); `stale` = the document it was made from has changed. In the record export
+file and read back on import; not in the share page.
+
+### How it is made (`run_rewrite_job`)
+One call with only the document text (`rewrite_source`: marks removed; over `REWRITE_SRC_MAX` = 4000 chars the sections about decisions and
+to-dos are kept first), the title, date and people. `num_predict` 300 (messenger) / 700 (mail). `clean_rewrite` takes off Markdown, marks and
+chatter, keeps at most 5 lines for messenger, and makes `제목: …` the first line of a mail (the record title when the model left it out).
+Nothing usable -> asked once more, then `error` `REWRITE_NONE`. Web version: awaited twin (`_rewrite_job_wrap`), no `ai_inflight` mark.
+
 ## Asking across records (모든 기록에 묻기) — added after 1.5.0, VERSION not bumped
 
 One question, many records (recordings and document records mixed). Builds on "Asking a recording"; nothing leaves the device.
 
 ### POST /api/ask/all   (JSON body)
-`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...]}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "scope"?: "none"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+- `scope: "none"` asks without any record: no scan (no `notes` status), its own system text (`ASKALL_FREE_SYSTEM`: short Korean, say so when
+  unsure) and prompt (`prompt_askfree`). Works with no records at all. Together with `folder` or `ids` -> 400. The answer is kept in the same
+  list with `"scope": {"kind": "none", "count": 0}` and `"sources": []`; any record, time or page mark the model wrote is removed.
 - Scope: `ids` (1..`ASKALL_IDS_MAX` = 200; ids that no longer exist and repeats are skipped), or `folder` (a name from
   `/api/folders`), or everything when both are missing (`folder: ""` counts as missing).
 - `q` and `model`: same rules and texts as `/api/ask`.
@@ -789,7 +827,7 @@ One question, many records (recordings and document records mixed). Builds on "A
 
 ### GET /api/ask/all
 -> `{"items": [...], "max": 50}`, newest first. One item:
-`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids", "folder"?, "count"}, "sources": [{"n", "rid", "title",
+`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids"|"none", "folder"?, "count"}, "sources": [{"n", "rid", "title",
 "date", "spans": [[start, end], ...] | "pages": [n, ...], "exists": bool}]}`.
 - `sources` are the records whose excerpts the AI read, best match first; `n` is the number in the answer's cites. `spans` (seconds) for
   recordings, `pages` for document records. Title and date are copied when the answer is made. `exists` is worked out on reading, not stored.

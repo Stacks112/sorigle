@@ -418,6 +418,11 @@ TZ=$($PY -I -B "$ROOT/t/test_quiz.py" 2>&1)
 echo "$TZ" | grep -E '(FAIL|ERROR)' | head -5
 check "test_quiz.py all passed" "$(echo "$TZ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== text to send (t/test_rewrite.py, fake AI)"
+TRW=$($PY -I -B "$ROOT/t/test_rewrite.py" 2>&1)
+echo "$TRW" | grep -E '(FAIL|ERROR)' | head -5
+check "test_rewrite.py all passed" "$(echo "$TRW" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== slides (t/test_slides.py, fake AI)"
 TS=$($PY -I -B "$ROOT/t/test_slides.py" 2>&1)
 echo "$TS" | grep -E '(FAIL|ERROR)' | head -5

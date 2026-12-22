@@ -1316,6 +1316,7 @@ def record_view(rec):
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
     v["trans"] = record_trans(rec)                         # 번역본: 결과마다 하나 (원문이 바뀌었으면 stale)
     v["quiz"] = record_quiz(rec)                           # 퀴즈 (없으면 None, 스크립트가 바뀌었으면 stale)
+    v["rewrites"] = record_rewrites(rec)                   # 보낼 글: 메신저용·메일용 하나씩 (바탕이 된 글이 바뀌었으면 stale)
     v["slides"] = record_slides(rec)                       # 슬라이드 초안 (없으면 None, 만든 글이 바뀌었으면 stale)
     v["doc"] = is_doc(rec)                                 # 문서 기록 (문서 분석): 녹음 대신 PDF·글 파일
     v["pages"] = doc_pages(rec)                            # 문서의 쪽 수 (녹음은 0)
@@ -1514,7 +1515,7 @@ DOC_WORDS = (
 # 바꾸지 않는다. 문서 본문에 '녹음'이나 '시각' 같은 말이 있어도 그대로 읽혀야 하므로.
 _DOC_KEEP = {"받아쓴 글": "받아쓴 글 끝", "메모": "메모 끝", "할 일 메모": "할 일 메모 끝", "목록": "목록 끝",
              "뽑은 부분": "뽑은 부분 끝", "옮길 줄": "옮길 줄 끝", "정리": "정리 끝", "이미 만든 요약": "요약 끝",
-             "할 일": "할 일 끝", "예전 회의록 보기": "예전 회의록 보기 끝", "질문": None, "답": None}
+             "할 일": "할 일 끝", "예전 회의록 보기": "예전 회의록 보기 끝", "퀴즈 부분": "퀴즈 부분 끝", "질문": None, "답": None}
 
 
 def _doc_swap(text):
@@ -1554,7 +1555,9 @@ def doc_words(prompt):
 
 
 def ai_prompt(job, prompt):
-    """AI에게 보낼 (시스템 말, 부탁). 문서 기록이면 문서에 맞게 바꾼다."""
+    """AI에게 보낼 (시스템 말, 부탁). 문서 기록이면 문서에 맞게 바꾼다. 일에 따로 정한 시스템 말(job.system)이 있으면 그대로 쓴다."""
+    if getattr(job, "system", ""):
+        return job.system, prompt
     if getattr(job, "doc", False):
         return DOC_SYSTEM, doc_words(prompt)
     return AI_SYSTEM, prompt
@@ -4836,6 +4839,12 @@ ASKALL_RECS = 6             # 고르는 기록의 수
 ASKALL_TITLE = 60           # AI에게 보여 주는 기록 제목의 글자 수
 ASKALL_NOT_FOUND = "고른 기록들에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
 ASKALL_BAD = "요청이 올바르지 않아요."
+ASKALL_BLANK = "AI가 답을 쓰지 못했어요. 다시 물어봐 주세요."
+ASKALL_FREE_SYSTEM = (      # 기록 없이 물을 때: 모델이 아는 것만으로 답한다
+    "당신은 한국어로 짧게 답하는 비서입니다. 확실히 아는 것만 답하고, 모르거나 확실하지 않으면 모른다고 분명히 말합니다. "
+    "사용자의 기록이나 인터넷은 볼 수 없으므로 그것을 봐야 알 수 있는 질문에는 모른다고 답합니다. "
+    "답은 한국어로, 인사말이나 머리말 없이 씁니다."
+)
 _askall_lock = threading.RLock()
 
 _ASKALL_TIME = r"(?:\d{1,2}:)?\d{1,2}:\d{2}"
@@ -4854,6 +4863,10 @@ def askall_scope(data):
     folder, ids = data.get("folder"), data.get("ids")
     if folder is not None and not isinstance(folder, str):
         raise UserError(ASKALL_BAD)
+    if data.get("scope") == "none":         # 기록 없이 그냥 묻기
+        if folder or ids is not None:
+            raise UserError(ASKALL_BAD)
+        return {"kind": "none", "count": 0}, []
     if ids is not None:
         if folder or not isinstance(ids, list) or not ids or not all(isinstance(x, str) and REC_ID_RE.match(x) for x in ids):
             raise UserError(ASKALL_BAD)
@@ -4959,6 +4972,13 @@ def prompt_askall(question, picked):
           "- 답이 들어 있지 않으면 지어내지 말고 '기록에서 이 내용은 찾지 못했어요.'라고만 쓰세요."
           % " 이나 ".join((["[기록 1 12:40]"] if talks else []) + (["[기록 2 p.3]"] if docs else [])))
     return p
+
+
+def prompt_askfree(question):
+    return ("[질문]\n%s\n\n"
+            "기록 없이, 아는 것만으로 [질문]에 답하세요.\n"
+            "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
+            "- 모르거나 확실하지 않으면 지어내지 말고 '잘 모르겠어요.'라고 쓰세요.") % question
 
 
 def clean_askall_answer(text, picked, not_found=ASKALL_NOT_FOUND):
@@ -5075,6 +5095,8 @@ class AskAllJob(AiJob):
         self.scope = scope
         self.rids = rids
         self.answer = ""
+        self.free = scope["kind"] == "none"         # 기록 없이 묻기
+        self.system = ASKALL_FREE_SYSTEM if self.free else ""
 
     def snapshot(self):
         d = AiJob.snapshot(self)
@@ -5089,7 +5111,8 @@ def run_askall_job(job):
     try:
         weights = ask_query(job.question)
         pool = {"n": 0, "found": []}
-        job.set(status="notes", kind="askall", steps=len(job.rids))      # 기록을 하나씩 훑는다 (step/steps = 몇째 기록인지)
+        if not job.free:
+            job.set(status="notes", kind="askall", steps=len(job.rids))  # 기록을 하나씩 훑는다 (step/steps = 몇째 기록인지)
         for i, rid in enumerate(job.rids):
             if job.cancel.is_set():
                 raise Cancelled()
@@ -5097,7 +5120,7 @@ def run_askall_job(job):
             askall_scan(pool, rid, weights)
             ask_breath()
         picked = askall_pick(pool, weights)
-        if not picked:
+        if not picked and not job.free:
             answer = ASKALL_NOT_FOUND        # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
         else:
             job.set(status="starting", step=0, steps=0)
@@ -5106,8 +5129,11 @@ def run_askall_job(job):
             if not model_present(job.model, set(refresh_ai_status()["models"])):
                 ai_pull(job)
             job.set(status="writing", kind="askall", text="")
-            reply = ai_chat(job, prompt_askall(job.question, picked), max_tokens=ASK_TOKENS)
-            answer = clean_askall_answer(reply, picked)
+            reply = ai_chat(job, prompt_askfree(job.question) if job.free else prompt_askall(job.question, picked), max_tokens=ASK_TOKENS)
+            # 기록 없이 물었으면 견줄 근거가 없다: 모델이 지어낸 기록·시각 표시는 모두 떨어진다
+            answer = clean_askall_answer(reply, picked, not_found="" if job.free else ASKALL_NOT_FOUND)
+            if not answer:
+                raise UserError(ASKALL_BLANK)
         if job.cancel.is_set():
             raise Cancelled()
         add_askall({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": job.model,
@@ -5439,10 +5465,14 @@ def run_trans_job(job):
 
 
 # ----------------------------------------------------------------------------
-# 퀴즈: 녹음 내용으로 객관식 문제를 만든다 (/api/ai/start?kinds=quiz&n=)
+# 퀴즈: 녹음 내용으로 객관식·단답형 문제를 만든다 (/api/ai/start?kinds=quiz&n=&type=)
 # 작은 모델도 할 수 있게, 스크립트를 고르게 나눈 부분마다 문제 하나만 묻는다.
 # ----------------------------------------------------------------------------
 QUIZ_COUNTS = (5, 10)          # 고를 수 있는 문제 수
+QUIZ_TYPES = ("choice", "short", "mixed")   # 객관식, 주관식(단답), 섞어서(번갈아)
+QUIZ_WORD_MAX = 30             # 단답형 정답의 길이 (글자)
+QUIZ_WORDS_MAX = 5             #   낱말 수
+QUIZ_ACCEPT_MAX = 5            # 정답으로 함께 치는 다른 표현의 수
 QUIZ_MIN_CHARS = 200           # 이보다 짧은 스크립트로는 만들지 않는다
 QUIZ_MIN_ITEMS = 3             # 쓸 만한 문제가 이보다 적으면 실패로 끝낸다 (예전 퀴즈는 남는다)
 QUIZ_PART_MIN = 1200           # 문제 하나에 보여 줄 부분의 길이 (글자): 이만큼 모으고
@@ -5456,6 +5486,9 @@ _QZ_Q = re.compile(r"^(?:문제|질문)\s*[:：]\s*(.*)$")
 _QZ_C = re.compile(r"^([1-4])\s*[).．:]\s*(.*)$")
 _QZ_A = re.compile(r"^정답\s*[:：]\s*\(?\s*([0-9]+)")
 _QZ_W = re.compile(r"^해설\s*[:：]\s*(.*)$")
+_QZ_S = re.compile(r"^정답\s*[:：]\s*(.*)$")
+_QZ_SENT = re.compile(r"[.?!。]\s|(?:니다|[어아해]요)$")      # 낱말이 아니라 문장
+_QZ_V = re.compile(r"^다른\s*표현\s*[:：]\s*(.*)$")
 
 
 def quiz_source(rec):
@@ -5589,6 +5622,70 @@ def read_quiz(reply):
     return {"q": q, "choices": opts, "answer": ans - 1, "why": why[:400]}
 
 
+def prompt_quiz_short(part):
+    return (
+        "맨 아래 두 표시 사이의 글은 녹음을 받아쓴 글의 한 부분입니다. 이 부분만 읽고 답할 수 있는 단답형 문제를 하나 만드세요.\n"
+        "규칙:\n"
+        "- 이 부분에 실제로 나온 내용만 묻고, 답이 하나로 정해지는 것을 물으세요. 보기는 쓰지 마세요.\n"
+        "- 정답은 이 부분에 적힌 낱말이나 짧은 말(한 낱말에서 세 낱말)을 적힌 그대로 옮겨 쓰세요. 문장으로 쓰지 마세요.\n"
+        "- 문제 안에 정답을 적지 마세요.\n"
+        "- 다른 표현에는 정답과 똑같은 뜻이라 맞았다고 할 말만 쉼표로 나눠 쓰고, 없으면 '없음'이라고 쓰세요.\n"
+        "- 해설은 왜 그것이 정답인지 한 문장으로 쓰세요.\n"
+        "- 한국어로, 아래 모양 그대로 4줄만 쓰고 다른 말은 쓰지 마세요.\n"
+        "문제: (질문)\n정답: (낱말이나 짧은 말)\n다른 표현: (쉼표로 나눠 쓰거나 없음)\n해설: (한 문장)\n\n"
+        "[퀴즈 부분]\n" + part.strip() + "\n[퀴즈 부분 끝]\n"
+    )
+
+
+def quiz_bare(s):
+    """견줄 때 쓰는 글: 글자와 숫자만 남기고 소문자로. 숫자 사이의 점과 쌍점은 남긴다 (3.5 와 35 는 다르다)."""
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    return re.sub(r"(?<!\d)[.:]|[.:](?!\d)|[^\w.:]|_", "", s)
+
+
+def read_quiz_short(reply, part):
+    """모델의 답에서 단답형 문제 하나를 읽는다. 모양이 맞지 않으면 None: 질문이나 정답이 비었거나, 보기가 있거나,
+    정답이 길거나(QUIZ_WORD_MAX 자, QUIZ_WORDS_MAX 낱말) 문장이거나, 읽힌 부분(part)에 없는 말이거나, 질문에 이미 적혀 있으면."""
+    q, ans, accept, why = None, None, None, ""
+    for raw in (reply or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*#>]\s*)*", "", raw.replace("**", "")).strip()
+        if not line:
+            continue
+        m = _QZ_Q.match(line)
+        if m and q is None:
+            q = _quiz_clean(m.group(1))
+            continue
+        if q is None:
+            continue                    # 질문 앞의 군말
+        if _QZ_C.match(line) and ans is None:
+            return None                 # 보기가 있는 문제
+        m = _QZ_S.match(line)
+        if m and ans is None:
+            ans = _quiz_clean(m.group(1).rstrip(" .。"))
+            continue
+        m = _QZ_V.match(line)
+        if m and accept is None:
+            accept = [_quiz_clean(x) for x in re.split(r",(?!\d{3})|[;/、]", m.group(1))]
+            continue
+        m = _QZ_W.match(line)
+        if m and not why:
+            why = _quiz_clean(m.group(1))
+    if not q or len(q) > 300:
+        return None
+    bare = quiz_bare(ans)
+    if not bare or len(ans) > QUIZ_WORD_MAX or len(ans.split()) > QUIZ_WORDS_MAX or _QZ_SENT.search(ans):
+        return None
+    if bare not in quiz_bare(part) or (len(bare) >= 2 and bare in quiz_bare(q)):
+        return None
+    seen, more = {bare}, []
+    for x in accept or []:
+        b = quiz_bare(x)
+        if b and b not in seen and b not in ("없음", "없다", "없습니다") and len(x) <= QUIZ_WORD_MAX:
+            seen.add(b)
+            more.append(x)
+    return {"type": "short", "q": q, "answer": ans, "accept": more[:QUIZ_ACCEPT_MAX], "why": why[:400]}
+
+
 def quiz_spread(items):
     """모델이 정답을 늘 첫 보기에 두었으면, 정답 자리가 고루 퍼지게 보기를 차례대로 돌린다 (늘 같은 결과).
     그렇지 않으면 그대로 둔다. 같은 질문은 하나만 남긴다."""
@@ -5598,13 +5695,25 @@ def quiz_spread(items):
         if key not in seen:
             seen.add(key)
             out.append(it)
-    if len(out) >= 2 and all(it["answer"] == 0 for it in out):
-        for k, it in enumerate(out):
+    picks = [it for it in out if it.get("type") != "short"]        # 단답형에는 보기가 없다
+    if len(picks) >= 2 and all(it["answer"] == 0 for it in picks):
+        for k, it in enumerate(picks):
             r = k % 4
             if r:
                 it["choices"] = it["choices"][-r:] + it["choices"][:-r]
                 it["answer"] = r
     return out
+
+
+def _quiz_short_view(it):
+    """저장된 단답형 문제 하나를 화면에 보낼 모양으로. 모양이 틀렸으면 None."""
+    if not (isinstance(it.get("q"), str) and it["q"].strip() and isinstance(it.get("answer"), str) and quiz_bare(it["answer"])):
+        return None
+    t, accept = it.get("t"), it.get("accept")
+    return {"type": "short", "q": it["q"], "answer": it["answer"],
+            "accept": [x for x in accept if isinstance(x, str) and quiz_bare(x)][:QUIZ_ACCEPT_MAX] if isinstance(accept, list) else [],
+            "why": it.get("why") if isinstance(it.get("why"), str) else "",
+            "t": t if isinstance(t, (int, float)) and not isinstance(t, bool) else None}
 
 
 def record_quiz(rec):
@@ -5614,6 +5723,11 @@ def record_quiz(rec):
         return None
     items = []
     for it in z["items"]:
+        if isinstance(it, dict) and it.get("type") == "short":      # type 이 없으면 객관식 (예전 퀴즈)
+            it = _quiz_short_view(it)
+            if it:
+                items.append(it)
+            continue
         if not (isinstance(it, dict) and isinstance(it.get("q"), str) and isinstance(it.get("choices"), list)
                 and len(it["choices"]) == 4 and all(isinstance(c, str) for c in it["choices"])
                 and isinstance(it.get("answer"), int) and 0 <= it["answer"] <= 3):
@@ -5636,13 +5750,15 @@ def clear_quiz(rid):
 
 class QuizJob(AiJob):
     """퀴즈를 만드는 AI 일. 문서·번역과 같은 자리(_ai_job)를 쓰므로 함께 돌지 않는다."""
-    def __init__(self, rid, n, model):
+    def __init__(self, rid, n, model, qtype="choice"):
         AiJob.__init__(self, rid, ["quiz"], model)
         self.n = n
+        self.qtype = qtype
 
     def snapshot(self):
         d = AiJob.snapshot(self)
         d["n"] = self.n
+        d["type"] = self.qtype
         return d
 
 
@@ -5666,9 +5782,10 @@ def run_quiz_job(job):
                 raise Cancelled()
             job.set(step=i)
             item = None
+            short = job.qtype == "short" or (job.qtype == "mixed" and i % 2 == 0)      # 섞어서: 객관식과 번갈아
             for _try in range(2):          # 모양이 틀리면 한 번 더 묻고, 또 틀리면 그 부분은 건너뛴다
-                reply = ai_chat(job, prompt_quiz(part["text"]), max_tokens=QUIZ_TOKENS, live=False)
-                item = read_quiz(reply)
+                reply = ai_chat(job, (prompt_quiz_short if short else prompt_quiz)(part["text"]), max_tokens=QUIZ_TOKENS, live=False)
+                item = read_quiz_short(reply, part["text"]) if short else read_quiz(reply)
                 if item is not None or job.cancel.is_set():
                     break
             if item is not None:
@@ -5696,6 +5813,177 @@ def run_quiz_job(job):
         log("quiz failed:", traceback.format_exc())
         job.set(status="error", t_end=time.time(),
                 error="AI가 퀴즈를 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
+
+
+# ----------------------------------------------------------------------------
+# 보낼 글: 만들어 둔 요약이나 회의록을 메신저·메일에 붙여 넣을 글로 바꾼다 (/api/ai/start?kinds=rewrite&of=&to=)
+# 받아쓴 글이 아니라 만든 글만 읽힌다. 결과는 쓰임(to)마다 하나씩 기록에 남고, 어디에도 보내지 않는다.
+# ----------------------------------------------------------------------------
+REWRITE_OF = ("summary", "minutes")
+REWRITE_TO = ("messenger", "mail")
+REWRITE_SRC_MAX = AI_DIRECT_MAX     # 읽히는 글의 길이 (글자). 더 길면 결정·할 일 부분을 먼저 남긴다
+REWRITE_LINES = 5                   # 메신저용 글의 줄 수
+REWRITE_TOKENS = {"messenger": 300, "mail": 700}
+REWRITE_MISSING = {"summary": "보낼 글로 바꿀 요약이 아직 없어요. 먼저 요약을 만들어 주세요.",
+                   "minutes": "보낼 글로 바꿀 회의록이 아직 없어요. 먼저 회의록을 만들어 주세요."}
+REWRITE_NONE = "AI가 쓸 만한 글을 쓰지 못했어요. 다시 시도해 주세요."
+REWRITE_SYSTEM = (                  # 메일에는 인사말과 맺음말이 있어야 해서 AI_SYSTEM 을 쓰지 않는다
+    "당신은 정리된 글을 다른 사람에게 보낼 글로 바꿔 쓰는 한국어 비서입니다. "
+    "주어진 글에 있는 내용만 쓰고, 없는 내용은 지어내지 않습니다. "
+    "답은 한국어로, 바로 붙여 넣을 수 있는 글만 쓰고 다른 말은 붙이지 않습니다."
+)
+_RW_FIRST = re.compile(r"결정|정한|할 일|한눈에|다음")
+_RW_SUBJECT = re.compile(r"^(?:메일\s*)?제목\s*[:：]\s*(.*)$")
+_RW_CHAT = re.compile(r"^(?:네|물론|알겠습니다|좋습니다)[,.! ].*|.*(?:메신저|메일|보낼 글|초안).*[:：]$")
+
+
+def rewrite_source(text):
+    """AI에게 읽힐 글: 시각·쪽 표시를 떼고, 길면 소제목 단위로 결정·할 일 부분부터 REWRITE_SRC_MAX 자까지 남긴다 (차례는 그대로)."""
+    text = "\n".join(re.sub(r"[ \t]{2,}", " ", STAMP_RE.sub("", x)).rstrip() for x in (text or "").splitlines()).strip()
+    if len(text) <= REWRITE_SRC_MAX:
+        return text
+    parts = [p for p in re.split(r"(?m)^(?=#{1,6}\s)", text) if p.strip()]
+    keep, left = {}, REWRITE_SRC_MAX
+    for i in sorted(range(len(parts)), key=lambda i: (not _RW_FIRST.search(parts[i].split("\n", 1)[0]), i)):
+        piece = parts[i].rstrip()
+        if len(piece) > left:
+            piece = piece[:left].rpartition("\n")[0] or ("" if keep else piece[:left])
+        if piece:
+            keep[i] = piece
+            left -= len(piece) + 2
+        if left <= 0:
+            break
+    return "\n\n".join(keep[i] for i in sorted(keep))
+
+
+def prompt_rewrite(rec, source, of, to):
+    p = "아래 [만든 글]은 %s입니다.\n%s\n\n[만든 글]\n%s\n[만든 글 끝]\n\n" % (DOC_NAMES[of], meeting_header(rec), source)
+    if to == "messenger":
+        p += ("위 [만든 글]을 메신저로 보낼 짧은 글로 바꿔 쓰세요.\n"
+              "- 모두 %d줄 안쪽으로, 한 줄에 한 가지씩 짧게 쓰세요.\n"
+              "- 정해진 것과 할 일을 먼저 쓰고, 할 일은 맡은 사람과 기한이 글에 있으면 함께 쓰세요.\n" % REWRITE_LINES)
+    else:
+        p += ("위 [만든 글]을 메일로 보낼 글로 바꿔 쓰세요.\n"
+              "- 첫 줄은 '제목: '으로 시작하는 메일 제목입니다.\n"
+              "- 그다음 인사 한 줄, 무엇에 대한 메일인지 한두 문장, 정해진 것, 할 일, 맺음말 한 줄의 차례로 짧게 쓰세요.\n"
+              "- 할 일은 한 줄에 하나씩 쓰고, 맡은 사람과 기한이 글에 있으면 함께 쓰세요. 맡은 사람을 모르면 비워 두고 지어내지 마세요.\n")
+    p += ("- 보통 글로만 쓰세요. #, **, 표 같은 꾸밈은 쓰지 말고, 줄을 나열할 때는 '- '만 쓰세요.\n"
+          "- [만든 글]에 없는 이름, 날짜, 숫자를 새로 쓰지 마세요.")
+    return p
+
+
+def clean_rewrite(text, to, title=""):
+    """모델이 쓴 글을 붙여 넣을 보통 글로 다듬는다: 꾸밈·시각 표시·앞의 군말을 떼고, 메신저용은 5줄까지, 메일은 첫 줄을 제목으로.
+    쓸 내용이 없으면 ""."""
+    lines = []
+    for line in (text or "").splitlines():
+        line = re.sub(r"\*\*|__|`", "", STAMP_RE.sub("", line)).strip()
+        if re.fullmatch(r"[\s|:=*_#-]*", line):         # 빈 줄, 가로줄, 표의 구분 줄
+            line = ""
+        elif line.startswith("|"):
+            line = "- " + " / ".join(c.strip() for c in line.strip("|").split("|") if c.strip())
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"^[*•·]\s+", "- ", line)
+        line = re.sub(r"\s+([.,!?])", r"\1", " ".join(line.split()))
+        if line or (lines and lines[-1]):               # 빈 줄은 하나만
+            lines.append(line)
+    subject = None
+    if to == "mail":
+        for i, line in enumerate(lines):
+            m = _RW_SUBJECT.match(line)
+            if m:
+                subject, lines = m.group(1).strip(), lines[i + 1:]
+                break
+    if subject is None and len(lines) > 1 and _RW_CHAT.match(lines[0]) and not lines[0].startswith("- "):
+        lines = lines[1:]
+    if to == "messenger":
+        return "\n".join([x for x in lines if x][:REWRITE_LINES])
+    body = re.sub(r"^\s*(?:메일\s*)?(?:본문|내용)\s*[:：]\s*", "", "\n".join(lines).strip())
+    if not body:
+        return ""
+    return "제목: %s\n\n%s" % (subject or " ".join((title or "").split()) or "정리한 내용을 보내 드려요", body)
+
+
+def record_rewrites(rec):
+    """화면에 보낼 '보낼 글': {쓰임: {"text", "of", "made", "model", "stale"}}. stale: 바탕이 된 요약·회의록이 그 뒤로 바뀌었다."""
+    out = {}
+    items = rec.get("rewrites") if isinstance(rec.get("rewrites"), dict) else {}
+    for to in REWRITE_TO:
+        x = items.get(to)
+        if not (isinstance(x, dict) and isinstance(x.get("text"), str) and x["text"].strip() and x.get("of") in REWRITE_OF):
+            continue
+        made = x.get("made")
+        out[to] = {"text": x["text"], "of": x["of"], "made": made if isinstance(made, (int, float)) else 0,
+                   "model": x.get("model") if isinstance(x.get("model"), str) else "",
+                   "stale": x.get("src") != trans_hash(trans_source(rec, x["of"]))}
+    return out
+
+
+def set_rewrite(rec, to, entry):
+    """보낼 글 하나를 넣거나(entry) 지운다(None)."""
+    items = dict(rec["rewrites"]) if isinstance(rec.get("rewrites"), dict) else {}
+    items.pop(to, None)
+    if entry:
+        items[to] = entry
+    if items:
+        rec["rewrites"] = items
+    else:
+        rec.pop("rewrites", None)
+
+
+class RewriteJob(AiJob):
+    """보낼 글을 쓰는 AI 일. 문서·번역·퀴즈와 같은 자리(_ai_job)를 쓰므로 함께 돌지 않는다."""
+    system = REWRITE_SYSTEM
+
+    def __init__(self, rid, of, to, model):
+        AiJob.__init__(self, rid, ["rewrite"], model)
+        self.of = of
+        self.to = to
+
+    def snapshot(self):
+        d = AiJob.snapshot(self)
+        d["of"] = self.of
+        d["to"] = self.to
+        return d
+
+
+def run_rewrite_job(job):
+    try:
+        rec = load_record(job.rid)
+        src = trans_source(rec, job.of)
+        if not src:
+            raise UserError(REWRITE_MISSING[job.of])
+        if not start_ollama():
+            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+        if not model_present(job.model, set(refresh_ai_status()["models"])):
+            ai_pull(job)
+        prompt = prompt_rewrite(rec, rewrite_source(src), job.of, job.to)
+        text = ""
+        for _try in range(2):              # 쓸 내용이 없으면 한 번 더 묻는다
+            job.set(status="writing", kind="rewrite", text="")
+            reply = ai_chat(job, prompt, max_tokens=REWRITE_TOKENS[job.to])
+            text = clean_rewrite(reply, job.to, rec.get("title"))
+            if text or job.cancel.is_set():
+                break
+        if job.cancel.is_set():
+            raise Cancelled()
+        if not text:
+            raise UserError(REWRITE_NONE)
+        entry = {"text": text, "of": job.of, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+        update_record(job.rid, lambda r: set_rewrite(r, job.to, entry))
+        job.set(text=text, done_kinds=["rewrite"], status="done", t_end=time.time())
+        log("rewrite done:", job.rid, job.of, job.to, "in %.0fs" % (job.t_end - job.t_start))
+    except Cancelled:
+        job.set(status="cancelled", t_end=time.time())
+        log("rewrite cancelled:", job.rid)
+    except UserError as e:
+        job.set(status="error", error=str(e), t_end=time.time())
+    except KeyError:
+        job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
+    except Exception:
+        log("rewrite failed:", traceback.format_exc())
+        job.set(status="error", t_end=time.time(),
+                error="AI가 보낼 글을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
 
 
 # ----------------------------------------------------------------------------
@@ -6619,10 +6907,14 @@ def read_record_file(data):
     z = _in_dict(src.get("quiz"))
     seen = record_quiz(dict(rec, quiz=z))       # 모양이 틀린 문제는 여기서 빠진다
     if seen:
-        items = [{"q": _in_str(it["q"], 1000), "choices": [_in_str(c, 1000) for c in it["choices"]], "answer": int(it["answer"]),
-                  "why": _in_str(it["why"], 2000), "t": _in_num(it["t"], hi=REC_FILE_MAX_TIME, default=None)}
+        items = [dict({"type": "short", "q": _in_str(it["q"], 1000), "answer": _in_line(it["answer"], 200),
+                       "accept": [_in_line(x, 200) for x in it["accept"]]} if it.get("type") == "short" else
+                      {"q": _in_str(it["q"], 1000), "choices": [_in_str(c, 1000) for c in it["choices"]], "answer": int(it["answer"])},
+                      why=_in_str(it["why"], 2000), t=_in_num(it["t"], hi=REC_FILE_MAX_TIME, default=None))
                  for it in seen["items"][:100]]
         rec["quiz"] = dict(_in_made(z), items=items)
+    for to, x in record_rewrites(dict(rec, rewrites=src.get("rewrites"))).items():
+        set_rewrite(rec, to, dict(_in_made(src["rewrites"][to]), text=_in_str(x["text"], REC_FILE_MAX_DOC), of=x["of"]))
     z = _in_dict(src.get("slides"))
     items = [{"title": _in_line(it["title"], SLIDES_TITLE_MAX) or "슬라이드",
               "bullets": [_in_line(b, SLIDES_BULLET_MAX) for b in it["bullets"][:SLIDES_BULLETS_MAX]]}
@@ -7965,6 +8257,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._trans_clear(q)
             if path == "/api/record/quiz/clear":
                 return self._quiz_clear(q)
+            if path == "/api/record/rewrite/clear":
+                return self._rewrite_clear(q)
             if path == "/api/record/slides/clear":
                 return self._slides_clear(q)
             if path == "/api/ai/start":
@@ -8563,6 +8857,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._trans_start(q)
         if (q.get("kinds") or "") == "quiz":
             return self._quiz_start(q)
+        if (q.get("kinds") or "") == "rewrite":
+            return self._rewrite_start(q)
         if (q.get("kinds") or "") == "slides":
             return self._slides_start(q)
         kinds = [k for k in (q.get("kinds") or "").split(",") if k in DOC_KINDS]
@@ -8631,7 +8927,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"ok": True, "id": job.id})
 
     def _quiz_start(self, q):
-        """퀴즈 만들기: /api/ai/start?id=&kinds=quiz&n=5|10[&model=]"""
+        """퀴즈 만들기: /api/ai/start?id=&kinds=quiz&n=5|10[&type=choice|short|mixed][&model=]"""
         global _ai_job
         try:
             n = int(q.get("n") or "")
@@ -8639,6 +8935,9 @@ class Handler(BaseHTTPRequestHandler):
             n = 0
         if n not in QUIZ_COUNTS:
             return self._send(400, {"error": "문제 수는 5나 10 가운데에서 골라 주세요."})
+        qtype = q.get("type") or "choice"
+        if qtype not in QUIZ_TYPES:
+            return self._send(400, {"error": "문제 유형을 다시 골라 주세요."})
         rid = q.get("id", "")
         try:
             rec = load_record(rid)
@@ -8656,12 +8955,58 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
             if _spk_job is not None and _spk_job.active:
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
-            job = QuizJob(rid, n, model)
+            job = QuizJob(rid, n, model, qtype)
             _ai_job = job
         update_settings({"ai_model": model})
-        log("quiz start:", rid, n, model)
+        log("quiz start:", rid, n, qtype, model)
         threading.Thread(target=run_quiz_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
+
+    def _rewrite_start(self, q):
+        """보낼 글 만들기: /api/ai/start?id=&kinds=rewrite&of=summary|minutes&to=messenger|mail[&model=]"""
+        global _ai_job
+        of, to = q.get("of") or "", q.get("to") or ""
+        if of not in REWRITE_OF or to not in REWRITE_TO:
+            return self._send(400, {"error": "어떤 글을 만들지 다시 골라 주세요."})
+        rid = q.get("id", "")
+        try:
+            rec = load_record(rid)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
+            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        if not trans_source(rec, of):
+            return self._send(409, {"error": REWRITE_MISSING[of]})
+        with _state_lock:
+            if _current is not None and _current.active:
+                return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            if _ai_job is not None and _ai_job.active:
+                return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
+            if _spk_job is not None and _spk_job.active:
+                return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
+            job = RewriteJob(rid, of, to, model)
+            _ai_job = job
+        update_settings({"ai_model": model})
+        log("rewrite start:", rid, of, to, model)
+        threading.Thread(target=run_rewrite_job, args=(job,), daemon=True).start()
+        return self._send(200, {"ok": True, "id": job.id})
+
+    def _rewrite_clear(self, q):
+        """보낼 글 하나 지우기: /api/record/rewrite/clear?id=&to="""
+        to = q.get("to") or ""
+        if to not in REWRITE_TO:
+            return self._send(400, {"error": "무엇을 지울지 알 수 없어요."})
+        rid = q.get("id", "")
+        with _state_lock:
+            ai = _ai_job
+            if ai is not None and ai.active and isinstance(ai, RewriteJob) and ai.rid == rid and ai.to == to:
+                return self._send(409, {"error": "보낼 글을 쓰는 중이에요. 끝난 뒤에 지워 주세요."})
+            try:
+                rec = update_record(rid, lambda r: set_rewrite(r, to, None))
+            except KeyError:
+                return self._send(404, {"error": "기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "rewrites": record_rewrites(rec)})
 
     def _slides_start(self, q):
         """슬라이드 초안 만들기: /api/ai/start?id=&kinds=slides&n=5|8|12[&model=]"""

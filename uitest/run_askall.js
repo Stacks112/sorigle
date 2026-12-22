@@ -81,7 +81,7 @@ function makeRecord(rid, title, script, duration, extra) {
   w.sorigul.records();
   check("panel sits above the list, folded to one line", await until(() => vis("askall-box") && d.querySelectorAll("#rec-rows tr").length === 3, 4000) && !vis("askall-body") &&
     !!($("askall-box").compareDocumentPosition($("rec-table")) & w.Node.DOCUMENT_POSITION_FOLLOWING));
-  check("scope: all records plus each folder", Array.from($("askall-scope").options).map(o => o.textContent).join("|") === "모든 기록|바깥일" && $("askall-scope").value === "");
+  check("scope: all records, each folder, then no record at all", Array.from($("askall-scope").options).map(o => o.textContent).join("|") === "모든 기록|바깥일|기록 없이 그냥 묻기" && $("askall-scope").value === "");
   check("earlier answers wait behind one link", await until(() => vis("btn-askall-toggle") && $("btn-askall-toggle").textContent === "지난 답 1개", 3000), $("btn-askall-toggle").textContent);
   $("btn-askall-toggle").click();
   check("the link opens the list", vis("askall-body") && items().length === 1 && $("btn-askall-toggle").getAttribute("aria-expanded") === "true");
@@ -154,6 +154,20 @@ function makeRecord(rid, title, script, duration, extra) {
   check("done while on another screen: a toast with a way back", await until(() => /모든 기록에 물어본 질문에 답했어요/.test($("toast-text").textContent), 40000));
   $("toast-btn").click();
   check("the way back shows the answer", await until(() => vis("askall-list") && items().length === 4, 4000), items().length);
+
+  // 기록 없이 묻기
+  $("askall-scope").value = "none"; $("askall-scope").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("no-record scope explains itself", /기록을 읽지 않고/.test($("askall-note").textContent), $("askall-note").textContent);
+  $("askall-q").value = "물은 몇 도에서 끓나요?"; submit();
+  const last = asked[asked.length - 1][1];
+  check("request carries the scope, no folder", JSON.stringify(last) === JSON.stringify({ q: "물은 몇 도에서 끓나요?", model: "gemma3:4b", scope: "none" }), last);
+  check("while answering: no talk of searching records", await until(() => vis("askall-run") && d.querySelector("#askall-list .aska.live"), 8000) && !/기록에서/.test($("askall-status").textContent + items()[0].querySelector(".aska").textContent) && /기록 없이 답함/.test(items()[0].textContent));
+  check("answer with its label and a caution, no cites or sources", await until(() => items().length === 5 && !vis("askall-run"), 40000) && / · 기록 없이 답함$/.test(items()[0].querySelector(".askq").textContent) &&
+    items()[0].textContent.indexOf("PC 안의 작은 AI가 답한 글이라 틀릴 수 있어요.") > 0 && !items()[0].querySelector(".js-askall-cite, .js-askall-src, .stamp") && !/\[|기록 \d/.test(items()[0].textContent), items()[0].textContent);
+  check("the other answers have no such label", items().slice(1).every(x => !x.querySelector(".js-askall-free")));
+  check("the scope stays for the next question", $("askall-scope").value === "none");
+  items()[0].querySelector(".js-askall-del").click();
+  await until(() => items().length === 4, 3000);
 
   // 지우기
   items()[0].querySelector(".js-askall-del").click();
