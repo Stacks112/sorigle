@@ -310,7 +310,7 @@
   button.mark-btn.on, button.mark-btn.on:hover:not(:disabled) { color: var(--leaf-strong); }
   button.mark-btn.on svg.ic path { fill: currentColor; }
   @media (hover: none), (max-width: 760px) { button.mark-btn { opacity: 1; } }
-  /* 줄 하나 고치기: 책갈피 왼쪽의 연필. 좁은 화면에서는 책갈피 아래에 둬서 글의 너비를 지킨다 */
+  /* 줄 하나 고치기: 책갈피 왼쪽의 연필. 휴대폰에서는 시각과 같은 줄에 둬서 글의 너비를 지킨다 */
   #script-rows .srow { padding-right: 72px; }
   #script-rows.docrows .srow { padding-right: 40px; }
   button.line-btn {
@@ -324,12 +324,6 @@
   .lineedit textarea { display: block; width: 100%; min-height: 0; padding: 6px 10px; line-height: 1.65; font-size: 15.5px; resize: none; overflow: hidden; }
   .lineedit .row { margin-top: 4px; gap: 8px; align-items: center; }
   @media (hover: none), (max-width: 760px) { button.line-btn { opacity: 1; } }
-  @media (max-width: 560px) {
-    #script-rows .srow { padding-right: 40px; }
-    #script-rows:not(.docrows) .srow { min-height: 72px; }
-    button.line-btn, button.line-btn.solo { top: 36px; right: 4px; }
-    .docrows button.line-btn, button.line-btn.solo { top: 5px; }
-  }
   button.marks-toggle { min-height: 32px; padding: 0 10px; font-size: 13px; gap: 5px; }
   button.marks-toggle svg.ic { width: 16px; height: 16px; }
   button.marks-toggle .mcount { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 18px; }
@@ -662,6 +656,152 @@
     .tabs { overflow-x: auto; }
     .tab { padding: 0 10px; white-space: nowrap; }
   }
+  /* ---------- 휴대폰: 메뉴는 아래쪽 탭 막대로, 본문은 화면 폭을 다 쓴다 (641px 부터는 위의 모양 그대로) ---------- */
+  .phone-only { display: none; }
+  @media (max-width: 640px) {
+    :root { --tab-h: calc(56px + env(safe-area-inset-bottom, 0px)); --sw-h: 52px; }
+    .phone-only { display: block; }
+    /* 눈에는 안 보이지만 읽어 주는 프로그램에는 남긴다 */
+    .nav .w, .fcol h1, .rmain:not(.trash) .rtop h2, .pane-title {
+      position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+    }
+    .nav, .fcol, .rtop, .pane-head { position: relative; }
+    button { min-height: 40px; }
+    button.icon-btn { width: 40px; }
+    .page input, .rmain input, .panes input, .panes textarea, .rec-meta input, .modal input, .modal textarea, #set-style { font-size: 16px; }   /* 16px 보다 작으면 적으려고 누를 때 화면이 커지는 휴대폰이 있다 */
+
+    /* 틀 */
+    .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
+      padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); }
+    .main { grid-area: 1 / 1; }
+    .rail { grid-area: 2 / 1; flex-direction: row; gap: 0; height: var(--tab-h); padding: 3px 2px calc(3px + env(safe-area-inset-bottom, 0px)); border-right: 0; border-top: 1px solid var(--line); overflow: visible; }
+    .brand, .rail > .spacer, .quiet { display: none; }
+    .nav { flex: 1 1 0; min-width: 0; min-height: 48px; gap: 2px; padding: 4px 0; font-size: 11px; border-radius: 10px; white-space: nowrap; }
+    .nav:focus-visible { outline-offset: -2px; }
+    .nav.run .pct { font-size: 11px; color: inherit; }
+    .nav.run .pct:empty::before { content: "진행"; }
+    .page { padding: 20px 16px 24px; }
+    .page-title { font-size: 22px; }
+    .sec-head { margin: 24px 0 10px; }
+
+    /* 홈 */
+    .hello { font-size: 23px; }
+    .starts { gap: 10px; margin-top: 18px; }
+    .start-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; align-items: center; min-height: 0; padding: 14px 16px; border-radius: 16px; }
+    .start-card .bubble { grid-row: 1 / 3; width: 44px; height: 44px; margin: 0; }
+    .start-card b { font-size: 17px; }
+    .start-card .desc { margin-top: 2px; font-size: 13.5px; }
+    .ai-tip { flex-wrap: wrap; }
+    .ai-tip p { flex: 1 1 200px; }
+    .rrow { grid-template-columns: auto minmax(0, 1fr); gap: 3px 6px; padding: 11px 16px; justify-items: start; }
+    .rrow .ttlwrap { grid-column: 1 / -1; width: 100%; }
+    .rrow .ttlwrap b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+    .rrow .len::before { content: "· "; }
+    .home-quiet { margin-top: 24px; font-size: 12.5px; color: var(--muted); text-align: center; }
+
+    /* 내 기록: 묶음은 옆으로 미는 한 줄, 기록은 제목 아래에 작은 한 줄 */
+    .records { grid-template-rows: auto 1fr; }
+    .fcol { display: flex; align-items: center; gap: 6px; padding: 10px 16px; overflow-x: auto; min-width: 0; }
+    #fixed-filters, #folder-list { display: flex; flex: none; gap: 6px; }
+    .fitem { flex: none; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--field); }
+    .fitem.on { border-color: var(--leaf); }
+    .fitem > button.pick { flex: none; max-width: 230px; padding: 0 14px; border-radius: 999px; }
+    .fitem > button.pick span.n { margin-left: 0; }
+    .fitem > button.pick svg.ic { width: 17px; height: 17px; }
+    .fitem > button.more { width: 36px; min-height: 40px; margin-left: -10px; }
+    .fhead { flex: none; order: 3; margin: 0; padding: 0; }
+    .fhead span, .fnone { display: none; }
+    .fhead button { min-height: 40px; }
+    .rmain { padding: 14px 16px 24px; }
+    .rtop { gap: 8px; margin-bottom: 12px; }
+    .rtop .searchbox { flex: 1 1 160px; min-width: 0; }
+    .rtop .searchbox input { padding: 7px 6px 7px 34px; text-overflow: ellipsis; }
+    .rtop .searchbox input::placeholder { text-overflow: ellipsis; }
+    .viewsw button { min-height: 36px; padding: 0 11px; }
+    #sort-phone { flex: none; width: auto; min-height: 40px; padding: 4px 10px; font-size: 14px; }
+    #btn-import-rec { margin-left: auto; font-size: 14px; }
+    .askall-form select { flex: 1 1 130px; }
+    #rec-table, #rec-rows { display: block; }
+    #rec-table colgroup, #rec-table thead { display: none; }
+    .rtable tr.r { display: grid; grid-template-columns: minmax(0, 1fr) 40px; gap: 4px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .rtable td, .rtable td:last-child { display: block; min-width: 0; padding: 0; border: 0; }
+    .rtable td.num, .rtable td.fold { display: none; }
+    .namecell { gap: 4px; }
+    .namecell .txt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 0 4px; }
+    .namecell .ttl { display: contents; }
+    .namecell .ttl b { order: 1; flex: 0 0 100%; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; line-height: 1.45; }
+    .namecell .meta { order: 2; flex: 0 1 auto; min-width: 0; max-width: 100%; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .namecell .badges { order: 3; }
+    .namecell .pv { display: none; }
+
+    /* 진행 화면, 단어장, 녹음 */
+    .run-wrap { padding: 20px 16px 24px; }
+    .run-card { padding: 18px 16px; }
+    .live { height: 38vh; min-height: 180px; }
+    .vbox, .recbox { padding: 16px; margin-top: 18px; }
+
+    /* 기록 화면: 본문과 요약·문서를 한 번에 하나씩 */
+    .rec-head { padding: 8px 16px 10px; }
+    .rec-top #btn-back { padding: 0 10px 0 4px; }
+    .rec-top #btn-export { padding: 0 10px; }
+    .rec-top .title-input { font-size: 18px; padding: 4px 2px; }
+    .savestate { font-size: 12px; line-height: 1.25; white-space: normal; }
+    .rec-meta { gap: 8px 10px; padding-left: 0; }
+    .mfield.date, .mfield.fold { flex: 1 1 130px; width: auto; min-width: 0; }
+    .mfield input, .mfield select { min-width: 0; }
+    .mfield.grow { order: 3; flex: 1 1 100%; min-width: 0; }
+    .rec-sub { white-space: normal; padding-left: 0; }
+    .pane-sw { display: flex; flex: none; align-items: center; gap: 4px; position: sticky; top: 0; z-index: 6; height: var(--sw-h); padding: 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+    .pane-sw button { flex: 1 1 0; min-width: 0; min-height: 42px; border-color: transparent; background: transparent; color: var(--soft); }
+    .pane-sw button[aria-pressed="true"], .pane-sw button[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf); color: var(--leaf-strong); }
+    .view.rec[data-pane="docs"] .pane:first-child, .view.rec:not([data-pane="docs"]) .pane + .pane { display: none; }
+    .pane + .pane { border-top: 0; }
+    .pane-head { padding: 8px 16px; min-height: 0; }
+    .find { flex: 1 1 100%; min-width: 0; }
+    .find .searchbox { min-width: 0; }
+    .kw-row, .audio-note, .pane-foot, #trans-script { padding-left: 16px; padding-right: 16px; }
+    .player { position: sticky; top: var(--sw-h); z-index: 5; gap: 8px; padding: 6px 16px; }
+    .speed { gap: 0; font-size: 0; }      /* 고르는 칸에 '1배'라고 나오므로 '빠르기' 글자는 줄인다 */
+    .speed select { min-height: 40px; }
+    .pane-body { padding: 14px 16px 24px; }
+    /* 줄마다: 시각·말한 사람·단추를 위에, 글은 아래에서 폭을 다 쓴다 */
+    .srow { display: block; }
+    .srow > .sbody { display: contents; }
+    .srows .srow { padding: 6px 8px 10px; }
+    #script-rows:not(.docrows) .srow, #trans-rows:not(.docrows) .srow { padding-right: 8px; }
+    .srow > span:first-child { display: inline-block; height: 28px; }
+    .srow > .stamp { min-height: 28px; height: 28px; margin: 1px 8px 3px 0; vertical-align: middle; }
+    .srow button.spk { max-width: calc(100% - 150px); min-height: 30px; margin: 0; padding: 0 4px 0 0; overflow: hidden; vertical-align: middle; }
+    .srow .tspk { vertical-align: middle; margin: 0; }
+    button.mark-btn, button.line-btn, button.line-btn.solo { top: 2px; width: 36px; min-height: 36px; height: 36px; }
+    #script-rows:not(.docrows) button.line-btn:not(.solo) { right: 42px; }
+    .pane-head.tabhead { padding: 0 4px; }
+    .tabs { flex: 1 1 auto; min-width: 0; gap: 0; }
+    .tab { flex: 1 0 auto; min-height: 48px; padding: 0 6px; font-size: 14px; position: relative; }
+    .tab .dot { position: absolute; top: 9px; right: 1px; width: 5px; height: 5px; }
+    .people { grid-template-columns: minmax(0, 1fr); }
+    .askq { max-width: 94%; }
+    .askall-item .askq { max-width: 100%; }
+    .askall-item .askq .icon-btn { width: 36px; min-height: 36px; height: 36px; margin: -6px -8px -6px 0; }
+
+    /* 창(대화상자), 메뉴, 알림: 아래쪽 탭 막대는 가리지 않는다 */
+    .modal { padding: calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) calc(8px + var(--tab-h)) calc(8px + env(safe-area-inset-left, 0px)); }
+    .dialog { max-height: 100%; border-radius: 16px; }
+    .dlg-head { padding: 8px 8px 8px 16px; }
+    .dlg-body { padding: 16px; }
+    .dlg-foot { flex-wrap: wrap; padding: 10px 16px; }
+    .newgrid { gap: 18px; }
+    .drop { min-height: 140px; padding: 16px; }
+    #doc-drop { min-height: 130px; }
+    .drop svg.ic { width: 32px; height: 32px; margin-bottom: 4px; }
+    .toggle-row > label { min-width: 0; }
+    .people-form { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+    .people-rows .who { flex-basis: 120px; }
+    .people-rows li > button { padding: 0 10px; font-size: 13.5px; }
+    .toast { left: 12px; right: 12px; bottom: calc(12px + var(--tab-h)); width: fit-content; max-width: calc(100% - 24px); margin: 0 auto; transform: translateY(8px); }
+    .toast.show { transform: none; }
+    #event-notice { max-height: calc(100vh - 28px - var(--tab-h)); max-height: calc(100dvh - 28px - env(safe-area-inset-top, 0px) - var(--tab-h)); overflow-y: auto; margin-top: env(safe-area-inset-top, 0px); }
+  }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition: none !important; animation: none !important; }
   }
@@ -717,11 +857,11 @@
       <span>소리글</span>
     </div>
     <button class="nav" id="nav-home" type="button"><i data-icon="home"></i>홈</button>
-    <button class="nav" id="nav-new" type="button"><i data-icon="add"></i>새 받아쓰기</button>
+    <button class="nav" id="nav-new" type="button"><i data-icon="add"></i><span><span class="w">새 </span>받아쓰기</span></button>
     <button class="nav" id="nav-records" type="button"><i data-icon="list"></i>내 기록</button>
     <button class="nav" id="nav-vocab" type="button"><i data-icon="book"></i>단어장</button>
-    <button class="nav" id="nav-people" type="button"><i data-icon="users"></i>사람 목록</button>
-    <button class="nav run hidden" id="nav-run" type="button"><i data-icon="wave"></i>받아쓰는 중<span class="pct" id="nav-run-pct"></span></button>
+    <button class="nav" id="nav-people" type="button"><i data-icon="users"></i><span>사람<span class="w"> 목록</span></span></button>
+    <button class="nav run hidden" id="nav-run" type="button"><i data-icon="wave"></i><span class="w">받아쓰는 중</span><span class="pct" id="nav-run-pct"></span></button>
     <span class="spacer"></span>
     <button class="nav" id="nav-settings" type="button"><i data-icon="sliders"></i>설정</button>
   </nav>
@@ -780,6 +920,7 @@
         </div>
         <div class="card rlist" id="recent"></div>
         <div class="card list-empty hidden" id="recent-empty"><b>아직 기록이 없어요</b>받아쓴 녹음이 여기에 차곡차곡 쌓여요.</div>
+        <p class="phone-only home-quiet">녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.</p>
       </div>
     </section>
 
@@ -800,6 +941,7 @@
               <button type="button" id="vw-list" aria-pressed="true">목록</button>
               <button type="button" id="vw-cal" aria-pressed="false">달력</button>
             </div>
+            <select id="sort-phone" class="phone-only" aria-label="기록 순서"><option value="desc">최근 것부터</option><option value="asc">오래된 것부터</option></select>
             <button type="button" id="btn-import-rec" title="내보낸 기록 파일 (.sorigul.json)을 새 기록으로 가져와요"><i data-icon="upload"></i>기록 가져오기</button>
             <input type="file" id="import-file" class="hidden" accept=".json,application/json">
           </div>
@@ -924,6 +1066,10 @@
         </div>
         <p class="voice-note hidden" id="voice-note" aria-live="polite"></p>
         <p class="rec-sub" id="rec-sub"></p>
+      </div>
+      <div class="pane-sw phone-only" id="pane-sw" role="group" aria-label="볼 곳 고르기">
+        <button type="button" id="pane-script" aria-pressed="true">본문</button>
+        <button type="button" id="pane-docs" aria-pressed="false">요약·문서</button>
       </div>
       <div class="panes">
         <section class="pane" aria-label="스크립트">
@@ -1967,6 +2113,13 @@
     else menuEl.style.right = Math.max(8, vw - r.right) + "px";
     if (r.bottom + 300 > vh && r.top > vh / 2) menuEl.style.bottom = (vh - r.top + 4) + "px";
     else menuEl.style.top = (r.bottom + 4) + "px";
+    menuEl.style.maxHeight = "";
+    if (window.matchMedia && window.matchMedia("(max-width: 640px)").matches) {      // 휴대폰: 화면 옆이나 아래쪽 탭 막대 밑으로 나가지 않게 넓은 쪽에 편다
+      var low = document.querySelector(".rail").getBoundingClientRect().top, under = low - r.bottom - 12, over = r.top - 12, up = under < 300 && over > under;
+      if (menuEl.style.left) menuEl.style.left = Math.max(8, Math.min(r.left, vw - 288)) + "px";
+      menuEl.style.top = up ? "" : (r.bottom + 4) + "px"; menuEl.style.bottom = up ? (vh - r.top + 4) + "px" : "";
+      menuEl.style.maxHeight = Math.min(vh * 0.6, up ? over : under) + "px";
+    }
     menuEl.classList.remove("hidden");
     menuAnchor = anchor; anchor.setAttribute("aria-expanded", "true");
     var first = menuEl.querySelector("button:not(:disabled)");
@@ -2124,6 +2277,7 @@
       return;
     }
     $("list-title").textContent = listFilter.kind === "star" ? "중요 표시한 기록" : listFilter.kind === "folder" ? listFilter.folder : "전체 기록";
+    $("sort-phone").value = sortDesc ? "desc" : "asc";
     $("sort-arrow").textContent = sortDesc ? "↓" : "↑";
     $("th-created").setAttribute("aria-sort", sortDesc ? "descending" : "ascending");
     $("sort-created").setAttribute("aria-label", "만든 날 순서 바꾸기, 지금은 " + (sortDesc ? "최근 것부터" : "오래된 것부터"));
@@ -2180,6 +2334,7 @@
     KINDS.forEach(function (k) { if (r.has && r.has[k]) badges.appendChild(el("span", "badge", KIND_NAME[k])); });
     ttl.appendChild(badges); txt.appendChild(ttl);
     txt.appendChild(el("div", "pv", r.preview || ""));
+    txt.appendChild(el("div", "meta phone-only", [fmtDay(r.created), lenText(r), r.folder].filter(Boolean).join(" · ")));      // 휴대폰에서는 표의 칸 대신 이 한 줄
     cell.appendChild(txt); td.appendChild(cell); tr.appendChild(td);
     tr.appendChild(el("td", "num", lenText(r)));
     tr.appendChild(el("td", "fold", r.folder || "—"));
@@ -2276,6 +2431,7 @@
   });
   $("rec-q").addEventListener("input", function () { page = 0; renderRecords(); });
   $("sort-created").addEventListener("click", function () { sortDesc = !sortDesc; page = 0; renderRecords(); });
+  $("sort-phone").addEventListener("change", function () { sortDesc = this.value !== "asc"; page = 0; renderRecords(); });
   $("page-prev").addEventListener("click", function () { if (page > 0) { page--; renderRecords(); } });
   $("page-next").addEventListener("click", function () { page++; renderRecords(); });
 
@@ -2297,7 +2453,7 @@
     $("vw-list").setAttribute("aria-pressed", cal ? "false" : "true");
     $("vw-cal").setAttribute("aria-pressed", cal ? "true" : "false");
     var showCal = cal && recordsLoaded;   // 기록이 하나도 없으면 빈 화면 안내 아래에 달력을 보인다 (일정은 기록 없이도 가져올 수 있다)
-    $("cal").classList.toggle("hidden", !showCal);
+    $("cal").classList.toggle("hidden", !showCal); $("sort-phone").classList.toggle("hidden", cal);
     if (!cal) return;
     $("rec-table").classList.add("hidden"); $("pager").classList.add("hidden");
     if (showCal) { $("list-empty").classList.toggle("hidden", records.length > 0); renderCal(list); }
@@ -3381,6 +3537,18 @@
   }
 
   // ---------------------------------------------------------------- 기록 열기
+  // 휴대폰에서는 본문과 요약·문서 가운데 하나만 보인다 (넓은 화면에서는 둘 다 보이므로 표시만 바뀐다). 보던 자리는 따로 기억한다
+  var recPane = "script", paneTop = {};
+  function setPane(name) {
+    if (name === recPane) return;
+    var v = $("view-rec"), phone = $("pane-sw").offsetHeight > 0, was = v.scrollTop, head = v.querySelector(".rec-head").offsetHeight;
+    paneTop[recPane] = was; recPane = name;
+    v.setAttribute("data-pane", name);
+    ["script", "docs"].forEach(function (k) { $("pane-" + k).setAttribute("aria-pressed", k === name ? "true" : "false"); });
+    if (phone && was > head) v.scrollTop = Math.max(head, paneTop[name] || 0);
+  }
+  $("pane-script").addEventListener("click", function () { setPane("script"); });
+  $("pane-docs").addEventListener("click", function () { setPane("docs"); });
   function openRecord(id, opts) {
     opts = opts || {};
     lineEnd(true); flushSave();
@@ -3412,6 +3580,8 @@
       setScriptEditing(false);
       setupAudio();
       $("script-body").scrollTop = 0;
+      if ($("pane-sw").offsetHeight) $("view-rec").scrollTop = 0;
+      setPane(opts.pane || (opts.tab ? "docs" : "script")); paneTop = {};
       setDocTab(opts.tab || "summary");
       schedule(0);
     }).catch(function () { toast("기록을 열지 못했어요."); goHome(null); });
@@ -3614,6 +3784,7 @@
   }
   function goPage(n) {
     if (!rec) return false;
+    setPane("script");
     if (transShown("script")) { transOn.script = false; renderTrans(); renderRows(); }
     if (scriptEditing) { flushSave(); setScriptEditing(false); }
     var best = null;
@@ -4188,6 +4359,7 @@
   ["wheel", "touchmove", "mousedown"].forEach(function (ev) { sb.addEventListener(ev, function () { userScrollAt = Date.now(); }, { passive: true }); });
   sb.addEventListener("keydown", function () { userScrollAt = Date.now(); });
   sb.addEventListener("scroll", function () { if (!progScroll) userScrollAt = Date.now(); }, { passive: true });
+  $("view-rec").addEventListener("scroll", function () { if (!progScroll && $("pane-sw").offsetHeight) userScrollAt = Date.now(); }, { passive: true });      // 휴대폰에서는 기록 화면이 통째로 움직인다
   function scrollRowIntoView(rowEl) {
     if (!rowEl || !shown(rowEl)) return;
     var box = sb;
@@ -4244,6 +4416,7 @@
     if (!scriptEditing) {
       var r = rowAt(t);
       if (r) {
+        setPane("script");
         markNow(r); markSent(r, t);
         scrollRowIntoView(nowSent && nowSent.el && r.sents.indexOf(nowSent) > 0 ? nowSent.el : r.el);
         if (!nowSent || r.sents.indexOf(nowSent) <= 0) flashRow(r);
@@ -6494,7 +6667,7 @@
     if (j.status === "done") {
       if (dlgStack.indexOf("dlg-spk") >= 0) closeDialog("dlg-spk");
       toast("참석자 " + j.count + "명으로 나눴어요. 이름은 표시를 눌러 바꿀 수 있어요.");
-      if (here) { dirty = {}; openRecord(j.rid, { tab: docTab, note: "참석자 " + j.count + "명으로 나눴어요" }); }
+      if (here) { dirty = {}; openRecord(j.rid, { tab: docTab, pane: recPane, note: "참석자 " + j.count + "명으로 나눴어요" }); }
       else loadRecords();
     } else if (j.status === "cancelled") { toast("말한 사람 나누기를 멈췄어요. 스크립트는 그대로예요."); renderSpkDialog(); }
     else {

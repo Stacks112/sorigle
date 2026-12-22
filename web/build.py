@@ -102,14 +102,21 @@ INSTALL = """      <div class="set-sec" id="set-install">
 """
 
 # 설치판에만 있는 단추와 알림은 감춘다.
-# 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대)
+# 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
+# 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
+@media not all and (max-width: 640px) {
 .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }
 .dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
 #web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+}
+@media (max-width: 640px) {
+#web-work { bottom: calc(8px + var(--tab-h)) !important; width: max-content; }
+body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
+}
 </style>
 """
 
