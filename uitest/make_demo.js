@@ -207,6 +207,8 @@ const MOCK = `
     if (p === "/api/record/srt" && r) return text("1\\n00:00:00,000 --> 00:00:21,000\\n데모 자막이에요.\\n");
     if (p === "/api/record/share.html" || p === "/api/record/export" || p === "/api/record/import") return json({ error: "데모 화면이라 파일을 만들거나 가져오지 않아요." }, 409);
     if (p === "/api/start") return json({ error: "데모 화면이라 받아쓰기를 시작하지 않아요." }, 409);
+    if (p === "/api/events" && m === "GET") return json({ events: [], total: 0, max: 2000 });
+    if (p.indexOf("/api/events/") === 0 || p.indexOf("/api/record/tasks") === 0) return json({ error: "데모 화면이라 일정 파일을 읽거나 만들지 않아요." }, 409);
     if (p === "/api/ask/all" && m === "GET") return json({ items: [], max: 50 });
     if (p === "/api/ask/all/clear") return json({ ok: true, items: [], max: 50 });
     if (p === "/api/ask/all") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);

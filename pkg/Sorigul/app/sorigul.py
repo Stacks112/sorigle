@@ -6,6 +6,7 @@
 요약·회의록·할 일은 이 컴퓨터에 설치한 무료 AI 프로그램(Ollama)에게 시킵니다.
 녹음 파일과 글은 밖으로 나가지 않습니다.
 """
+import datetime
 import hashlib
 import html
 import importlib.util
@@ -918,7 +919,8 @@ def selfcheck_cohere():
 # ----------------------------------------------------------------------------
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
-                 hotwords="", speakers="", terms=None, form="meeting", titled=False):
+                 hotwords="", speakers="", terms=None, form="meeting", titled=False,
+                 title="", event=""):
         self.id = uuid.uuid4().hex
         self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
@@ -929,6 +931,8 @@ class Job:
         self.spk_voices = None    # 참석자마다의 목소리 벡터 (목소리 기억하기)
         self.filename = filename
         self.titled = titled      # 파일 이름이 사용자가 직접 적은 제목인가 (마이크 녹음)
+        self.title = title        # 파일 이름 대신 쓸 제목 (일정으로 받아쓸 때). 비면 파일 이름에서
+        self.event = event        # 이 녹음을 시작한 일정의 id (기록이 생기면 그 일정에 이어 둔다)
         self.path = path
         self.lang = lang
         self.quality = quality
@@ -1224,7 +1228,7 @@ def new_record(job):
     with _meta_lock:
         folder = job.folder if job.folder in load_folders() else ""
     rec = {
-        "id": rid, "title": safe_stem(job.filename), "filename": job.filename,
+        "id": rid, "title": job.title or safe_stem(job.filename), "filename": job.filename,
         "created": time.time(), "date": time.strftime("%Y-%m-%d"), "people": "",
         "duration": round(job.duration, 1), "lang": job.lang, "quality": job.quality,
         "engine": MODELS.get(job.quality, {}).get("engine", ""),
@@ -1240,6 +1244,13 @@ def new_record(job):
         if apply_voice_names(rec):           # 기억한 목소리와 닮은 참석자에게 이름을 붙인다
             rec["script"] = to_text(rec["segments"], timestamps=True, names=rec["spk_names"])
     save_record(rec)
+    if job.event:
+        try:
+            link_event(job.event, rid)
+        except KeyError:        # 받아쓰는 사이에 일정을 지웠다
+            pass
+        except Exception:
+            log("event link failed:", traceback.format_exc())
     return rec
 
 
@@ -7186,6 +7197,573 @@ def monitor():
 
 
 # ----------------------------------------------------------------------------
+# 일정 파일(.ics) 가져오기와 할 일을 일정 파일로 내보내기
+# 다른 캘린더 앱에서 내보낸 표준 일정 파일(iCalendar)을 읽어 기록/_events.json 에 둔다. 계정도 인터넷도 쓰지 않는다.
+# 시각은 가져올 때 이 기기의 시각으로 바꿔 글자("2026-12-12T14:00", 종일은 "2026-12-12")로 적는다.
+# ----------------------------------------------------------------------------
+EVENTS_PATH = RECORDS_DIR / "_events.json"
+EVENTS_KEEP = 2000              # 모두 합쳐 남겨 두는 일정의 수 (넘으면 오늘에서 먼 것부터 뺀다)
+EVENTS_MAX_BYTES = 2 * 1024 * 1024
+EVENTS_BACK, EVENTS_AHEAD = 30, 180     # 되풀이 일정은 오늘의 30일 전부터 180일 뒤까지만 펼친다
+EVENTS_REPEAT_MAX = 500         # 파일 하나에서 펼치는 되풀이 일정의 수
+EVENT_TITLE_MAX, EVENT_NOTE_MAX, EVENT_PEOPLE_MAX = 200, 500, 30
+EVENTS_BAD = "일정 파일이 아니에요. 캘린더 앱에서 내보낸 일정 파일(.ics)을 골라 주세요."
+EVENTS_EMPTY = "이 파일에는 일정이 들어 있지 않아요."
+EVENTS_TOO_BIG = "일정 파일이 너무 커요. 2MB까지 가져올 수 있어요."
+_events_lock = threading.RLock()
+
+# 시간대 자료(zoneinfo)가 없는 곳(윈도우의 설치판, 웹판)에서도 바르게 읽도록, 여름 시간이 없는 곳은 여기 적어 둔다 (시간 단위)
+_EV_FIXED = {"utc": 0, "etc/utc": 0, "gmt": 0, "etc/gmt": 0, "asia/seoul": 9, "korea standard time": 9, "asia/tokyo": 9,
+             "tokyo standard time": 9, "asia/shanghai": 8, "china standard time": 8, "asia/hong_kong": 8, "asia/taipei": 8,
+             "taipei standard time": 8, "asia/singapore": 8, "singapore standard time": 8, "asia/bangkok": 7, "asia/ho_chi_minh": 7}
+_EV_TIME_RE = re.compile(r"^(\d{4})(\d\d)(\d\d)(?:T(\d\d)(\d\d)(\d\d)?(Z)?)?$")
+_EV_DAYS = ("MO", "TU", "WE", "TH", "FR", "SA", "SU")
+
+
+def events_today():
+    return datetime.date.today()
+
+
+def ics_lines(raw):
+    """접힌 줄을 펴서 (이름, 매개변수, 값) 으로 읽는다. 줄은 바이트로 접히므로 글자로 바꾸기 전에 편다."""
+    raw = re.sub(rb"\r?\n[ \t]", b"", raw)
+    for enc in ("utf-8-sig", "cp949"):
+        try:
+            text = raw.decode(enc)
+            break
+        except (UnicodeDecodeError, LookupError):
+            text = None
+    if text is None:
+        text = raw.decode("utf-8", "replace")
+    out = []
+    for line in re.split(r"\r\n|\n|\r", text):
+        m = re.match(r"([A-Za-z0-9-]+)((?:;[A-Za-z0-9-]+=(?:\"[^\"]*\"|[^\";:])*)*):(.*)$", line)
+        if m:
+            params = {k.upper(): v.replace('"', "") for k, v in
+                      re.findall(r";([A-Za-z0-9-]+)=((?:\"[^\"]*\"|[^\";:])*)", m.group(2))}
+            out.append((m.group(1).upper(), params, m.group(3)))
+    return out
+
+
+def ics_unescape(text):
+    return re.sub(r"\\(.)", lambda m: "\n" if m.group(1) in "nN" else m.group(1), text or "")
+
+
+def _ev_line(text, limit):
+    return " ".join(CTRL_RE.sub(" ", ics_unescape(text)).split())[:limit].strip()
+
+
+def _ev_zone(tzid, own):
+    """TZID 를 시간대로 바꾼다. 모르면 None. own: 파일 안의 VTIMEZONE 가운데 여름 시간이 없는 것의 시차(분)."""
+    name = tzid.strip()
+    tail = re.search(r"[A-Za-z_]+/[A-Za-z_]+$", name)
+    names = [name] + ([tail.group(0)] if tail else [])
+    for n in names:
+        if n.lower() in _EV_FIXED:
+            return datetime.timezone(datetime.timedelta(hours=_EV_FIXED[n.lower()]))
+    for n in names:
+        try:
+            import zoneinfo
+            return zoneinfo.ZoneInfo(n)
+        except Exception:       # 시간대 자료가 없거나 모르는 이름
+            pass
+    if own.get(name) is not None:
+        return datetime.timezone(datetime.timedelta(minutes=own[name]))
+    return None
+
+
+def _ev_when(params, value, zones):
+    """날짜·시각 하나: {"dt", "day"(종일인가), "tz", "guess"(시간대를 몰라 이 기기의 시각으로 읽었나)}. 읽지 못하면 None."""
+    m = _EV_TIME_RE.match(value.strip())
+    if not m:
+        return None
+    try:
+        y, mo, d = (int(x) for x in m.group(1, 2, 3))
+        if not 1900 <= y <= 2200:
+            return None
+        if m.group(4) is None:
+            return {"dt": datetime.datetime(y, mo, d), "day": True, "tz": None, "guess": False}
+        dt = datetime.datetime(y, mo, d, int(m.group(4)), int(m.group(5)), min(59, int(m.group(6) or 0)))
+    except ValueError:
+        return None
+    if m.group(7):
+        return {"dt": dt, "day": False, "tz": datetime.timezone.utc, "guess": False}
+    tzid = params.get("TZID", "").strip()
+    tz = _ev_zone(tzid, zones) if tzid else None
+    return {"dt": dt, "day": False, "tz": tz, "guess": bool(tzid) and tz is None}
+
+
+def _ev_local(dt, tz):
+    """그 시간대의 시각을 이 기기의 시각으로."""
+    if tz is None:
+        return dt
+    try:
+        return datetime.datetime.fromtimestamp(dt.replace(tzinfo=tz).timestamp())
+    except (OSError, OverflowError, ValueError):
+        return dt
+
+
+def _ev_key(dt, day):
+    return dt.strftime("%Y-%m-%d") if day else dt.strftime("%Y-%m-%dT%H:%M")
+
+
+def _ev_duration(text):
+    m = re.match(r"^\+?P(?:(\d{1,4})W)?(?:(\d{1,4})D)?(?:T(?:(\d{1,5})H)?(?:(\d{1,6})M)?(?:(\d{1,7})S)?)?$", (text or "").strip())
+    if not m or not any(m.groups()):
+        return None
+    w, d, h, mi, s = (int(x or 0) for x in m.groups())
+    return datetime.timedelta(weeks=w, days=d, hours=h, minutes=mi, seconds=s)
+
+
+def ics_rule(text, start):
+    """되풀이 규칙. 아는 모양(매일·매주·매달, 간격, 횟수, 끝나는 날, 매주의 요일)이 아니면 None."""
+    r = {}
+    for part in text.strip().strip(";").split(";"):
+        k, eq, v = part.partition("=")
+        if not eq or k.upper() in r:
+            return None
+        r[k.upper()] = v.strip().upper()
+    freq = r.pop("FREQ", "")
+    if freq not in ("DAILY", "WEEKLY", "MONTHLY"):
+        return None
+    out = {"freq": freq, "interval": 1, "count": None, "until": None, "days": [start["dt"].weekday()], "wkst": 0}
+    for k, v in r.items():
+        if k in ("INTERVAL", "COUNT") and re.match(r"^\d{1,5}$", v) and int(v) > 0:
+            out[k.lower()] = int(v)
+        elif k == "UNTIL":
+            out["until"] = _ev_when({}, v, {})
+            if out["until"] is None:
+                return None
+        elif k == "WKST" and v in _EV_DAYS:
+            out["wkst"] = _EV_DAYS.index(v)
+        elif k == "BYDAY" and freq == "WEEKLY" and v and all(x in _EV_DAYS for x in v.split(",")):
+            out["days"] = sorted({_EV_DAYS.index(x) for x in v.split(",")})
+        elif k == "BYMONTHDAY" and freq == "MONTHLY" and v == str(start["dt"].day):
+            pass        # '매달 그날'을 풀어 적은 것
+        else:
+            return None
+    return out
+
+
+def ics_expand(rule, start, lo, hi):
+    """되풀이 일정의 때 가운데 lo~hi(이 기기의 날짜) 안의 것. 규칙은 일정의 시간대에서 센다 (여름 시간이 바뀌어도 그 시각)."""
+    first, tz, step, count, until = start["dt"], start["tz"], rule["interval"], rule["count"], rule["until"]
+    day = datetime.timedelta(days=1)
+    a, b = lo - day, hi + day       # 시간대를 바꾸면 하루까지 어긋날 수 있다
+
+    def dates():
+        """(몇째 때인가, 때) 를 차례로. 오래전에 시작한 일정은 a 가까이까지 건너뛴다."""
+        if rule["freq"] == "DAILY":
+            i = max(0, (a - first.date()).days // step)
+            while True:
+                yield i, first + day * (i * step)
+                i += 1
+        elif rule["freq"] == "WEEKLY":
+            offs = sorted((d - rule["wkst"]) % 7 for d in rule["days"])
+            at = (first.weekday() - rule["wkst"]) % 7
+            week0, lead = first - day * at, [o for o in offs if o >= at]
+            w = max(0, (a - week0.date()).days // (7 * step))
+            n = 0 if w == 0 else len(lead) + (w - 1) * len(offs)
+            while True:
+                for o in lead if w == 0 else offs:
+                    yield n, week0 + day * (w * step * 7 + o)
+                    n += 1
+                w += 1
+        else:
+            n = m = 0
+            while True:
+                y, mo = divmod(first.year * 12 + first.month - 1 + m * step, 12)
+                try:
+                    when = first.replace(year=y, month=mo + 1)
+                except ValueError:      # 31일이 없는 달은 건너뛴다
+                    if y > 2300:
+                        return
+                else:
+                    yield n, when
+                    n += 1
+                m += 1
+    out = []
+    for n, when in dates():
+        if when.date() > b or (count is not None and n >= count):
+            break
+        if until is not None:
+            if until["day"]:
+                late = when.date() > until["dt"].date()
+            else:
+                late = _ev_local(when, tz) > _ev_local(until["dt"], until["tz"])
+            if late:
+                break
+        if lo <= _ev_local(when, tz).date() <= hi:
+            out.append(when)
+    return out
+
+
+def read_ics(raw, today=None):
+    """일정 파일을 읽는다. {"events": [...], "masters": 파일에 든 일정의 uid, "gone": 취소된 때의 id, 그리고 센 수들}"""
+    today = today or events_today()
+    lo, hi = today - datetime.timedelta(days=EVENTS_BACK), today + datetime.timedelta(days=EVENTS_AHEAD)
+    lines = ics_lines(raw)
+    if not any(n == "BEGIN" and v.strip().upper() == "VCALENDAR" for n, p, v in lines):
+        raise UserError(EVENTS_BAD)
+    stack, found, props = [], [], None
+    zones, zone = {}, None
+    for name, params, value in lines:
+        if name == "BEGIN":
+            stack.append(value.strip().upper())
+            if stack[-1] == "VEVENT":
+                props = {}
+            elif stack[-1] == "VTIMEZONE":
+                zone = {"id": "", "off": set(), "dst": False}
+            elif stack[-1] == "DAYLIGHT" and zone:
+                zone["dst"] = True
+        elif name == "END":
+            kind = value.strip().upper()
+            if kind == "VEVENT" and props is not None:
+                found.append(props)
+                props = None
+            elif kind == "VTIMEZONE" and zone:
+                if zone["id"] and not zone["dst"] and len(zone["off"]) == 1:
+                    zones[zone["id"]] = zone["off"].pop()
+                zone = None
+            if stack and stack[-1] == kind:
+                stack.pop()
+        elif stack and stack[-1] == "VEVENT" and props is not None:     # 그 안의 알림(VALARM)의 칸은 읽지 않는다
+            props.setdefault(name, []).append((params, value))
+        elif zone is not None and name == "TZID":
+            zone["id"] = value.strip()
+        elif zone is not None and name == "TZOFFSETTO":
+            m = re.match(r"^([+-])(\d\d)(\d\d)", value.strip())
+            if m and int(m.group(2)) < 24 and int(m.group(3)) < 60:
+                zone["off"].add((int(m.group(2)) * 60 + int(m.group(3))) * (-1 if m.group(1) == "-" else 1))
+    if not found:
+        raise UserError(EVENTS_EMPTY)
+    res = {"events": [], "masters": set(), "gone": set(), "skipped_rules": 0, "cancelled": 0, "capped": 0,
+           "out_of_range": 0, "bad": 0, "tz_unknown": 0, "lo": lo.isoformat()}
+    one, series, swaps = {}, [], {}
+    for p in found:
+        def get(name):
+            return p[name][0] if name in p else ({}, "")
+        start = _ev_when(*get("DTSTART"), zones)
+        title = _ev_line(get("SUMMARY")[1], EVENT_TITLE_MAX) or "제목 없는 일정"
+        uid = _ev_line(get("UID")[1], 500) or "x-" + hashlib.sha1((title + get("DTSTART")[1]).encode("utf-8")).hexdigest()[:20]
+        rid_at = _ev_when(*get("RECURRENCE-ID"), zones) if "RECURRENCE-ID" in p else None
+        off = get("STATUS")[1].strip().upper() == "CANCELLED"
+        if off:
+            res["cancelled"] += 1
+            if rid_at:
+                swaps[(uid, _ev_key(_ev_local(rid_at["dt"], rid_at["tz"]), rid_at["day"]))] = None
+            else:
+                res["masters"].add(uid)
+            continue
+        if start is None:
+            res["bad"] += 1
+            continue
+        begin = _ev_local(start["dt"], start["tz"])
+        end, span = _ev_when(*get("DTEND"), zones), None
+        if end is not None and end["day"] == start["day"]:
+            span = _ev_local(end["dt"], end["tz"]) - begin
+        elif "DURATION" in p:
+            span = _ev_duration(get("DURATION")[1])
+        zero = datetime.timedelta(0)
+        if start["day"]:        # 종일 일정의 끝은 '다음 날'로 적혀 있다: 마지막 날로 바꾼다
+            span = max(zero, datetime.timedelta(days=(span or zero).days - 1))
+        elif span is None or span < zero:
+            span = zero
+        people = []
+        for params, value in p.get("ORGANIZER", []) + p.get("ATTENDEE", []):
+            if params.get("CUTYPE", "").upper() in ("ROOM", "RESOURCE"):
+                continue
+            cn = _ev_line(params.get("CN", ""), 80)
+            cn = cn.split("@")[0] if re.match(r"^\S+@\S+$", cn) else cn
+            if cn and cn not in people:
+                people.append(cn)
+        base = {"uid": uid, "title": title, "all_day": start["day"], "place": _ev_line(get("LOCATION")[1], EVENT_TITLE_MAX),
+                "people": people[:EVENT_PEOPLE_MAX],
+                "note": re.sub(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", " ", ics_unescape(get("DESCRIPTION")[1])).strip()[:EVENT_NOTE_MAX],
+                "tz_guess": start["guess"], "repeat": False}
+
+        def make(at, key, repeat, base=base, span=span, start=start):
+            return dict(base, id=hashlib.sha1((base["uid"] + "\n" + key).encode("utf-8")).hexdigest()[:16],
+                        start=_ev_key(at, start["day"]), end=_ev_key(at + span, start["day"]), repeat=repeat)
+        res["tz_unknown"] += start["guess"]
+        if rid_at:              # 되풀이 일정 가운데 하루만 바꾼 것
+            key = _ev_key(_ev_local(rid_at["dt"], rid_at["tz"]), rid_at["day"])
+            swaps[(uid, key)] = make(begin, key, True)
+            continue
+        res["masters"].add(uid)
+        rule = ics_rule(get("RRULE")[1], start) if len(p.get("RRULE", [])) == 1 and "RDATE" not in p else None
+        if rule is None:
+            res["skipped_rules"] += "RRULE" in p or "RDATE" in p
+            one[uid] = make(begin, "", False)
+            continue
+        out = set()             # 빼는 날 (EXDATE)
+        for params, value in p.get("EXDATE", []):
+            for v in value.split(","):
+                x = _ev_when(params, v, zones)
+                if x:
+                    out.add(_ev_key(_ev_local(x["dt"], x["tz"]), x["day"]))
+        got = [w for w in ics_expand(rule, start, lo, hi) if w.strftime("%Y-%m-%d") not in out]
+        got = [_ev_local(w, start["tz"]) for w in got]
+        got = [w for w in got if _ev_key(w, start["day"]) not in out]
+        res["out_of_range"] += not got
+        series += [(uid, _ev_key(w, start["day"]), make(w, _ev_key(w, start["day"]), True)) for w in got]
+    many = {(uid, key): ev for uid, key, ev in series}
+    for at, ev in swaps.items():
+        many.pop(at, None)
+        if ev is None:
+            res["gone"].add(hashlib.sha1("\n".join(at).encode("utf-8")).hexdigest()[:16])
+        elif res["lo"] <= ev["start"][:10] <= hi.isoformat():
+            many[at] = ev
+    rows = sorted(many.values(), key=lambda e: _ev_far(e, today))
+    res["capped"] = max(0, len(rows) - EVENTS_REPEAT_MAX)
+    res["events"] = list(one.values()) + rows[:EVENTS_REPEAT_MAX]
+    return res
+
+
+def _ev_far(ev, today):
+    """오늘에서 며칠 떨어졌나 (같으면 앞으로 올 일정이 먼저)."""
+    n = (datetime.date.fromisoformat(ev["start"][:10]) - today).days
+    return (abs(n), n < 0, ev["start"])
+
+
+def load_events():
+    """가져온 일정 (이른 것부터). 모양이 이상한 것은 뺀다."""
+    try:
+        with open(EVENTS_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log("unreadable:", EVENTS_PATH.name)
+        return []
+    items = d.get("events") if isinstance(d, dict) else None
+    out = []
+    for x in items if isinstance(items, list) else []:
+        if (isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "uid", "title", "start", "end", "place", "note"))
+                and isinstance(x.get("people"), list) and re.match(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$", x["start"])
+                and re.match(r"^\d{4}-\d\d-\d\d(T\d\d:\d\d)?$", x["end"])):
+            out.append(x)
+    return out
+
+
+def import_events(raw):
+    """일정 파일을 읽어 넣는다. 같은 일정(UID, 되풀이면 그때까지)은 새 내용으로 바꾸고, 이어 둔 기록은 그대로 둔다."""
+    today = events_today()
+    got = read_ics(raw, today)
+    with _events_lock:
+        have = {e["id"]: e for e in load_events()}
+        new = {e["id"]: e for e in got["events"]}
+        added = sum(1 for i in new if i not in have)
+        removed = 0
+        for i, e in list(have.items()):
+            if i in new or e.get("rid"):
+                continue
+            # 파일에서 없어진 때는 뺀다. 되풀이 일정의 지난 때는 펼치는 기간을 벗어났을 뿐이므로 남긴다
+            if i in got["gone"] or (e["uid"] in got["masters"] and not (e.get("repeat") and e["start"][:10] < got["lo"])):
+                del have[i]
+                removed += 1
+        for i, e in new.items():
+            old = have.get(i)
+            have[i] = dict(e, rid=old["rid"]) if old and old.get("rid") else e
+        rows = sorted(have.values(), key=lambda e: (not e.get("rid"), _ev_far(e, today)))
+        dropped = max(0, len(rows) - EVENTS_KEEP)
+        rows = sorted(rows[:EVENTS_KEEP], key=lambda e: (e["start"], e["title"]))
+        _write_list(EVENTS_PATH, "events", rows)
+    out = {k: int(got[k]) for k in ("skipped_rules", "cancelled", "capped", "out_of_range", "bad", "tz_unknown")}
+    return dict(out, added=added, updated=len(new) - added, removed=removed, dropped=dropped, total=len(rows))
+
+
+def event_last(ev):
+    """일정이 걸친 마지막 날. 자정에 끝나는 일정은 그 전날까지로 본다."""
+    if ev["end"].endswith("T00:00") and ev["end"] > ev["start"]:
+        return (datetime.date.fromisoformat(ev["end"][:10]) - datetime.timedelta(days=1)).isoformat()
+    return max(ev["end"][:10], ev["start"][:10])
+
+
+def events_view(lo="", hi=""):
+    """lo~hi (둘 다 그날까지, 비우면 끝없이) 에 걸친 일정. rid 는 그 기록이 아직 있을 때만 보낸다."""
+    items, out = load_events(), []
+    for e in items:
+        last = event_last(e)
+        if (not hi or e["start"][:10] <= hi) and (not lo or last >= lo):
+            rid = e.get("rid") or ""
+            out.append(dict(e, last=last, rid=rid if REC_ID_RE.match(rid) and rec_path(rid).is_file() else ""))
+    return {"events": out, "total": len(items), "max": EVENTS_KEEP}
+
+
+def clear_events(eid=None, uid=None):
+    """일정 하나(eid), 한 일정의 모든 때(uid), 또는 모두 지운다. 그런 일정이 없으면 KeyError."""
+    with _events_lock:
+        items = load_events()
+        left = [e for e in items if (e["id"] != eid if eid is not None else e["uid"] != uid)] if (eid, uid) != (None, None) else []
+        if (eid, uid) != (None, None) and len(left) == len(items):
+            raise KeyError(eid or uid)
+        _write_list(EVENTS_PATH, "events", left)
+
+
+def link_event(eid, rid):
+    """일정에 그 일정으로 만든 기록을 이어 둔다 (rid 가 비면 떼기). 그런 일정이나 기록이 없으면 KeyError."""
+    if rid and not rec_path(rid).is_file():
+        raise KeyError(rid)
+    with _events_lock:
+        items = load_events()
+        hit = [e for e in items if e["id"] == eid]
+        if not hit:
+            raise KeyError(eid)
+        hit[0]["rid"] = rid
+        _write_list(EVENTS_PATH, "events", items)
+
+
+# ---- 할 일의 기한을 날짜로 읽기, 일정 파일로 내보내기
+_DUE_NO = re.compile(r"지난|저번|작년|이후|매주|매달|매월|매일|격주|다음\s+[월화수목금토일]요일")
+_DUE_TAIL = re.compile(r"\s*(?:\([^)]*\))?\s*(?:오전|오후|아침|점심|저녁|밤|정오|낮)?\s*(?:\d{1,2}시(?:\s*(?:\d{1,2}분|반))?)?\s*$")
+_DUE_MD = r"(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*(?:일|$)"
+_DUE_FORMS = [      # (이름, 모양). 앞의 것부터 맞춰 본다
+    ("ymd", re.compile(r"(?<!\d)(\d{4})\s*(?:년|[-./])\s*(\d{1,2})\s*(?:월|[-./])\s*(\d{1,2})(?!\d)\s*일?")),
+    ("next_y", re.compile(r"내년\s*" + _DUE_MD)),
+    ("md", re.compile(_DUE_MD)),
+    ("month_d", re.compile(r"(이번\s?달|이달|다음\s?달|내달|익월)\s*(\d{1,2})\s*일")),
+    ("slash", re.compile(r"(?<![\d/.])(\d{1,2})/(\d{1,2})(?![\d/])")),
+    ("dot", re.compile(r"^\s*(\d{1,2})\.\s?(\d{1,2})\.?(?=\s*(?:\(|까지|$))")),
+    ("days", re.compile(r"(?<!\d)(\d{1,3})\s*일\s*(?:뒤|후|이내|안에|내)")),
+    ("weeks", re.compile(r"(?:(?<!\d)(\d{1,2})\s*주일?|일주일)\s*(?:뒤|후|이내|안에|내)")),
+    ("word", re.compile(r"내일\s?모레|모레|글피|내일|명일|오늘|금일")),
+    ("week", re.compile(r"(?:(다다음|다음|이번|차|금)\s?주\s*)?([월화수목금토일])요일")),
+    ("d", re.compile(r"(?<![\d월])(\d{1,2})일(?!\s*(?:간|째|차|동안|정도|마다|전|\d))")),
+]
+_DUE_WORDS = {"모레": 2, "글피": 3, "내일": 1, "명일": 1, "오늘": 0, "금일": 0}
+
+
+def _due_date(kind, m, base):
+    def on(y, mo, d):
+        return datetime.date(y, mo, d)
+
+    def ahead(mo, d):       # 해가 없으면 기준 날짜부터 처음 오는 그날 (2월 29일은 윤년까지)
+        for y in range(base.year, base.year + 5):
+            try:
+                if on(y, mo, d) >= base:
+                    return on(y, mo, d)
+            except ValueError:
+                if (mo, d) != (2, 29):
+                    raise
+        return None
+    day = datetime.timedelta(days=1)
+    if kind == "ymd":
+        return on(*(int(x) for x in m.groups()))
+    if kind == "next_y":
+        return on(base.year + 1, int(m.group(1)), int(m.group(2)))
+    if kind in ("md", "slash", "dot"):
+        return ahead(int(m.group(1)), int(m.group(2)))
+    if kind == "month_d":
+        n = base.year * 12 + base.month - 1 + (0 if m.group(1)[0] == "이" else 1)
+        return on(n // 12, n % 12 + 1, int(m.group(2)))
+    if kind == "days":
+        return base + day * int(m.group(1))
+    if kind == "weeks":
+        return base + day * 7 * int(m.group(1) or 1)
+    if kind == "word":
+        return base + day * _DUE_WORDS[re.sub(r"\s", "", m.group(0)).replace("내일모레", "모레")]
+    if kind == "week":
+        w = "월화수목금토일".index(m.group(2))
+        if not m.group(1):      # 기준 날짜부터 처음 오는 그 요일 (같은 요일이면 그날)
+            return base + day * ((w - base.weekday()) % 7)
+        return base + day * (w - base.weekday() + 7 * {"이번": 0, "금": 0, "다음": 1, "차": 1, "다다음": 2}[m.group(1)])
+    for n in range(12):         # '24일': 기준 날짜부터 처음 오는 24일
+        y, mo = divmod(base.year * 12 + base.month - 1 + n, 12)
+        try:
+            if on(y, mo + 1, int(m.group(1))) >= base:
+                return on(y, mo + 1, int(m.group(1)))
+        except ValueError:
+            pass
+    return None
+
+
+def parse_due(text, base, at_end=False):
+    """기한에 적힌 말을 날짜로. 알아볼 수 없으면 None. base: 기록의 날짜. at_end: 날짜가 글의 끝에 있을 때만."""
+    text = " ".join(unicodedata.normalize("NFKC", text or "").split())
+    if not text or _DUE_NO.search(text):
+        return None
+    if not at_end:
+        parts = [x for x in re.split(r"\s*(?:[~∼〜–]|부터)\s*", text) if x]
+        if len(parts) == 2:     # '12월 20일~24일': 기한은 끝나는 날
+            head = parse_due(parts[0], base)
+            return parse_due(parts[1], head or base) or head
+    for kind, form in _DUE_FORMS:
+        if at_end and kind in ("dot", "d", "days", "weeks"):
+            continue
+        for m in form.finditer(text):
+            if at_end and not _DUE_TAIL.match(text[m.end():]):
+                continue
+            try:
+                return _due_date(kind, m, base)
+            except (ValueError, OverflowError):     # 2월 30일 같은 날
+                return None
+    return None
+
+
+def dated_tasks(rec):
+    """할 일마다 {"n", "who", "what", "due"(적힌 말), "date"(날짜 또는 "")}. 줄은 화면의 parseTasks 처럼 읽는다."""
+    try:
+        base = datetime.date.fromisoformat(rec.get("date") or "")
+    except ValueError:
+        base = datetime.date.fromtimestamp(rec.get("created") or time.time())
+    out = []
+    for line in (((rec.get("docs") or {}).get("tasks") or {}).get("text") or "").splitlines():
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
+        line = line[1:] if line.startswith("|") else line
+        cells = [c.strip() for c in (line[:-1] if line.endswith("|") else line).split("|")]
+        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or re.match(r"^[-:\s]*$", "".join(cells)):
+            continue
+        what = STAMP_RE.sub("", cells[1]).replace("**", "").replace(KEY_MARK, "").strip()
+        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
+        date = parse_due(due, base)
+        if date is None and not due:        # 기한 칸이 비었으면 할 일 글의 '…까지' 바로 앞만 본다
+            for m in re.finditer("까지", what):
+                date = parse_due(what[max(0, m.start() - 24):m.start()], base, at_end=True)
+                if date:
+                    break
+        out.append({"n": len(out) + 1, "who": cells[0].replace("**", ""), "what": what, "due": due,
+                    "date": date.isoformat() if date else ""})
+    return out
+
+
+def ics_escape(text):
+    text = re.sub(r"\r\n?", "\n", str(text or ""))
+    text = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]", " ", text)
+    return text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def ics_fold(line):
+    """한 줄을 75바이트 안쪽으로 접는다. 한글 한 글자의 가운데에서 자르지 않는다."""
+    out, cur, size = [], "", 0
+    for ch in line:
+        n = len(ch.encode("utf-8"))
+        if size + n > 75:
+            out.append(cur)
+            cur, size = " ", 1
+        cur += ch
+        size += n
+    return "\r\n".join(out + [cur])
+
+
+def tasks_ics(rec):
+    """날짜를 알아본 할 일마다 종일 일정 하나. 많은 캘린더 앱이 할 일(VTODO)은 가져오지 않아서 일정(VEVENT)으로 쓴다."""
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Sorigul//%s//KO" % VERSION, "CALSCALE:GREGORIAN"]
+    for x in dated_tasks(rec):
+        if not x["date"]:
+            continue
+        day = datetime.date.fromisoformat(x["date"])
+        note = "소리글 기록: " + (rec.get("title") or "녹음") + ("\n적힌 기한: " + x["due"] if x["due"] else "")
+        lines += ["BEGIN:VEVENT", "UID:%s-task-%d@sorigul" % (rec["id"], x["n"]), "DTSTAMP:" + stamp,
+                  "DTSTART;VALUE=DATE:" + day.strftime("%Y%m%d"),
+                  "DTEND;VALUE=DATE:" + (day + datetime.timedelta(days=1)).strftime("%Y%m%d"),
+                  "SUMMARY:" + ics_escape("%s: %s" % (x["who"], x["what"])), "DESCRIPTION:" + ics_escape(note),
+                  "TRANSP:TRANSPARENT", "END:VEVENT"]
+    return "".join(ics_fold(l) + "\r\n" for l in lines + ["END:VCALENDAR"])
+
+
+# ----------------------------------------------------------------------------
 # 말한 사람 나누기 (1.4.0)
 # 공개 도구 sherpa-onnx (Apache 2.0) 의 화자 분리를 쓴다. 이 부품은 자기 onnxruntime 을 함께 들고 있어서
 # 받아쓰기 쪽 onnxruntime 과 한 프로세스에 같이 올리지 않고, 파이썬을 따로 띄워서 돌린다 (--diarize).
@@ -8380,6 +8958,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/ask/all":
                 touch()
                 return self._send(200, askall_view())
+            if path == "/api/events":
+                touch()
+                return self._events_get(q)
+            if path in ("/api/record/tasks.ics", "/api/record/tasks/dates"):
+                touch()
+                return self._tasks_ics(path, q)
             if path == "/api/record/slides.pptx":
                 touch()
                 return self._slides_pptx(q)
@@ -8453,6 +9037,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._slides_save(q)
             if path == "/api/record/import":
                 return self._record_import()
+            if path in ("/api/events/import", "/api/events/clear", "/api/events/link"):
+                return self._events_post(path)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
@@ -9324,6 +9910,65 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": str(e)})
         return self._send(200, {"ok": True, "slides": record_slides(rec)})
 
+    def _events_get(self, q):
+        """가져온 일정: /api/events?from=YYYY-MM-DD&to=YYYY-MM-DD (둘 다 그날까지. 빼면 끝없이)"""
+        lo, hi = q.get("from", ""), q.get("to", "")
+        for x in (lo, hi):
+            try:
+                if x and datetime.date.fromisoformat(x).isoformat() != x:
+                    raise ValueError(x)
+            except ValueError:
+                return self._send(400, {"error": "날짜가 올바르지 않아요."})
+        return self._send(200, events_view(lo, hi))
+
+    def _events_post(self, path):
+        """일정 파일 가져오기(몸통은 .ics 파일 그대로), 지우기({} | {id} | {uid}), 기록 잇기({id, rid})"""
+        if path == "/api/events/import":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                length = 0
+            if length <= 0 or length > EVENTS_MAX_BYTES:
+                self._drain()
+                return self._send(400, {"error": EVENTS_TOO_BIG if length > 0 else EVENTS_BAD})
+            try:
+                res = import_events(self.rfile.read(length))
+            except UserError as e:
+                return self._send(400, {"error": str(e)})
+            log("events imported:", "%(added)d new, %(updated)d updated, %(removed)d removed, %(total)d in all" % res)
+            return self._send(200, dict(res, ok=True))
+        bad = "요청이 올바르지 않아요."
+        data = self._read_json(64 * 1024, bad)
+        if data is None:
+            return None
+        if any(k in data and not isinstance(data[k], str) for k in ("id", "uid", "rid")):
+            return self._send(400, {"error": bad})
+        try:
+            if path == "/api/events/link":
+                if not data.get("id") or "rid" not in data:
+                    return self._send(400, {"error": bad})
+                link_event(data["id"], data["rid"])
+            else:
+                clear_events(data.get("id"), data.get("uid"))
+        except KeyError:
+            return self._send(404, {"error": "그 일정이나 기록을 찾지 못했어요."})
+        return self._send(200, {"ok": True, "total": len(load_events())})
+
+    def _tasks_ics(self, path, q):
+        """할 일을 일정 파일로: /api/record/tasks.ics?id= , 날짜를 알아본 할 일과 못 알아본 할 일의 수: /api/record/tasks/dates?id="""
+        try:
+            rec = load_record(q.get("id", ""))
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        rows = dated_tasks(rec)
+        dated = sum(1 for x in rows if x["date"])
+        if path == "/api/record/tasks/dates":
+            return self._send(200, {"dated": dated, "undated": len(rows) - dated, "tasks": rows})
+        if not dated:
+            return self._send(404, {"error": "날짜를 알아볼 수 있는 할 일이 없어요."})
+        return self._send(200, tasks_ics(rec), "text/calendar; charset=utf-8",
+                          {"Content-Disposition": disposition("tasks.ics", download_stem(rec) + "_할일.ics")})
+
     def _slides_pptx(self, q):
         """슬라이드 파일: /api/record/slides.pptx?id="""
         try:
@@ -9474,6 +10119,7 @@ class Handler(BaseHTTPRequestHandler):
         vocab = q.get("vocab", "0")
         auto = q.get("auto", "none")
         memo = q.get("memo") or ""
+        title = " ".join(CTRL_RE.sub(" ", q.get("title") or "").split())[:100]
         speakers = parse_speakers(q.get("speakers", ""))
         try:
             terms = clean_terms(q["terms"].split("\n")) if q.get("terms") else []
@@ -9519,7 +10165,8 @@ class Handler(BaseHTTPRequestHandler):
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
-                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1")
+                          auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
+                          title=title, event=(q.get("event") or "")[:64])
                 _current = job
         if busy:
             self._drain()

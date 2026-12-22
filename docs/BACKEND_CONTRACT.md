@@ -893,3 +893,42 @@ Names the record on request, hand-made titles included, whatever the setting is.
 
 ### Web version
 Awaited twins of `auto_title` and `run_title_job`. The title job leaves no `ai_inflight` mark.
+
+## Calendar files (일정 파일) — added after 1.5.0, VERSION not bumped
+No accounts, no network, no alerts. The user gives the app a standard iCalendar file (`.ics`) from whatever calendar app they use.
+Events live in `기록/_events.json` (`{"events": [...]}`), at most 2,000. Times are converted to this device's local time once, at import.
+
+### POST /api/events/import   (body = the .ics file, ≤ 2 MB; UTF-8, else CP949)
+-> `{"ok": true, "added", "updated", "removed", "total", "skipped_rules", "cancelled", "capped", "dropped", "out_of_range", "bad", "tz_unknown"}` (all numbers).
+400 with a Korean `error` when it is too big, not a calendar file, or has no events.
+- An event is known by its UID (plus the occurrence's original start for repeating ones); the same one is updated in place and keeps its `rid`.
+  Occurrences of an imported UID that the file no longer has are removed (`removed`), except linked ones and past ones that only left the window.
+- Repeats: `FREQ=DAILY|WEEKLY|MONTHLY` with `INTERVAL`, `COUNT`, `UNTIL`, `WKST`, weekly `BYDAY` (plain days), monthly `BYMONTHDAY` equal to the start day;
+  `EXDATE` and `RECURRENCE-ID` (one changed or cancelled day) are honoured. Expanded from 30 days ago to 180 days ahead, at most 500 per file
+  (nearest to today kept, the rest counted in `capped`); none in that window: `out_of_range`. Any other rule or `RDATE`: first date only, counted in `skipped_rules`.
+- `TZID`: `zoneinfo`; without zone data (the web version, an installed copy without `tzdata`) a short list of zones without summer time (Seoul, Tokyo, …) and
+  fixed-offset `VTIMEZONE`s still work. Anything else is read as local time, `tz_guess: true`, counted in `tz_unknown`.
+- `dropped`: over 2,000 in all, the ones farthest from today go first, linked ones last. `bad`: no readable `DTSTART`.
+
+### GET /api/events?from=YYYY-MM-DD&to=YYYY-MM-DD   (both days included; either may be left out)
+-> `{"events": [{"id", "uid", "title", "start", "end", "last", "all_day", "place", "people": [str], "note", "tz_guess", "repeat", "rid"}], "total", "max": 2000}`, earliest first.
+`start`/`end` are `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` for all-day events (`end` = last day). `last` = last day it covers. `total` counts all stored events.
+`rid` is the record made for the event, `""` when there is none or it was deleted. Bad dates: 400.
+
+### POST /api/events/clear   `{}` all, `{"id"}` one, `{"uid"}` one event with all its days -> `{"ok": true, "total"}`; 404 when not found
+### POST /api/events/link   `{"id", "rid"}` (`rid: ""` unlinks) -> `{"ok": true, "total"}`; 404 when the event or record is not found
+
+### POST /api/start: two more parameters
+`title=` (≤ 100 chars): the record's title instead of the file name; counts as typed by the user (`titled=1`). `event=`: an event id; the new record is linked to it
+(an id that is not found is ignored).
+
+### GET /api/record/tasks/dates?id=
+-> `{"dated": 2, "undated": 1, "tasks": [{"n", "who", "what", "due", "date": "YYYY-MM-DD"|""}]}`. The page asks this first to say how many to-dos are left out.
+### GET /api/record/tasks.ics?id=
+`text/calendar; charset=utf-8`, attachment: one all-day `VEVENT` per to-do with a date (`UID` = `<record id>-task-<n>@sorigul`). 404 when no to-do has a date.
+Dates are read from the due column (`parse_due`), or, when it is empty, from words right before `까지` in the task. Relative days and a missing year count from the record's `date`
+(the next such day on or after it). Not read: `다음 주`, `월말`, `연말`, `매주 …`, `다음 금요일` (without `주`), `지난 …`.
+
+### Page
+Calendar view of 내 기록: `#btn-events-import`, `#events-file`, `#events-msg`, `#btn-events-clear`, `#cal-day-events`; home: `#home-events`; new transcription dialog: `#new-title` (shown only when it was
+opened from an event); to-do tab: `#tasks-ics`, `#btn-tasks-ics`, `#tasks-ics-note`. Several files for one event get numbered titles and the event is linked to the first.
