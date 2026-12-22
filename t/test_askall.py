@@ -235,6 +235,97 @@ class Store(unittest.TestCase):
         self.assertEqual([x["id"] for x in s.load_askall()], ["e1"])
 
 
+class Thread(unittest.TestCase):
+    """이어서 묻기: 앞의 답이 읽은 기록을 남기기, 부탁, 지워도 이어지는 대화."""
+    # 이어서 묻기를 넣기 전의 코드가 보내던 요청의 몸통 (SHA-256): 두 기록에 묻기, 기록 없이 묻기
+    GOLD = ["2e3091089f2c43f1076a8242c398ccfc4c3706026bf0a66bc394bfdd94a21bf9", "d7249ddd30cea1663ca2ed277c32840566da94c5be9c663c6a6e7b7eaabe9f41"]
+
+    def setUp(self):
+        s.ASKALL_PATH.unlink(missing_ok=True)
+
+    def run_job(self, job):
+        sent, keep = [], {k: getattr(s, k) for k in ("ollama_stream", "start_ollama", "model_present", "refresh_ai_status")}
+
+        def stream(_job, _path, payload, on_item, timeout=3600):
+            sent.append(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+            on_item({"message": {"content": "답이에요."}})
+        s.ollama_stream, s.start_ollama, s.model_present, s.refresh_ai_status = stream, lambda: True, lambda *a: True, lambda: {"models": []}
+        try:
+            s.run_askall_job(job)
+        finally:
+            for k, v in keep.items():
+                setattr(s, k, v)
+        self.assertEqual(job.status, "done", job.error)
+        return sent
+
+    def test_without_after_the_request_is_the_same_as_before(self):
+        import hashlib
+        a, b = "20261219-130000-aaaaaa", "20261219-130001-bbbbbb"
+        write_record(s.RECORDS_DIR, a, "지어낸 회의", "[00:05] 참석자 1: 견적서는 금요일까지 보냅니다.\n\n[00:40] 참석자 2: 회의실은 제가 잡을게요.", 120,
+                     segments=[{"start": 0, "end": 1, "text": "가", "spk": 1}])
+        write_record(s.RECORDS_DIR, b, "지어낸 문서", "[p.1] 표지입니다.\n\n[p.2] 견적서 쓰는 법을 적었습니다.", 0, source="doc", pages=2)
+        try:
+            sent = self.run_job(s.AskAllJob("견적서는 언제까지 보내나요?", "m", {"kind": "all", "count": 2}, [b, a]))
+            sent += self.run_job(s.AskAllJob("물은 몇 도에서 끓나요?", "m", {"kind": "none", "count": 0}, []))
+        finally:
+            for rid in (a, b):
+                (s.RECORDS_DIR / (rid + ".json")).unlink()
+        self.assertEqual([hashlib.sha256(x).hexdigest() for x in sent], self.GOLD)
+
+    def test_earlier_sources_stay_as_candidates(self):
+        fill(s.RECORDS_DIR)
+        rids = ["2026120%d-100000-00000%d" % (i, i) for i in range(1, 9)]
+        for rid in rids:                    # 새 질문의 말이 모두 들어 있는 기록 여덟: 앞의 기록을 밀어낸다
+            write_record(s.RECORDS_DIR, rid, "담당 이야기", "[00:01] 담당은 돌아가며 정합니다. 담당 담당.", 9)
+        try:
+            prev = {"id": "p1", "thread": "p1", "q": "산책은 어디로 갔나요?", "a": "공원이요. [기록 1 00:05]",
+                    "sources": [{"n": 1, "rid": R_OTHER, "title": "산책 이야기", "date": "", "spans": [[5, 30]]}]}
+            q, every = "담당은 누구예요?", rids + [R_OTHER, R_LONG]
+            self.assertNotIn(R_OTHER, [x["rid"] for x in pick(q, every)])
+            job = s.AskAllJob(q, "m", {"kind": "all", "count": len(every)}, every, prev, [prev])
+            sent = [json.loads(x) for x in self.run_job(job)]
+            got = s.load_askall()[0]
+            self.assertIn(R_OTHER, [x["rid"] for x in got["sources"]])
+            self.assertEqual([x["n"] for x in got["sources"]], list(range(1, len(got["sources"]) + 1)))
+            self.assertLessEqual(len(got["sources"]), s.ASKALL_RECS)
+            p = sent[0]["messages"][-1]["content"]
+            self.assertIn("강아지와 공원을 걸었습니다", p)
+            self.assertIn("앞의 답에 나온 기록 번호는 지금 번호와 다릅니다.", p)
+            self.assertEqual([m["content"] for m in sent[0]["messages"][1:3]], ["산책은 어디로 갔나요?", "공원이요."])
+            self.assertEqual((got["after"], got["thread"]), ("p1", "p1"))
+            # 겹치는 말이 하나도 없어도 앞의 답이 읽은 곳은 남는다. 고른 범위 밖의 기록은 넣지 않는다
+            self.run_job(s.AskAllJob("Zebra?", "m", {"kind": "all", "count": 1}, [R_OTHER], dict(prev, q="Quokka?"), []))
+            self.assertEqual([x["rid"] for x in s.load_askall()[0]["sources"]], [R_OTHER])
+            self.assertEqual(self.run_job(s.AskAllJob("Zebra?", "m", {"kind": "all", "count": 1}, [R_SHORT], dict(prev, q="Quokka?"), [])), [])
+        finally:
+            for rid in rids:
+                (s.RECORDS_DIR / (rid + ".json")).unlink()
+
+    def test_free_question_has_the_rule_but_no_excerpts(self):
+        p = s.prompt_askfree("그럼 얼음은요?", [{"q": "물은 몇 도에서 끓나요?", "a": "100도요."}])
+        self.assertIn("앞에서 주고받은 대화에 이어지는 질문", p)
+        self.assertNotIn("뽑은 부분", p)
+        self.assertNotIn("근거", p)
+
+    def test_deleting_in_the_middle(self):
+        for i in range(1, 5):
+            s.add_askall(dict({"id": "e%d" % i, "q": "q%d" % i, "a": "a%d" % i, "made": i, "model": "m", "scope": {"kind": "all", "count": 1}, "sources": [],
+                               "thread": "e1"}, **({"after": "e%d" % (i - 1)} if i > 1 else {})))
+        chain = lambda: [t["q"] for t in s.ask_turns(s.load_askall(), s.load_askall()[0])]
+        self.assertEqual(chain(), ["q2", "q3", "q4"])
+        s.clear_askall("e3")
+        self.assertEqual(chain(), ["q1", "q2", "q4"])                       # 뒤의 것이 앞의 것에 이어진다
+        s.clear_askall("e1")
+        self.assertEqual(chain(), ["q2", "q4"])
+        left = s.load_askall()
+        self.assertEqual([(x["id"], x.get("after"), x["thread"]) for x in left], [("e4", "e2", "e1"), ("e2", None, "e1")])
+
+    def test_old_items_are_threads_of_one(self):
+        s.ASKALL_PATH.write_text(json.dumps({"items": [{"id": "o1", "q": "q", "a": "a", "scope": {}, "sources": []},
+                                                       {"id": "o2", "q": "q", "a": "a", "scope": {}, "sources": [], "after": 3, "thread": []}]}), encoding="utf-8")
+        self.assertEqual([(x["thread"], "after" in x) for x in s.load_askall()], [("o1", False), ("o2", False)])
+
+
 # ---------------------------------------------------------------------------- 서버
 def free_port():
     k = socket.socket()
@@ -360,7 +451,8 @@ class Api(unittest.TestCase):
         it = self.items()
         self.assertEqual(len(it), 1)
         it = it[0]
-        self.assertEqual(set(it), {"id", "q", "a", "made", "model", "scope", "sources"})
+        self.assertEqual(set(it), {"id", "q", "a", "made", "model", "scope", "sources", "thread"})
+        self.assertEqual(it["thread"], it["id"])
         self.assertEqual((it["id"], it["q"], it["a"], it["model"]), (job["id"], job["question"], job["answer"], "gemma3:4b"))
         src = {x["rid"]: x for x in it["sources"]}
         self.assertEqual(set(src), {R_LONG, R_SHORT, R_FOLD, R_DOC})
@@ -410,6 +502,27 @@ class Api(unittest.TestCase):
         self.assertEqual(len(it), n + 1)
         self.assertEqual((it[0]["scope"], it[0]["sources"]), ({"kind": "none", "count": 0}, []))
         self.assertEqual(it[0]["a"], "물은 해수면에서 100도에 끓어요.\n- 높은 산에서는 더 낮은 온도에서 끓어요.")   # 지어낸 표시는 뗐다
+
+    def test_3c_follow_up(self):
+        srv = self.srv
+        one, _ = self.ask(q="바깥 한빛물산 이야기는요?")
+        first = self.items()[0]
+        self.assertNotIn("after", first)
+        two, _ = self.ask(q="그럼 그건 누가 하기로 했어?", after=one["id"])
+        self.assertEqual((two["after"], two["thread"]), (one["id"], one["id"]))
+        it, chat = self.items()[0], srv.chats()[-1]
+        self.assertEqual((it["id"], it["after"], it["thread"]), (two["id"], one["id"], one["id"]))
+        self.assertIn(R_FOLD, [x["rid"] for x in it["sources"]])
+        self.assertEqual((chat["roles"], chat["turns"][0], chat["follow"]), (["system", "user", "assistant", "user"], "바깥 한빛물산 이야기는요?", True))
+        self.assertNotRegex(chat["turns"][1], r"\[기록 \d")
+        self.assertIn("한빛물산", chat["part"])
+        three, _ = self.ask(q="그럼 물은 몇 도에서 끓나요?", scope="none", after=two["id"])           # 범위를 바꿔도 대화는 이어진다
+        chat = srv.chats()[-1]
+        self.assertEqual((len(chat["turns"]), chat["follow"], chat["part"], three["thread"]), (4, True, "", one["id"]))
+        self.assertEqual(srv.post("/api/ask/all/clear", {"id": two["id"]})[0], 200)
+        self.assertEqual(self.items()[0]["after"], one["id"])
+        self.assertEqual(srv.post("/api/ask/all", {"q": "가", "after": two["id"]}), (404, {"error": s.ASK_AFTER_GONE}))
+        self.assertEqual(srv.post("/api/ask/all", {"q": "가", "after": []})[0], 400)
 
     def test_4_cancel_stores_nothing(self):
         n = len(self.items())

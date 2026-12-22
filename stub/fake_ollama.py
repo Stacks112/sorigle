@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """시험용 가짜 Ollama. 진짜 AI 대신 정해진 글을 조금씩 흘려보낸다."""
+import hashlib
 import json
 import re
 import sys
@@ -217,7 +218,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        req = json.loads(self.rfile.read(n).decode("utf-8"))
+        raw = self.rfile.read(n)
+        req = json.loads(raw.decode("utf-8"))
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson")
         self.end_headers()
@@ -241,6 +243,11 @@ class H(BaseHTTPRequestHandler):
                             "system": req["messages"][0]["role"] == "system", "head": prompt[:60],
                             "sys_head": req["messages"][0]["content"][:12],
                             "keep_alive": req.get("keep_alive"),
+                            "sha": hashlib.sha256(raw).hexdigest(),       # 요청의 몸통이 글자 하나까지 같은지 보는 데 쓴다
+                            "roles": [m["role"] for m in req["messages"]],
+                            "turns": [m["content"] for m in req["messages"][1:-1]],      # 이어서 묻기: 부탁 앞에 온 앞의 질문과 답
+                            "follow": "앞에서 주고받은 대화에 이어지는 질문입니다" in prompt,
+                            "part": prompt.split("[뽑은 부분]\n", 1)[1].split("\n[뽑은 부분 끝]", 1)[0] if "[뽑은 부분]\n" in prompt else "",
                             "lang": (LANG_ASK.search(prompt) or [None, ""])[1],       # 어느 언어로 쓰라고 했는지 ("" = 한국어)
                             "sys_lang": (re.search(r"답은 \S+\((English|日本語|中文)\)로", req["messages"][0]["content"]) or [None, ""])[1],
                             "title": "붙일 제목을 지으세요" in prompt,      # 기록 제목을 짓는 부탁인지

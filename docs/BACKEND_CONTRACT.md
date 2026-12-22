@@ -388,11 +388,12 @@ with `POST /api/settings {"minutes_style": ...}`).
 The page can ask a question about one record; the local AI answers from the transcript. Nothing leaves the device.
 
 ### POST /api/ask   (JSON body)
-`{"id": "<record id>", "q": "<question>", "model"?: "<tag>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"id": "<record id>", "q": "<question>", "model"?: "<tag>", "after"?: "<id of an earlier entry of this record>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
 - `q`: white space (newlines, tabs, repeated spaces) is collapsed to one space; empty -> 400
   `"물어볼 내용을 적어 주세요."`; longer than `ASK_Q_MAX` = 300 chars -> 400 `"질문은 300자까지 쓸 수 있어요."`.
 - `model`: same rule as `/api/ai/start` (bad -> 400 `"AI 모델 이름이 올바르지 않아요."`); missing/empty -> `ai.chosen`.
   The tag is remembered as `ai_model` like `/api/ai/start` does.
+- `after`: see "Continuing a question" below.
 - Unknown/bad id -> 404. Bad JSON -> 400 `"요청이 올바르지 않아요."`.
 - 409 while a transcription (`"지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."`), any AI job — documents or another
   question — (`"AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."`) or a speaker split runs. The reverse also holds:
@@ -415,7 +416,7 @@ The page can ask a question about one record; the local AI answers from the tran
 question is being answered.
 
 ### Record
-`GET /api/record` adds `"asks": [{"q", "a", "at" (unix s), "next": [str, ...]}, ...]` (`next` is `[]` for older entries), oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
+`GET /api/record` adds `"asks": [{"id", "q", "a", "at" (unix s), "next": [str, ...], "after"?, "thread"}, ...]` (`next` is `[]` for older entries; `id` is the id of the job that wrote the answer), oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
 Stored on disk under the same key; records without it give `[]`; malformed entries are skipped.
 
 ### How an answer is made (`run_ask_job`)
@@ -433,6 +434,29 @@ Stored on disk under the same key; records without it give `[]`; malformed entri
   the excerpts, say plainly when the recording does not contain the answer. `num_predict` = `ASK_TOKENS` = 400.
 - Cleanup (`clean_ask_answer`): unclosed stamps are closed, stamps past the duration are dropped (`drop_late_stamps`), and
   stamps further than `ASK_NEAR` = 30 s from every supplied chunk or summary stamp are dropped.
+
+### Continuing a question (이어서 묻기, 1.6.0) — the same for `/api/ask` and `/api/ask/all`, `scope: "none"` included
+- Request: `after` = the `id` of an earlier entry of the same list. Missing, `null` or `""` = a question of its own. Not text -> 400
+  `"요청이 올바르지 않아요."`; not in the list -> 404 `ASK_AFTER_GONE` (`"이어서 물을 답을 찾지 못했어요. 새로 물어봐 주세요."`). Without `after` the
+  request to the AI is unchanged, byte for byte.
+- Stored entry: `after` (that id, absent for a first question) and `thread` (the id of the thread's first entry, its own id for a first question).
+  Both are also in `ai_job` (`after` is `""` there for a first question). Entries from before get `thread` = their own `id` on reading; record
+  entries without an `id` get `old-<hash of time and question>`, the same on every reading. Malformed values are dropped the same way. The page
+  groups by `thread`. The record file (`.sorigul.json`) carries these fields.
+- `after` may name an entry that is gone (pushed out by the cap); `thread` may name a first entry that is gone. The chain then ends there. Removing
+  one entry with `/api/ask/all/clear` links the entries after it to the one before it (`thread` stays).
+- Turns (`ask_turns`): from the `after` entry back through its own `after`, at most `ASK_TURNS` = 3; each answer cut to `ASK_TURN_CHARS` = 500;
+  questions and answers together at most `ASK_THREAD_CHARS` = 1800, the oldest dropped first. Time, page and record marks are removed from the earlier
+  answers (record numbers are given anew for every question). Collected when the job starts.
+- To the AI: real turns between the system text and the prompt (`user` = earlier question, `assistant` = earlier answer), for the answer and for
+  the next-questions call. Web version: the same turns as one block in front of the prompt (`[앞의 대화]` … `[앞의 대화 끝]`, `ask_turn_block`).
+  One rule is added to the prompt (`ask_turn_rule`): the question may refer to the talk before; facts only from the excerpts (and summary).
+- Choosing excerpts (`ask_query(question, turns)`): the earlier questions' words are added at `ASK_PREV_WEIGHT` = 0.4 (halved for each step back);
+  pointing words (그럼, 그건, 그때 …) are ignored. Across records, the records the previous answer read and that are in the scope stay candidates:
+  the best excerpt of up to `ASKALL_KEEP_RECS` = 3 of them is taken first (the place it read before counts even with no word in common), then the
+  rest as usual. Numbers still go best match first.
+- Page: `#ask-after` / `#askall-after` ("앞의 답에 이어서 묻는 중 · “…”") with `#btn-ask-fresh` / `#btn-askall-fresh` (새로 묻기), `.js-ask-more` under each answer,
+  `.askthread` around a thread, `.askfollow` on its follow-ups. A suggested next question (`.js-ask-next`) sends its answer's id as `after`.
 
 ### Web version
 `sorigul_web.py` runs an awaited twin of `run_ask_job` through `web_ai_chat`. It writes no `ai_inflight` mark, so a tab that
@@ -853,7 +877,8 @@ Nothing usable -> asked once more, then `error` `REWRITE_NONE`. Web version: awa
 One question, many records (recordings and document records mixed). Builds on "Asking a recording"; nothing leaves the device.
 
 ### POST /api/ask/all   (JSON body)
-`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "scope"?: "none"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "scope"?: "none", "after"?: "<item id>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+- `after`: see "Continuing a question" above. The scope is that of the request, not of the earlier item.
 - `scope: "none"` asks without any record: no scan (no `notes` status), its own system text (`ASKALL_FREE_SYSTEM`: short Korean, say so when
   unsure) and prompt (`prompt_askfree`). Works with no records at all. Together with `folder` or `ids` -> 400. The answer is kept in the same
   list with `"scope": {"kind": "none", "count": 0}` and `"sources": []`; any record, time or page mark the model wrote is removed.
@@ -870,7 +895,7 @@ One question, many records (recordings and document records mixed). Builds on "A
 ### GET /api/ask/all
 -> `{"items": [...], "max": 50}`, newest first. One item:
 `{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids"|"none", "folder"?, "count"}, "sources": [{"n", "rid", "title",
-"date", "spans": [[start, end], ...] | "pages": [n, ...], "exists": bool}]}`.
+"date", "spans": [[start, end], ...] | "pages": [n, ...], "exists": bool}], "after"?, "thread"}`.
 - `sources` are the records whose excerpts the AI read, best match first; `n` is the number in the answer's cites. `spans` (seconds) for
   recordings, `pages` for document records. Title and date are copied when the answer is made. `exists` is worked out on reading, not stored.
 - Cites in `a`: `[기록 2 12:40]` / `[기록 2 1:02:03]` / `[기록 3 p.4]`, one place each, always pointing to an entry of `sources`.

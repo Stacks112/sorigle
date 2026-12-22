@@ -363,6 +363,29 @@ longScript = false;
   ok(req("POST", "/api/ask/clear", J({ id: rid }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.asks.length === 0, "clear empties the list");
 }
 
+// ---- 이어서 묻기 (질문 탭): 앞의 대화가 쌍둥이를 거쳐 부탁 앞에 붙는다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const ask = async (o) => {
+    const r = req("POST", "/api/ask", J(Object.assign({ id: rid }, o)), "application/json");
+    if (r.code !== 200) return r;
+    const j = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, "follow-up done");
+    req("POST", "/api/ai/reset");
+    return j;
+  };
+  const n0 = calls.chat.length;
+  const one = await ask({ q: "시안은 언제까지 주나요?" });
+  const two = await ask({ q: "그럼 그건 누가 해요?", after: one.id });
+  const c = calls.chat.slice(n0);
+  ok(c.length === 4 && !c[0].prompt.includes("앞의 대화") && !c[1].prompt.includes("앞의 대화") && c[0].prompt.startsWith("아래는 녹음을 받아쓴 글에서"), "follow-up: a plain question is sent as before");
+  ok(c[2].prompt.startsWith("[앞의 대화]\n물음: 시안은 언제까지 주나요?\n답: 시안은 다음 주 화요일까지 드리기로 했어요.\n[앞의 대화 끝]\n\n아래는 녹음을") && c[3].prompt.startsWith("[앞의 대화]\n"), "follow-up: the earlier turn goes in front, without its time marks: " + c[2].prompt.slice(0, 120));
+  ok(c[2].prompt.includes("앞의 답은 근거가 아닙니다") && c[2].prompt.split("[뽑은 부분]\n")[1].includes("시안을 드릴게요"), "follow-up: the rule is there and the passage is found with the earlier words");
+  const asks = req("GET", "/api/record?id=" + rid).json.asks;
+  ok(two.after === one.id && two.thread === one.id && asks.length === 2 && asks[0].id === one.id && !("after" in asks[0]) && asks[0].thread === one.id && asks[1].id === two.id && asks[1].after === one.id && asks[1].thread === one.id, "follow-up: stored with after and thread: " + JSON.stringify(asks));
+  ok((await ask({ q: "가", after: "없는것" })).code === 404 && (await ask({ q: "가", after: 1 })).code === 400, "follow-up: unknown or malformed after is refused");
+  ok(req("POST", "/api/ask/clear", J({ id: rid }), "application/json").json.asks.length === 0, "follow-up: cleared");
+}
+
 // ---- 번역본: 같은 AI 자리를 쓰고, 잠들었다 깨도 다시 옮기거나 문서를 다시 만들지 않는다 (ai_inflight 를 적지 않는다)
 {
   const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
@@ -593,14 +616,22 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   };
   const r1 = await start();
   let v = req("GET", "/api/record?id=" + r1);
-  ok(JSON.stringify(v.json.speaker_voices) === "[1,2]" && !/vecs|spk_voices|0\.9/.test(v.text), "voices: the record knows who has a voice, the vectors stay out of the response");
-  const disk = JSON.parse(new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + r1 + ".json")));
+  const readJson = (name) => JSON.parse(new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + name)));
+  const disk = readJson(r1 + ".json");
+  // 저장된 벡터의 수(소수)가 답의 어느 칸에든 있는지 본다. 글자 "0.9" 로 찾으면 …0.93 초에 적힌 시각(updated, created)에 걸려 가끔 실패했다
+  const nums = (o) => typeof o === "number" ? [o] : o && typeof o === "object" ? Object.values(o).flatMap(nums) : [];
+  const keys = (o) => o && typeof o === "object" ? (Array.isArray(o) ? [] : Object.keys(o)).concat(Object.values(o).flatMap(keys)) : [];
+  const secret = nums(disk.spk_voices.vecs).filter((n) => !Number.isInteger(n));
+  const leaks = (o) => keys(o).some((k) => /vec|spk_voices/.test(k)) || nums(o).some((n) => !Number.isInteger(n) && secret.some((s) => Math.abs(Math.abs(n) - Math.abs(s)) < 0.006));
+  ok(secret.length === 4 && leaks({ a: [{ b: secret[0] }] }) && leaks({ a: Number(secret[1].toFixed(2)) }) && leaks({ vec: [] }) && !leaks({ updated: 1798000010.93, count: 1 }), "voices: the leak check itself catches a vector number and lets a time through");
+  ok(JSON.stringify(v.json.speaker_voices) === "[1,2]" && !leaks(v.json), "voices: the record knows who has a voice, the vectors stay out of the response");
   ok(disk.spk_voices && disk.spk_voices.model === "web/test/v1" && disk.spk_voices.vecs["2"].length === 4, "voices: the vectors are kept in the browser's records folder with the model name");
   const rn = req("POST", "/api/record/speaker-name?id=" + r1 + "&n=2&name=" + encodeURIComponent("한빛나") + "&remember=1");
   ok(rn.code === 200 && rn.json.voice_saved === "한빛나", "voices: remembered while renaming " + rn.text);
   ok(py.FS.analyzePath("/sorigul/기록/_voices.json").exists, "voices: the list sits with the records (saved to browser storage)");
   const lst = req("GET", "/api/voices");
-  ok(lst.json.voices.length === 1 && lst.json.voices[0].name === "한빛나" && !/0\.9|vec/.test(lst.text), "voices: list shows names only");
+  ok(lst.json.voices.length === 1 && lst.json.voices[0].name === "한빛나" && Object.keys(lst.json.voices[0]).sort().join() === "count,name,updated" && Object.keys(lst.json).sort().join() === "max,on,voices" &&
+    nums(readJson("_voices.json")).some((n) => secret.some((s) => Math.abs(n - s) < 0.006)) && !leaks(lst.json), "voices: list shows names only");
   const r2 = await start();
   v = req("GET", "/api/record?id=" + r2).json;
   ok(JSON.stringify(v.speaker_auto) === JSON.stringify([{ n: 2, name: "한빛나" }]) && v.speaker_names[1].name === "한빛나" && /\] 한빛나: /.test(v.script), "voices: the second recording names the remembered voice");
@@ -691,6 +722,16 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   const free = req("GET", "/api/ask/all").json.items[0];
   ok(calls.chat.length === nFree + 1 && /모른다고/.test(calls.chat[nFree].system) && !calls.chat[nFree].prompt.includes("뽑은 부분"), "askall without records: one call with its own system text");
   ok(free.a === "물은 100도에 끓어요." && free.scope.kind === "none" && free.sources.length === 0, "askall without records: marks stripped, stored: " + JSON.stringify(free));
+  // 이어서 묻기: 앞의 답이 읽은 기록이 후보로 남는다
+  ok(post("/api/ask/all", { q: "그럼 얼음은요?", scope: "none", after: free.id }).code === 200, "askall follow-up without records: starts");
+  await ended("done", "askall follow-up without records done"); req("POST", "/api/ai/reset");
+  ok(calls.chat[nFree + 1].prompt.startsWith("[앞의 대화]\n물음: 물은 몇 도에서 끓나요?\n답: 물은 100도에 끓어요.\n[앞의 대화 끝]") && !/앞의 대화/.test(calls.chat[nFree].prompt), "askall follow-up without records: the earlier turn goes along");
+  ok(post("/api/ask/all", { q: "Zebra?", after: it.id }).code === 200, "askall follow-up: starts");
+  job = await ended("done", "askall follow-up done"); req("POST", "/api/ai/reset");
+  const fol = req("GET", "/api/ask/all").json.items[0], cf = calls.chat[nFree + 2];
+  ok(calls.chat.length === nFree + 3 && cf.prompt.startsWith("[앞의 대화]\n물음: 시안은 언제까지 주나요?") && !/\[기록 \d/.test(cf.prompt.split("[앞의 대화 끝]")[0]), "askall follow-up: earlier turn in front, its cites taken off");
+  ok(fol.sources.some((x) => x.rid === rid) && !fol.sources.some((x) => x.rid === did) && fol.after === it.id && fol.thread === it.id && job.thread === it.id, "askall follow-up: the record read before stays a candidate, a deleted one does not");
+  post("/api/ask/all/clear", { id: fol.id }); post("/api/ask/all/clear", { id: req("GET", "/api/ask/all").json.items[0].id });
   ok(post("/api/ask/all/clear", { id: free.id }).json.items.length === 2, "askall without records: cleared");
   ok(post("/api/ask/all/clear", { id: it.id }).json.items.length === 1 && post("/api/ask/all/clear", {}).json.items.length === 0, "askall: clear one, clear all");
 }

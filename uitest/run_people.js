@@ -25,6 +25,13 @@ const make = (rid, title, more) => Object.assign({ id: rid, title, filename: "�
   segments: [{ start: 0, end: 5, text: "초록 받침으로 정했어요.", spk: 1 }, { start: 10, end: 15, text: "물은 월요일에 줍니다.", spk: 2 }],
   docs: { summary: { text: "- 초록 받침 [00:00]" } }, folder: "", star: false, memo: "", audio: rid + ".m4a" }, more);
 
+// 이름과 표시가 문단마다 나오는 기록: 1번은 김하나, 2번은 최 과장으로 바꾸고 3번은 그대로 둔다
+const KW = "20261130-090000-abc123";
+const KW_LINES = [[1, "이하늘 님이 화분을 봐요. 김하나가 왔어요."], [2, "비료를 사고 화분을 옮겨요."], [3, "과장 광고는 그만해요. 김하나 씨 거름도 봐요."], [1, "이하늘가 비료를 줘요. 과장 말고요."],
+  [2, "거름이 좋고 화분이 커요. 참석자 3 말이 맞아요."], [3, "이하늘는 비료와 거름을 알아요. 과장이 심해요."], [1, "최 과장, 이하늘의 화분이에요."], [2, "네."], [3, "참석자 3 이에요."], [1, "좋아요."]];
+const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart(2, "0") + "] 참석자 " + x[0] + ": " + x[1]).join("\n\n"),
+  segments: KW_LINES.map((x, i) => ({ start: i * 5, end: i * 5 + 4, text: x[1], spk: x[0] })) };
+
 (async () => {
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK + "/Sorigul/app", { recursive: true }); fs.mkdirSync(RECS);
@@ -129,6 +136,20 @@ const make = (rid, title, more) => Object.assign({ id: rid, title, filename: "�
   await open(OLD);
   check("edits of the last record are saved on leaving", await waitRec(RID, r => r.people === "이하늘(초록상사), 박바다, 손님 넷"));
   check("old record: its text sits in the free box, nothing chosen", $("rec-people").value === "예전에 적은 이름" && chips("rec-attend").length === 0 && (await server("/api/record?id=" + OLD)).people === "예전에 적은 이름");
+
+  // ---- 자주 나온 낱말: 말한 사람, '참석자 N' 표시, 목록에서 고른 참석자의 이름은 세지 않는다
+  const kwRec = make(KW, "낱말 많은 회의", Object.assign({ docs: {}, duration: 60 }, KW_TALK));
+  fs.writeFileSync(RECS + KW + ".json", JSON.stringify(kwRec)); fs.writeFileSync(RECS + KW + ".m4a", "소리 아님");
+  await post("/api/record/speaker-name?id=" + KW + "&n=1&name=" + encodeURIComponent("김하나"));
+  await post("/api/record/speaker-name?id=" + KW + "&n=2&name=" + encodeURIComponent("최 과장"));
+  await open(KW);
+  const kw = () => Array.from(d.querySelectorAll("#script-kw-chips button.kw")).map(b => b.textContent);
+  check("frequent words: no speaker names, no 참석자 N labels", (await server("/api/record?id=" + KW)).script.split("김하나: ").length === 5 && !$("script-kw").hidden && kw().join() === "이하늘,화분,비료,과장,거름", kw());
+  type("rec-attend-add", "이하늘"); key($("rec-attend-add"), "Enter");
+  check("frequent words: a chosen attendee's name goes away too", await until(() => kw().join() === "화분,비료,과장,거름", 5000), kw());
+  await waitRec(KW, r => (r.people_ids || []).length === 1);
+  await open(OLD);
+  fs.rmSync(RECS + KW + ".json"); fs.rmSync(RECS + KW + ".m4a");        // 뒤의 시험이 기록의 수를 세므로 치운다
 
   // ---- 일정으로 받아쓰기
   w.sorigul.home();

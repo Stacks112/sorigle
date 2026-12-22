@@ -68,6 +68,9 @@ with tempfile.TemporaryDirectory() as d:
     check("시험용" not in html.split('id="quality"')[1].split("</div>")[0] and html.index('value="cohere"') < html.index('value="accurate"'), "Cohere 가 첫 선택지이고 시험용 글귀가 없음")
     check('<input id="file" type="file" multiple ' in html and html.count("function startNext()") == 1 and html.count('id="queue"') == 1,
           "여러 파일 차례로 받아쓰기: 설치판과 같은 코드가 그대로 실림")
+    fn = lambda page: page[page.index("function scriptWords("):page.index("function renderKeywords(")]
+    check(fn(html) == fn(app_before.decode("utf-8")) and html.count("scriptWords(rec, 10)") == 1 and "topWords((rec" not in html,
+          "자주 나온 낱말에서 사람 이름을 빼는 일은 설치판과 같은 코드")
     check("pickQuality: function (opts) { return L.pickQuality(opts, gpu); }" in backend, "기본 엔진은 그래픽 가속을 보고 정함")
 
     check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,

@@ -241,7 +241,7 @@ async def web_run_spk_job(job):
 # ----------------------------------------------------------------------------
 # AI 글 만들기 (요약, 회의록, 할 일)
 # ----------------------------------------------------------------------------
-async def web_ai_chat(job, prompt, max_tokens, live=True):
+async def web_ai_chat(job, prompt, max_tokens, live=True, turns=()):
     buf = []
     before = job.status
 
@@ -258,6 +258,7 @@ async def web_ai_chat(job, prompt, max_tokens, live=True):
             mark_ai_model(job.model)
 
     system, prompt = S.ai_prompt(job, prompt)     # 문서 기록이면 문서에 맞는 말로 (설치판 ai_chat 과 같다)
+    prompt = S.ask_turn_block(turns) + prompt     # 이어서 묻기: 브라우저 안의 AI에는 부탁을 한 덩어리로만 보내므로 앞의 대화를 그 앞에 붙인다
     cb = _proxy(on_event)
     try:
         res = await _call("chat", job.model, system, prompt, int(max_tokens), cb)
