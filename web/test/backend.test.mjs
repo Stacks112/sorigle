@@ -83,6 +83,12 @@ const bridge = {
       cb("piece", "1. 예산은 누가 보나요?\n2. 시안은 언제까지 주나요?\n- 목요일 모임은 어디서 하나요", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("여러 기록에서 질문과")) {   // 모든 기록에 묻기: 기록마다 첫 표시, 그리고 없는 기록
+      const seen = {};
+      for (const m of String(prompt).split("[뽑은 부분]")[1].split("[뽑은 부분 끝]")[0].matchAll(/\[기록 (\d+) ([^\]]+)\]/g)) if (!seen[m[1]]) seen[m[1]] = m[0];
+      cb("piece", "시안 이야기예요. " + Object.values(seen).join(" "), 0, 0); await sleep(2); cb("piece", " [기록 9 00:01]", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[질문]") && String(prompt).includes("[p.")) {   // 문서에 물어보기: 있는 쪽, 없는 쪽, 문서에 없는 시각
       cb("piece", "모임은 4월 첫째 주 토요일이에요. [p.2] [p.77] [00:04]", 0, 0);
       return JSON.stringify({ ok: true });
@@ -564,6 +570,44 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(req("GET", "/api/record/text?id=" + did + "&ts=0").text.indexOf("달빛 화단 모임 안내\n\n화단에") === 0, "web doc: text export without page marks");
   ok(req("GET", "/api/records").json.records.some((x) => x.id === did && x.doc && x.pages === 2), "web doc: listed with the page count");
   ok(req("POST", "/api/record/delete?id=" + did).code === 200, "web doc: delete");
+}
+
+// ---- 모든 기록에 묻기: 녹음과 문서에 한꺼번에 묻고, 답은 기록/_askall.json 에 남는다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (p, o) => req("POST", p, J(o), "application/json");
+  const ended = (st, what) => until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === st ? s : null; }, what);
+  req("POST", "/api/ai/reset");
+  const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, nChat = calls.chat.length, persist0 = calls.persist, work0 = calls.work.length;
+  const did = post("/api/doc/start", { name: "시안 안내", pages: [{ n: 1, text: "표지입니다." }, { n: 2, text: "시안을 그리는 차례를 적었습니다." }] }).json.id;
+  ok(req("GET", "/api/ask/all").json.items.length === 0, "askall: empty history");
+  ok(post("/api/ask/all", { q: " " }).code === 400 && post("/api/ask/all", { q: "시안", folder: "없는 폴더" }).code === 400, "askall: bad input refused");
+  ok(post("/api/ask/all", { q: "시안은 언제까지 주나요?", ids: [rid, did] }).code === 200, "askall: starts");
+  ok(post("/api/ask/all", { q: "또" }).code === 409 && post("/api/ask", { id: rid, q: "또" }).code === 409, "askall: one AI job at a time");
+  let job = await ended("done", "askall done");
+  ok(job.kinds.join() === "askall" && job.rid === "" && job.scope.kind === "ids" && job.scope.count === 2, "askall: job state");
+  ok(calls.chat.length === nChat + 1 && calls.chat[nChat].maxTokens === 400 && calls.chat[nChat].prompt.includes("[질문]\n시안은 언제까지 주나요?"), "askall: one call through the awaited twin");
+  let it = req("GET", "/api/ask/all").json.items[0];
+  const n = (id) => it.sources.find((x) => x.rid === id).n;
+  ok(it.a === job.answer && new RegExp("\\[기록 " + n(rid) + " \\d\\d:\\d\\d\\]").test(it.a) && it.a.includes("[기록 " + n(did) + " p.2]") && !it.a.includes("기록 9"), "askall: a recording and a document in one answer: " + it.a);
+  ok(calls.marks.filter(m => m[0] === "ai_inflight").length === marks0 && calls.work.slice(work0).join() === "true,false" && calls.persist > persist0, "askall: no resume mark, tab hint shown, storage saved");
+  ok(py.FS.analyzePath("/sorigul/기록/_askall.json").exists, "askall: history sits with the records");
+  req("POST", "/api/ai/reset");
+  ok(post("/api/ask/all", { q: "Zebra Quokka" }).code === 200, "askall: all records");
+  job = await ended("done", "askall not found");
+  ok(calls.chat.length === nChat + 1 && /찾지 못했어요/.test(job.answer), "askall: nothing in common, no AI call");
+  req("POST", "/api/ai/reset");
+  let rel; chatHold = new Promise((res) => { rel = res; });
+  post("/api/ask/all", { q: "시안" });
+  await until(() => calls.chat.length === nChat + 2, "askall reaches the AI");
+  req("POST", "/api/ai/cancel"); rel(); chatHold = null;
+  await ended("cancelled", "askall cancelled");
+  req("POST", "/api/ai/reset");
+  ok(req("GET", "/api/ask/all").json.items.length === 2, "askall: a cancelled question is not stored");
+  req("POST", "/api/record/delete?id=" + did);
+  it = req("GET", "/api/ask/all").json.items[1];
+  ok(it.sources.find((x) => x.rid === did).exists === false && it.sources.find((x) => x.rid === rid).exists === true, "askall: a deleted record is marked");
+  ok(post("/api/ask/all/clear", { id: it.id }).json.items.length === 1 && post("/api/ask/all/clear", {}).json.items.length === 0, "askall: clear one, clear all");
 }
 
 // ---- 공유용 파일과 기록 파일: 설치판과 같은 길로 나오고, 다시 가져오면 녹음 없는 새 기록이 된다

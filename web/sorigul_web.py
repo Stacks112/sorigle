@@ -340,6 +340,25 @@ async def _ask_job_wrap(job):
         _persist()
 
 
+async def _askall_job_wrap(job):
+    """모든 기록에 묻기: 질문 탭과 같다 (ai_inflight 표시를 적지 않아 끊기면 다시 묻지 않는다)."""
+    _working(True)
+    try:
+        await S.web_run_askall_job(job)
+    except Exception:
+        S.log("web askall job failed:", traceback.format_exc())
+        if job.active:
+            job.set(status="error", t_end=time.time(), error="AI가 답을 쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
+    finally:
+        _working(False)
+        _persist()
+
+
+async def web_ask_breath():
+    """기록을 하나 훑을 때마다 화면에 차례를 넘긴다 (기록이 많아도 화면이 멈추거나 '그만하기'가 안 먹지 않게)."""
+    await asyncio.sleep(0)
+
+
 async def _trans_job_wrap(job):
     """번역본 만들기: 질문처럼 ai_inflight 표시를 적지 않는다. 탭이 잠들어 끊기면 번역본은 남지 않고(반쯤 옮긴 글도
     남기지 않는다) 다시 열었을 때 이어서 옮기지도 않는다. 사용자가 '번역본 만들기'를 다시 누르면 된다."""
@@ -556,10 +575,14 @@ def install(bridge):
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
     S.web_run_ask_job = _async_twin(S.run_ask_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_ask_breath = web_ask_breath
+    S.web_run_askall_job = _async_twin(S.run_askall_job, [
+        ("ask_breath()", "await web_ask_breath()"), ("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_trans_job = _async_twin(S.run_trans_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_quiz_job = _async_twin(S.run_quiz_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_slides_job = _async_twin(S.run_slides_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     _ASYNC.update(run_job=web_run_job, run_spk_job=web_run_spk_job, run_ai_job=_ai_job_wrap, run_ask_job=_ask_job_wrap,
+                  run_askall_job=_askall_job_wrap,
                   run_trans_job=_trans_job_wrap, run_quiz_job=_quiz_job_wrap,
                   run_slides_job=_slides_job_wrap)
     web_refresh_ai_status()

@@ -56,6 +56,13 @@ def answer_for(prompt):
         return ("1. %s\n2) \"회의실 예약은 누가 하나요?\"\n- 다음 회의는 언제인가요\n"
                 "3. 회의실 예약은 누가 하나요?\n이 질문은 아주 길어서 사십 자를 훌쩍 넘어 버리기 때문에 빠져야 하는 질문인가요?\n"
                 "견적서 금액이 정리돼 있습니다.\n4. 견적서는 누구에게 보내나요?\n5. 예산은 얼마인가요?\n" % q)
+    if "여러 기록에서 질문과" in prompt and "[뽑은 부분]" in prompt:     # 모든 기록에 묻기: 기록마다 첫 표시, 없는 기록, 읽히지 않은 시각, 번호 없는 엉터리 시각
+        part = prompt.split("[뽑은 부분]", 1)[1].split("[뽑은 부분 끝]", 1)[0]
+        firsts = {}
+        for n, body in re.findall(r"\[기록 (\d+) ([^\]]+)\]", part):
+            firsts.setdefault(n, body)
+        lines = ["- 기록 %s에서 찾은 내용이에요. [기록 %s %s]" % (n, n, b) for n, b in sorted(firsts.items())]
+        return "견적서는 금요일까지 다시 보내기로 했어요. [기록 9 00:10]\n%s\n- 먼 곳이에요. [기록 1 9:59:59] [9:59:59]\n" % "\n".join(lines)
     if "[질문]" in prompt and "[뽑은 부분]" in prompt:     # 녹음에 물어보기: 뽑은 부분(없으면 요약)의 첫 시각과, 녹음보다 늦은 엉터리 시각을 붙인다
         part = prompt.split("[뽑은 부분]", 1)[1].split("[뽑은 부분 끝]", 1)[0]
         m = re.search(MARK, part) or re.search(MARK, prompt)

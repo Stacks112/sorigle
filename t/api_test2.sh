@@ -393,6 +393,11 @@ TQ=$($PY -I -B "$ROOT/t/test_ask.py" 2>&1)
 echo "$TQ" | grep -E '(FAIL|ERROR)' | head -5
 check "test_ask.py all passed" "$(echo "$TQ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== asking across records (t/test_askall.py, fake AI)"
+TQA=$($PY -I -B "$ROOT/t/test_askall.py" 2>&1)
+echo "$TQA" | grep -E '(FAIL|ERROR)' | head -5
+check "test_askall.py all passed" "$(echo "$TQA" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== bookmarks on script lines (t/test_marks.py)"
 TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
