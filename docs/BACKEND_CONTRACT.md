@@ -283,7 +283,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
 ## Settings
-### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full", "summary_heads": [str], "ai_title": true|false}` (defaults light / true / "" / fast / []; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`; summary forms add `summary_heads`)
+### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full", "summary_heads": [str], "ai_title": true|false, "doc_lang": "ko"|"en"|"ja"|"zh"}` (defaults light / true / "" / fast / []; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`; summary forms add `summary_heads`)
 ### POST /api/settings  partial JSON, e.g. `{"theme":"light"}` or `{"keep_audio":false}`
 - Unknown keys ignored. `theme` must be "dark"/"light", `keep_audio` must be bool, else
   400 `{"error":"설정이 올바르지 않아요."}`. Returns the full settings object. Other stored keys
@@ -935,7 +935,7 @@ Names the record on request, hand-made titles included, whatever the setting is.
 Awaited twins of `auto_title` and `run_title_job`. The title job leaves no `ai_inflight` mark.
 
 ## Calendar files (일정 파일) — added after 1.5.0, VERSION not bumped
-No accounts, no network, no alerts. The user gives the app a standard iCalendar file (`.ics`) from whatever calendar app they use.
+No accounts, no network. The user gives the app a standard iCalendar file (`.ics`) from whatever calendar app they use.
 Events live in `기록/_events.json` (`{"events": [...]}`), at most 2,000. Times are converted to this device's local time once, at import.
 
 ### POST /api/events/import   (body = the .ics file, ≤ 2 MB; UTF-8, else CP949)
@@ -972,3 +972,42 @@ Dates are read from the due column (`parse_due`), or, when it is empty, from wor
 ### Page
 Calendar view of 내 기록: `#btn-events-import`, `#events-file`, `#events-msg`, `#btn-events-clear`, `#cal-day-events`; home: `#home-events`; new transcription dialog: `#new-title` (shown only when it was
 opened from an event); to-do tab: `#tasks-ics`, `#btn-tasks-ics`, `#tasks-ics-note`. Several files for one event get numbered titles and the event is linked to the first.
+
+### Event notices (page only, no server part)
+Shown only while the app is open. `checkEvents()` runs from the existing state poll, at most every 30 s; today's events are read again every 5 min.
+- `eventStage(e, now)`: `"b"` from 10 min before the start until the start, if the event was not told yet; `"s"` from the start until 5 min after it, if the start was not told
+  yet. Never for all-day events, events of another day, events with a `rid`, or while a recording is in progress. A recording or upload started from the event marks both as told.
+- What was told is kept as `{<event id>: "b"|"s"|"bs"}` in memory and in `sessionStorage` `sorigul.eventTold`, so an event is told at most twice.
+- `#event-notice` holds one card per event (`data-event`) with 녹음 시작 (= 이 일정으로 녹음) and 닫기; a card goes away 30 min after the start or when a recording starts.
+- `#set-event-notify` (settings, off by default) is kept as `eventNotify` in `localStorage` `sorigul.newOptions`, because the permission belongs to the browser too.
+  `Notification.requestPermission()` is called only from that switch. Refused or not supported -> the switch goes back and `#event-notify-note` says so.
+
+## Language of the AI documents (요약 언어) — added after 1.5.0, VERSION not bumped
+`doc_lang`: `ko` (default) | `en` | `ja` | `zh`, for 요약 (all forms), 회의록 and 할 일. The page's own labels stay Korean.
+- Record: `doc_lang` (new records get the setting; a record without it is Korean), `docs.<kind>.lang` = the language that document was written in (missing = Korean).
+  Both are in `GET /api/record` and in the record file. `ai_job` in `/api/state` has `doc_lang`.
+- Setting `doc_lang` (in `/api/settings`; other values -> 400 `"설정이 올바르지 않아요."`): the last choice.
+- `POST /api/record/save` `{"doc_lang": "en"}`: kept on the record and as the setting. Other values -> 400 `"쓰는 언어를 다시 골라 주세요."`. Nothing is written again by itself.
+- `POST /api/ai/start` `&doc_lang=` (optional; default = the record's). Bad -> 400 as above.
+- `POST /api/start` `&doc_lang=` (optional; default = the setting; when given it becomes the setting). Bad -> 400 `"설정이 올바르지 않아요."`. `/api/doc/start` uses the setting.
+- `kinds=translate` into the language a document has in `docs.<of>.lang` -> 409 `"이 글은 이미 영어로 쓰여 있어서 번역하지 않아도 돼요."`. Documents without `lang` are translated as before.
+- `kinds=rewrite` writes in the language of the document it is made from. Quiz, slides, titles and answers stay Korean.
+
+### How it is done
+- Prompts stay Korean. For another language the headings and fixed words inside the prompt come from the table `DOC_LANG[lang]["words"]` (`lw(lang, "한눈에 보기")` = `At a glance`),
+  and `lang_ask(lang)` adds one block (`[쓰는 언어]`) at the end; `ai_prompt` then also changes 한국어 in the system text. With `ko` every prompt is unchanged, byte for byte
+  (`GOLDEN` in `t/test_doc_lang.py`).
+- Long recordings: the notes and to-do notes read from the script stay Korean whatever the language, so changing it does not read the script again. The digest (`prompt_part`) and
+  everything after it is in the chosen language; the kept `digest` depends on it. 요약 and 회의록 take over an existing 할 일 only when it is in the same language.
+- Reading: `clean_doc` puts headings and `- 없음` lines the model left in Korean, or in another case, into the table's words (`lang_lines`). `fit_form`, `parse_part` (결정 / 일정 marks and the
+  words that give them away), `clean_tasks` (placeholders and due words of that language) take `lang`. `task_rows`, `task_people`, `md_tasks`, `md_doc`, `dated_tasks`, `trans_units`,
+  `title_source`, `rewrite_source` know the fixed words of every language (`said`). To-do rows keep `담당자 | 할 일 | 기한 | 시각`; without an owner the cell is `미정` / `TBD` / `未定` / `待定`.
+- Due dates for the calendar file: `due_words` turns English, Japanese and Chinese dates into the Korean forms `parse_due` reads (`Friday`, `Dec 24`, `来週の月曜日`, `周五` …; `next Friday` and `every …` are not read).
+- The headings of `custom` (내 틀) are the user's own words and are not translated.
+- Web version: the same functions through the awaited twins; the `ai_inflight` mark carries `lang`, and `L.missingDocs(record, kinds, form, lang)` counts a document in another language as missing.
+- Page: `#lang-row` (`#doc-lang`, `#doc-lang-note`) on the three document tabs, `#auto-lang-field` / `#auto-lang` in the new transcription dialog, `English로 씀` in `#doc-note`.
+
+## Editing one script line — added after 1.5.0, page only
+`button.line-btn` on every row of `#script-rows` opens a field for that line's words (`lineOpen` / `lineEnd`). It is saved as a whole `script` through `/api/record/save`, so
+`follow_script` maps it: same stamps and speakers, one changed line, so the new words go to that line's segments and `script_edited_loose` stays false. Empty text is refused. Line breaks become
+spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the start of a line without its own mark get a space. Document records: one paragraph is one row; its page's segment follows.

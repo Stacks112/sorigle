@@ -16,7 +16,71 @@ MARK = r"\[(?:(?:\d{1,2}:)?\d{1,2}:\d{2}|p\.\d{1,4})\]"    # 녹음의 시각 �
 TRANS_TAGS = {"English": "EN", "日本語": "JA", "简体中文": "ZH", "한국어": "KO"}
 
 
+# 다른 언어로 쓰라는 부탁([쓰는 언어])에 하는 답. 작은 모델이 할 만한 실수(한국어로 남긴 소제목, 대소문자, 비슷한 말, 엉뚱한 시각)를 섞는다.
+LANG_ASK = re.compile(r"\[쓰는 언어\]\n답은 모두 \S+\((English|日本語|中文)\)로 쓰세요")
+LANG_ANSWERS = {
+    "English": {
+        "part": "## Quote and dates\n- They will resend the quote [00:12]\n- **Decision:** Send the quote by Friday [00:12]\n- Schedule: The next meeting is on Monday [9:59:59]\n- Jiho books the room [00:22]\n- unfinished line\n",
+        "lead": "- The quote will be sent again.\n- The next meeting is on Monday.\n",
+        "tasks": "Owner | Task | Due | Time\nMinji | Resend the quote | Friday | Resend the quote [00:10]\nTo be determined | Review the slides | None | -\nJiho | Book the room | - | he offered\nMinji | resend the quote | - | -\nMinji | Call the client | December 15 | -\n",
+        "minutes": "# 회의록\n- Meeting: Test\n- 일시: 확인 필요\n- Attendees: [To be confirmed]\n\n## AGENDA\n1. Quote [00:00]\n\n## Discussion\nThey will resend the quote. [00:03]\n\n## 결정 사항\n- Send the quote by Friday [00:03]\n\n## Action items\n- Minji / Resend the quote / Friday [00:03]\n\n## Upcoming dates and other notes\n- 확인 필요\n",
+        "summary": "## 한눈에 보기\nThey talked about the quote. [00:00]\n\n## Quote\n- Resend the quote [00:03]\n\n## decisions\n- 없음\n\n## Next steps\n- Minji: Resend the quote (due: Friday) [00:06]\n",
+        "style": "Weekly results\n\n1. Agenda\n a. Quote [00:00]\n",
+        "form": ("Here is the summary.", "%s details", "late line", "Extra", "Not in the form"),
+        "mail": "Here is the draft:\n**Subject:** Quote meeting [00:03]\n\nHello,\n* We will resend the quote by Friday. [00:03]\n\nThank you.\n",
+        "messenger": "Sure, here is a short message:\n**Decision:** We resend the quote by Friday. [00:03]\n- Jiho books the room\n",
+    },
+    "日本語": {
+        "part": "## 見積もりと日程\n- 見積書を送り直す [00:12]\n- 決定：金曜日までに見積書を送る [00:12]\n- 次回の会議は月曜日 [9:59:59]\n- 会議室は佐藤さんが予約する [00:22]\n- 書きかけ\n",
+        "lead": "- 見積書を送り直すことになった。\n- 次回の会議は月曜日。\n",
+        "tasks": "担当者 | タスク | 期限 | 時刻\n田中 | 見積書を送り直す | 金曜日 | 見積書を送り直す [00:10]\n未定 | 資料を見直す | なし | -\n佐藤 | 会議室を予約する | - | 引き受けた\n田中 | 取引先に電話する | 12月15日 | -\n",
+        "minutes": "# 議事録\n- 会議名: テスト\n- 日時: 要確認\n- 참석자: 田中\n\n## 議題\n1. 見積もり [00:00]\n\n## 논의 내용\n見積書を送り直す。[00:03]\n\n## 決定事項\n- 金曜日までに送る [00:03]\n\n## タスク\n- 田中 / 見積書 / 金曜日 [00:03]\n\n## 今後の予定とその他\n- 확인 필요\n",
+        "summary": "## ひと目でわかる要点\n見積もりの話をした。[00:00]\n\n## 見積もり\n- 送り直す [00:03]\n\n## 결정된 것\n- 없음\n\n## 次にやること\n- 田中: 見積書を送る (期限: 金曜日) [00:06]\n",
+        "style": "週次の結果\n\n1. 議題\n ア. 見積もり [00:00]\n",
+        "form": ("まとめました。", "%sの内容", "遅い時刻の行", "おまけ", "型にない小見出し"),
+        "mail": "以下は下書きです：\n件名：見積もりの会議 [00:03]\n\nこんにちは。\n* 金曜日までに見積書を送り直します。[00:03]\n",
+        "messenger": "はい、短い文です。\n決定：金曜日までに見積書を送ります。[00:03]\n- 会議室は佐藤さん\n",
+    },
+    "中文": {
+        "part": "## 报价和日程\n- 重新发送报价单 [00:12]\n- 决定：周五之前发送报价单 [00:12]\n- 下次会议是周一 [9:59:59]\n- 小李预订会议室 [00:22]\n- 没写完\n",
+        "lead": "- 决定重新发送报价单。\n- 下次会议是周一。\n",
+        "tasks": "负责人 | 待办事项 | 期限 | 时间\n小王 | 重新发送报价单 | 周五 | 重新发送报价单 [00:10]\n待定 | 检查资料 | 无 | -\n小李 | 预订会议室 | - | 他来负责\n小王 | 给客户打电话 | 12月15日 | -\n",
+        "minutes": "# 会议纪要\n- 会议名称: 测试\n- 时间: 待确认\n- 참석자: 小王\n\n## 议题\n1. 报价 [00:00]\n\n## 讨论内容\n重新发送报价单。[00:03]\n\n## 결정 사항\n- 周五之前发送 [00:03]\n\n## 待办事项\n- 小王 / 报价单 / 周五 [00:03]\n\n## 后续安排及其他\n- 확인 필요\n",
+        "summary": "## 内容速览\n讨论了报价。[00:00]\n\n## 报价\n- 重新发送 [00:03]\n\n## 결정된 것\n- 없음\n\n## 下一步\n- 小王: 发送报价单 (期限: 周五) [00:06]\n",
+        "style": "每周结果\n\n1. 议题\n 甲. 报价 [00:00]\n",
+        "form": ("整理如下。", "%s的内容", "太晚的时间", "多余", "格式里没有的小标题"),
+        "mail": "以下是邮件草稿：\n主题：报价会议 [00:03]\n\n您好。\n* 周五之前重新发送报价单。[00:03]\n",
+        "messenger": "好的，简短消息如下。\n决定：周五之前发送报价单。[00:03]\n- 小李预订会议室\n",
+    },
+}
+
+
+def lang_answer(prompt, own):
+    a = LANG_ANSWERS[own]
+    if "[만든 글]" in prompt:
+        return a["mail" if "메일로 보낼 글" in prompt else "messenger"]
+    if "소제목은 아래에 적힌 것만" in prompt:     # 요약 틀: 부탁에 적힌 소제목마다 한 줄 (마지막은 비운다)
+        first, ask = prompt.split("소제목은 아래에 적힌 것만", 1)
+        heads, m = re.findall(r"^## (.+)$", ask, re.M), re.search(MARK, first)
+        out = [a["form"][0]]
+        for h in heads[:-1]:
+            out += ["## " + h.upper(), "- %s %s" % (a["form"][1] % h, m.group(0) if m else ""), "- %s [9:59:59]" % a["form"][2], ""]
+        return "\n".join(out + ["## " + heads[-1], "", "## " + a["form"][3], "- " + a["form"][4]]) + "\n"
+    if "주제별로 묶어 정리하세요" in prompt:
+        return a["part"]
+    if "세 줄만 쓰세요" in prompt:
+        return a["lead"]
+    if "담당자 | 할 일 | 기한 |" in prompt:
+        return a["tasks"]
+    if "[예전 회의록 보기]" in prompt:
+        return a["style"]
+    return a["minutes" if "이 내용으로 회의록을 쓰세요" in prompt else "summary"]
+
+
 def answer_for(prompt):
+    ask = LANG_ASK.search(prompt)
+    if ask:
+        return lang_answer(prompt, ask.group(1))
     if "붙일 제목을 지으세요" in prompt:     # 기록 제목: 군더더기를 섞은 짧은 제목. 정리한 글에 '…제목'이 있으면 쓸 수 없는 답
         part = prompt.split("[정리한 글]", 1)[1].split("[정리한 글 끝]", 1)[0]
         if "빈 제목" in part:
@@ -177,6 +241,8 @@ class H(BaseHTTPRequestHandler):
                             "system": req["messages"][0]["role"] == "system", "head": prompt[:60],
                             "sys_head": req["messages"][0]["content"][:12],
                             "keep_alive": req.get("keep_alive"),
+                            "lang": (LANG_ASK.search(prompt) or [None, ""])[1],       # 어느 언어로 쓰라고 했는지 ("" = 한국어)
+                            "sys_lang": (re.search(r"답은 \S+\((English|日本語|中文)\)로", req["messages"][0]["content"]) or [None, ""])[1],
                             "title": "붙일 제목을 지으세요" in prompt,      # 기록 제목을 짓는 부탁인지
                             "memo": prompt.split("[참고]\n", 1)[1].split("\n[참고 끝]", 1)[0] if "[참고]\n" in prompt else ""})
                 if req.get("model") not in MODELS:

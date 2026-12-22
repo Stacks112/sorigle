@@ -300,6 +300,7 @@ def _ai_mark(job):
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
             "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
+            "lang": getattr(job, "doc_lang", "ko"),
             "t": int(time.time() * 1000)}))
     except Exception:
         pass
