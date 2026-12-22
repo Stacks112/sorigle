@@ -117,6 +117,33 @@ class Parse(unittest.TestCase):
             dst = own[:-1] + ["BEGIN:DAYLIGHT", "TZOFFSETTO:+0630", "END:DAYLIGHT", "END:VTIMEZONE"]
             self.assertEqual(one("DTSTART;TZID=Garden Time:20261212T160000", dst), ("2026-12-12T16:00", True, 1))
 
+    def test_windows_without_zone_data(self):
+        """윈도우 설치판: zoneinfo 는 있지만 시간대 자료(tzdata 꾸러미, 시스템의 자료 폴더)가 없다. 새 파이썬에서 그 모습 그대로 읽어 본다."""
+        body = ics(["UID:a@test", "DTSTART;TZID=Asia/Seoul:20261212T160000"], ["UID:b@test", "DTSTART;TZID=Korea Standard Time:20261212T160000"],
+                   ["UID:c@test", "DTSTART;TZID=Asia/Shanghai:20261212T160000"], ["UID:d@test", "DTSTART:20261212T160000Z"],
+                   ["UID:e@test", "DTSTART;TZID=America/New_York:20261212T160000"],
+                   ["UID:f@test", "DTSTART;TZID=Asia/Seoul:20261207T090000", "RRULE:FREQ=WEEKLY;COUNT=2"])
+        code = """if 1:
+            import json, sys
+            sys.modules["tzdata"] = None
+            sys.path.insert(0, sys.argv[1])
+            import zoneinfo
+            zoneinfo.reset_tzpath(to=[])
+            try:
+                zoneinfo.ZoneInfo("Asia/Seoul")
+                raise SystemExit("zone data is still there")
+            except zoneinfo.ZoneInfoNotFoundError:
+                pass
+            import datetime, sorigul as s
+            r = s.read_ics(sys.stdin.buffer.read(), datetime.date(2026, 12, 12))
+            print(json.dumps([sorted([e["uid"][0], e["start"], e["tz_guess"]] for e in r["events"]), r["tz_unknown"]]))
+        """
+        out = subprocess.run([sys.executable, "-I", "-c", code, str(APP)], input=body, stdout=subprocess.PIPE, timeout=60)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(json.loads(out.stdout), [[
+            ["a", "2026-12-12T16:00", False], ["b", "2026-12-12T16:00", False], ["c", "2026-12-12T17:00", False], ["d", "2026-12-13T01:00", False],
+            ["e", "2026-12-12T16:00", True], ["f", "2026-12-07T09:00", False], ["f", "2026-12-14T09:00", False]], 1])
+
     def test_zone_data(self):
         try:
             import zoneinfo

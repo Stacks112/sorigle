@@ -2218,7 +2218,8 @@
   function deleteRecord(r) {
     if (!confirm("‘" + (r.title || "녹음") + "’ 기록을 지울까요? 녹음과 글을 그대로 휴지통에 30일 동안 두었다가 완전히 지워요. 그 전에는 내 기록의 휴지통에서 되살릴 수 있어요.")) return;
     postJSON("/api/record/delete?id=" + enc(r.id)).then(function (res) {
-      if (!res.ok) toast(res.j.error || "지우지 못했어요."); else toast("기록을 휴지통으로 옮겼어요.", "되살리기", function () { restoreRecord(r); });
+      if (!res.ok) toast(res.j.error || "지우지 못했어요.");
+      else { releaseAudio(r.id); toast("기록을 휴지통으로 옮겼어요.", "되살리기", function () { restoreRecord(r); }); }
       loadRecords();
     }).catch(function () { toast("지우지 못했어요."); });
   }
@@ -4183,8 +4184,9 @@
   }
 
   // ---------------------------------------------------------------- 다시 듣기
-  var audio = $("audio");
+  var audio = $("audio"), audioOf = "";      // audioOf: 재생 막대에 걸려 있는 녹음의 기록 id
   function setupAudio() {
+    audioOf = rec && rec.has_audio ? rec.id : "";
     $("audio-note").classList.add("hidden");
     $("script-rows").classList.toggle("playable", !!(rec && rec.has_audio));
     if (rec && rec.has_audio) {
@@ -4198,6 +4200,12 @@
     }
   }
   function stopAudio() { try { if (!audio.paused) audio.pause(); } catch (e) {} }
+  // 지운 기록의 녹음을 놓아준다: 멈춰 두기만 하면 서버가 파일을 연 채로 있어서, 윈도우에서는 휴지통을 비울 때 그 녹음이 지워지지 않는다
+  function releaseAudio(id) {
+    if (audioOf !== id) return;
+    audioOf = ""; stopAudio(); audio.removeAttribute("src");
+    try { audio.load(); } catch (e) {}
+  }
   function canPlay() { return !!(rec && rec.has_audio && shown($("player"))); }
   function seekTo(t, play) {
     if (canPlay()) {
