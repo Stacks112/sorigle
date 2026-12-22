@@ -6,6 +6,8 @@
 요약·회의록·할 일은 이 컴퓨터에 설치한 무료 AI 프로그램(Ollama)에게 시킵니다.
 녹음 파일과 글은 밖으로 나가지 않습니다.
 """
+import collections
+import difflib
 import hashlib
 import html
 import importlib.util
@@ -119,24 +121,31 @@ def fmt_srt_time(t):
 
 
 def build_paragraphs(segments, gap=2.0, soft_len=300, hard_len=600):
-    """짧은 조각들을 문단으로 묶는다. 말이 2초 이상 끊기거나, 문단이 길어지거나, 말한 사람이 바뀌면 새 문단."""
+    """짧은 조각들을 문단으로 묶는다. 말이 2초 이상 끊기거나, 문단이 길어지거나, 말한 사람이 바뀌면 새 문단.
+    글을 고친 기록은 문단이 시작하는 조각에 "p" 가 적혀 있어(follow_script) 글 길이가 달라져도 그 자리에서만 나눈다.
+    문단마다의 "i" 는 첫 조각의 번호."""
     paras = []
     cur = None
-    for s in segments:
+    fixed = any(s.get("p") for s in segments)
+    new = False
+    for i, s in enumerate(segments):
+        new = new or bool(s.get("p"))
         text = (s.get("text") or "").strip()
         if not text:
             continue
         spk = s.get("spk") if isinstance(s.get("spk"), int) else None
         if cur is None:
-            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk}
+            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk, "i": i}
+            new = False
             continue
         length = sum(len(t) for t in cur["texts"])
         last = cur["texts"][-1]
         ends_sentence = last[-1] in ".?!。？！…"
-        if (spk != cur["spk"]) or (s["start"] - cur["end"] >= gap) or (length >= soft_len and ends_sentence) \
-                or length >= hard_len:
+        if new if fixed else (spk != cur["spk"]) or (s["start"] - cur["end"] >= gap) \
+                or (length >= soft_len and ends_sentence) or length >= hard_len:
             paras.append(cur)
-            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk}
+            cur = {"start": s["start"], "end": s["end"], "texts": [text], "spk": spk, "i": i}
+            new = False
         else:
             cur["texts"].append(text)
             cur["end"] = s["end"]
@@ -1295,6 +1304,7 @@ def record_view(rec):
     v = {k: rec.get(k) for k in ("id", "title", "filename", "created", "date", "people", "duration", "script")}
     v["docs"] = {k: (rec.get("docs") or {}).get(k) or {"text": ""} for k in DOC_KINDS}
     v["has_segments"] = bool(rec.get("segments"))
+    v["script_edited_loose"] = script_loose(rec)           # 고친 글 가운데 시각과 맞추지 못한 줄이 있는가 (자막 파일에 알린다)
     v["speakers"] = speaker_count(rec.get("segments"))   # 말한 사람 수 (0 = 나누지 않은 기록)
     v["speaker_names"] = speaker_names(rec)                # 번호 순서대로의 이름 (바꾼 이름이 있으면 그것)
     # 목소리 기억하기: 벡터는 보내지 않고, 목소리 정보가 있는 참석자 번호와 목소리로 알아본 이름만 보낸다
@@ -1646,6 +1656,313 @@ def record_marks(rec):
         if s is not None:
             out.add(s)
     return sorted(out)[:MAX_MARKS]
+
+
+# ----------------------------------------------------------------------------
+# 고친 글을 시각이 있는 조각에 옮기기: ‘고치기’는 스크립트 전체를 글로 저장하므로, 줄 앞의 시각으로 어느 조각의 글인지
+# 찾아 조각(segments)의 글도 바꾼다. 자막 파일(.srt)처럼 조각으로 만드는 것에 고친 글이 들어가게 하려는 것이다.
+# - 스크립트의 한 줄은 문단 하나이고, 문단 하나는 조각 여러 개다 (build_paragraphs). 줄 읽기는 to_text 의 거꾸로다.
+# - 줄의 시각과 말한 사람이 문단들과 차례대로 모두 같으면 하나씩 짝짓는다. 아니면 시각이 한 번만 나오고 바로 앞뒤 줄도
+#   그대로인 줄만 짝짓는다. 짝이 없는 줄의 조각은 그대로 두고, 그래서 말이 달라졌으면 "script_edited_loose" 를 True 로 적는다.
+# - 고친 문단의 말은 처음 받아쓴 말과 견주어 조각들에 나눠 담는다. 처음 말은 조각의 "o" 에 남겨, 여러 번 나눠 저장해도
+#   마지막 글만으로 같은 결과가 나온다. 문단이 시작하는 조각에는 "p" 를 적는다.
+# ----------------------------------------------------------------------------
+_TIMED_LINE_RE = re.compile(r"^[ \t]*\[(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\][ \t]?(.*)$", re.S)
+_PAGE_LINE_RE = re.compile(r"^[ \t]*\[p\.(\d{1,4})\][ \t]?(.*)$")
+FOLLOW_MAX_DIFF = 1000000       # 낱말 견주기(처음 낱말 수 x 고친 낱말 수)의 한도. 넘으면 글자 수 비율로 나눈다
+
+
+def _flat(text):
+    return " ".join((text or "").split())
+
+
+def _names_long_first(rec):
+    return sorted((x["name"] for x in speaker_names(rec)), key=len, reverse=True)
+
+
+def split_who(text, names):
+    """문단 앞의 '이름: ' 을 떼어 (이름 또는 None, 나머지) 로. names 는 긴 이름부터."""
+    for n in names:
+        if text.startswith(n + ": "):
+            return n, text[len(n) + 2:]
+        if text.rstrip() == n + ":":
+            return n, ""
+    return None, text
+
+
+def script_lines(script, names=()):
+    """스크립트를 줄마다 {"t": 초 또는 None, "rest": 시각을 뗀 글, "who", "body": 이름까지 뗀 글} 로 읽는다.
+    빈 줄 없이 바로 다음 줄에 시각 없이 이어진 글은 앞줄에 잇는다 (문단 안에서 줄만 바꾼 것)."""
+    out, blank = [], True
+    for raw in (script or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        if not raw.strip():
+            blank = True
+            continue
+        m = _TIMED_LINE_RE.match(raw)
+        if m:
+            t = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            out.append({"t": t, "rest": m.group(4)})
+        elif out and not blank:
+            out[-1]["rest"] += " " + raw.strip()
+        else:
+            out.append({"t": None, "rest": raw.strip()})
+        blank = False
+    for x in out:
+        x["who"], x["body"] = split_who(x["rest"], names)
+    return out
+
+
+def _starts_by_text(segs, lines):
+    """줄의 글과 조각의 글을 처음부터 맞춰 줄마다 첫 조각의 번호를 찾는다. 하나라도 어긋나면 None."""
+    live = [(i, _flat(s.get("text")), s.get("spk")) for i, s in enumerate(segs) if (s.get("text") or "").strip()]
+    k, starts = 0, []
+    for ln in lines:
+        want = _flat(ln["body"])
+        if not want:
+            continue
+        a, have, size = k, [], -1
+        while k < len(live) and size < len(want):
+            have.append(live[k][1])
+            size += len(live[k][1]) + 1
+            k += 1
+        if not have or " ".join(have) != want or len({x[2] for x in live[a:k]}) > 1:
+            return None
+        starts.append(live[a][0])
+    return starts if k == len(live) else None
+
+
+def _spread(refs, words):
+    """고친 문단의 낱말들을 처음 글이 refs 인 조각들에 차례대로 나눠 담는다. 빈틈 없이, 순서대로."""
+    old, owner = [], []
+    for i, t in enumerate(refs):
+        for w in t.split():
+            old.append(w)
+            owner.append(i)
+    out = [[] for _ in refs]
+    if not words:
+        return out
+    if not old:
+        out[0] = list(words)
+        return out
+    a = 0
+    while a < len(old) and a < len(words) and old[a] == words[a]:
+        a += 1
+    b = 0
+    while b < min(len(old), len(words)) - a and old[-1 - b] == words[-1 - b]:
+        b += 1
+    o, w = old[a:len(old) - b], words[a:len(words) - b]
+    if o and w and len(o) * len(w) <= FOLLOW_MAX_DIFF:
+        ops = difflib.SequenceMatcher(None, o, w, autojunk=False).get_opcodes()
+    else:
+        ops = [("replace" if o and w else "insert", 0, len(o), 0, len(w))]
+    where = owner[:a]
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "delete" or j1 == j2:
+            continue
+        mine = owner[a + i1:a + i2]
+        if tag == "insert" or not mine:
+            where += [owner[max(0, a + i1 - 1)]] * (j2 - j1)
+        elif len(mine) == j2 - j1:
+            where += mine
+        else:                                   # 낱말 수가 다르면 글자 자리의 비율로
+            ends, n = [], 0
+            for x in o[i1:i2]:
+                n += len(x)
+                ends.append(n)
+            total, at, k = float(sum(len(x) for x in w[j1:j2])), 0, 0
+            for x in w[j1:j2]:
+                mid = (at + len(x) / 2.0) / total * n
+                while k < len(ends) - 1 and ends[k] < mid:
+                    k += 1
+                where.append(mine[k])
+                at += len(x)
+    where += owner[len(owner) - b:] if b else []
+    for x, i in zip(words, where):
+        out[i].append(x)
+    if not out[0]:                              # 첫 조각이 비면 문단의 시작 시각이 밀린다
+        first = next(x for x in out if x)
+        out[0].append(first.pop(0))
+    return out
+
+
+def _runs(items):
+    """[(이름, 글)] 을 같은 사람끼리 이어 붙인다. 이름이 없는 줄은 앞사람의 말로 본다. 줄 나눔이 달라도 말이 같으면 같다."""
+    out, cur = [], None
+    for who, text in items:
+        cur = who or cur
+        if not text:
+            continue
+        if out and out[-1][0] == cur:
+            out[-1][1] += " " + text
+        else:
+            out.append([cur, text])
+    return out
+
+
+def _name_bare(lines, groups):
+    """글을 다 지워 시각만 남은 줄은 그 시각에 시작하는 문단의 사람으로 본다."""
+    for x in lines:
+        if x["t"] is not None and not x["rest"].strip():
+            same = [g for g in groups if g["t"] == x["t"]]
+            if len(same) == 1:
+                x["who"] = same[0]["who"]
+
+
+def _pair_lines(lines, groups):
+    """스크립트의 줄과 문단의 짝 [(줄, 문단)]. 확실한 것만."""
+    timed = [x for x in lines if x["t"] is not None]
+    if not timed:           # 시간 표시를 끈 글: 줄 수와 말한 사람이 모두 같고, 고친 줄도 처음 말과 닮았을 때만 차례대로
+        if len(lines) != len(groups) or any(x["who"] != g["who"] for x, g in zip(lines, groups)):
+            return []
+        for x, g in zip(lines, groups):
+            a, b = _flat(x["body"]), g["body"]
+            if a != b and difflib.SequenceMatcher(None, a, b, autojunk=False).ratio() < 0.5:
+                return []
+        return list(zip(lines, groups))
+    _name_bare(timed, groups)
+    lk, gk = [(x["t"], x["who"]) for x in timed], [(g["t"], g["who"]) for g in groups]
+    if lk == gk:
+        return list(zip(timed, groups))
+    count = collections.Counter(gk)
+    count.update(lk)
+    at = {k: i for i, k in enumerate(gk)}
+    out = []
+    for i, k in enumerate(lk):
+        g = at.get(k)
+        if g is None or count[k] != 2:
+            continue
+        if (lk[i - 1] if i else None) == (gk[g - 1] if g else None) and lk[i + 1:i + 2] == gk[g + 1:g + 2]:
+            out.append((timed[i], groups[g]))
+    return out
+
+
+def _para_groups(rec, starts, names):
+    """조각 번호 starts 에서 시작하는 문단들: 시각, 말한 사람, 글, 조각들. 시각과 사람은 to_text 가 쓴 줄을 읽었을 때와 같다."""
+    segs, smap = rec["segments"], rec.get("spk_names") if isinstance(rec.get("spk_names"), dict) else {}
+    out = []
+    for n, a in enumerate(starts):
+        part = segs[a:starts[n + 1] if n + 1 < len(starts) else len(segs)]
+        spk = segs[a].get("spk")
+        pre = spk_name(spk, smap) + ": " if isinstance(spk, int) and spk else ""
+        text = _flat(" ".join(s.get("text") or "" for s in part))
+        who, body = split_who(pre + text, names)
+        out.append({"t": max(0, int(segs[a]["start"])), "who": who, "body": body, "pre": pre, "text": text, "segs": part})
+    return out
+
+
+def _para_starts(rec, lines, names):
+    """문단이 시작하는 조각의 번호들. 적어 둔 자리("p")나 build_paragraphs 가 스크립트의 줄 lines 와 맞으면 그것,
+    아니면(줄을 합쳐 저장한 글 등) 글을 맞춰 찾은 자리."""
+    segs = rec["segments"]
+    starts = [i for i, s in enumerate(segs) if s.get("p")]
+    live = next((i for i, s in enumerate(segs) if (s.get("text") or "").strip()), None)
+    if not starts:
+        starts = [p["i"] for p in build_paragraphs(segs)]
+    elif live is not None and live < starts[0]:
+        starts.insert(0, live)
+    seen = {x["t"] for x in lines}
+    groups = [g for g in _para_groups(rec, starts, names) if g["text"] or g["t"] in seen]
+    _name_bare(lines, groups)
+    if [(g["t"], g["who"]) for g in groups] == [(x["t"], x["who"]) for x in lines]:
+        return starts
+    found = _starts_by_text(segs, lines)
+    return starts if found is None else found
+
+
+def _set_starts(segs, starts):
+    for s in segs:
+        s.pop("p", None)
+    for a in starts:
+        segs[a]["p"] = 1
+
+
+def follow_script(rec, old=None):
+    """rec["script"] 를 고친 뒤 부른다: 고친 글을 rec["segments"] 에 옮기고 rec["script_edited_loose"] 를 적는다.
+    old: 고치기 전의 스크립트 (문단이 어디서 나뉘어 있었는지 알아내는 데 쓴다)."""
+    if is_doc(rec):
+        return _follow_pages(rec)
+    segs = rec.get("segments") or []
+    rec["script_edited_loose"] = False
+    if not segs:
+        return None
+    script = rec.get("script") or ""
+    names = _names_long_first(rec)
+    lines = script_lines(script, names)
+    starts = _para_starts(rec, lines if old is None else script_lines(old, names), names)
+    seen = {x["t"] for x in lines}
+    groups = [g for g in _para_groups(rec, starts, names) if g["text"] or g["t"] in seen]
+    changed = False
+    for x, g in _pair_lines(lines, groups):
+        text = _flat(x["body"] if g["pre"] else x["rest"])
+        if text == g["text"]:
+            continue
+        i = next(k for k, y in enumerate(lines) if y is x) if x["t"] is not None else -1
+        if i >= 0 and i + 1 < len(lines) and lines[i + 1]["t"] is None:
+            continue        # 빈 줄을 두고 시각 없는 글이 뒤따른다: 나눈 것인지 더한 것인지 알 수 없다
+        refs = [s["o"] if isinstance(s.get("o"), str) else s.get("text") or "" for s in g["segs"]]
+        for s, ref, words in zip(g["segs"], refs, _spread(refs, text.split())):
+            new = " ".join(words)
+            if new == _flat(ref):
+                s["text"] = ref
+                s.pop("o", None)
+            else:
+                s["text"], s["o"] = new, ref
+        g["text"] = text
+        g["who"], g["body"] = split_who(g["pre"] + text, names)
+        changed = True
+    if changed:
+        _set_starts(segs, starts)
+    rec["script_edited_loose"] = _runs((x["who"], _flat(x["body"])) for x in lines) != _runs((g["who"], g["body"]) for g in groups)
+    return None
+
+
+def _follow_pages(rec):
+    """문서: 쪽 표시 [p.N] 부터 다음 표시까지가 그 쪽의 글이다. 표시가 한 번만 나오고 앞뒤 쪽도 그대로인 쪽만 바꾼다."""
+    segs, blocks = rec.get("segments") or [], []
+    if not is_page_segments(segs):
+        return
+    for raw in (rec.get("script") or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        m = _PAGE_LINE_RE.match(raw)
+        if m:
+            blocks.append((int(m.group(1)), []))
+            raw = m.group(2)
+        if raw.strip() and blocks:
+            blocks[-1][1].append(raw.strip())
+    marks = [n for n, _p in blocks]
+    segs = [s for s in segs if (s.get("text") or "").strip() or s.get("page") in marks]
+    pages = [s.get("page") for s in segs]
+    for i, (n, paras) in enumerate(blocks):
+        if marks.count(n) != 1 or n not in pages:
+            continue
+        k = pages.index(n)
+        if (marks[i - 1] if i else None) != (pages[k - 1] if k else None) or marks[i + 1:i + 2] != pages[k + 1:k + 2]:
+            continue
+        text = "\n\n".join(paras)
+        if doc_paragraphs(text) != doc_paragraphs(segs[k].get("text") or ""):
+            segs[k]["text"] = text
+
+
+def keep_up(rec, old=None):
+    """follow_script 를 부르되, 여기서 잘못되어도 글 저장은 막지 않는다."""
+    try:
+        follow_script(rec, old)
+    except Exception:
+        log("follow script failed:", traceback.format_exc())
+        rec["script_edited_loose"] = True
+
+
+def timed_record(rec):
+    """조각으로 내보낼 때 쓰는 기록. 예전 판에서 고치고 저장한 기록은 아직 조각에 옮기지 않았으므로 여기서 옮긴다 (저장하지는 않는다)."""
+    if "script_edited_loose" in rec or is_doc(rec) or not (rec.get("script") or "").strip():
+        return rec
+    rec = dict(rec, segments=[dict(s) for s in rec.get("segments") or []])
+    keep_up(rec)
+    return rec
+
+
+def script_loose(rec):
+    return not is_doc(rec) and bool(timed_record(rec).get("script_edited_loose"))
+
 
 
 def set_mark(rid, t, on):
@@ -2379,6 +2696,18 @@ def clean_fixes(items):
     return out
 
 
+def _fix_script(pat, dst, script, names):
+    """줄 앞의 시각과 참석자 이름은 두고 말만 바꾼다 (이름 표시까지 바꾸면 누구의 말인지 알 수 없게 된다). (글, 바뀐 곳 수)"""
+    out, total = [], 0
+    for line in script.split("\n"):
+        a = re.match(r"[ \t]*(?:%s[ \t]?)?" % STAMP_RE.pattern, line).end()
+        a = len(line) - len(split_who(line[a:], names)[1])
+        body, n = pat.subn(lambda m: dst, line[a:])
+        out.append(line[:a] + body)
+        total += n
+    return "\n".join(out), total
+
+
 def apply_fixes(rid, fixes):
     """고른 말을 스크립트와 처음 받아쓴 조각 양쪽에서 바꾼다. 바로 앞 상태는 한 번 되돌릴 수 있게 남겨 둔다.
     (기록, 바뀐 곳 수) 를 돌려준다."""
@@ -2388,9 +2717,12 @@ def apply_fixes(rid, fixes):
         script = rec.get("script") or ""
         segs = rec.get("segments") or []
         backup = {"script": script, "seg": [s.get("text") or "" for s in segs], "time": time.time()}
+        names = _names_long_first(rec)
+        if segs and not is_doc(rec):        # 말의 길이가 달라져도 문단은 그대로 두게 지금 나뉜 자리를 적어 둔다
+            _set_starts(segs, _para_starts(rec, script_lines(script, names), names))
         for src, dst in fixes:
             pat = _fix_pattern(src)
-            script, n = pat.subn(lambda m: dst, script)
+            script, n = _fix_script(pat, dst, script, names)
             counted[0] += n
             for s in segs:
                 t = s.get("text") or ""
@@ -2400,6 +2732,7 @@ def apply_fixes(rid, fixes):
             raise UserError("바꿀 곳을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요.")
         rec["script"] = script
         rec["fix_undo"] = backup
+        keep_up(rec, backup["script"])      # 두 조각에 걸친 말(소리 | 글)도 조각에서 바뀌게
     rec = update_record(rid, change)
     return rec, counted[0]
 
@@ -2417,6 +2750,7 @@ def undo_fixes(rid):
                 if isinstance(t, str):
                     s["text"] = t
         rec.pop("fix_undo", None)
+        keep_up(rec)
     return update_record(rid, change)
 
 
@@ -6813,8 +7147,8 @@ def share_markdown(text):
     return "\n".join(out)
 
 
-def share_tasks(text):
-    """할 일: 화면의 parseTasks 처럼 '담당자 | 할 일 | 기한 | 근거' 줄을 담당자마다 모은다. 그런 줄이 없으면 글 그대로."""
+def task_people(text):
+    """할 일: 화면의 parseTasks 처럼 '담당자 | 할 일 | 기한 | 근거' 줄을 담당자마다 모은다. [(담당자, [(할 일, 기한, 근거)])]"""
     people = {}
     for line in (text or "").splitlines():
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
@@ -6833,12 +7167,18 @@ def share_tasks(text):
         elif bare[0] and bare[1] and (bare[0] in bare[1] or bare[1] in bare[0]):     # 할 일을 되풀이한 근거는 시각만 남긴다
             why = " ".join(STAMP_RE.findall(why))
         people.setdefault(cells[0].replace("**", ""), []).append((cells[1], due, why))
+    return sorted(people.items(), key=lambda x: x[0] == "미정")         # 담당자가 없는 일은 맨 뒤에
+
+
+def share_tasks(text):
+    """할 일을 담당자마다 모은 HTML. 표로 읽을 수 있는 줄이 없으면 글 그대로."""
+    people = task_people(text)
     if not people:
         return share_markdown(text)
     out = []
-    for who in sorted(people, key=lambda w: w == "미정"):         # 담당자가 없는 일은 맨 뒤에
-        out.append("<h3>%s (%d)</h3>\n<ul>" % (_sh(who), len(people[who])))
-        for what, due, why in people[who]:
+    for who, items in people:
+        out.append("<h3>%s (%d)</h3>\n<ul>" % (_sh(who), len(items)))
+        for what, due, why in items:
             li = _sh_li(what)[:-len("</li>")]
             if due:
                 li += ' <span class="due">· %s</span>' % _sh_inline(due)
@@ -6953,6 +7293,126 @@ def share_html(rec, parts=SHARE_PARTS):
             % (_sh(title), SHARE_CSS, _sh(title), info, nav, main, "" if doc else " 녹음 소리는 들어 있지 않아요."))
 
 
+# --- 마크다운 파일(.md): 노트·위키 도구에 넣기 좋은 글 하나 (/api/record/export.md). 화면의 '마크다운으로 복사'(mdFromDoc)와 같은 규칙
+def _md(text):
+    """한 줄 글: 제어 문자를 빼고, 태그로 읽힐 '<' 만 막는다. 시각·쪽 표시는 글자 그대로."""
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(text or ""))
+    return re.sub(r"<(?=[A-Za-z/!?])", r"\\<", text)
+
+
+def md_doc(text, base=3, own=""):
+    """AI가 쓴 글을 깔끔한 마크다운으로: 가장 큰 제목을 base 단계로 맞추고, 목록 표시는 '- ', 문단 사이에는 빈 줄.
+    own: 이 글의 이름('회의록'). 첫 줄이 그 이름뿐인 제목이면 뺀다 (바로 위에 같은 제목이 있으므로)."""
+    lines = [x.rstrip() for x in re.split(r"\r?\n", text or "") if not re.match(r"^\s*(?:```|~~~)", x)]
+    first = next((i for i, x in enumerate(lines) if x.strip()), None)
+    if first is not None and own and re.sub(r"[#*\s:]", "", lines[first]) == re.sub(r"\s", "", own) and lines[first].lstrip()[:1] in "#*":
+        lines[first] = ""
+    head = re.compile(r"^\s*(#{1,6})\s+(.*?)\s*#*$")
+    levels = [len(m.group(1)) for m in map(head.match, lines) if m]
+    low = min(levels) if levels else 1
+    out, last, stack = [], "", []
+    for line in lines:
+        if not line.strip():
+            continue
+        m, li = head.match(line), re.match(r"^(\s*)(?:[-*+•]|(\d+)[.)])\s+(.*)$", line)
+        if m:
+            kind = "h"
+            row = "#" * min(6, base + len(m.group(1)) - low) + " " + _md(re.sub(r"\*\*", "", m.group(2)))
+        elif li:
+            kind = "li"
+            pad = len(li.group(1).replace("\t", "    "))
+            if last != "li":
+                stack = []
+            while stack and stack[-1] >= pad:
+                stack.pop()
+            row = "    " * len(stack) + (li.group(2) + ". " if li.group(2) else "- ") + _md(li.group(3))
+            stack.append(pad)
+        else:
+            kind = "row" if line.lstrip().startswith("|") else "p"
+            row = _md(line.strip())
+        if out and not (kind == last and kind in ("li", "row")):
+            out.append("")
+        out.append(row)
+        last = kind
+    return "\n".join(out)
+
+
+def md_tasks(text):
+    """할 일: '- [ ] 담당자: 할 일 (기한) [시각]'. 표로 읽을 수 있는 줄이 없으면 적힌 그대로."""
+    out = []
+    for who, items in task_people(text):
+        for what, due, why in items:
+            cite = why if not STAMP_RE.sub("", why).strip(" ,") else "— " + why
+            out.append(_md("- [ ] %s: %s%s%s" % (who, what, " (%s)" % due if due else "", " " + cite if why else "")))
+    if out:
+        return "\n".join(out)
+    return "" if (text or "").strip(" \n-*•.") in ("없음", "할 일 없음") else md_doc(text, own="할 일")
+
+
+def md_script(rec):
+    """받아쓴 글: 줄마다 '**화자** [mm:ss] 글' 문단. 문서는 쪽마다 '### N쪽' 제목 아래에."""
+    script = rec.get("script") or to_text(rec.get("segments") or [], timestamps=True, names=rec.get("spk_names"))
+    if is_doc(rec):
+        out, block = [], []
+
+        def flush():
+            if block:
+                out.append(md_doc("\n".join(block), base=4))
+                del block[:]
+        for line in script.splitlines():
+            m = _PAGE_LINE_RE.match(line)
+            if m:
+                flush()
+                out.append("### %d쪽" % int(m.group(1)))
+                line = m.group(2)
+            if line.strip():
+                block.append(line)
+        flush()
+        return "\n\n".join(x for x in out if x)
+    names, out = _names_long_first(rec), []
+    for line in script.splitlines():
+        if not line.strip():
+            continue
+        m = re.match(r"^\s*(\[(?:\d{1,2}:)?\d{1,2}:\d{2}\])\s*(.*)$", line)
+        head, line = (m.group(1), m.group(2)) if m else ("", line.strip())
+        who, line = split_who(line, names)
+        if not line.strip():
+            continue
+        if who:
+            head = ("**%s** %s" % (_md(who), head)).strip()
+        elif not head:                      # 시각도 이름도 없는 줄: 목록·제목으로 읽히지 않게
+            line = re.sub(r"^(\d+)(?=[.)]\s)", r"\1\\", re.sub(r"^(?=(?:#{1,6}|[-+*>])\s)", r"\\", line))
+        out.append((head + " " + _md(line)).strip())
+    return "\n\n".join(out)
+
+
+def record_markdown(rec, parts=SHARE_PARTS):
+    """기록 하나를 마크다운 한 장으로. 내용이 없는 칸은 뺀다. 메모와 질문은 넣지 않는다 (공유용 파일과 같다)."""
+    doc = is_doc(rec)
+    title = _md(_flat(rec.get("title"))) or ("문서" if doc else "녹음")
+    info = ["날짜: " + share_date(rec)]
+    if doc:
+        info.append("쪽 수: %d쪽" % doc_pages(rec))
+    elif _in_num(rec.get("duration")) > 0:
+        info.append("길이: " + share_length(rec).replace("녹음 길이 ", ""))
+    named = [x["name"] for x in speaker_names(rec) if x["name"] != SPK_LABEL % x["n"]]
+    if named:
+        info.append("참석자: " + ", ".join(named))
+    if rec.get("folder"):
+        info.append("폴더: " + rec["folder"])
+    out = ["# " + title, "\n".join("- " + _md(_flat(x)) for x in info)]
+    for kind in SHARE_PARTS:
+        if kind not in parts or (doc and kind in ("minutes", "tasks")):
+            continue
+        text = "" if kind == "script" else trans_source(rec, kind)
+        name = {"summary": "요약", "minutes": "회의록", "tasks": "할 일", "script": "본문" if doc else "받아쓴 글"}[kind]
+        body = md_script(rec) if kind == "script" else md_tasks(text) if kind == "tasks" else md_doc(text, own=name)
+        if body.strip():
+            out += ["## " + name, body]
+    return "\n\n".join(out) + "\n"
+
+
+
 def _base_name(name):
     return re.split(r"[\\/]", name)[-1] if isinstance(name, str) else ""
 
@@ -6961,6 +7421,8 @@ def record_file(rec):
     """기록 파일의 내용: 머리말 + 저장된 기록 그대로 (REC_FILE_SKIP 과 목소리 칸은 뺀다)."""
     out = {k: v for k, v in rec.items() if k not in REC_FILE_SKIP and "voice" not in k}
     out["filename"] = _base_name(out.get("filename"))
+    # 고치기 전에 받아쓴 말("o")은 넣지 않는다: 지운 말이 파일로 나가면 안 된다
+    out["segments"] = [{k: v for k, v in s.items() if k != "o"} for s in out.get("segments") or []]
     return {"app": APP_ID, "kind": "record", "format": REC_FILE_FORMAT, "version": VERSION, "record": out}
 
 
@@ -7023,6 +7485,8 @@ def _in_segments(items, doc):
         spk = s.get("spk")
         if isinstance(spk, int) and not isinstance(spk, bool) and 1 <= spk <= 99:
             seg["spk"] = spk
+        if s.get("p"):
+            seg["p"] = 1
         out.append(seg)
     return out
 
@@ -7661,7 +8125,8 @@ def assign_speakers(segments, turns, merge_small=True, labels=None):
     labels: dict 를 주면 {새 번호: turns 의 화자 번호} 를 채운다 (목소리 기억하기에서 목소리 벡터를 찾을 때 쓴다)."""
     turns = sorted(turns)
     for s in segments:
-        s.pop("spk", None)
+        for k in ("spk", "p", "o"):      # 문단 자리와 고치기 전 글(follow_script)도 새로 나누면 맞지 않는다
+            s.pop(k, None)
     if turns:
         split_mixed_segments(segments, turns)
     segs = [s for s in segments if (s.get("text") or "").strip()]
@@ -8204,6 +8669,8 @@ def run_spk_job(job):
         del audio
 
         def change(rec):
+            if "script_edited_loose" not in rec:
+                keep_up(rec)               # 예전 판에서 고친 글도 조각에 옮긴 다음 나눈다
             segs = rec.get("segments") or []
             labels = {}
             n = assign_speakers(segs, turns, merge_small=job.speakers == "auto", labels=labels)
@@ -8217,6 +8684,7 @@ def run_spk_job(job):
                     rec.pop("spk_voices", None)   # 예전 번호의 목소리는 새 번호와 맞지 않는다
                 apply_voice_names(rec)
                 rec["script"] = to_text(segs, timestamps=True, names=rec["spk_names"])
+                rec["script_edited_loose"] = False
                 rec.pop("fix_undo", None)
             job.count = n
         try:
@@ -8383,7 +8851,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/record/slides.pptx":
                 touch()
                 return self._slides_pptx(q)
-            if path in ("/api/record/share.html", "/api/record/export"):
+            if path in ("/api/record/share.html", "/api/record/export.md", "/api/record/export"):
                 touch()
                 return self._share_get(path, q)
             if path in ("/api/record", "/api/record/text", "/api/record/srt"):
@@ -8400,6 +8868,7 @@ class Handler(BaseHTTPRequestHandler):
                     script = rec.get("script") or ""
                     return self._send(200, script if q.get("ts") == "1" else doc_text_plain(script),
                                       "text/plain; charset=utf-8")
+                rec = timed_record(rec)
                 if path == "/api/record/srt":
                     return self._send(200, to_srt(rec["segments"], rec.get("spk_names")), "text/plain; charset=utf-8")
                 return self._send(200, to_text(rec["segments"], timestamps=q.get("ts") == "1",
@@ -8797,9 +9266,12 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
             if isinstance(data.get("script"), str):
+                old = rec.get("script") or ""
                 if data["script"] != rec.get("script"):
                     rec.pop("fix_undo", None)   # 글을 손으로 고친 뒤에는 낱말 바로잡기를 되돌리지 않는다
                 rec["script"] = data["script"]
+                if data["script"] != old or "script_edited_loose" not in rec:
+                    keep_up(rec, old)           # 고친 글을 시각이 있는 조각(자막 파일)에도 옮긴다
             docs = data.get("docs")
             if isinstance(docs, dict):
                 for kind in DOC_KINDS:
@@ -8815,7 +9287,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         except UserError as e:
             return self._send(400, {"error": str(e)})
-        return self._send(200, {"ok": True, "brief": record_brief(rec)})
+        out = {"ok": True, "brief": record_brief(rec)}
+        if isinstance(data.get("script"), str):
+            out["script_edited_loose"] = script_loose(rec)
+        return self._send(200, out)
 
     def _terms_extract(self, q):
         """자료 파일(또는 붙여 넣은 글)을 받아 낱말을 골라 준다. 자료는 저장하지 않는다."""
@@ -9338,7 +9813,8 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, slides_pptx(z["items"], rec.get("title") or ""), PPTX_CT, {"Content-Disposition": disp})
 
     def _share_get(self, path, q):
-        """공유용 파일: /api/record/share.html?id=[&parts=script,summary,minutes,tasks], 기록 파일: /api/record/export?id="""
+        """공유용 파일: /api/record/share.html?id=[&parts=script,summary,minutes,tasks], 마크다운 파일: /api/record/export.md (칸 같음),
+        기록 파일: /api/record/export?id="""
         try:
             rec = load_record(q.get("id", ""))
         except KeyError:
@@ -9352,6 +9828,9 @@ class Handler(BaseHTTPRequestHandler):
             parts = [p.strip() for p in q["parts"].split(",") if p.strip()]
             if not parts or any(p not in SHARE_PARTS for p in parts):
                 return self._send(400, {"error": "공유할 내용을 다시 골라 주세요."})
+        if path == "/api/record/export.md":
+            return self._send(200, record_markdown(rec, parts), "text/markdown; charset=utf-8",
+                              {"Content-Disposition": disposition("record.md", stem + ".md")})
         return self._send(200, share_html(rec, parts), "text/html; charset=utf-8",
                           {"Content-Disposition": disposition("record.html", stem + ".html")})
 

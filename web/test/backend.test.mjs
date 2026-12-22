@@ -694,6 +694,17 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(r.code === 200 && r.ct === "text/html; charset=utf-8" && r.json === null, "share: html comes back with its type");
   ok(r.text.startsWith("<!DOCTYPE html>") && r.text.includes("달빛보드 일정부터 볼게요.") && r.text.includes('<section id="script">') && !/<script|https?:\/\//i.test(r.text), "share: self-contained page with the script text");
   ok(req("GET", "/api/record/share.html?id=" + rid + "&parts=memo").code === 400 && req("GET", "/api/record/share.html?id=20991231-000000-ffffff").code === 404, "share: bad parts and unknown id refused");
+  r = req("GET", "/api/record/export.md?id=" + rid);
+  ok(r.code === 200 && r.ct === "text/markdown; charset=utf-8" && r.text.startsWith("# ") && r.text.includes("\n## 받아쓴 글\n\n") && r.text.includes("달빛보드 일정부터 볼게요."), "markdown: comes back with its type and the script");
+  ok(req("GET", "/api/record/export.md?id=" + rid + "&parts=memo").code === 400 && req("GET", "/api/record/export.md?id=20991231-000000-ffffff").code === 404, "markdown: bad parts and unknown id refused");
+  ok(!/^## /m.test(req("GET", "/api/record/export.md?id=" + rid + "&parts=summary").text.replace(/^## 요약$/m, "")), "markdown: only the chosen part");
+  {
+    const post = (p, o) => req("POST", p, J(o), "application/json");
+    const saved = post("/api/record/save?id=" + rid, { script: old.script.replace("달빛보드 일정부터 볼게요.", "별빛보드 일정부터 볼게요.") }).json;
+    ok(saved.ok && saved.script_edited_loose === false && req("GET", "/api/record/srt?id=" + rid).text.includes("별빛보드 일정부터 볼게요."), "srt follows an edited script");
+    post("/api/record/save?id=" + rid, { script: old.script });
+    ok(req("GET", "/api/record/srt?id=" + rid).text.includes("달빛보드 일정부터 볼게요."), "srt follows it back");
+  }
   r = req("GET", "/api/record/export?id=" + rid);
   ok(r.code === 200 && r.json.app === "sorigul" && r.json.kind === "record" && r.json.format === 1 && r.json.record.script === old.script, "export: the record file");
   ok(!("id" in r.json.record) && !("audio" in r.json.record) && !/voice/.test(Object.keys(r.json.record).join()), "export: no id, audio name or voices");

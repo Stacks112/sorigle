@@ -1075,6 +1075,7 @@
             <span class="spacer"></span>
             <button type="button" id="btn-rewrite" class="hidden" aria-haspopup="menu" aria-expanded="false">보낼 글 만들기</button>
             <button type="button" id="btn-doc-copy"><i data-icon="copy"></i>복사</button>
+            <button type="button" class="icon-btn" id="btn-doc-copy-more" title="다른 모양으로 복사" aria-label="다른 모양으로 복사" aria-haspopup="menu" aria-expanded="false"><i data-icon="down"></i></button>
             <button type="button" id="btn-doc-save"><i data-icon="download"></i>.txt 저장</button>
           </div>
           <div class="pane-body memo-panel hidden" id="memo-panel" role="tabpanel" aria-labelledby="tab-memo">
@@ -2994,13 +2995,14 @@
   function flushSave(beacon) {
     clearTimeout(saveTimer);
     if (!rec || !Object.keys(dirty).length) return Promise.resolve();
-    var body = JSON.stringify(dirty), url = "/api/record/save?id=" + enc(rec.id), sentFolder = "folder" in dirty || "star" in dirty || "title" in dirty;
+    var body = JSON.stringify(dirty), url = "/api/record/save?id=" + enc(rec.id), sentId = rec.id, sentFolder = "folder" in dirty || "star" in dirty || "title" in dirty;
     dirty = {};
     if (beacon) { try { navigator.sendBeacon(url, body); } catch (e) {} return Promise.resolve(); }
     return api("POST", url, body).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.ok) {
           $("save-state").textContent = "저장됨";
+          if ("script_edited_loose" in j && rec && sentId === rec.id) rec.script_edited_loose = j.script_edited_loose;
           if (j.brief) { records.forEach(function (x, i) { if (x.id === j.brief.id) records[i] = j.brief; }); if (sentFolder) { renderRecords(); renderHome(); } }
         } else { $("save-state").textContent = "저장하지 못했어요"; if (j.error) toast(j.error); }
       });
@@ -3066,6 +3068,7 @@
       { sep: true },
       { label: "다른 사람에게 보내기 · 다른 기기로 옮기기" },
       { text: "공유용 파일 (.html)", icon: "download", id: "btn-share-html", run: shareHtml },
+      { text: "마크다운 파일 (.md)", icon: "download", id: "btn-export-md", run: exportMd },
       { text: "기록 파일 (.sorigul.json)", icon: "download", id: "btn-export-rec", run: exportRec },
       { sep: true },
       { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }
@@ -3077,8 +3080,13 @@
     }));
   });
   function saveSrt() {
-    api("GET", "/api/record/srt?id=" + enc(rec.id)).then(function (r) { if (!r.ok) throw 0; return r.text(); })
-      .then(function (t) { download(t, fileStem() + "_자막.srt"); })
+    if (!rec) return;
+    var r0 = rec, name = fileStem() + "_자막.srt";
+    flushSave().then(function () { return api("GET", "/api/record/srt?id=" + enc(r0.id)); }).then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (t) {
+        download(t, name);
+        if (r0.script_edited_loose) toast("저장했어요. 고친 줄 가운데 시각과 맞지 않는 곳은 처음 받아쓴 글로 넣었어요.", "알겠어요", function () {});
+      })
       .catch(function () { toast("자막 파일을 만들지 못했어요."); });
   }
   // 공유용 파일과 기록 파일: 고치던 글을 먼저 저장하고 서버가 만든 파일을 내려받는다
@@ -3093,6 +3101,10 @@
   function shareHtml() {
     saveRecFile("/api/record/share.html", "text/html;charset=utf-8", ".html",
       "다운로드 폴더에 저장했어요. 받은 사람은 프로그램 없이 열어 볼 수 있어요.", "공유용 파일을 만들지 못했어요.");
+  }
+  function exportMd() {
+    saveRecFile("/api/record/export.md", "text/markdown;charset=utf-8", ".md",
+      "다운로드 폴더에 저장했어요. 노트·위키 도구에 넣기 좋아요.", "마크다운 파일을 만들지 못했어요.");
   }
   function exportRec() {
     saveRecFile("/api/record/export", "application/json;charset=utf-8", ".sorigul.json",
@@ -3422,8 +3434,8 @@
     if (scriptEditing) { flushSave(); setScriptEditing(false); } else setScriptEditing(true);
   });
   $("ts").addEventListener("change", function () {
-    if (scriptEdited && !confirm("시간 표시를 바꾸면 처음 받아쓴 글로 돌아가서, 직접 고친 내용이 사라져요. 계속할까요?")) { $("ts").checked = !$("ts").checked; return; }
-    api("GET", "/api/record/text?id=" + enc(rec.id) + "&ts=" + ($("ts").checked ? "1" : "0")).then(function (r) {
+    if (scriptEdited && !confirm("시간 표시를 바꾸면 문단을 다시 만들어요. 시각과 맞지 않는 고친 줄은 처음 받아쓴 글로 돌아가요. 계속할까요?")) { $("ts").checked = !$("ts").checked; return; }
+    flushSave().then(function () { return api("GET", "/api/record/text?id=" + enc(rec.id) + "&ts=" + ($("ts").checked ? "1" : "0")); }).then(function (r) {
       if (!r.ok) throw 0; return r.text();
     }).then(function (t) {
       $("text").value = t; rec.script = t; scriptEdited = false; markDirty("script", t);
@@ -3829,6 +3841,71 @@
     people.sort(function (a, b) { return (a.who === "미정") - (b.who === "미정"); });
     return people;
   }
+  // ---------------------------------------------------------------- 다른 모양으로 복사: 글 → 마크다운 / 메신저용 글
+  // 마크다운 규칙은 서버의 md_doc·md_tasks(마크다운 파일)와 같다. 다만 제목 단계는 적힌 그대로 둔다.
+  function mdLine(t) { return t.replace(/<(?=[A-Za-z\/!?])/g, "\\<"); }
+  // 줄마다 { kind: h(제목) | li(목록) | row(표) | p(문단), level, num, text, gap(문단 앞에 빈 줄이 있었나) }
+  function docBlocks(text) {
+    var out = [], stack = [], gap = false;
+    (text || "").split(/\r?\n/).forEach(function (raw) {
+      var line = raw.replace(/\s+$/, ""), m, last = out.length ? out[out.length - 1].kind : "";
+      if (!line.trim()) { gap = true; return; }
+      if (/^\s*(?:```|~~~)/.test(line)) return;
+      var g = gap; gap = false;
+      if ((m = /^\s*(#{1,6})\s+(.*?)\s*#*$/.exec(line))) { out.push({ kind: "h", level: m[1].length, text: m[2].replace(/\*\*/g, "") }); return; }
+      if ((m = /^(\s*)(?:[-*+•]|(\d+)[.)])\s+(.*)$/.exec(line))) {
+        var pad = m[1].replace(/\t/g, "    ").length;
+        if (last !== "li") stack = [];
+        while (stack.length && stack[stack.length - 1] >= pad) stack.pop();
+        out.push({ kind: "li", level: stack.length, num: m[2] || "", text: m[3] });
+        stack.push(pad); return;
+      }
+      out.push({ kind: /^\s*\|/.test(line) ? "row" : "p", text: line.trim(), gap: g });
+    });
+    return out;
+  }
+  function taskLines(text, mark, cites) {
+    var out = [];
+    parseTasks(text).forEach(function (p) {
+      p.items.forEach(function (it) {
+        var why = !it.why ? "" : it.why.replace(STAMP_ANY, "").replace(/[\s,]/g, "") ? " — " + it.why : " " + it.why;
+        out.push(mark + p.who + ": " + it.what + (it.due ? " (" + it.due + ")" : "") + (cites ? why : ""));
+      });
+    });
+    return out;
+  }
+  function mdFromDoc(text, kind) {
+    var tasks = kind === "tasks" ? taskLines(text, "- [ ] ", true) : [], out = [], last = "";
+    if (tasks.length) return tasks.map(mdLine).join("\n");
+    docBlocks(text).forEach(function (b) {
+      if (out.length && !(b.kind === last && (last === "li" || last === "row"))) out.push("");
+      out.push(b.kind === "h" ? new Array(b.level + 1).join("#") + " " + mdLine(b.text) :
+        b.kind === "li" ? new Array(b.level + 1).join("    ") + (b.num ? b.num + ". " : "- ") + mdLine(b.text) : mdLine(b.text));
+      last = b.kind;
+    });
+    return out.join("\n");
+  }
+  // 근거 표시([12:40], [p.3])를 뗀다. 잇달아 적힌 것과 빈 괄호도 함께
+  function dropCites(t) {
+    var s = "\\[(?:(?:\\d{1,2}:)?\\d{1,2}:\\d{2}|p\\.\\d{1,4})\\]";
+    return t.replace(new RegExp("\\s*" + s + "(?:\\s*[,·、~–-]?\\s*" + s + ")*", "g"), "").replace(/\s*\(\s*\)/g, "").replace(/[ \t]{2,}/g, " ").trim();
+  }
+  // 제목을 그리지 못하는 메신저용: 제목은 *굵은 글*, 목록은 •, 제목 앞에는 빈 줄
+  function chatFromDoc(text, kind) {
+    var tasks = kind === "tasks" ? taskLines(text, "• ", false) : [], out = [], last = "";
+    var plain = function (t) { return dropCites(t).replace(/\*\*([^*]+)\*\*/g, "*$1*"); };
+    if (tasks.length) return tasks.map(plain).join("\n");
+    docBlocks(text).forEach(function (b) {
+      if (b.kind === "row" && /^[|\s:-]+$/.test(b.text)) return;      // 표의 가름줄
+      var t = plain(b.kind === "li" ? b.text.replace(/^\[[ xX]\]\s+/, "") : b.text);
+      if (!t) return;
+      if (out.length && last !== "h" && (b.kind === "h" || b.kind !== last || b.gap)) out.push("");
+      else if (out.length && last === "h" && b.kind === "h") out.push("");
+      out.push(b.kind === "h" ? "*" + t.replace(/\*/g, "") + "*" : b.kind === "li" ? new Array(b.level + 1).join("  ") + (b.num ? b.num + ". " : "• ") + t : t);
+      last = b.kind;
+    });
+    return out.join("\n");
+  }
   function renderPeople(text) {
     var box = $("people"); clear(box);
     var people = parseTasks(text);
@@ -3893,6 +3970,16 @@
     setDocEditing(!docEditing);
   });
   $("btn-doc-copy").addEventListener("click", function () { copyText(docEditing ? $("doc").value : shownDocText(docTab), docEditing ? $("doc") : null); });
+  $("btn-doc-copy-more").addEventListener("click", function () {
+    var kind = docTab, text = docEditing ? $("doc").value : shownDocText(kind);
+    openMenu($("btn-doc-copy-more"), [
+      { text: "그대로 복사", icon: "copy", id: "btn-copy-plain", run: function () { $("btn-doc-copy").click(); } },
+      { sep: true }, { label: "노트·위키 도구에 붙여 넣기 좋아요" },
+      { text: "마크다운으로 복사", icon: "copy", id: "btn-copy-md", run: function () { copyText(mdFromDoc(text, kind)); } },
+      { sep: true }, { label: "메신저에 붙여 넣기 좋아요" },
+      { text: "메신저용으로 복사", icon: "copy", id: "btn-copy-chat", run: function () { copyText(chatFromDoc(text, kind)); } }
+    ]);
+  });
   $("btn-doc-save").addEventListener("click", function () {
     if (docTab !== "memo") download(docEditing ? $("doc").value : shownDocText(docTab), fileStem() + "_" + FILE_NAME[docTab] + (docEditing ? "" : transSuffix(docTab)) + ".txt");
   });
@@ -4012,7 +4099,7 @@
     eb.disabled = writingThis;
     eb.lastChild.textContent = docEditing ? "다 고쳤어요" : "고치기";
     eb.classList.toggle("primary", docEditing);
-    $("btn-doc-copy").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : shownDocText(docTab));
+    $("btn-doc-copy").disabled = $("btn-doc-copy-more").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : shownDocText(docTab));
     $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : summaryFormNote();
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
     renderAsk();
@@ -5363,6 +5450,7 @@
   function applyFixView(j) {
     if (!rec || rec.id !== j.id) return;
     rec.script = j.script || ""; rec.times = j.times || rec.times; rec.can_undo_fix = !!j.can_undo_fix;
+    rec.script_edited_loose = !!j.script_edited_loose;
     $("text").value = rec.script;
     if (!scriptEditing) renderRows();
   }
@@ -5471,7 +5559,7 @@
     $("spk-stop").classList.toggle("hidden", !running);
     $("spk-warn").textContent = rec.speakers > 0
       ? "다시 나누면 참석자 번호가 새로 매겨지고, 바꿔 둔 이름과 직접 고친 스크립트는 처음 받아쓴 글로 돌아가요."
-      : "나누고 나면 스크립트가 처음 받아쓴 글로 다시 만들어져요. 직접 고친 내용이 있으면 사라져요.";
+      : "나누고 나면 스크립트의 문단을 다시 만들어요. 직접 고친 줄 가운데 시각과 맞지 않는 곳은 처음 받아쓴 글로 돌아가요.";
     if (running) {
       var j = spk.job, busy = !(j.status === "speakers" && j.progress > 0), pct = (j.progress || 0) * 100;
       $("spk-run-status").textContent = $("spk-stop").disabled ? "멈추는 중…" :
@@ -5879,6 +5967,7 @@
     show: show, home: goHome, records: goRecords, vocab: goVocab, openNew: openNew, openRecorder: openRecorder,
     openSettings: openSettings, openRecord: openRecord, setDocTab: setDocTab, seekTo: seekTo, topWords: topWords, splitSentences: splitSentences,
     openDoc: openDoc, readDocFile: readDocFile, splitTextPages: splitTextPages, goPage: goPage,
+    mdFromDoc: mdFromDoc, chatFromDoc: chatFromDoc,
     // 시험용: 대기 목록이 지금 어떤지
     queueState: function () {
       return { running: qu.cur ? qu.cur.name : null, phase: qu.cur ? qu.cur.phase : null, waiting: qu.waiting.map(function (x) { return x.name; }),

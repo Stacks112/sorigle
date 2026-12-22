@@ -433,6 +433,11 @@ TSH=$($PY -I -B "$ROOT/t/test_share.py" 2>&1)
 echo "$TSH" | tail -20
 check "test_share.py all passed" "$(echo "$TSH" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== markdown file + edited script into the timed segments (t/test_export_md.py)"
+TMD=$($PY -I -B "$ROOT/t/test_export_md.py" 2>&1)
+echo "$TMD" | tail -20
+check "test_export_md.py all passed" "$(echo "$TMD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
