@@ -438,6 +438,15 @@
   .asknext { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
   .asknext button { border-radius: 999px; min-height: 32px; font-size: 13.5px; padding: 4px 12px; max-width: 100%; white-space: normal; text-align: left; overflow-wrap: anywhere; }
   .asknext .note { font-size: 13px; }
+  /* 이어서 묻기: 한 대화의 질문과 답을 묶고, 이어서 물은 것은 왼쪽 선으로 붙여 보인다 */
+  .askitem { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .askthread { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .askfollow { margin-left: 8px; padding-left: 12px; border-left: 2px solid var(--line); min-width: 0; }
+  .askmore button.link { font-size: 13px; min-height: 28px; }
+  .askafter { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+  .askafter > span { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .askafter button.link { flex: 0 0 auto; font-size: 13px; }
+  .askall-form + .askafter { margin-top: 8px; }
   .askform { display: flex; gap: 8px; }
   .askform input { flex: 1; min-width: 0; }
   .askfoot { gap: 10px; flex-wrap: wrap; }
@@ -818,6 +827,7 @@
               <button type="submit" id="btn-askall" class="primary">묻기</button>
               <button type="button" id="btn-askall-toggle" class="link hidden" aria-controls="askall-body" aria-expanded="false"></button>
             </form>
+            <div id="askall-after" class="askafter hidden" role="status"><span></span><button type="button" id="btn-askall-fresh" class="link">새로 묻기</button></div>
             <div id="askall-body" class="askall-body hidden">
               <div class="notice hidden" id="askall-error" role="alert"></div>
               <div id="askall-ai"></div>
@@ -1095,6 +1105,7 @@
                   <button type="button" class="js-ask-start">다음 일정은 언제인가요?</button>
                 </div>
               </div>
+              <div id="ask-after" class="askafter hidden" role="status"><span></span><button type="button" id="btn-ask-fresh" class="link">새로 묻기</button></div>
               <form id="ask-form" class="askform" autocomplete="off">
                 <label class="sr-only" for="ask-input">질문</label>
                 <input id="ask-input" maxlength="300" placeholder="예: 견적서는 언제까지 보내기로 했나요?">
@@ -1722,9 +1733,9 @@
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261222g"></script>
-<script src="backend.js?v=20261222g"></script>
-<script src="install.js?v=20261222g"></script>
+<script src="lib.js?v=20261222h"></script>
+<script src="backend.js?v=20261222h"></script>
+<script src="install.js?v=20261222h"></script>
 <script>
 (function () {
   "use strict";
@@ -1867,7 +1878,7 @@
   function getJSON(url) { return api("GET", url).then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); }); }
   function postJSON(url, obj) {
     return api("POST", url, obj === undefined ? undefined : JSON.stringify(obj)).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j || {} }; });
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j || {} }; });
     });
   }
   function copyText(text, ta) {
@@ -3940,9 +3951,27 @@
       .slice(0, limit || 10)
       .map(function (c) { return { word: c.word, count: c.count }; });
   }
+  // 기록 하나의 자주 나온 낱말. 사람 이름은 뺀다: 문단 앞의 말한 사람, '참석자 2' 같은 표시, 목록에서 고른 참석자
+  function scriptWords(r, limit) {
+    if (!r) return [];
+    var text = r.script || "", skip = {};
+    var bare = function (w) { return w.toLowerCase(); };
+    (r.speaker_names || []).concat(r.attendees || []).map(function (x) { return String(x && x.name || "").trim(); })
+      .sort(function (a, b) { return b.length - a.length; }).forEach(function (name) {
+      if (!name || /^참석자 \d+$/.test(name)) return;
+      if (/[^가-힣A-Za-z0-9]/.test(name)) { text = text.split(name).join(" "); return; }     // 띄어 쓴 이름은 이름 전체가 나온 곳만
+      ["", "님", "씨"].forEach(function (t) {
+        var w = name + t;
+        skip[bare(w)] = true;
+        topWords(w + " " + w + " " + w, 1).forEach(function (x) { skip[bare(x.word)] = true; });      // '김하나'처럼 끝 글자가 조사로 떨어지는 이름
+      });
+    });
+    text = text.replace(/참석자 ?\d+/g, " ");
+    return topWords(text, 1000).filter(function (x) { return !Object.prototype.hasOwnProperty.call(skip, bare(x.word)); }).slice(0, limit || 10);
+  }
   function renderKeywords() {
     var box = $("script-kw-chips"); clear(box);
-    var words = scriptEditing ? [] : topWords((rec && rec.script || "").split("\n").map(function (ln) { var ns = (rec.speaker_names || []); for (var i = 0; i < ns.length; i++) { var m = ln.indexOf(ns[i].name + ": "); if (m >= 0 && m < 12) return ln.slice(0, m) + ln.slice(m + ns[i].name.length + 2); } return ln; }).join("\n"), 10);
+    var words = scriptEditing ? [] : scriptWords(rec, 10);
     words.forEach(function (w) {
       var b = el("button", "kw", w.word); b.type = "button";
       b.setAttribute("data-word", w.word);
@@ -4813,10 +4842,43 @@
     $("btn-" + p + "-clear").addEventListener("click", function () { transClear(of()); });
   });
   // ---------------------------------------------------------------- 질문: 이 녹음에 물어보기
-  var askSig = "";
+  // 이어서 묻기: 고른 답의 id 와 질문. next 는 이어서 물은 새 질문의 id 로, 답이 목록에 들어오면 그 답에 이어 묻는 상태가 된다
+  var askSig = "", askAfter = null;
+  function askAfterStep(after, items) {
+    if (!after) return null;
+    var find = function (id) { return id ? items.filter(function (x) { return x.id === id; })[0] : null; };
+    var n = find(after.next);
+    if (n) return { rid: after.rid, id: n.id, q: n.q, next: "" };
+    return find(after.id) ? after : null;
+  }
+  function askAfterBar(id, after) {
+    $(id).classList.toggle("hidden", !after);
+    if (after) $(id).firstChild.textContent = "앞의 답에 이어서 묻는 중 · “" + after.q + "”";
+  }
+  function askMore(q, run) {
+    var line = el("div", "askmore"), b = el("button", "link js-ask-more", "이어서 묻기"); b.type = "button";
+    b.setAttribute("aria-label", "이어서 묻기: " + q);
+    b.addEventListener("click", run); line.appendChild(b);
+    return line;
+  }
+  // 질문과 답을 대화마다 묶는다. items 는 오래된 것부터, 대화의 차례는 마지막에 물은 때를 따른다
+  function askThreads(items) {
+    var by = {}, out = [];
+    items.forEach(function (x) {
+      var k = "t:" + (x.thread || x.id || ""), g = by[k];
+      if (!g || k === "t:") g = by[k] = []; else out.splice(out.indexOf(g), 1);
+      g.push(x); out.push(g);
+    });
+    return out;
+  }
+  function askThreadBox(items, make) {
+    var box = el("div", "askthread");
+    items.forEach(function (x, i) { var it = make(x); if (i) it.classList.add("askfollow"); box.appendChild(it); });
+    return box;
+  }
   function askJobHere() { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "ask" ? aiJob : null; }
   // 답 아래의 '이어서 물어보기': 답을 쓴 뒤 AI가 고른 질문(많아야 3개). 누르면 바로 묻는다. choosing 이면 아직 고르는 중
-  function askItem(q, a, live, next, choosing) {
+  function askItem(q, a, live, next, choosing, entry) {
     var item = el("div", "askitem"), qb = el("div", "askq", q), ab = el("div", "aska" + (live ? " live" : "")), body = el("div", "docview");
     if (a) renderMarkdown(body, a);
     else body.appendChild(el("p", "note", isDocRec() ? "문서에서 답을 찾는 중…" : "녹음에서 답을 찾는 중…"));
@@ -4828,11 +4890,14 @@
       else nb.setAttribute("aria-label", "이어서 물어보기");
       qs.forEach(function (x) {
         var b = el("button", "js-ask-next", x); b.type = "button";
-        b.addEventListener("click", function () { askSend(x); });
+        b.addEventListener("click", function () { askSend(x, entry); });
         nb.appendChild(b);
       });
       item.appendChild(nb);
     }
+    if (entry && !choosing) item.appendChild(askMore(q, function () {
+      askAfter = { rid: rec.id, id: entry.id, q: entry.q, next: "" }; renderAsk(); $("ask-input").focus();
+    }));
     return item;
   }
   function renderAsk() {
@@ -4849,11 +4914,17 @@
     if (sig !== askSig) {
       askSig = sig;
       var box = $("ask-list"); clear(box);
-      asks.forEach(function (x, i) { box.appendChild(askItem(x.q, x.a, false, x.next, stored && i === asks.length - 1)); });
-      if (job && !stored) box.appendChild(choosing ? askItem(job.question, job.answer, false, [], true) : askItem(job.question, job.status === "writing" ? job.text : "", true));
+      askThreads(job && !stored ? asks.concat([{ id: job.id, thread: job.thread, job: true }]) : asks).forEach(function (g) {
+        box.appendChild(askThreadBox(g, function (x) {
+          if (x.job) return choosing ? askItem(job.question, job.answer, false, [], true) : askItem(job.question, job.status === "writing" ? job.text : "", true);
+          return askItem(x.q, x.a, false, x.next, stored && x === last, x);
+        }));
+      });
       if (job) { var p = $("doc-panel"); p.scrollTop = p.scrollHeight; }
       renderDots();
     }
+    askAfter = askAfter && askAfter.rid === rec.id ? askAfterStep(askAfter, asks) : null;
+    askAfterBar("ask-after", askAfter);
     $("ask-empty").classList.toggle("hidden", asks.length > 0 || !!job);
     var can = aiReady() && !aiActive();
     $("btn-ask").disabled = !can;
@@ -4861,7 +4932,8 @@
     eachEl(".js-ask-next", function (b) { b.disabled = !can; });
     $("btn-ask-clear").disabled = !asks.length || !!job;
   }
-  function askSend(q) {
+  // prev: 눌러서 물은 추천 질문이 딸린 답. 없으면 '이어서 묻는 중'일 때만 그 답에 잇는다
+  function askSend(q, prev) {
     q = String(q || "").replace(/\s+/g, " ").trim();
     if (!rec) return;
     if (!q) { $("ask-input").focus(); return; }
@@ -4872,7 +4944,12 @@
     $("btn-ask").disabled = true;
     eachEl(".js-ask-start", function (b) { b.disabled = true; });
     eachEl(".js-ask-next", function (b) { b.disabled = true; });
-    postJSON("/api/ask", { id: rec.id, q: q, model: chosenModel() }).then(function (res) {
+    var after = prev && prev.id ? { rid: rec.id, id: prev.id, q: prev.q, next: "" } : askAfter && askAfter.rid === rec.id ? askAfter : null;
+    var body = { id: rec.id, q: q, model: chosenModel() };
+    if (after) body.after = after.id;
+    postJSON("/api/ask", body).then(function (res) {
+      if (res.ok && after) { after.next = res.j.id; askAfter = after; }
+      if (res.status === 404 && after) askAfter = null;          // 그 사이에 지워진 답
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "물어보지 못했어요."; e.classList.remove("hidden"); }
       else $("ask-input").value = "";
       schedule(0);
@@ -4880,6 +4957,7 @@
   }
   $("ask-form").addEventListener("submit", function (e) { e.preventDefault(); askSend($("ask-input").value); });
   eachEl(".js-ask-start", function (b) { b.addEventListener("click", function () { askSend(b.textContent); }); });
+  $("btn-ask-fresh").addEventListener("click", function () { askAfter = null; renderAsk(); $("ask-input").focus(); });
   $("btn-ask-clear").addEventListener("click", function () {
     if (!rec || !(rec.asks || []).length) return;
     if (!confirm((isDocRec() ? "이 문서에" : "이 녹음에") + " 물어본 질문과 답을 모두 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
@@ -4891,7 +4969,7 @@
     }).catch(function () { toast("지우지 못했어요."); });
   });
   // ---------------------------------------------------------------- 모든 기록에 묻기 (내 기록): 질문 하나를 여러 기록에 한꺼번에
-  var askAll = { items: [], open: false, sig: "", scopeSig: "", filterSig: "", sending: false };
+  var askAll = { items: [], open: false, sig: "", scopeSig: "", filterSig: "", sending: false, after: null };
   // AI 준비 안내는 질문 탭의 것을 그대로 베껴 쓴다. js- 단추와 진행 막대는 아래에서 class 로 한꺼번에 다룬다
   ["wait", "install", "off"].forEach(function (k) {
     var c = $("ai-" + k).cloneNode(true); c.id = "askall-ai-" + k;
@@ -4979,6 +5057,12 @@
       item.querySelector(".askq > span").appendChild(el("span", "note js-askall-free", " · 기록 없이 답함"));
       item.appendChild(el("div", "askall-src", "브라우저 안의 작은 AI가 답한 글이라 틀릴 수 있어요."));
     }
+    if (!live) item.appendChild(askMore(x.q, function () {
+      askAll.after = { rid: "", id: x.id, q: x.q, next: "" };
+      var sel = $("askall-scope"), v = free ? "none" : x.scope && x.scope.kind === "folder" ? "f:" + x.scope.folder : "";      // 앞의 질문과 같은 범위에서
+      sel.value = v; if (sel.value !== v) sel.value = "";
+      renderAskAll(); $("askall-q").focus();
+    }));
     return item;
   }
   function renderAskAll() {
@@ -4986,6 +5070,8 @@
     var job = askAllJob(), items = askAll.items, open = askAll.open || !!job;
     $("askall-box").classList.toggle("hidden", !records.length && !items.length && !job);
     renderAskAllScope();
+    askAll.after = askAfterStep(askAll.after, items);
+    askAfterBar("askall-after", askAll.after);
     $("askall-body").classList.toggle("hidden", !open);
     var tg = $("btn-askall-toggle");
     tg.classList.toggle("hidden", !!job || (!open && !items.length));
@@ -5016,13 +5102,16 @@
       "여러 기록에서 관련된 곳을 찾아 한 번에 답하고, 어느 기록의 어디인지 알려 줘요.";
     $("btn-askall-clear").classList.toggle("hidden", !items.length);
     $("btn-askall-clear").disabled = !!job;
-    var live = job ? { q: job.question, scope: job.scope, a: job.status === "writing" ? job.text : "" } : null;
+    var live = job ? { id: job.id, thread: job.thread, q: job.question, scope: job.scope, a: job.status === "writing" ? job.text : "", live: true } : null;
     var sig = JSON.stringify([items, live, items.map(function (x) { return (x.sources || []).map(askAllHas); })]);
     if (sig === askAll.sig) return;
     askAll.sig = sig;
     var box = $("askall-list"); clear(box);
-    if (live) box.appendChild(askAllItem(live, true));
-    items.forEach(function (x) { box.appendChild(askAllItem(x, false)); });
+    // 목록은 새것부터: 마지막에 물은 대화가 맨 위이고, 대화 안에서는 물은 차례대로
+    askThreads((live ? [live] : []).concat(items).reverse()).reverse().forEach(function (g) {
+      box.appendChild(askThreadBox(g, function (x) { return askAllItem(x, !!x.live); }));
+    });
+    if (live && live.thread !== live.id) { var lv = box.querySelector(".aska.live"); if (lv) box.scrollTop = Math.max(0, lv.offsetTop - box.offsetTop - 60); }
   }
   function askAllError(m) { var e = $("askall-error"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
   function askAllSend() {
@@ -5034,9 +5123,13 @@
     var body = { q: q, model: chosenModel() };
     if (v === "none") body.scope = "none";
     else if (v) body.folder = v.slice(2);
+    var after = askAll.after;
+    if (after) body.after = after.id;
     askAll.sending = true; renderAskAll();
     postJSON("/api/ask/all", body).then(function (res) {
       askAll.sending = false;
+      if (res.ok && after) { after.next = res.j.id; askAll.after = after; }
+      if (res.status === 404 && after) askAll.after = null;
       if (!res.ok) askAllError(res.j.error || "물어보지 못했어요.");
       else $("askall-q").value = "";
       renderAskAll(); schedule(0);
@@ -5060,6 +5153,7 @@
   $("askall-form").addEventListener("submit", function (e) { e.preventDefault(); askAllSend(); });
   $("askall-q").addEventListener("focus", function () { if (!askAll.open) { askAll.open = true; renderAskAll(); } });
   $("askall-scope").addEventListener("change", renderAskAll);
+  $("btn-askall-fresh").addEventListener("click", function () { askAll.after = null; renderAskAll(); $("askall-q").focus(); });
   $("btn-askall-toggle").addEventListener("click", function () { askAll.open = !askAll.open; if (!askAll.open) askAllError(""); renderAskAll(); });
   $("btn-askall-cancel").addEventListener("click", function () {
     $("btn-askall-cancel").disabled = true; $("askall-status").textContent = "멈추는 중…";
@@ -5537,7 +5631,7 @@
       aiJob = null;
       if (job.kinds[0] === "askall") askAllDone(job);
       else if (rec && job.rid === rec.id) {
-        if (job.kinds[0] === "ask" && job.status === "done" && job.answer) rec.asks = (rec.asks || []).concat([{ q: job.question, a: job.answer, at: Date.now() / 1000, next: job.next || [] }]);
+        if (job.kinds[0] === "ask" && job.status === "done" && job.answer) rec.asks = (rec.asks || []).concat([{ id: job.id, thread: job.thread, q: job.question, a: job.answer, at: Date.now() / 1000, next: job.next || [] }]);
         getJSON("/api/record?id=" + enc(rec.id)).then(function (j) {
           if (!rec || rec.id !== j.id) return;
           KINDS.forEach(function (k) { if (!(dirty.docs && k in dirty.docs)) rec.docs[k] = j.docs[k]; });
@@ -5941,7 +6035,7 @@
       if (!res.ok) { toast(res.j.error || "참석자를 저장하지 못했어요."); return; }
       if (!rec || rec.id !== id) return;
       rec.rewrites = res.j.rewrites || {};
-      if (!dirty.attendees) { rec.people = res.j.people; rec.people_ids = res.j.people_ids; rec.people_extra = res.j.people_extra; rec.attendees = res.j.attendees; recPicker.set(rec.attendees); }
+      if (!dirty.attendees) { rec.people = res.j.people; rec.people_ids = res.j.people_ids; rec.people_extra = res.j.people_extra; rec.attendees = res.j.attendees; recPicker.set(rec.attendees); if (!scriptEditing) renderKeywords(); }
       renderAi();
     }).catch(function () { $("save-state").textContent = "저장하지 못했어요"; });
   }

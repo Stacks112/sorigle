@@ -3457,7 +3457,8 @@ def clean_ai_text(text):
     return text
 
 
-def ai_chat(job, prompt, max_tokens, live=True):
+def ai_chat(job, prompt, max_tokens, live=True, turns=()):
+    """부탁 하나를 보내고 답을 돌려준다. turns 는 이어서 묻는 질문의 앞 대화 [{"q", "a"}]: 부탁 앞에 주고받은 말로 넣는다."""
     buf = []
 
     def on_item(item):
@@ -3470,7 +3471,7 @@ def ai_chat(job, prompt, max_tokens, live=True):
     system, prompt = ai_prompt(job, prompt)
     payload = {
         "model": job.model, "stream": True, "keep_alive": "30m",
-        "messages": [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+        "messages": [{"role": "system", "content": system}] + ask_turn_messages(turns) + [{"role": "user", "content": prompt}],
         "options": {"num_ctx": AI_NUM_CTX, "temperature": 0.2, "num_predict": max_tokens},
     }
     try:
@@ -5238,12 +5239,22 @@ ASK_BUSY = "AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세�
 ASK_NEXT_MAX = 3            # 답 아래에 보여 주는 '이어서 물어보기' 질문의 수
 ASK_NEXT_CHARS = 40         # 그 질문 하나의 글자 수
 ASK_NEXT_TOKENS = 80        # 그 질문들을 고르는 짧은 부탁의 길이(토큰)
+ASK_TURNS = 3               # 이어서 물을 때 함께 보내는 앞의 질문과 답의 수
+ASK_TURN_CHARS = 500        # 그 가운데 답 하나의 글자 수
+ASK_THREAD_CHARS = 1800     # 앞의 질문과 답을 모두 합친 글자 수 (넘으면 오래된 것부터 뺀다)
+ASK_PREV_WEIGHT = 0.4       # 부분을 고를 때 바로 앞 질문의 말에 주는 무게 (그 앞은 절반씩 줄인다)
+ASK_AFTER_GONE = "이어서 물을 답을 찾지 못했어요. 새로 물어봐 주세요."
 
 _ASK_HEAD = re.compile(r"^\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]\s?(.*)$", re.S)
 _ASK_SPK = re.compile(r"^([^:\[\]\n]{1,20}): ")
 _ASK_STOP = frozenset((
     "무엇", "엇이", "엇을", "누가", "누구", "구가", "언제", "어디", "디서", "어떻", "떻게", "어떤", "얼마", "왜요",
     "나요", "았나", "었나", "했나", "인가", "가요", "까요", "습니", "니까", "는지", "은지", "었는", "했는", "는가",
+))
+# 이어서 묻는 질문에서만 더 빼는 말: 앞의 이야기를 가리키거나 어느 문단에나 나와서 찾는 데 쓸모가 없다
+_ASK_POINTERS = frozenset((
+    "그럼", "그러", "러면", "그건", "그거", "그게", "그걸", "그것", "것은", "것을", "것이", "것도", "그때", "그날", "그곳", "거기", "기서", "그분", "그쪽",
+    "그래", "래서", "그런", "런데", "이건", "이거", "이게", "이걸", "이것", "저건", "그리", "리고", "하기", "기로", "로요", "했어", "었어", "했죠", "하나", "인데", "예요", "어요", "해요",
 ))
 # 넓은 질문에서 함께 찾을 말: 질문에 앞의 말이 있으면 뒤의 글자 묶음을 가볍게 더한다
 _ASK_HINTS = (
@@ -5324,9 +5335,17 @@ def ask_chunks(script, duration=0, size=ASK_CHUNK):
     return chunks
 
 
-def ask_query(question):
-    """질문의 글자 묶음과 그 무게 배수. 질문하는 말(무엇, 언제 …)은 빼고, 넓은 질문에는 찾을 말을 가볍게 더한다."""
-    weights = {g: 1.0 for g in ask_grams(question) if g not in _ASK_STOP}
+def ask_query(question, turns=()):
+    """질문의 글자 묶음과 그 무게 배수. 질문하는 말(무엇, 언제 …)은 빼고, 넓은 질문에는 찾을 말을 가볍게 더한다.
+    turns(앞의 질문과 답)가 있으면 앞 질문의 말도 가볍게 더해, '그건 누가 해요?' 같은 질문도 맞는 곳을 찾게 한다."""
+    skip = _ASK_STOP | _ASK_POINTERS if turns else _ASK_STOP
+    weights = {g: 1.0 for g in ask_grams(question) if g not in skip}
+    w = ASK_PREV_WEIGHT
+    for t in reversed(list(turns)):
+        for g in ask_grams(t["q"]):
+            if g not in skip:
+                weights.setdefault(g, w)
+        w /= 2
     for pat, words in _ASK_HINTS:
         if pat.search(question or ""):
             for g in ask_grams(words):
@@ -5334,9 +5353,9 @@ def ask_query(question):
     return weights
 
 
-def ask_scores(chunks, question):
+def ask_scores(chunks, question, turns=()):
     """조각마다 점수: 질문과 겹치는 글자 묶음의 무게 × 드문 정도(조각 수에 비해 적게 나올수록 크다)."""
-    q = ask_query(question)
+    q = ask_query(question, turns)
     return ask_hit_scores([ask_grams(c["text"]) & q.keys() for c in chunks], q, len(chunks))
 
 
@@ -5350,9 +5369,9 @@ def ask_hit_scores(hits, q, n):
     return [sum(q[g] * idf[g] for g in gs) for gs in hits]
 
 
-def ask_pick(chunks, question, budget=ASK_BUDGET):
+def ask_pick(chunks, question, budget=ASK_BUDGET, turns=()):
     """점수가 높은 조각부터 글자 수 한도까지 골라 시간 순서대로 돌려준다. 겹치는 것이 없으면 빈 목록."""
-    scores = ask_scores(chunks, question)
+    scores = ask_scores(chunks, question, turns)
     order = sorted((i for i, sc in enumerate(scores) if sc > 0), key=lambda i: (-scores[i], i))
     picked, used = [], 0
     for i in order:
@@ -5382,8 +5401,80 @@ def ask_rec_chunks(rec, size=ASK_CHUNK):
     return ask_doc_chunks(script, size) if is_doc(rec) else ask_chunks(script, rec.get("duration"), size)
 
 
-def ask_context(rec, question):
-    return {"chunks": ask_pick(ask_rec_chunks(rec), question), "summary": ask_summary(rec)}
+def ask_context(rec, question, turns=()):
+    return {"chunks": ask_pick(ask_rec_chunks(rec), question, turns=turns), "summary": ask_summary(rec)}
+
+
+# 이어서 묻기: 질문에 after(같은 목록에 있는 앞의 질문의 id)가 오면, 그 질문에서 after 를 거슬러 올라가며 앞의 대화를 모은다.
+# 앞의 대화는 새 질문이 무엇을 가리키는지 알게 하려고 보낼 뿐, 근거로 쓰라고 보내는 것이 아니다. 그래서 시각과 기록 표시는 뗀다
+# (모든 기록에 묻기의 기록 번호는 질문마다 새로 매기므로, 남겨 두면 엉뚱한 기록을 가리킨다).
+_ASK_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_ASK_OLD_CITE_RE = re.compile(r"[ \t]*(?:%s|\[기록 \d+ [^\[\]\n]*\])" % STAMP_RE.pattern)
+
+
+def ask_old_id(q, at):
+    """id 없이 남아 있는 예전 질문의 id: 질문과 시각이 같으면 늘 같다."""
+    return "old-" + hashlib.sha1(("%r %s" % (at, q)).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def ask_link(entry, src):
+    """저장된 이어서 묻기 칸(after, thread)을 다듬어 entry 에 옮긴다. 없거나 모양이 이상하면 혼자인 대화."""
+    after, thread = src.get("after"), src.get("thread")
+    if isinstance(after, str) and _ASK_ID_RE.fullmatch(after) and after != entry["id"]:
+        entry["after"] = after
+    entry["thread"] = thread if isinstance(thread, str) and _ASK_ID_RE.fullmatch(thread) else entry["id"]
+    return entry
+
+
+def ask_after(data, items):
+    """요청의 after 가 가리키는 앞의 질문. 이어서 묻는 것이 아니면 None, 모양이 이상하면 UserError, 목록에 없으면 KeyError."""
+    after = data.get("after")
+    if after is None or after == "":
+        return None
+    if not isinstance(after, str):
+        raise UserError("요청이 올바르지 않아요.")
+    for x in items:
+        if x["id"] == after:
+            return x
+    raise KeyError(after)
+
+
+def ask_turns(items, last):
+    """앞의 대화 [{"q", "a"}] (오래된 것부터): last 에서 after 를 거슬러 ASK_TURNS 개까지. 중간의 것이 지워졌으면 거기서 멈춘다."""
+    by_id, chain, seen, used = {x["id"]: x for x in items}, [], set(), 0
+    while last is not None and last["id"] not in seen and len(chain) < ASK_TURNS:
+        seen.add(last["id"])
+        a = _ASK_OLD_CITE_RE.sub("", last["a"]).strip()
+        if len(a) > ASK_TURN_CHARS:
+            a = a[:ASK_TURN_CHARS - 1].rstrip() + "…"
+        q = last["q"][:ASK_Q_MAX]
+        used += len(q) + len(a)
+        if used > ASK_THREAD_CHARS:
+            break
+        chain.append({"q": q, "a": a or "…"})
+        last = by_id.get(last.get("after"))
+    return chain[::-1]
+
+
+def ask_turn_messages(turns):
+    """앞의 대화를 Ollama 에 보낼 말로: 질문은 user, 답은 assistant."""
+    return [m for t in turns for m in ({"role": "user", "content": t["q"]}, {"role": "assistant", "content": t["a"]})]
+
+
+def ask_turn_block(turns):
+    """앞의 대화를 부탁 앞에 붙일 글 한 덩어리로 (말을 나눠 보낼 수 없는 웹판)."""
+    if not turns:
+        return ""
+    return "[앞의 대화]\n%s\n[앞의 대화 끝]\n\n" % "\n".join("물음: %s\n답: %s" % (t["q"], t["a"]) for t in turns)
+
+
+def ask_turn_rule(turns, where="위 [뽑은 부분]"):
+    if not turns:
+        return ""
+    p = "\n- [질문]은 앞에서 주고받은 대화에 이어지는 질문입니다. '그건', '그때'처럼 가리키는 말이 무엇인지는 앞의 대화를 보고 알아내세요."
+    if where:
+        p += " 앞의 답은 근거가 아닙니다. 답에 쓰는 내용은 %s에서만 가져오세요." % where
+    return p
 
 
 def ask_head(rec, question, ctx):
@@ -5398,7 +5489,7 @@ def ask_head(rec, question, ctx):
     return p
 
 
-def prompt_ask(rec, question, ctx):
+def prompt_ask(rec, question, ctx, turns=()):
     p = ask_head(rec, question, ctx)
     p += ("위 [뽑은 부분]%s에 있는 내용만으로 [질문]에 답하세요.\n"
           "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
@@ -5406,7 +5497,7 @@ def prompt_ask(rec, question, ctx):
           "시각 표시는 [뽑은 부분]에 실제로 있는 것만 적힌 모양 그대로 쓰고, 새로 만들거나 바꾸지 마세요.\n"
           "- 답이 들어 있지 않으면 지어내지 말고 '녹음에서 이 내용은 찾지 못했어요.'라고만 쓰세요."
           % ("과 [이미 만든 요약]" if ctx.get("summary") else ""))
-    return p
+    return p + ask_turn_rule(turns, "위 [뽑은 부분]%s" % ("과 [이미 만든 요약]" if ctx.get("summary") else ""))
 
 
 def ask_spans(ctx):
@@ -5486,23 +5577,32 @@ def clean_question(q):
 
 
 def record_asks(rec):
-    """기록에 남은 질문과 답 (오래된 것부터). 모양이 이상한 것은 뺀다."""
-    out = []
+    """기록에 남은 질문과 답 (오래된 것부터). 모양이 이상한 것은 뺀다. 이어서 물은 것에는 after(바로 앞 질문의 id)가 있고,
+    thread 는 그 대화의 첫 질문의 id 다. id 가 없는 예전 것은 여기서 붙인다 (저마다 따로인 대화)."""
+    out, seen = [], set()
     items = rec.get("asks") if isinstance(rec.get("asks"), list) else []
     for a in items:
         if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str):
             at = a.get("at")
             nxt = a.get("next") if isinstance(a.get("next"), list) else []
-            out.append({"q": a["q"], "a": a["a"], "at": at if isinstance(at, (int, float)) else 0,
-                        "next": [x for x in nxt if isinstance(x, str) and x.strip()][:ASK_NEXT_MAX]})
+            at = at if isinstance(at, (int, float)) else 0
+            aid = a.get("id")
+            if not isinstance(aid, str) or not _ASK_ID_RE.fullmatch(aid):
+                aid = ask_old_id(a["q"], at)
+            while aid in seen:
+                aid = ask_old_id(aid, at)
+            seen.add(aid)
+            out.append(ask_link({"id": aid, "q": a["q"], "a": a["a"], "at": at,
+                                 "next": [x for x in nxt if isinstance(x, str) and x.strip()][:ASK_NEXT_MAX]}, a))
     return out[-ASK_KEEP:]
 
 
-def add_ask(rid, q, a, at=None):
+def add_ask(rid, q, a, at=None, aid=None, after="", thread=""):
     at = time.time() if at is None else at
+    entry = ask_link({"id": aid or uuid.uuid4().hex, "q": q, "a": a, "at": at, "next": []}, {"after": after, "thread": thread})
 
     def change(rec):
-        rec["asks"] = (record_asks(rec) + [{"q": q, "a": a, "at": at, "next": []}])[-ASK_KEEP:]
+        rec["asks"] = (record_asks(rec) + [entry])[-ASK_KEEP:]
     return update_record(rid, change)
 
 
@@ -5575,10 +5675,18 @@ def clear_asks(rid):
     return update_record(rid, lambda rec: rec.__setitem__("asks", []))
 
 
+def ask_job_thread(job, prev, items):
+    """질문하는 일에 앞의 대화를 붙인다. prev 는 바로 앞의 질문(없으면 None), items 는 그 목록."""
+    job.after = prev["id"] if prev else ""
+    job.thread = prev["thread"] if prev else job.id
+    job.turns = ask_turns(items, prev)       # 시작할 때 모아 두므로 답을 쓰는 사이에 앞의 것을 지워도 괜찮다
+
+
 class AskJob(AiJob):
     """질문 하나에 답을 쓰는 AI 일. 문서를 만드는 일과 같은 자리(_ai_job)를 쓰므로 둘이 같이 돌지 않는다."""
-    def __init__(self, rid, question, model):
+    def __init__(self, rid, question, model, prev=None, items=()):
         AiJob.__init__(self, rid, ["ask"], model)
+        ask_job_thread(self, prev, items)
         self.question = question
         self.answer = ""
         self.next = []            # 이어서 물어볼 질문 (답을 쓴 뒤 고른다)
@@ -5589,6 +5697,8 @@ class AskJob(AiJob):
             d["question"] = self.question
             d["answer"] = self.answer
             d["next"] = list(self.next)
+            d["after"] = self.after
+            d["thread"] = self.thread
         return d
 
 
@@ -5600,7 +5710,7 @@ def run_ask_job(job):
         script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
         if len(script) < 20:
             raise UserError("물어볼 글이 너무 짧아요.")
-        ctx = ask_context(rec, job.question)
+        ctx = ask_context(rec, job.question, job.turns)
         if not ctx["chunks"] and not ctx["summary"]:
             answer = not_found           # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
         else:
@@ -5609,13 +5719,13 @@ def run_ask_job(job):
             if not model_present(job.model, set(refresh_ai_status()["models"])):
                 ai_pull(job)
             job.set(status="writing", kind="ask", text="", step=0, steps=0)
-            reply = ai_chat(job, prompt_ask(rec, job.question, ctx), max_tokens=ASK_TOKENS)
+            reply = ai_chat(job, prompt_ask(rec, job.question, ctx, job.turns), max_tokens=ASK_TOKENS, turns=job.turns)
             if job.doc:
                 answer = clean_ask_answer(reply, 0, [], pages=ask_pages(ctx), not_found=not_found)
             else:
                 answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
         at = time.time()
-        rec = add_ask(job.rid, job.question, answer, at)
+        rec = add_ask(job.rid, job.question, answer, at, job.id, job.after, job.thread)
         if answer == not_found:
             job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
             log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
@@ -5625,7 +5735,7 @@ def run_ask_job(job):
         job.set(answer=answer, text=answer, done_kinds=["ask"], status="next", kind="next")
         nxt = []
         try:
-            reply = ai_chat(job, prompt_next(rec, job.question, ctx, answer), max_tokens=ASK_NEXT_TOKENS, live=False)
+            reply = ai_chat(job, prompt_next(rec, job.question, ctx, answer), max_tokens=ASK_NEXT_TOKENS, live=False, turns=job.turns)
             nxt = clean_next_questions(reply, job.question, [a["q"] for a in record_asks(rec)])
         except Cancelled:
             log("ask next cancelled:", job.rid)
@@ -5665,6 +5775,7 @@ ASKALL_IDS_MAX = 200        # ids 로 고를 수 있는 기록의 수
 ASKALL_CHUNK = 400          # 조각 하나의 글자 수: 질문 탭(600)보다 잘게 나눠 여러 기록이 들어갈 자리를 만든다
 ASKALL_PER_REC = 3          # 한 기록에서 고르는 조각의 수
 ASKALL_RECS = 6             # 고르는 기록의 수
+ASKALL_KEEP_RECS = 3        # 이어서 물을 때 먼저 담는, 앞의 답이 읽은 기록의 수
 ASKALL_TITLE = 60           # AI에게 보여 주는 기록 제목의 글자 수
 ASKALL_NOT_FOUND = "고른 기록들에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
 ASKALL_BAD = "요청이 올바르지 않아요."
@@ -5717,9 +5828,10 @@ def askall_scope(data):
     return scope, rids
 
 
-def askall_scan(pool, rid, weights):
+def askall_scan(pool, rid, weights, keep=None):
     """기록 하나를 조각내어 질문과 겹치는 조각만 pool 에 담는다. pool["n"] 은 겹치지 않은 것까지 센 조각의 수.
-    기록이 많아도 메모리를 적게 쓰도록 겹치지 않는 조각과 기록은 바로 버린다. 그 사이에 지워졌거나 깨진 기록은 건너뛴다."""
+    기록이 많아도 메모리를 적게 쓰도록 겹치지 않는 조각과 기록은 바로 버린다. 그 사이에 지워졌거나 깨진 기록은 건너뛴다.
+    keep 은 이어서 묻는 질문의 앞 답이 읽은 곳(askall_source 의 모양): 그곳의 조각은 겹치는 말이 없어도 담는다."""
     try:
         rec = load_record(rid)
         chunks = ask_rec_chunks(rec, ASKALL_CHUNK)
@@ -5733,8 +5845,17 @@ def askall_scan(pool, rid, weights):
     pool["n"] += len(chunks)
     for i, c in enumerate(chunks):
         hits = ask_grams(c["text"]) & weights.keys()
-        if hits:
+        if hits or (keep and askall_read(keep, c)):
             pool["found"].append((src, i, c, hits))
+
+
+def askall_read(source, chunk):
+    """앞의 답이 읽은 곳(쪽 또는 시각)과 겹치는 조각인가."""
+    if chunk["start"] is None:
+        return False
+    if "pages" in source:
+        return chunk["start"] in (source["pages"] if isinstance(source["pages"], list) else [])
+    return any(isinstance(x, list) and x and x[0] == chunk["start"] for x in source.get("spans") or [])
 
 
 def askall_tagged(text, n):
@@ -5756,13 +5877,21 @@ def askall_where(src):
     return " · " + ", ".join(parts) if parts else ""
 
 
-def askall_pick(pool, weights, budget=ASK_BUDGET):
+def askall_pick(pool, weights, budget=ASK_BUDGET, keep=()):
     """모든 기록의 조각 가운데 점수가 높은 것부터 고른다: 한 기록에서 ASKALL_PER_REC 조각, ASKALL_RECS 기록, 글자 수는
     제목 줄과 기록 번호까지 쳐서 budget 안쪽. 가장 잘 맞는 기록이 '기록 1'. 기록마다 조각은 앞에서부터.
+    keep(앞의 답이 읽은 기록 id)이 있으면 그 가운데 잘 맞는 ASKALL_KEEP_RECS 기록의 가장 좋은 조각을 먼저 담아, 새 질문의 말만으로는
+    밀려날 기록도 남긴다.
     [{"n", "rid", "title", "date", "doc", "duration", "speakers", "chunks"}]"""
     found = pool["found"]
     scores = ask_hit_scores([f[3] for f in found], weights, pool["n"])
     order = sorted((i for i, sc in enumerate(scores) if sc > 0), key=lambda i: (-scores[i], i))
+    if keep:
+        first = {}
+        for i in sorted((i for i in range(len(found)) if found[i][0]["rid"] in keep), key=lambda i: (-scores[i], i)):
+            first.setdefault(found[i][0]["rid"], i)
+        first = list(first.values())[:ASKALL_KEEP_RECS]
+        order = first + [i for i in order if i not in first]
     out, used = {}, 0
     for i in order:
         src, at, chunk, _hits = found[i]
@@ -5780,10 +5909,16 @@ def askall_pick(pool, weights, budget=ASK_BUDGET):
     for src in out.values():
         at = src.pop("at")
         src["chunks"] = [at[i] for i in sorted(at)]
-    return list(out.values())
+    if keep:            # 먼저 담은 기록이 있으면 번호를 잘 맞는 차례로 다시 매긴다
+        best = {}
+        for i, f in enumerate(found):
+            best[f[0]["rid"]] = max(best.get(f[0]["rid"], 0), scores[i])
+        for n, src in enumerate(sorted(out.values(), key=lambda x: (-best[x["rid"]], x["n"])), 1):
+            src["n"] = n
+    return sorted(out.values(), key=lambda x: x["n"])
 
 
-def prompt_askall(question, picked):
+def prompt_askall(question, picked, turns=()):
     docs, talks = any(x["doc"] for x in picked), any(not x["doc"] for x in picked)
     p = ("아래는 여러 기록에서 질문과 관련 있어 보이는 부분만 뽑은 것입니다. 기록마다 번호와 제목, 날짜를 적었습니다. "
          "부분과 부분 사이에는 빠진 이야기가 있을 수 있습니다.\n\n")
@@ -5800,14 +5935,14 @@ def prompt_askall(question, picked):
           "- 기록마다 내용이 다르면 어느 기록의 이야기인지 나눠 쓰세요.\n"
           "- 답이 들어 있지 않으면 지어내지 말고 '기록에서 이 내용은 찾지 못했어요.'라고만 쓰세요."
           % " 이나 ".join((["[기록 1 12:40]"] if talks else []) + (["[기록 2 p.3]"] if docs else [])))
-    return p
+    return p + ask_turn_rule(turns) + (" 앞의 답에 나온 기록 번호는 지금 번호와 다릅니다." if turns else "")
 
 
-def prompt_askfree(question):
+def prompt_askfree(question, turns=()):
     return ("[질문]\n%s\n\n"
             "기록 없이, 아는 것만으로 [질문]에 답하세요.\n"
             "- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n"
-            "- 모르거나 확실하지 않으면 지어내지 말고 '잘 모르겠어요.'라고 쓰세요.") % question
+            "- 모르거나 확실하지 않으면 지어내지 말고 '잘 모르겠어요.'라고 쓰세요.") % question + ask_turn_rule(turns, "")
 
 
 def clean_askall_answer(text, picked, not_found=ASKALL_NOT_FOUND):
@@ -5890,7 +6025,7 @@ def load_askall():
         if (isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "q", "a"))
                 and isinstance(x.get("scope"), dict) and isinstance(x.get("sources"), list)
                 and all(isinstance(y, dict) and isinstance(y.get("rid"), str) and isinstance(y.get("n"), int) for y in x["sources"])):
-            out.append(x)
+            out.append(ask_link({k: v for k, v in x.items() if k not in ("after", "thread")}, x))
     return out[:ASKALL_KEEP]
 
 
@@ -5900,12 +6035,19 @@ def add_askall(entry):
 
 
 def clear_askall(eid=None):
-    """답 하나(eid) 또는 모두 지운다. 그런 답이 없으면 KeyError."""
+    """답 하나(eid) 또는 모두 지운다. 그런 답이 없으면 KeyError.
+    대화 중간의 답을 지우면 그 뒤에 이어서 물은 것을 그 앞의 것에 이어 붙여, 남은 것으로 대화가 계속되게 한다."""
     with _askall_lock:
         items = load_askall()
         left = [x for x in items if x["id"] != eid] if eid is not None else []
         if eid is not None and len(left) == len(items):
             raise KeyError(eid)
+        gone = next((x for x in items if x["id"] == eid), {})
+        for x in left:
+            if x.get("after") == eid:
+                x.pop("after")
+                if gone.get("after"):
+                    x["after"] = gone["after"]
         _write_list(ASKALL_PATH, "items", left)
 
 
@@ -5918,8 +6060,10 @@ def askall_view():
 
 class AskAllJob(AiJob):
     """여러 기록에 묻는 AI 일. 질문 탭과 같은 자리(_ai_job)를 쓴다. 한 기록에 딸린 일이 아니라 rid 는 비어 있다."""
-    def __init__(self, question, model, scope, rids):
+    def __init__(self, question, model, scope, rids, prev=None, items=()):
         AiJob.__init__(self, "", ["askall"], model)
+        ask_job_thread(self, prev, items)
+        self.keep = {x["rid"]: x for x in (prev or {}).get("sources") or [] if x["rid"] in rids}     # 앞의 답이 읽은 곳
         self.question = question
         self.scope = scope
         self.rids = rids
@@ -5933,12 +6077,14 @@ class AskAllJob(AiJob):
             d["question"] = self.question
             d["answer"] = self.answer
             d["scope"] = dict(self.scope)
+            d["after"] = self.after
+            d["thread"] = self.thread
         return d
 
 
 def run_askall_job(job):
     try:
-        weights = ask_query(job.question)
+        weights = ask_query(job.question, job.turns)
         pool = {"n": 0, "found": []}
         if not job.free:
             job.set(status="notes", kind="askall", steps=len(job.rids))  # 기록을 하나씩 훑는다 (step/steps = 몇째 기록인지)
@@ -5946,9 +6092,9 @@ def run_askall_job(job):
             if job.cancel.is_set():
                 raise Cancelled()
             job.set(step=i + 1)
-            askall_scan(pool, rid, weights)
+            askall_scan(pool, rid, weights, job.keep.get(rid))
             ask_breath()
-        picked = askall_pick(pool, weights)
+        picked = askall_pick(pool, weights, keep=job.keep)
         if not picked and not job.free:
             answer = ASKALL_NOT_FOUND        # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
         else:
@@ -5958,15 +6104,17 @@ def run_askall_job(job):
             if not model_present(job.model, set(refresh_ai_status()["models"])):
                 ai_pull(job)
             job.set(status="writing", kind="askall", text="")
-            reply = ai_chat(job, prompt_askfree(job.question) if job.free else prompt_askall(job.question, picked), max_tokens=ASK_TOKENS)
+            reply = ai_chat(job, prompt_askfree(job.question, job.turns) if job.free else prompt_askall(job.question, picked, job.turns),
+                            max_tokens=ASK_TOKENS, turns=job.turns)
             # 기록 없이 물었으면 견줄 근거가 없다: 모델이 지어낸 기록·시각 표시는 모두 떨어진다
             answer = clean_askall_answer(reply, picked, not_found="" if job.free else ASKALL_NOT_FOUND)
             if not answer:
                 raise UserError(ASKALL_BLANK)
         if job.cancel.is_set():
             raise Cancelled()
-        add_askall({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": job.model,
-                    "scope": dict(job.scope), "sources": [askall_source(x) for x in picked]})
+        add_askall(ask_link({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": job.model,
+                             "scope": dict(job.scope), "sources": [askall_source(x) for x in picked]},
+                            {"after": job.after, "thread": job.thread}))
         job.set(answer=answer, text=answer, done_kinds=["askall"], status="done", step=0, steps=0, t_end=time.time())
         log("askall done:", "%d records," % len(job.rids), "%d chunks," % pool["n"], "%d picked" % len(picked),
             "in %.0fs" % (job.t_end - job.t_start))
@@ -7874,7 +8022,8 @@ def read_record_file(data):
             pass
         rec["docs"][kind] = entry
     asks = [{"q": _in_str(a["q"], ASK_Q_MAX), "a": _in_str(a["a"], 20000), "at": _in_num(a.get("at")),
-             "next": [_in_line(x, 200) for x in _in_list(a.get("next"), ASK_NEXT_MAX)]}
+             "next": [_in_line(x, 200) for x in _in_list(a.get("next"), ASK_NEXT_MAX)],
+             "id": a.get("id"), "after": a.get("after"), "thread": a.get("thread")}          # 모양은 record_asks 가 본다
             for a in _in_list(src.get("asks"), 1000)
             if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str)]
     if asks:
@@ -10745,9 +10894,13 @@ class Handler(BaseHTTPRequestHandler):
             return None
         try:
             question = clean_question(data.get("q"))
+            items = load_askall()
+            prev = ask_after(data, items)
             scope, rids = askall_scope(data)
         except UserError as e:
             return self._send(400, {"error": str(e)})
+        except KeyError:
+            return self._send(404, {"error": ASK_AFTER_GONE})
         model = self._ask_model(data)
         if model is None:
             return None
@@ -10755,7 +10908,7 @@ class Handler(BaseHTTPRequestHandler):
             busy = self._ask_busy()
             if busy:
                 return self._send(409, {"error": busy})
-            job = AskAllJob(question, model, scope, rids)
+            job = AskAllJob(question, model, scope, rids, prev, items)
             _ai_job = job
         update_settings({"ai_model": model})
         log("askall start:", scope["kind"], "%d records" % len(rids), model)
@@ -10787,7 +10940,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         rid = data.get("id") if isinstance(data.get("id"), str) else ""
         try:
-            load_record(rid)
+            rec = load_record(rid)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         if path == "/api/ask/clear":
@@ -10802,8 +10955,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "asks": []})
         try:
             question = clean_question(data.get("q"))
+            items = record_asks(rec)
+            prev = ask_after(data, items)
         except UserError as e:
             return self._send(400, {"error": str(e)})
+        except KeyError:
+            return self._send(404, {"error": ASK_AFTER_GONE})
         model = self._ask_model(data)
         if model is None:
             return None
@@ -10811,7 +10968,7 @@ class Handler(BaseHTTPRequestHandler):
             busy = self._ask_busy()
             if busy:
                 return self._send(409, {"error": busy})
-            job = AskJob(rid, question, model)
+            job = AskJob(rid, question, model, prev, items)
             _ai_job = job
         update_settings({"ai_model": model})
         log("ask start:", rid, model)
