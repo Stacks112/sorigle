@@ -385,6 +385,22 @@
   .person .why { display: block; color: var(--muted); font-size: 12.5px; }
   .person .why .stamp { min-height: 20px; height: 20px; font-size: 11.5px; padding: 0 6px; }
   .memo-panel { display: flex; flex-direction: column; gap: 8px; }
+  /* 모든 기록에 묻기 (내 기록): 접으면 한 줄, 답은 상자 안에서 밀어 본다 */
+  .askall { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 12px; margin-bottom: 16px; }
+  .askall-form { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .askall-form input { flex: 1 1 240px; min-width: 0; width: auto; }
+  .askall-form select { flex: 0 1 150px; min-width: 0; width: auto; }
+  .askall-body { margin-top: 12px; }
+  .askall-body .guide, .askall-body .runbox, .askall-body .notice { margin-bottom: 12px; }
+  .askall-list { display: flex; flex-direction: column; gap: 16px; max-height: 420px; overflow-y: auto; }
+  .askall-item { display: flex; flex-direction: column; gap: 8px; }
+  .askall-item .askq { display: flex; align-items: flex-start; gap: 6px; align-self: stretch; max-width: 100%; }
+  .askall-item .askq > span { flex: 1 1 auto; min-width: 0; }
+  .askall-item .askq .icon-btn { flex: 0 0 auto; width: 26px; min-height: 26px; height: 26px; margin: -2px -6px -2px 0; }
+  .askall-src { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); }
+  .askall-src button.link { font-size: 13px; font-weight: 500; text-align: left; overflow-wrap: anywhere; white-space: normal; }
+  .askall-src .gone { opacity: .75; }
+  .askall-foot { margin-top: 12px; gap: 10px; justify-content: space-between; }
   .askbox { display: flex; flex-direction: column; gap: 12px; }
   .asklist { display: flex; flex-direction: column; gap: 14px; }
   .askq { align-self: flex-end; max-width: 88%; background: var(--leaf-pale); border: 1px solid var(--leaf-line); border-radius: 14px 14px 4px 14px; padding: 8px 12px; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -698,6 +714,34 @@
             </div>
             <button type="button" id="btn-import-rec" title="내보낸 기록 파일 (.sorigul.json)을 새 기록으로 가져와요"><i data-icon="upload"></i>기록 가져오기</button>
             <input type="file" id="import-file" class="hidden" accept=".json,application/json">
+          </div>
+          <div class="askall hidden" id="askall-box" role="region" aria-label="모든 기록에 묻기">
+            <form id="askall-form" class="askall-form" autocomplete="off">
+              <label class="sr-only" for="askall-q">모든 기록에 물어볼 질문</label>
+              <input id="askall-q" maxlength="300" placeholder="모든 기록에 묻기 · 예: 견적서 이야기는 언제 나왔나요?">
+              <label class="sr-only" for="askall-scope">물어볼 기록</label>
+              <select id="askall-scope" title="물어볼 기록"><option value="">모든 기록</option></select>
+              <button type="submit" id="btn-askall" class="primary">묻기</button>
+              <button type="button" id="btn-askall-toggle" class="link hidden" aria-controls="askall-body" aria-expanded="false"></button>
+            </form>
+            <div id="askall-body" class="askall-body hidden">
+              <div class="notice hidden" id="askall-error" role="alert"></div>
+              <div id="askall-ai"></div>
+              <div id="askall-run" class="runbox hidden">
+                <p class="status" id="askall-status">AI를 준비하는 중…</p>
+                <p class="sub" id="askall-sub"></p>
+                <div class="bar busy" id="askall-bar"><div id="askall-bar-fill"></div></div>
+                <div class="row" style="margin-top:12px; justify-content:space-between">
+                  <span class="note" id="askall-run-note"></span>
+                  <button type="button" id="btn-askall-cancel">그만하기</button>
+                </div>
+              </div>
+              <div id="askall-list" class="askall-list" aria-live="polite"></div>
+              <div class="row askall-foot">
+                <span class="note" id="askall-note"></span>
+                <button type="button" id="btn-askall-clear" class="link hidden">모두 지우기</button>
+              </div>
+            </div>
           </div>
           <table class="rtable" id="rec-table">
             <colgroup><col><col style="width:84px"><col style="width:100px"><col style="width:112px"><col style="width:48px"></colgroup>
@@ -1471,9 +1515,9 @@
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261222a"></script>
-<script src="backend.js?v=20261222a"></script>
-<script src="install.js?v=20261222a"></script>
+<script src="lib.js?v=20261222b"></script>
+<script src="backend.js?v=20261222b"></script>
+<script src="install.js?v=20261222b"></script>
 <script>
 (function () {
   "use strict";
@@ -1669,7 +1713,7 @@
     if (err) $("home-error").textContent = err;
     loadRecords(); schedule(400);
   }
-  function goRecords() { if (!show("records")) return; loadRecords(); }
+  function goRecords() { if (!show("records")) return; renderAskAll(); loadRecords(); loadAskAll(); schedule(0); }
   function goVocab() { if (!show("vocab")) return; $("vocab-error").classList.add("hidden"); loadVocab(); }
   $("nav-home").addEventListener("click", function () { goHome(); });
   $("nav-new").addEventListener("click", function () { openNew(null); });
@@ -1912,6 +1956,7 @@
     $("page-text").textContent = (page + 1) + " / " + pages;
     $("page-prev").disabled = page <= 0; $("page-next").disabled = page >= pages - 1;
     applyListView(list);
+    renderAskAll();
   }
   function starButton(r, onChange) {
     var s = el("button", "icon-btn ghost star-btn"); s.type = "button";
@@ -2591,7 +2636,7 @@
 
   // ---------------------------------------------------------------- 상태 확인 (주기적으로)
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(poll, ms); }
-  function wantAi() { return view === "rec" || view === "home" || dlgStack.indexOf("dlg-new") >= 0 || dlgStack.indexOf("dlg-ai") >= 0; }
+  function wantAi() { return view === "rec" || view === "home" || view === "records" || dlgStack.indexOf("dlg-new") >= 0 || dlgStack.indexOf("dlg-ai") >= 0; }
   function poll() {
     clearTimeout(timer);
     api("GET", "/api/state?since=" + nSeg + (wantAi() ? "&ai=1" : "")).then(function (r) { return r.json(); }).then(function (st) {
@@ -2605,7 +2650,7 @@
       var next = handleJob(st.job);
       handleAi();
       handleSpkJob();
-      if (next == null) next = instActive() || spkInstActive() || spkJobActive() ? 1000 : view === "rec" ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
+      if (next == null) next = instActive() || spkInstActive() || spkJobActive() ? 1000 : view === "rec" || (view === "records" && askAllJob()) ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
       schedule(next);
     }).catch(function () {
       fails += 1;
@@ -3635,6 +3680,15 @@
     if (aiJob.speed === "full" && aiJob.status === "notes") parts.push("설정에서 요약하는 방식을 ‘빠르게’로 바꾸면 다음부터 더 빨리 끝나요.");
     return parts.join(" ");
   }
+  // 어느 AI 일이든 처음은 같다: 준비하는 중, 또는 모델을 내려받는 중
+  function aiPrep() {
+    var p = { s: "AI를 준비하는 중…", d: "", busy: true, pct: 0 };
+    if (aiJob.status === "pulling") {
+      p.s = "AI 모델을 준비하는 중… (처음 한 번은 내려받느라 몇 분 걸려요)";
+      if (aiJob.pull_total > 0) { p.busy = false; p.pct = Math.min(99, aiJob.pull_done / aiJob.pull_total * 100); p.d = fmtSize(aiJob.pull_done) + " / " + fmtSize(aiJob.pull_total); }
+    }
+    return p;
+  }
   function renderAi() {
     renderTrans();
     if (view !== "rec" || !rec || docTab === "memo") return;
@@ -3656,11 +3710,8 @@
       else renderHint();
     }
     if (here) {
-      var busy = true, pct = 0, s = "AI를 준비하는 중…", d = "";
-      if (aiJob.status === "pulling") {
-        s = "AI 모델을 준비하는 중… (처음 한 번은 내려받느라 몇 분 걸려요)";
-        if (aiJob.pull_total > 0) { busy = false; pct = Math.min(99, aiJob.pull_done / aiJob.pull_total * 100); d = fmtSize(aiJob.pull_done) + " / " + fmtSize(aiJob.pull_total); }
-      } else if (aiJob.status === "notes") {
+      var pr = aiPrep(), busy = pr.busy, pct = pr.pct, s = pr.s, d = pr.d;
+      if (aiJob.status === "notes") {
         s = "글을 나눠 읽는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
         if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
       } else if (aiJob.status === "writing") {
@@ -3904,6 +3955,176 @@
       if (rec && rec.id === id) { rec.asks = []; renderDots(); renderAi(); }
       toast("질문과 답을 지웠어요.");
     }).catch(function () { toast("지우지 못했어요."); });
+  });
+  // ---------------------------------------------------------------- 모든 기록에 묻기 (내 기록): 질문 하나를 여러 기록에 한꺼번에
+  var askAll = { items: [], open: false, sig: "", scopeSig: "", filterSig: "", sending: false };
+  // AI 준비 안내는 질문 탭의 것을 그대로 베껴 쓴다. js- 단추와 진행 막대는 아래에서 class 로 한꺼번에 다룬다
+  ["wait", "install", "off"].forEach(function (k) {
+    var c = $("ai-" + k).cloneNode(true); c.id = "askall-ai-" + k;
+    Array.prototype.forEach.call(c.querySelectorAll("[id]"), function (e) { e.removeAttribute("id"); });
+    $("askall-ai").appendChild(c);
+  });
+  function askAllJob() { return aiActive() && aiJob.kinds[0] === "askall" ? aiJob : null; }
+  function loadAskAll() {
+    return getJSON("/api/ask/all").then(function (j) { askAll.items = Array.isArray(j.items) ? j.items : []; renderAskAll(); }).catch(function () {});
+  }
+  function renderAskAllScope() {
+    var sel = $("askall-scope"), f = JSON.stringify(listFilter), sig = JSON.stringify(folders);
+    if (sig === askAll.scopeSig && f === askAll.filterSig) return;
+    var keep = f === askAll.filterSig ? sel.value : listFilter.kind === "folder" ? "f:" + listFilter.folder : "";    // 목록에서 폴더를 고르면 따라간다
+    askAll.scopeSig = sig; askAll.filterSig = f; clear(sel);
+    var all = el("option", null, "모든 기록"); all.value = ""; sel.appendChild(all);
+    folders.forEach(function (n) { var o = el("option", null, n); o.value = "f:" + n; sel.appendChild(o); });
+    sel.value = keep; if (sel.value !== keep) sel.value = "";
+  }
+  function askAllHas(src) { return !!src && src.exists !== false && (!recordsLoaded || records.some(function (r) { return r.id === src.rid; })); }
+  function askAllOpen(src, body) {
+    openRecord(src.rid).then(function () {
+      if (view !== "rec" || !rec || rec.id !== src.rid || !body) return;
+      if (body.indexOf("p.") === 0) goPage(Number(body.slice(2))); else seekTo(parseClock(body), true);
+    });
+  }
+  // 답 속의 [기록 2 12:40] / [기록 3 p.4] 를 그 기록의 그 자리를 여는 단추로 바꾼다
+  function askAllCites(box, sources) {
+    var walk = document.createTreeWalker(box, 4), nodes = [], n;
+    while ((n = walk.nextNode())) nodes.push(n);
+    nodes.forEach(function (node) {
+      var re = /\[기록 (\d+) ((?:\d{1,2}:)?\d{1,2}:\d{2}|p\.\d{1,4})\]/g, text = node.nodeValue, last = 0, m, frag = document.createDocumentFragment();
+      while ((m = re.exec(text))) {
+        var src = sources.filter(function (s) { return s.n === Number(m[1]); })[0];
+        if (!src) continue;
+        frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+        frag.appendChild(askAllCite(src, m[2]));
+        last = m.index + m[0].length;
+      }
+      if (!last) return;
+      frag.appendChild(document.createTextNode(text.slice(last)));
+      node.parentNode.replaceChild(frag, node);
+    });
+  }
+  function askAllCite(src, body) {
+    var pg = body.indexOf("p.") === 0, at = pg ? body.slice(2) + "쪽" : body;
+    var b = el("button", "stamp js-askall-cite" + (pg ? " pg" : ""), "기록 " + src.n + " · " + at); b.type = "button";
+    b.disabled = !askAllHas(src);
+    b.title = (src.title || "기록") + (b.disabled ? " (지워진 기록)" : "");
+    b.setAttribute("aria-label", (src.title || "기록") + " " + at + (pg ? " 본문 보기" : " 부분 듣기"));
+    b.addEventListener("click", function () { askAllOpen(src, body); });
+    return b;
+  }
+  function askAllItem(x, live) {
+    var item = el("div", "askall-item"), q = el("div", "askq"), a = el("div", "aska" + (live ? " live" : "")), body = el("div", "docview");
+    q.appendChild(el("span", null, x.q));
+    if (!live) {
+      var del = el("button", "icon-btn ghost js-askall-del"); del.type = "button";
+      del.title = "이 답 지우기"; del.setAttribute("aria-label", "이 답 지우기"); del.appendChild(icon("close"));
+      del.addEventListener("click", function () { del.disabled = true; askAllClear(x.id); });
+      q.appendChild(del);
+      item.setAttribute("data-id", x.id);
+    }
+    if (live && x.a) { body.appendChild(el("p", null, x.a)); body.firstChild.style.whiteSpace = "pre-wrap"; }    // 쓰는 동안에는 표시가 맞는지 아직 모르므로 글로만
+    else if (x.a) renderMarkdown(body, x.a);
+    else body.appendChild(el("p", "note", "기록에서 답을 찾는 중…"));
+    var sources = Array.isArray(x.sources) ? x.sources : [];
+    askAllCites(body, sources);
+    a.appendChild(body); item.appendChild(q); item.appendChild(a);
+    if (sources.length) {
+      var line = el("div", "askall-src"); line.appendChild(el("span", null, "읽어 본 기록"));
+      sources.forEach(function (s) {
+        var name = "기록 " + s.n + " · " + (s.title || "기록") + (s.date ? " · " + s.date : "");
+        if (!askAllHas(s)) { line.appendChild(el("span", "gone", name + " · 지워진 기록")); return; }
+        var b = el("button", "link js-askall-src", name); b.type = "button";
+        b.addEventListener("click", function () { askAllOpen(s, ""); });
+        line.appendChild(b);
+      });
+      item.appendChild(line);
+    }
+    if (!live && x.scope && x.scope.kind === "folder") item.querySelector(".askq > span").appendChild(el("span", "note", " · " + x.scope.folder + " 폴더에서"));
+    return item;
+  }
+  function renderAskAll() {
+    if (view !== "records") return;
+    var job = askAllJob(), items = askAll.items, open = askAll.open || !!job;
+    $("askall-box").classList.toggle("hidden", !records.length && !items.length && !job);
+    renderAskAllScope();
+    $("askall-body").classList.toggle("hidden", !open);
+    var tg = $("btn-askall-toggle");
+    tg.classList.toggle("hidden", !!job || (!open && !items.length));
+    tg.textContent = open ? "접기" : "지난 답 " + items.length + "개";
+    tg.setAttribute("aria-expanded", open ? "true" : "false");
+    $("btn-askall").disabled = aiActive() || askAll.sending;
+    if (!open) return;
+    var inst = !!ai && ai.known && (instActive() || (!ai.running && !ai.installed));
+    $("askall-ai-wait").classList.toggle("hidden", !!job || !!(ai && ai.known));
+    $("askall-ai-install").classList.toggle("hidden", !!job || !inst);
+    $("askall-ai-off").classList.toggle("hidden", !!job || inst || !ai || !ai.known || ai.running);
+    $("askall-run").classList.toggle("hidden", !job);
+    if (job) {
+      var p = aiPrep();
+      if (job.status === "notes") {
+        p.s = "기록에서 관련된 곳을 찾는 중…" + (job.steps ? " (" + job.step + "/" + job.steps + ")" : "");
+        if (job.steps) { p.busy = false; p.pct = Math.max(3, job.step / job.steps * 100); }
+      } else if (job.status === "writing") p.s = "답을 쓰는 중…";
+      if ($("btn-askall-cancel").disabled) p.s = "멈추는 중…";
+      $("askall-status").textContent = p.s;
+      $("askall-sub").textContent = (p.d ? p.d + " · " : "") + "걸린 시간 " + fmtDur(job.elapsed);
+      $("askall-run-note").textContent = job.proc ? aiRunNote() : "";
+      $("askall-bar").classList.toggle("busy", p.busy); $("askall-bar-fill").style.width = p.busy ? "" : p.pct.toFixed(1) + "%";
+    }
+    $("askall-note").textContent = !job && aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 물어볼 수 있어요." :
+      items.length || job ? "답은 기록에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 표시를 눌러 직접 확인해 보세요." :
+      "여러 기록에서 관련된 곳을 찾아 한 번에 답하고, 어느 기록의 어디인지 알려 줘요.";
+    $("btn-askall-clear").classList.toggle("hidden", !items.length);
+    $("btn-askall-clear").disabled = !!job;
+    var live = job ? { q: job.question, a: job.status === "writing" ? job.text : "" } : null;
+    var sig = JSON.stringify([items, live, items.map(function (x) { return (x.sources || []).map(askAllHas); })]);
+    if (sig === askAll.sig) return;
+    askAll.sig = sig;
+    var box = $("askall-list"); clear(box);
+    if (live) box.appendChild(askAllItem(live, true));
+    items.forEach(function (x) { box.appendChild(askAllItem(x, false)); });
+  }
+  function askAllError(m) { var e = $("askall-error"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
+  function askAllSend() {
+    var q = $("askall-q").value.replace(/\s+/g, " ").trim(), v = $("askall-scope").value;
+    if (!q || askAll.sending) return;
+    askAll.open = true; askAllError("");
+    if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."); return; }
+    if (!aiReady()) { renderAskAll(); return; }          // 준비 안내가 보인다. 적은 질문은 그대로 둔다
+    var body = { q: q, model: chosenModel() };
+    if (v) body.folder = v.slice(2);
+    askAll.sending = true; renderAskAll();
+    postJSON("/api/ask/all", body).then(function (res) {
+      askAll.sending = false;
+      if (!res.ok) askAllError(res.j.error || "물어보지 못했어요.");
+      else $("askall-q").value = "";
+      renderAskAll(); schedule(0);
+    }).catch(function () { askAll.sending = false; toast("물어보지 못했어요."); renderAskAll(); schedule(0); });
+  }
+  function askAllDone(job) {
+    $("btn-askall-cancel").disabled = false;
+    if (job.status === "done") {
+      loadAskAll();
+      if (view !== "records") toast("모든 기록에 물어본 질문에 답했어요.", "보기", function () { askAll.open = true; goRecords(); });
+    } else if (job.status === "cancelled") toast("답 쓰기를 멈췄어요.");
+    else { askAllError(job.error || "문제가 생겼어요."); if (view !== "records") toast(job.error || "문제가 생겼어요."); }
+  }
+  function askAllClear(id) {
+    postJSON("/api/ask/all/clear", id ? { id: id } : {}).then(function (res) {
+      if (!res.ok) { toast(res.j.error || "지우지 못했어요."); askAll.sig = ""; loadAskAll(); return; }
+      askAll.items = res.j.items || []; renderAskAll();
+      toast(id ? "답을 지웠어요." : "질문과 답을 지웠어요.");
+    }).catch(function () { toast("지우지 못했어요."); askAll.sig = ""; renderAskAll(); });
+  }
+  $("askall-form").addEventListener("submit", function (e) { e.preventDefault(); askAllSend(); });
+  $("askall-q").addEventListener("focus", function () { if (!askAll.open) { askAll.open = true; renderAskAll(); } });
+  $("btn-askall-toggle").addEventListener("click", function () { askAll.open = !askAll.open; if (!askAll.open) askAllError(""); renderAskAll(); });
+  $("btn-askall-cancel").addEventListener("click", function () {
+    $("btn-askall-cancel").disabled = true; $("askall-status").textContent = "멈추는 중…";
+    api("POST", "/api/ai/cancel").catch(function () {});
+  });
+  $("btn-askall-clear").addEventListener("click", function () {
+    if (!askAll.items.length) return;
+    if (confirm("모든 기록에 물어본 질문과 답을 모두 지울까요? 지운 것은 되돌릴 수 없어요.")) askAllClear("");
   });
   // ---------------------------------------------------------------- 퀴즈: 녹음 내용으로 객관식 문제 풀기
   var QUIZ_MARK = ["①", "②", "③", "④"];
@@ -4215,7 +4436,8 @@
       var job = aiJob;
       api("POST", "/api/ai/reset").catch(function () {});
       aiJob = null;
-      if (rec && job.rid === rec.id) {
+      if (job.kinds[0] === "askall") askAllDone(job);
+      else if (rec && job.rid === rec.id) {
         if (job.kinds[0] === "ask" && job.status === "done" && job.answer) rec.asks = (rec.asks || []).concat([{ q: job.question, a: job.answer, at: Date.now() / 1000, next: job.next || [] }]);
         getJSON("/api/record?id=" + enc(rec.id)).then(function (j) {
           if (!rec || rec.id !== j.id) return;
@@ -4256,6 +4478,7 @@
       } else if (job.status === "done") loadRecords();
     }
     renderAi();
+    renderAskAll();
   }
   function startAi(kinds) {
     if (!rec) return;
@@ -5186,7 +5409,7 @@
     try { navigator.sendBeacon("/api/bye"); } catch (e) {}
   });
   window.addEventListener("beforeunload", function (e) {
-    if (view === "run" || aiBusyHere || recState.active) { e.preventDefault(); e.returnValue = ""; }
+    if (view === "run" || aiBusyHere || askAllJob() || recState.active) { e.preventDefault(); e.returnValue = ""; }
   });
 
   // ---------------------------------------------------------------- 시작
