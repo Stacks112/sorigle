@@ -6,7 +6,7 @@
 // 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261222e";
+  var V = "20261222g";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -97,7 +97,7 @@
   function audioKeys() { return audioTx("readonly", function (s) { return s.getAllKeys(); }); }
   function audioDelete(id) { return audioTx("readwrite", function (s) { return s.delete(id); }); }
   var STASH = "__inflight__";      // 받아쓰는 동안만 따로 맡아 두는 녹음 (탭이 잠들었다 깨면 여기서 다시 시작)
-  // 기록을 지우면 그 녹음도 지웁니다. 기록 목록을 못 읽었을 때는 아무것도 지우지 않습니다.
+  // 기록을 아주 지우면 그 녹음도 지웁니다 (휴지통에 있는 동안에는 남겨 둡니다). 기록 목록을 못 읽었을 때는 아무것도 지우지 않습니다.
   function reconcileAudio() {
     var keep;
     try { keep = JSON.parse(String(web.audio_ids())); } catch (e) { return; }
@@ -513,6 +513,8 @@
       if (!keep || !item || !item.blob) return;
       audioPut(String(rid), { blob: item.blob, name: item.name || "" }).catch(function (e) { log("keep audio failed:", e); });
     },
+    // 휴지통에서 기한이 지난 기록을 지웠을 때 (목록을 읽다가 일어나므로 파이썬이 끝난 뒤에 치웁니다)
+    trashPurged: function () { setTimeout(reconcileAudio, 0); persistSoon(); },
     // 받아쓰기 일이 (잘 끝났든 아니든) 끝나면 파이썬이 부릅니다: 다시 시작하려고 맡아 둔 것을 치웁니다.
     jobEnded: function () { clearStash(); workEnd(); },
     // 질문에 답을 쓰는 동안: 안내만 띄웁니다. 끊겨도 다시 시작하지 않으므로 ai_inflight 에는 적지 않습니다.
@@ -550,11 +552,11 @@
     if (plan.do === "docs") {
       audioDelete(STASH).catch(function () { /* 무시 */ });
       return window.fetch("/api/record?id=" + encodeURIComponent(plan.rid)).then(function (r) { return r.ok ? r.json() : null; }).then(function (rec) {
-        var kinds = rec ? L.missingDocs(rec.record || rec, plan.kinds, plan.form) : [];
+        var kinds = rec ? L.missingDocs(rec.record || rec, plan.kinds, plan.form, plan.lang) : [];
         if (!kinds.length) return null;
         log("resume after sleep: documents", kinds.join(","));
         return window.fetch("/api/ai/start?id=" + encodeURIComponent(plan.rid) + "&kinds=" + encodeURIComponent(kinds.join(",")) +
-          (plan.model ? "&model=" + encodeURIComponent(plan.model) : "") + (plan.form ? "&form=" + encodeURIComponent(plan.form) : ""), { method: "POST" }).then(function (r) { if (r.ok) noted(); return plan; });
+          (plan.model ? "&model=" + encodeURIComponent(plan.model) : "") + (plan.form ? "&form=" + encodeURIComponent(plan.form) : "") + (plan.lang ? "&doc_lang=" + encodeURIComponent(plan.lang) : ""), { method: "POST" }).then(function (r) { if (r.ok) noted(); return plan; });
       }).catch(function (e) { log("resume (documents) failed:", e); return null; });
     }
     return audioGet(STASH).then(function (item) {
@@ -587,7 +589,7 @@
     if (name === "/api/cancel") { if (run) run.stop(); if (spkRun) spkRun.stop(); }
     else if (name === "/api/speakers/cancel") { if (spkRun) spkRun.stop(); }
     else if (name === "/api/ai/cancel") { if (aiCall) aiCall.stop(); }
-    else if (name === "/api/record/delete") reconcileAudio();
+    else if (name === "/api/record/delete" || name === "/api/trash/empty") reconcileAudio();
     persistSoon();
   }
   function routeSync(method, path, bytes, ctype) {

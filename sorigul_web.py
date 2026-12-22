@@ -300,6 +300,7 @@ def _ai_mark(job):
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
             "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
+            "lang": getattr(job, "doc_lang", "ko"),
             "t": int(time.time() * 1000)}))
     except Exception:
         pass
@@ -467,7 +468,7 @@ def handle(method, url, body=b"", ctype=""):
 
 
 def audio_ids():
-    """녹음이 딸린 기록의 id 들 (JS 가 주인 없는 소리를 지울 때 쓴다)."""
+    """녹음이 딸린 기록의 id 들 (JS 가 주인 없는 소리를 지울 때 쓴다). 휴지통에 있는 기록의 자리표시 파일도 남아 있으므로 함께 센다."""
     out = []
     try:
         for p in S.RECORDS_DIR.iterdir():
@@ -476,6 +477,14 @@ def audio_ids():
     except OSError:
         pass
     return json.dumps(out)
+
+
+def _trash_purged():
+    """휴지통에서 기한이 지난 기록을 지운 뒤 (목록을 읽는 GET 안에서 일어난다): 주인 없는 소리를 치우고 저장한다."""
+    try:
+        BRIDGE.trashPurged()
+    except Exception:
+        S.log("trash purge (web) failed:", traceback.format_exc())
 
 
 def audio_name(rid):
@@ -576,6 +585,7 @@ def install(bridge):
     S.RESULT_DIR = Path("/tmp/sorigul-results")
     S.SETTINGS_PATH = S.RECORDS_DIR / "_settings.json"
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
+    S.trash_purged = _trash_purged
     # 엔진은 브라우저가 맡는다
     S.ensure_model = lambda job, key: _FakeModel()
     S.decode = _ctx_decode
