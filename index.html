@@ -587,6 +587,9 @@
   .queue { margin-top: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
   .queue h2 { font-size: 16px; }
   .queue .q-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .unf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .unf-row b { overflow-wrap: anywhere; min-width: 0; }
+  .unf-row .row { margin-left: auto; }
   .queue .q-now { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
   .opts { display: flex; flex-direction: column; gap: 16px; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -850,6 +853,7 @@
 </style>
 <style>
 #btn-open-folder, #gone { display: none !important; }
+#level-field, #unfinished, #set-done-sec { display: none !important; }
 @media not all and (max-width: 640px) {
 .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }
@@ -917,6 +921,12 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
           <p id="home-ai-text"></p>
           <button type="button" id="btn-home-ai">준비 방법 보기</button>
         </div>
+        <section id="unfinished" class="card queue hidden" aria-labelledby="unfinished-title">
+          <div class="q-head"><h2 id="unfinished-title" tabindex="-1">지난번에 끝내지 못한 받아쓰기가 있어요.</h2></div>
+          <p class="q-now">받아쓰는 중에 소리글이나 컴퓨터가 꺼졌어요. 이어서 하면 같은 설정으로 처음부터 다시 받아써요.</p>
+          <div id="unfinished-list"></div>
+          <p class="notice hidden" id="unfinished-error" role="alert" style="margin-top:10px"></p>
+        </section>
         <div id="queue-home">
           <section id="queue" class="card queue hidden" aria-labelledby="queue-title">
             <div class="q-head"><h2 id="queue-title" tabindex="-1"></h2><button type="button" class="link" id="queue-close">닫기</button></div>
@@ -1478,6 +1488,13 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
             </div>
             <span class="optnote"><span id="vocab-note"></span> <button type="button" class="link" id="btn-go-vocab">단어장 열기</button></span>
           </div>
+          <div class="field" id="level-field">
+            <div class="toggle-row">
+              <label for="use-level">작은 소리 키우기 (시험)</label>
+              <span class="switch"><input type="checkbox" id="use-level" role="switch" aria-describedby="level-note"><span></span></span>
+            </div>
+            <span class="optnote" id="level-note">멀리서 작게 말한 대목을 키워서 받아써요. 잡음이 많은 녹음에서는 끄는 편이 나아요.</span>
+          </div>
           <div class="field" id="terms-field">
             <div class="toggle-row">
               <span>기획서·자료 넣기</span>
@@ -1647,6 +1664,14 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
         </div>
         <p class="optnote" style="margin-top:6px">가져온 일정이 시작하기 10분 전과 시작할 때, 소리글이 열려 있으면 화면 위쪽에 알려 드려요. 켜 두면 다른 창을 보고 있을 때도 알림으로 알려 드려요. 소리글을 닫으면 알리지 않아요.</p>
         <p class="notice hidden" id="event-notify-note" role="status" style="margin-top:10px"></p>
+      </div>
+      <div class="set-sec" id="set-done-sec">
+        <div class="toggle-row">
+          <label for="set-done-notify"><b>끝나면 알림 받기</b></label>
+          <span class="switch"><input type="checkbox" id="set-done-notify" role="switch" aria-describedby="done-notify-note"><span></span></span>
+        </div>
+        <p class="optnote" style="margin-top:6px">받아쓰기나 글 만들기가 20초 넘게 걸렸고 그때 다른 창을 보고 있으면, 끝났다고 알림으로 알려 드려요. 소리글 창은 닫지 말고 열어 두거나 내려 두세요.</p>
+        <p class="notice hidden" id="done-notify-note" role="status" style="margin-top:10px"></p>
       </div>
       <div class="set-sec">
         <h3>저장 위치</h3>
@@ -1885,9 +1910,9 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261222i"></script>
-<script src="backend.js?v=20261222i"></script>
-<script src="install.js?v=20261222i"></script>
+<script src="lib.js?v=20261222j"></script>
+<script src="backend.js?v=20261222j"></script>
+<script src="install.js?v=20261222j"></script>
 <script>
 (function () {
   "use strict";
@@ -2082,7 +2107,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     if (!show("home")) return;
     $("home-error").classList.toggle("hidden", !err);
     if (err) $("home-error").textContent = err;
-    loadRecords(); schedule(400);
+    loadRecords(); loadUnfinished(); schedule(400);
   }
   function goRecords() { if (!show("records")) return; renderAskAll(); loadRecords(); loadAskAll(); schedule(0); }
   function goVocab() { if (!show("vocab")) return; $("vocab-error").classList.add("hidden"); loadVocab(); }
@@ -2238,6 +2263,52 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   $("btn-home-ai").addEventListener("click", function () { renderHomeAi(); openDialog("dlg-ai"); });
   $("ai-dlg-close").addEventListener("click", function () { closeDialog("dlg-ai"); });
   $("ai-dlg-done").addEventListener("click", function () { closeDialog("dlg-ai"); });
+
+  // ---------------------------------------------------------------- 끝내지 못한 받아쓰기: 받아쓰는 중에 소리글이나 PC 가 꺼졌을 때 (웹판에서는 서버가 늘 빈 목록을 준다)
+  function loadUnfinished() {
+    return getJSON("/api/unfinished").then(function (j) { renderUnfinished(j.jobs || []); }).catch(function () { /* 다음에 홈을 열 때 다시 */ });
+  }
+  function unfinishedError(msg) { var e = $("unfinished-error"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }
+  function renderUnfinished(jobs) {
+    var box = $("unfinished-list"); clear(box); unfinishedError("");
+    $("unfinished").classList.toggle("hidden", !jobs.length);
+    jobs.forEach(function (x) {
+      var row = el("div", "unf-row"), go = el("button", "primary", "이어서 받아쓰기"), no = el("button", null, "그만두기");
+      go.type = no.type = "button";
+      go.setAttribute("aria-label", "‘" + x.name + "’ 이어서 받아쓰기"); no.setAttribute("aria-label", "‘" + x.name + "’ 받아쓰기 그만두기");
+      go.addEventListener("click", function () { resumeUnfinished(x, [go, no]); });
+      no.addEventListener("click", function () { dropUnfinished(x, [go, no]); });
+      row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created)));
+      var acts = el("div", "row"); acts.appendChild(go); acts.appendChild(no); row.appendChild(acts);
+      box.appendChild(row);
+    });
+  }
+  function postUnfinished(what, x, btns, fail) {
+    btns.forEach(function (b) { b.disabled = true; }); unfinishedError("");
+    return api("POST", "/api/unfinished/" + what + "?id=" + enc(x.id)).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || fail); return j; });
+    }).catch(function (e) {
+      btns.forEach(function (b) { b.disabled = false; });
+      unfinishedError(e && /[가-힣]/.test(e.message || "") ? e.message : fail);
+      return null;
+    });
+  }
+  function resumeUnfinished(x, btns) {
+    if (queueBusy()) { unfinishedError("지금 받아쓰는 파일이 끝난 뒤에 눌러 주세요."); return; }
+    postUnfinished("resume", x, btns, "다시 시작하지 못했어요. 잠시 뒤에 다시 눌러 주세요.").then(function (j) {
+      if (!j) return;
+      queueReset(); renderQueue(); qu.cur = { name: x.name, id: j.id, phase: "run" };
+      nSeg = 0; $("live").textContent = ""; $("btn-cancel").disabled = false;
+      show("run"); renderRun({ status: "preparing", filename: x.name });
+      jobId = seenJob = j.id; poll();
+    });
+  }
+  function dropUnfinished(x, btns) {
+    if (!confirm("‘" + x.name + "’ 받아쓰기를 그만둘까요? 소리글이 맡아 둔 녹음도 지워요. ‘지금 녹음하기’로 녹음한 것이면 다시 찾을 수 없어요.")) return;
+    postUnfinished("drop", x, btns, "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요.").then(function (j) {
+      if (j) { renderUnfinished(j.jobs || []); toast("끝내지 못한 받아쓰기를 치웠어요."); }
+    });
+  }
 
   // ---------------------------------------------------------------- 기록 목록 불러오기
   function loadRecords() {
@@ -2725,30 +2796,53 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   function eventStarted(id) { if (id) { eventTell(id, "bs"); eventHide(id); } }      // 이 일정으로 녹음했거나 받아쓰기 시작했다: 더 알리지 않는다
   // 시스템 알림: 기본은 꺼짐. 허용을 묻는 창은 설정에서 스위치를 켤 때만 띄운다. 허용은 브라우저마다라서 고른 것도 이 창(localStorage)에 둔다
   function notifyState() { try { return typeof Notification === "function" ? Notification.permission : ""; } catch (e) { return ""; } }
-  var evNotifyMsg = "";      // 스위치를 누른 결과를 알리는 말. 설정을 다시 그려도 남고, 설정 창을 새로 열면 지운다
-  function renderEventNotify(msg) {
-    if (msg !== undefined) evNotifyMsg = msg;
-    msg = evNotifyMsg;
-    var st = notifyState(), want = loadOpts().eventNotify === true, note = $("event-notify-note");
-    $("set-event-notify").checked = want && st === "granted";
-    if (!msg && want && st !== "granted") msg = "브라우저에서 알림이 꺼져 있어서 지금은 소리글 화면 안에서만 알려 드려요. 다시 켜면 허용할지 물어봐요.";
-    note.textContent = msg || ""; note.classList.toggle("hidden", !msg);
+  // 알림 스위치 하나: 고른 것은 key 로 남기고, 다시 그리는 함수를 돌려준다. msg: 스위치를 누른 결과를 알리는 말 (설정을 다시 그려도 남고, 설정 창을 새로 열면 지운다)
+  function notifySwitch(boxId, noteId, key) {
+    var kept = "";
+    function render(msg) {
+      if (msg !== undefined) kept = msg;
+      msg = kept;
+      var st = notifyState(), want = loadOpts()[key] === true, note = $(noteId);
+      $(boxId).checked = want && st === "granted";
+      if (!msg && want && st !== "granted") msg = "브라우저에서 알림이 꺼져 있어서 지금은 소리글 화면 안에서만 알려 드려요. 다시 켜면 허용할지 물어봐요.";
+      note.textContent = msg || ""; note.classList.toggle("hidden", !msg);
+    }
+    function set(on) { var o = loadOpts(); o[key] = on; saveOpts(o); }
+    $(boxId).addEventListener("change", function () {
+      var st = notifyState(), blocked = "알림이 막혀 있어서 켜지 못했어요. 브라우저의 사이트 설정에서 알림을 허용한 뒤 다시 켜 주세요. 소리글 화면 안에서는 그대로 알려 드려요.";
+      if (!$(boxId).checked) { set(false); render(""); return; }
+      if (st === "granted") { set(true); render(""); return; }
+      set(false);
+      if (st !== "default") { render(st ? blocked : "이 창에서는 알림을 보낼 수 없어요. 소리글 화면 안에서는 그대로 알려 드려요."); return; }
+      try {
+        Promise.resolve(Notification.requestPermission()).then(function () {
+          var ok = notifyState() === "granted";
+          if (ok) set(true);
+          render(ok ? "" : notifyState() === "denied" ? blocked : "알림을 허용하지 않아서 켜지 않았어요. 소리글 화면 안에서는 그대로 알려 드려요.");
+        }).catch(function () { render(blocked); });
+      } catch (e) { render(blocked); }
+    });
+    return render;
   }
-  function setEventNotify(on) { var o = loadOpts(); o.eventNotify = on; saveOpts(o); }
-  $("set-event-notify").addEventListener("change", function () {
-    var st = notifyState(), blocked = "알림이 막혀 있어서 켜지 못했어요. 브라우저의 사이트 설정에서 알림을 허용한 뒤 다시 켜 주세요. 소리글 화면 안에서는 그대로 알려 드려요.";
-    if (!$("set-event-notify").checked) { setEventNotify(false); renderEventNotify(""); return; }
-    if (st === "granted") { setEventNotify(true); renderEventNotify(""); return; }
-    setEventNotify(false);
-    if (st !== "default") { renderEventNotify(st ? blocked : "이 창에서는 알림을 보낼 수 없어요. 소리글 화면 안에서는 그대로 알려 드려요."); return; }
+  var renderEventNotify = notifySwitch("set-event-notify", "event-notify-note", "eventNotify");
+  var renderDoneNotify = notifySwitch("set-done-notify", "done-notify-note", "doneNotify");
+  // 끝나면 알림: 받아쓰기나 글 만들기가 20초 넘게 걸렸고, 끝났을 때 다른 창을 보고 있으면 한 번 알린다 (웹판은 backend.js 가 같은 때에 알린다)
+  var DONE_MIN = 20000, DONE_WAIT = 5000, doneWork = { since: 0, quiet: 0 };
+  function doneTick(busy) {
+    if (window.SORIGUL_WEB) return;
+    var now = Date.now(), w = doneWork;
+    if (busy) { if (!w.since) w.since = now; w.quiet = 0; return; }
+    if (!w.since) return;
+    if (!w.quiet) w.quiet = now;
+    if (now - w.quiet < DONE_WAIT) return;      // 받아쓰기 뒤에 자동 요약이나 다음 파일이 이어지는 사이에는 끝났다고 하지 않는다
+    var ms = w.quiet - w.since;
+    w.since = w.quiet = 0;
+    if (ms < DONE_MIN || loadOpts().doneNotify !== true || notifyState() !== "granted" || !(document.hidden || !document.hasFocus())) return;
     try {
-      Promise.resolve(Notification.requestPermission()).then(function () {
-        var ok = notifyState() === "granted";
-        if (ok) setEventNotify(true);
-        renderEventNotify(ok ? "" : notifyState() === "denied" ? blocked : "알림을 허용하지 않아서 켜지 않았어요. 소리글 화면 안에서는 그대로 알려 드려요.");
-      }).catch(function () { renderEventNotify(blocked); });
-    } catch (e) { renderEventNotify(blocked); }
-  });
+      var n = new Notification("소리글", { body: "하던 일이 끝났어요. 소리글 창에서 확인해 보세요." });
+      n.onclick = function () { try { window.focus(); n.close(); } catch (x) {} };
+    } catch (x) { /* 알림을 만들 수 없는 창 */ }
+  }
   function eventsImported(j) {
     var s = [];
     s.push(j.added && j.updated ? "새 일정 " + j.added + "개를 넣고, 이미 있던 " + j.updated + "개는 새 내용으로 맞췄어요." : j.added ? "일정 " + j.added + "개를 가져왔어요."
@@ -2955,6 +3049,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     if (!keepTerms) $("auto-lang").value = settings.doc_lang || "ko";
     fillFolderSelect($("new-folder"), o.folder || "");
     $("use-vocab").checked = !!o.vocab;
+    $("use-level").checked = o.level === true;
     wantSpk = !!o.speakers; $("spk-count").value = parseSpk(o.speakers) || "auto";
     $("new-memo").value = newEvent ? newEvent.memo : "";
     $("new-title").value = newEvent ? newEvent.title : "";
@@ -2967,6 +3062,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   }
   function currentOpts() {
     return { lang: $("lang").value, quality: quality(), qset: window.SORIGUL_WEB.qualitySet, auto: $("auto").value, autoForm: autoFormOf($("auto-form").value), folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled,
+             level: $("use-level").checked,
              speakers: $("use-spk").checked && !$("use-spk").disabled ? (parseSpk($("spk-count").value) || "auto") : "" };
   }
   // 말한 사람 나누기 선택지: 부품이 준비돼 있어야 켤 수 있다. 준비가 끝나면 켜려던 스위치를 켜 준다.
@@ -3290,7 +3386,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
               (o.auto && o.auto !== "none" && o.autoForm && o.autoForm !== "meeting" ? "&form=" + enc(o.autoForm) : "") +
               (o.auto && o.auto !== "none" && o.docLang && o.docLang !== (settings.doc_lang || "ko") ? "&doc_lang=" + enc(o.docLang) : "") +
-              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.titled ? "&titled=1" : "") + (o.title ? "&title=" + enc(o.title) : "") + (o.event ? "&event=" + enc(o.event) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
+              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.level === true ? "&level=1" : "") + (o.titled ? "&titled=1" : "") + (o.title ? "&title=" + enc(o.title) : "") + (o.event ? "&event=" + enc(o.event) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
               (o.attend && o.attend.length ? "&attend=" + enc(o.attend.join(",")) : "") + (o.people ? "&people=" + enc(o.people) : "") +
               (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "");
     api("POST", url, blob).then(function (r) {
@@ -3502,11 +3598,12 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
       aiJob = st.ai_job || null;
       if (st.speakers) { spk = st.speakers; renderSpk(); }
       jobActive = st.job && ["done", "error", "cancelled"].indexOf(st.job.status) < 0 ? st.job : null;
-      if (uploading) { schedule(1000); return; }
+      if (uploading) { doneTick(true); schedule(1000); return; }
       var next = handleJob(st.job);
       handleAi();
       handleSpkJob();
       queueTick(st);
+      doneTick(!!(jobActive || qu.cur || queueGoing() || aiActive() || spkJobActive()));
       checkEvents();
       if (next == null && (qu.cur || queueGoing())) next = 1000;
       if (next == null) next = instActive() || spkInstActive() || spkJobActive() ? 1000 : view === "rec" || (view === "records" && askAllJob()) ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
@@ -3599,6 +3696,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
       if (isDocRec()) { sub.push("문서 · " + (rec.pages || 0) + "쪽"); sub.push("만든 때 " + fmtDate(rec.created || 0)); }
       else { sub.push("녹음 길이 " + fmtDur(rec.duration || 0)); sub.push("만든 때 " + fmtDate(rec.created || 0)); }
       var eng = engineLabel(rec); if (eng) sub.push("받아쓰기 엔진: " + eng);
+      if (rec.level) sub.push("작은 소리 키우기(시험)" + (rec.level_n ? "" : ": 키울 곳이 없었어요"));
       $("rec-sub").textContent = sub.join(" · ");
       $("text").value = rec.script || "";
       $("ts").checked = /^\s*\[\d/.test(rec.script || "");
@@ -6721,7 +6819,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $("set-ai-title").checked = settings.ai_title !== false;
     $("speed-full").checked = settings.ai_speed === "full"; $("speed-fast").checked = settings.ai_speed !== "full";
     syncSeg("ai-speed");
-    renderEventNotify();
+    renderEventNotify(); renderDoneNotify();
     if (typeof renderNewStyle === "function") renderNewStyle();
     if (!styleDirty) { $("set-style").value = settings.minutes_style || ""; renderStyleState(""); }
     renderForm();
@@ -6776,7 +6874,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
       settings = res.j; renderSettings();
     }).catch(function () { var e = $("set-error"); e.textContent = "설정을 저장하지 못했어요."; e.classList.remove("hidden"); });
   }
-  function openSettings() { styleDirty = false; evNotifyMsg = ""; renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); loadVoices(); }
+  function openSettings() { styleDirty = false; renderEventNotify(""); renderDoneNotify(""); renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); loadVoices(); }
   // 기억한 목소리: 이름과 날짜만 받아 온다 (목소리 정보 자체는 화면에 오지 않는다)
   var voices = { voices: [], max: 50, on: true };
   function renderVoices() {
@@ -7032,7 +7130,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
       return;
     }
     var ro = {
-      lang: "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto: o.auto || (aiReady() ? "summary" : "none"), autoForm: form,
+      lang: "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto: o.auto || (aiReady() ? "summary" : "none"), autoForm: form, level: o.level === true,
       vocab: !!o.vocab && vocab.words.length > 0, folder: "", memo: $("recorder-memo").value.trim(),
       title: recEvent ? $("recorder-title").value.trim() : "", event: recEvent ? recEvent.id : "",      // 일정으로 녹음했으면 그 일정에 기록을 이어 둔다
       titled: !!recEvent || !/^\d{4}-\d{2}-\d{2} 녹음$/.test(title)      // 처음에 채워 둔 제목이 아니면 직접 적은 제목이다
@@ -7075,7 +7173,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     }
   };
   show("home"); renderHome();
-  loadSettings(); loadRecords(); loadVocab(); loadPeople(false);
+  loadSettings(); loadRecords(); loadUnfinished(); loadVocab(); loadPeople(false);
   poll();
 })();
 </script>
