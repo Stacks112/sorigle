@@ -438,6 +438,11 @@ TMD=$($PY -I -B "$ROOT/t/test_export_md.py" 2>&1)
 echo "$TMD" | tail -20
 check "test_export_md.py all passed" "$(echo "$TMD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== calendar files: events in, tasks out (t/test_events.py)"
+TEV=$($PY -I -B "$ROOT/t/test_events.py" 2>&1)
+echo "$TEV" | grep -E '(FAIL|ERROR)' | head -5
+check "test_events.py all passed" "$(echo "$TEV" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5

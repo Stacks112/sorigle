@@ -70,6 +70,9 @@ with tempfile.TemporaryDirectory() as d:
           "여러 파일 차례로 받아쓰기: 설치판과 같은 코드가 그대로 실림")
     check("pickQuality: function (opts) { return L.pickQuality(opts, gpu); }" in backend, "기본 엔진은 그래픽 가속을 보고 정함")
 
+    check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,
+          "일정 파일: 이 브라우저에만 있다고 알림")
+
     # 홈 화면에 추가
     m = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
     check(m["name"] == m["short_name"] == "소리글" and m["lang"] == "ko" and m["display"] == "standalone", "앱 정보: 이름과 여는 방식")

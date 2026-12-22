@@ -722,6 +722,10 @@
             <p class="optnote" id="queue-note">창을 닫거나 새로 고치면 대기 중인 파일은 사라져요.</p>
           </section>
         </div>
+        <section id="home-events" class="hidden" aria-labelledby="home-events-title">
+          <div class="sec-head"><h2 id="home-events-title">오늘 일정</h2></div>
+          <div class="card rlist" id="home-events-list"></div>
+        </section>
         <div class="sec-head">
           <h2>최근 기록</h2>
           <button type="button" class="ghost" id="btn-all-records">모두 보기</button>
@@ -805,8 +809,18 @@
             <div class="cal-grid" id="cal-grid" role="group" aria-labelledby="cal-title"></div>
             <div class="cal-day" id="cal-day">
               <h3 id="cal-day-title"></h3>
+              <div class="card rlist hidden" id="cal-day-events" role="group" aria-label="이날 일정" style="margin-bottom:10px"></div>
               <div class="card rlist hidden" id="cal-day-list"></div>
               <span class="note" id="cal-day-note"></span>
+            </div>
+            <div id="events-box" role="group" aria-label="일정 파일" style="margin-top:18px">
+              <div class="row">
+                <button type="button" id="btn-events-import" title="캘린더 앱에서 내보낸 일정 파일(.ics)의 일정을 달력에 넣어요"><i data-icon="upload"></i>일정 파일 가져오기 (.ics)</button>
+                <input type="file" id="events-file" class="hidden" accept=".ics,text/calendar">
+                <button type="button" class="link hidden" id="btn-events-clear">가져온 일정 모두 지우기</button>
+              </div>
+              <p class="optnote" id="events-msg" role="status" style="margin-top:8px"></p>
+              <p class="optnote" style="margin-top:4px">가져온 일정은 이 PC에만 있어요. 캘린더 앱과 저절로 맞춰지지 않으니, 일정이 바뀌면 파일을 다시 가져와 주세요.</p>
             </div>
           </div>
         </div>
@@ -989,6 +1003,10 @@
             <span class="note" id="trans-doc-note" aria-live="polite"></span>
           </div>
             <div id="people" class="people hidden"></div>
+            <div id="tasks-ics" class="row hidden" role="group" aria-label="할 일을 캘린더로">
+              <button type="button" id="btn-tasks-ics"><i data-icon="download"></i>캘린더 파일로 저장 (.ics)</button>
+              <span class="note" id="tasks-ics-note" role="status"></span>
+            </div>
             <div id="doc-view" class="docview"></div>
             <p id="doc-empty" class="empty hidden"></p>
             <textarea id="doc" class="editor hidden" spellcheck="false" aria-label="만든 글 고치기"></textarea>
@@ -1172,6 +1190,7 @@
         </div>
         <input id="file" type="file" multiple class="hidden" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.wma,.amr,.3gp,.mp4,.mov,.mkv,.webm">
         <div class="opts">
+          <label class="field hidden" id="new-title-field">제목 <span class="optnote" id="new-title-note"></span><input id="new-title" maxlength="100"></label>
           <label class="field">녹음에 나오는 말
             <select id="lang">
               <option value="ko" selected>한국어</option><option value="en">영어</option><option value="ja">일본어</option>
@@ -1921,7 +1940,8 @@
       if (res[0]) { records = res[0].records || []; recordsLoaded = true; }
       if (res[1]) folders = res[1].folders || [];
       if (listFilter.kind === "folder" && folders.indexOf(listFilter.folder) < 0) listFilter = { kind: "all", folder: "" };
-      renderHome(); renderRecords(); renderFolderSelects();
+      evs.key = "";      // 기록이 생기거나 지워지면 일정에 이어 둔 기록도 달라진다
+      renderHome(); renderRecords(); renderFolderSelects(); loadTodayEvents();
     });
   }
   function folderCount(name) { return records.filter(function (r) { return (r.folder || "") === name; }).length; }
@@ -2103,11 +2123,11 @@
     var cal = listView === "cal";
     $("vw-list").setAttribute("aria-pressed", cal ? "false" : "true");
     $("vw-cal").setAttribute("aria-pressed", cal ? "true" : "false");
-    var showCal = cal && recordsLoaded && records.length > 0;   // 기록이 하나도 없으면 목록과 같은 빈 화면 안내만 보인다
+    var showCal = cal && recordsLoaded;   // 기록이 하나도 없으면 빈 화면 안내 아래에 달력을 보인다 (일정은 기록 없이도 가져올 수 있다)
     $("cal").classList.toggle("hidden", !showCal);
     if (!cal) return;
     $("rec-table").classList.add("hidden"); $("pager").classList.add("hidden");
-    if (showCal) { $("list-empty").classList.add("hidden"); renderCal(list); }
+    if (showCal) { $("list-empty").classList.toggle("hidden", records.length > 0); renderCal(list); }
   }
   function renderCal(list) {
     if (!calMonth) { var t = new Date(); calMonth = new Date(t.getFullYear(), t.getMonth(), 1, 12); }
@@ -2158,6 +2178,8 @@
     head.classList.toggle("hidden", !head.textContent);
     dl.classList.toggle("hidden", !dl.firstChild);
     note.classList.toggle("hidden", !note.textContent);
+    needEvents(grid.firstChild.getAttribute("data-day"), grid.lastChild.getAttribute("data-day"));
+    renderCalEvents();
   }
   function showCalMonth(d, focusKey) {
     calMonth = new Date(d.getFullYear(), d.getMonth(), 1, 12);
@@ -2182,6 +2204,128 @@
     Array.prototype.forEach.call($("cal-grid").children, function (b) { b.tabIndex = b.getAttribute("data-day") === nk ? 0 : -1; });
     calFocusKey = nk;
     var nb = $("cal-grid").querySelector('[data-day="' + nk + '"]'); if (nb) nb.focus();
+  });
+
+  // ---------------------------------------------------------------- 가져온 일정 (일정 파일 .ics)
+  // 서버가 이 기기의 시각으로 바꿔 둔 글자("2026-12-12T14:00", 종일은 "2026-12-12")를 그대로 쓴다. 알림은 없다.
+  var evs = { key: "", items: [], total: 0 }, newEvent = null, recEvent = null;
+  function eventsOn(k, items) { return items.filter(function (e) { return e.start.slice(0, 10) <= k && k <= e.last; }); }
+  function getEvents(from, to) {
+    return getJSON("/api/events?from=" + from + "&to=" + to).then(function (j) { return { items: j.events || [], total: j.total || 0 }; });
+  }
+  function needEvents(from, to) {      // 달력에 보이는 날들의 일정. 달이 바뀌었을 때만 다시 묻는다
+    var key = from + "~" + to;
+    if (evs.key === key) return;
+    evs.key = key;
+    getEvents(from, to).then(function (r) {
+      if (evs.key !== key) return;
+      evs.items = r.items; evs.total = r.total;
+      if (listView === "cal" && $("cal-grid").firstChild) renderCalEvents();
+    }).catch(function () { if (evs.key === key) evs.key = ""; });
+  }
+  // 이미 그려 둔 달력에 일정 표시만 얹는다. 칸을 다시 만들면 키보드로 고른 자리를 잃는다
+  function renderCalEvents() {
+    Array.prototype.forEach.call($("cal-grid").children, function (b) {
+      var n = eventsOn(b.getAttribute("data-day"), evs.items).length, dot = b.querySelector(".cal-ev");
+      var label = b.getAttribute("aria-label").replace(/, 일정 \d+개$/, "");
+      if (dot) dot.remove();
+      if (n) {
+        dot = el("span", "cal-ev"); dot.title = "일정 " + n + "개";
+        dot.style.cssText = "flex:none;width:9px;height:9px;border:2px solid var(--muted);border-radius:3px";
+        b.firstChild.insertBefore(dot, b.firstChild.children[1] || null);
+      }
+      b.setAttribute("aria-label", label + (n ? ", 일정 " + n + "개" : ""));
+    });
+    var box = $("cal-day-events"); clear(box);
+    if (calSel && inCalMonth(calSel)) eventsOn(calSel, evs.items).forEach(function (e) { box.appendChild(eventRow(e)); });
+    box.classList.toggle("hidden", !box.firstChild);
+    $("btn-events-clear").classList.toggle("hidden", !evs.total);
+  }
+  function koDay(k) { var d = keyDate(k); return (d.getMonth() + 1) + "월 " + d.getDate() + "일"; }
+  function eventWhen(e) {
+    if (e.last > e.start.slice(0, 10)) return koDay(e.start.slice(0, 10)) + (e.all_day ? "" : " " + e.start.slice(11)) + "~" + koDay(e.end.slice(0, 10)) + (e.all_day ? "" : " " + e.end.slice(11));
+    return e.all_day ? "종일" : e.start.slice(11) + (e.end > e.start ? "~" + e.end.slice(11) : "");
+  }
+  function eventRow(e) {
+    var row = el("div", "rrow"), ppl = e.people || [], ttl = el("b", null, e.title), acts = el("div", "row");
+    row.setAttribute("data-event", e.id);
+    row.style.cssText = "grid-template-columns:minmax(0,1fr);gap:6px";
+    ttl.style.cssText = "white-space:normal;overflow-wrap:anywhere";
+    row.appendChild(ttl);
+    var info = [eventWhen(e)];
+    if (e.place) info.push(e.place);
+    if (ppl.length) info.push(ppl.slice(0, 6).join(", ") + (ppl.length > 6 ? " 외 " + (ppl.length - 6) + "명" : ""));
+    if (e.tz_guess) info.push("시간대를 알 수 없어 파일에 적힌 시각 그대로예요");
+    row.appendChild(el("span", "note", info.join(" · ")));
+    var add = function (text, cls, run) {
+      var b = el("button", cls, text); b.type = "button"; b.setAttribute("aria-label", "‘" + e.title + "’ " + text);
+      b.addEventListener("click", run); acts.appendChild(b);
+    };
+    if (e.rid) add("기록 보기", "primary", function () { openRecord(e.rid); });
+    add("이 일정으로 녹음", null, function () { recordEvent(e); });
+    add("이 일정으로 파일 받아쓰기", null, function () { openNew(null, false, eventFill(e)); });
+    row.appendChild(acts);
+    return row;
+  }
+  // 일정에서 채워 넣을 제목과 메모. 메모는 요약을 만들 때 AI에게 귀띔으로 간다
+  function eventFill(e) {
+    var d = keyDate(e.start.slice(0, 10)), many = e.last > e.start.slice(0, 10), memo = ["일정 이름: " + e.title];
+    memo.push("때: " + d.getFullYear() + "년 " + (many ? "" : koDay(e.start.slice(0, 10)) + " " + WEEKDAY[d.getDay()] + "요일 ") + eventWhen(e));
+    if (e.place) memo.push("곳: " + e.place);
+    if (e.people && e.people.length) memo.push("참석자: " + e.people.join(", "));
+    return { id: e.id, name: e.title, title: e.title.slice(0, 100), memo: memo.join("\n") };
+  }
+  function recordEvent(e) {
+    openRecorder();
+    if (view !== "recorder" || recState.active) return;
+    recEvent = eventFill(e);
+    $("recorder-title").value = recEvent.title; $("recorder-memo").value = recEvent.memo;
+  }
+  function loadTodayEvents() {
+    var k = isoToday();
+    return getEvents(k, k).then(function (r) {
+      var box = $("home-events-list"); clear(box);
+      r.items.forEach(function (e) { box.appendChild(eventRow(e)); });
+      $("home-events").classList.toggle("hidden", !r.items.length);
+    }).catch(function () {});
+  }
+  function eventsChanged() { evs.key = ""; loadTodayEvents(); if (listView === "cal") renderRecords(); }
+  function eventsImported(j) {
+    var s = [];
+    s.push(j.added && j.updated ? "새 일정 " + j.added + "개를 넣고, 이미 있던 " + j.updated + "개는 새 내용으로 맞췄어요." : j.added ? "일정 " + j.added + "개를 가져왔어요."
+      : j.updated ? "이미 있던 일정 " + j.updated + "개를 새 내용으로 맞췄어요." : "새로 넣을 일정이 없었어요.");
+    if (j.removed) s.push("파일에서 없어지거나 취소된 일정 " + j.removed + "개는 뺐어요.");
+    if (j.skipped_rules) s.push("되풀이 방식이 복잡한 일정 " + j.skipped_rules + "개는 첫 번째 날만 넣었어요.");
+    if (j.out_of_range) s.push("되풀이 일정 " + j.out_of_range + "개는 지난 30일부터 앞으로 180일 사이에 없어서 넣지 않았어요.");
+    if (j.capped) s.push("되풀이 일정이 너무 많아 오늘에서 가까운 것만 넣고 " + j.capped + "번은 뺐어요.");
+    if (j.dropped) s.push("일정은 2,000개까지 둘 수 있어서 오늘에서 먼 " + j.dropped + "개는 뺐어요.");
+    if (j.tz_unknown) s.push("시간대를 알 수 없는 일정 " + j.tz_unknown + "개는 파일에 적힌 시각 그대로 넣었으니 확인해 주세요.");
+    if (j.bad) s.push("날짜를 읽지 못한 일정 " + j.bad + "개는 넣지 않았어요.");
+    return s.join(" ");
+  }
+  function importEvents(f) {
+    var btn = $("btn-events-import"), msg = $("events-msg");
+    if (f.size > 2 * 1048576) { msg.textContent = "일정 파일이 너무 커요. 2MB까지 가져올 수 있어요."; return; }
+    btn.disabled = true; msg.textContent = "일정을 읽는 중…";
+    api("POST", "/api/events/import", f).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.ok) { msg.textContent = j.error || "일정을 가져오지 못했어요."; return; }
+        msg.textContent = eventsImported(j);
+        eventsChanged();
+      });
+    }).catch(function () { msg.textContent = "일정을 가져오지 못했어요."; }).then(function () { btn.disabled = false; });
+  }
+  $("btn-events-import").addEventListener("click", function () { $("events-file").click(); });
+  $("events-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (f) importEvents(f);
+  });
+  $("btn-events-clear").addEventListener("click", function () {
+    if (!confirm("가져온 일정을 모두 지울까요? 일정으로 만든 기록은 그대로 남아요. 일정은 파일을 다시 가져오면 돌아와요.")) return;
+    postJSON("/api/events/clear", {}).then(function (res) {
+      $("events-msg").textContent = res.ok ? "가져온 일정을 모두 지웠어요." : res.j.error || "지우지 못했어요.";
+      eventsChanged();
+    }).catch(function () { $("events-msg").textContent = "지우지 못했어요."; });
   });
 
   // ---------------------------------------------------------------- 폴더
@@ -2332,8 +2476,9 @@
   }
   $("auto").addEventListener("change", renderAutoForm);
   $("auto-form").addEventListener("change", renderAutoForm);
-  function openNew(f, keepTerms) {      // f: 없음, 파일 하나, 또는 파일 여러 개
-    if (!keepTerms) newTerms = [];
+  function openNew(f, keepTerms, fromEvent) {      // f: 없음, 파일 하나, 또는 파일 여러 개. fromEvent: 일정에서 채운 제목과 메모
+    if (!keepTerms) { newTerms = []; newEvent = null; }
+    if (fromEvent) newEvent = fromEvent;
     var o = loadOpts();
     $("lang").value = o.lang || "ko"; if (!$("lang").value) $("lang").value = "ko";
     setQuality(qualityOf(o.quality));
@@ -2342,7 +2487,10 @@
     fillFolderSelect($("new-folder"), o.folder || "");
     $("use-vocab").checked = !!o.vocab;
     wantSpk = !!o.speakers; $("spk-count").value = parseSpk(o.speakers) || "auto";
-    $("new-memo").value = "";
+    $("new-memo").value = newEvent ? newEvent.memo : "";
+    $("new-title").value = newEvent ? newEvent.title : "";
+    $("new-title-note").textContent = newEvent ? "‘" + newEvent.name + "’ 일정으로 받아써요" : "";
+    $("new-title-field").classList.toggle("hidden", !newEvent);
     renderVocabOption(); renderAutoNote(); renderAutoForm(); renderSpkOption(); renderTermsOption(); renderNewStyle();
     setFiles(!f ? [] : Array.isArray(f) ? f : [f]);
     openDialog("dlg-new");
@@ -2415,6 +2563,10 @@
     saveOpts(kept);
     o.memo = $("new-memo").value.trim();
     o.terms = newTerms.slice();
+    if (newEvent) {
+      newEvent = { id: newEvent.id, name: newEvent.name, title: $("new-title").value.trim() || newEvent.title, memo: o.memo };   // 시작하지 못해 창을 다시 열면 고친 것 그대로
+      o.title = newEvent.title; o.event = newEvent.id;
+    }
     if (files.length > 1 || queueBusy()) { enqueue(files, o); return; }
     var f = files[0];
     startUpload(f, f.name, o, function (msg) { openNew(f, true); showNewError(msg); });
@@ -2664,7 +2816,7 @@
     var url = "/api/start?name=" + enc(name) + "&lang=" + enc(o.lang || "ko") + "&quality=" + enc(o.quality || "accurate") +
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
               (o.auto && o.auto !== "none" && o.autoForm && o.autoForm !== "meeting" ? "&form=" + enc(o.autoForm) : "") +
-              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.titled ? "&titled=1" : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
+              (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.titled ? "&titled=1" : "") + (o.title ? "&title=" + enc(o.title) : "") + (o.event ? "&event=" + enc(o.event) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
               (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "");
     api("POST", url, blob).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
@@ -2699,7 +2851,13 @@
     var busy = queueBusy();
     if (!busy) queueReset();
     else if (!qu.cur && !qu.waiting.length && jobActive) { queueReset(); qu.cur = { name: jobActive.filename, id: jobActive.id, phase: "run" }; }
-    list.forEach(function (f) { qu.waiting.push({ key: ++quSeq, blob: f, name: f.name, size: f.size, o: o }); });
+    list.forEach(function (f, i) {
+      var mine = o;
+      if (o.title && list.length > 1) {      // 일정 하나를 여러 파일로 녹음했다: 제목에 번호를 붙이고, 일정에는 첫 기록을 이어 둔다
+        mine = Object.assign({}, o, { title: o.title.slice(0, 94) + " " + (i + 1) }); if (i) mine.event = "";
+      }
+      qu.waiting.push({ key: ++quSeq, blob: f, name: f.name, size: f.size, o: mine });
+    });
     newTerms = [];
     closeDialog("dlg-new");
     if (!busy) { show("run"); renderBetween(); }
@@ -2992,13 +3150,14 @@
     $("save-state").textContent = "저장하는 중…";
     clearTimeout(saveTimer); saveTimer = setTimeout(flushSave, 900);
   }
+  var saving = Promise.resolve();      // 지금 보내는 저장. 새로 저장할 것이 없어도 이것이 끝나기를 기다린다
   function flushSave(beacon) {
     clearTimeout(saveTimer);
-    if (!rec || !Object.keys(dirty).length) return Promise.resolve();
+    if (!rec || !Object.keys(dirty).length) return saving;
     var body = JSON.stringify(dirty), url = "/api/record/save?id=" + enc(rec.id), sentId = rec.id, sentFolder = "folder" in dirty || "star" in dirty || "title" in dirty;
     dirty = {};
     if (beacon) { try { navigator.sendBeacon(url, body); } catch (e) {} return Promise.resolve(); }
-    return api("POST", url, body).then(function (r) {
+    return saving = api("POST", url, body).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.ok) {
           $("save-state").textContent = "저장됨";
@@ -3752,7 +3911,7 @@
   function setDocTab(name) {
     if (isDocRec() && (name === "minutes" || name === "tasks")) name = "summary";     // 문서에는 회의록·할 일이 없다
     if (docEditing) flushSave();
-    docTab = name; docEditing = false; docSig = "";
+    docTab = name; docEditing = false; docSig = ""; $("tasks-ics").classList.add("hidden");
     Array.prototype.forEach.call(document.querySelectorAll("#tabs .tab"), function (b) {
       b.setAttribute("aria-selected", b.getAttribute("data-tab") === name ? "true" : "false");
       b.tabIndex = b.getAttribute("data-tab") === name ? 0 : -1;
@@ -3932,6 +4091,23 @@
     });
     return people.length;
   }
+  // 할 일을 캘린더 파일로: 날짜를 알아본 할 일의 수를 먼저 묻고, 하나도 없으면 빈 파일을 만들지 않는다
+  function saveTasksIcs() {
+    if (!rec) return;
+    var id = rec.id, name = fileStem() + "_할일.ics", note = $("tasks-ics-note"), btn = $("btn-tasks-ics");
+    btn.disabled = true; note.textContent = "";
+    flushSave().then(function () { return getJSON("/api/record/tasks/dates?id=" + enc(id)); }).then(function (j) {
+      if (!j.dated) {
+        note.textContent = "날짜를 알아볼 수 있는 할 일이 없어서 저장하지 않았어요. 기한을 ‘12월 24일’이나 ‘금요일’처럼 적으면 넣을 수 있어요.";
+        return;
+      }
+      return api("GET", "/api/record/tasks.ics?id=" + enc(id)).then(function (r) { if (!r.ok) throw 0; return r.text(); }).then(function (t) {
+        downloadBlob(new Blob([t], { type: "text/calendar;charset=utf-8" }), name, "다운로드 폴더에 저장했어요. 캘린더 앱에서 이 파일을 열거나 가져오면 돼요.");
+        note.textContent = "할 일 " + j.dated + "개를 저장했어요." + (j.undated ? " 날짜가 없는 " + j.undated + "개는 뺐어요." : "") + " 요일로 적힌 기한은 기록 날짜로 셌으니 날짜를 확인해 주세요.";
+      });
+    }).catch(function () { note.textContent = "캘린더 파일을 만들지 못했어요."; }).then(function () { btn.disabled = false; });
+  }
+  $("btn-tasks-ics").addEventListener("click", saveTasksIcs);
   function renderDocBody(writingThis, liveText) {
     if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || docTab === "slides" || !rec) return;
     var text = writingThis ? liveText : docEditing ? docText(docTab) : shownDocText(docTab);
@@ -3941,12 +4117,13 @@
     var view_ = $("doc-view"), ta = $("doc"), emptyP = $("doc-empty");
     $("doc-panel").classList.toggle("editing", docEditing && !writingThis);
     if (docEditing && !writingThis) {
-      ta.classList.remove("hidden"); view_.classList.add("hidden"); emptyP.classList.add("hidden"); $("people").classList.add("hidden");
+      ta.classList.remove("hidden"); view_.classList.add("hidden"); emptyP.classList.add("hidden"); $("people").classList.add("hidden"); $("tasks-ics").classList.add("hidden");
       if (ta.value !== text) ta.value = text;
       return;
     }
     ta.classList.add("hidden"); view_.classList.remove("hidden");
     var cards = docTab === "tasks" && !writingThis ? renderPeople(text) : (renderPeople(""), 0);
+    $("tasks-ics").classList.toggle("hidden", !cards); $("tasks-ics-note").textContent = "";
     if (cards) clear(view_);
     else renderMarkdown(view_, text);
     emptyP.classList.toggle("hidden", !!text);
@@ -5739,7 +5916,7 @@
     if (!show("recorder")) return;
     if (!recState.active) {
       $("recorder-title").value = isoToday() + " 녹음";
-      $("recorder-memo").value = "";
+      $("recorder-memo").value = ""; recEvent = null;
       recState.blob = null; recMsg("");
       $("rec-save").classList.add("hidden");
       $("rec-timer").textContent = "00:00";
@@ -5938,7 +6115,8 @@
     startUpload(blob, title + ".webm", {
       lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto: o.auto || (aiReady() ? "summary" : "none"), autoForm: form,
       vocab: !!o.vocab && vocab.words.length > 0, folder: "", memo: $("recorder-memo").value.trim(),
-      titled: !/^\d{4}-\d{2}-\d{2} 녹음$/.test(title)      // 처음에 채워 둔 제목이 아니면 직접 적은 제목이다
+      title: recEvent ? $("recorder-title").value.trim() : "", event: recEvent ? recEvent.id : "",      // 일정으로 녹음했으면 그 일정에 기록을 이어 둔다
+      titled: !!recEvent || !/^\d{4}-\d{2}-\d{2} 녹음$/.test(title)      // 처음에 채워 둔 제목이 아니면 직접 적은 제목이다
     }, function (msg) {
       show("recorder"); recMsg(msg + " 녹음한 내용은 사라지지 않았어요.");
       $("rec-save").classList.remove("hidden");
