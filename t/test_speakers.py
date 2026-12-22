@@ -496,7 +496,7 @@ class Api(unittest.TestCase):
     def test_flow(self):
         srv = self.srv
         st = srv.get("/api/state")
-        self.assertEqual(st["version"], "1.5.0")
+        self.assertEqual(st["version"], "1.6.0")
         self.assertEqual((st["speakers"]["ready"], st["speakers"]["install"], st["speakers"]["job"]), (False, None, None))
         self.assertTrue(40 <= st["speakers"]["mb"] <= 80)
 

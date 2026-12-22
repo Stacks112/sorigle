@@ -17,6 +17,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -184,6 +185,33 @@ class Trash(Clean):
         self.assertEqual(names(), [RID + ".json", RID + ".m4a"])        # 살아 있는 기록은 건드리지 않는다
         s.destroy_record(RID)
         self.assertEqual(names(), [])
+
+    def test_a_file_that_is_open_for_a_moment(self):
+        """윈도우에서는 누가 파일을 잠깐 열고만 있어도 옮기기와 지우기가 거절된다: 조금 뒤에 다시 해 본다."""
+        real = {"replace": os.replace, "remove": os.remove}
+        for keep, ok in ((3, True), (99, False)):
+            left = {}
+
+            def busy(kind):
+                def run(*args):
+                    left.setdefault((kind, args), keep)
+                    if left[(kind, args)]:
+                        left[(kind, args)] -= 1
+                        raise PermissionError(13, "열려 있음", str(args[0]))
+                    return real[kind](*args)
+                return run
+            put(record())
+            with mock.patch.object(s.os, "replace", busy("replace")), mock.patch.object(s.os, "remove", busy("remove")), \
+                    mock.patch.object(s.time, "sleep", lambda sec: None):
+                if ok:
+                    s.trash_record(RID)
+                    s.restore_record(RID)
+                    s.trash_record(RID)
+                    s.destroy_record(RID)
+                    self.assertEqual(names(), [])
+                else:
+                    self.assertRaises(PermissionError, s.trash_record, RID)
+        self.assertEqual(s.load_record(RID)["title"], "화분 회의")      # 끝내 안 되면 기록은 제자리에 있다
 
     def test_purge_after_30_days(self):
         calls, real = [], s.trash_purged

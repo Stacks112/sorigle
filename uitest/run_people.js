@@ -45,7 +45,7 @@ const make = (rid, title, more) => Object.assign({ id: rid, title, filename: "�
   const html = await (await fetch(base + "/")).text();
 
   const errors = [], confirms = [], calls = [];
-  let yes = true;
+  let yes = true, loads = 0;
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(String(e.stack || e))); vc.on("error", e => errors.push(String(e)));
   const SOUND = new Uint8Array(fs.readFileSync(ROOT + "/t/short.mp3"));
@@ -59,7 +59,7 @@ const make = (rid, title, more) => Object.assign({ id: rid, title, filename: "�
         return fetch(new URL(u, base), opts);
       };
       w.confirm = t => { confirms.push(t); return yes; };
-      w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {};
+      w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => { loads++; };
       const track = { stop() {}, addEventListener() {}, kind: "audio" };
       Object.defineProperty(w.navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => Promise.resolve({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
       w.MediaRecorder = class {
@@ -176,7 +176,10 @@ const make = (rid, title, more) => Object.assign({ id: rid, title, filename: "�
   $("toast-btn").click();
   check("undo from the notice", await until(() => d.querySelectorAll("#rec-rows tr").length === 4, 3000));
   rowMenu(OLD); await until(() => d.querySelectorAll("#rec-rows tr").length === 3, 3000);
+  const src = () => $("audio").getAttribute("src");
+  check("deleting another record leaves the player alone", src() === "/api/record/audio?id=" + RID && loads === 0, [src(), loads]);
   rowMenu(RID); await until(() => d.querySelectorAll("#rec-rows tr").length === 2, 3000);
+  check("the player lets go of a deleted record's sound", src() === null && loads === 1, [src(), loads]);
   trashItem().click();
   const inTrash = id => $("trash-list").querySelector('[data-id="' + id + '"]');
   check("trash list: title, date, days left", await until(() => $("trash-list").children.length === 2, 3000) && /예전 기록2026-12-22 · 1분 · .*에 지움 · 30일 남음/.test(inTrash(OLD).textContent) && $("list-title").textContent === "휴지통", $("trash-list").textContent);

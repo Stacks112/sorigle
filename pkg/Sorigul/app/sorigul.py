@@ -37,7 +37,7 @@ from pathlib import Path
 
 APP_NAME = "소리글"
 APP_ID = "sorigul"
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = APP_DIR.parent
@@ -1119,6 +1119,17 @@ DOC_NAMES = {"summary": "요약", "minutes": "회의록", "tasks": "할 일"}
 _rec_lock = threading.RLock()
 
 
+def file_retry(do, *args):
+    """파일 바꿔 놓기와 지우기. 윈도우에서는 다른 곳(이 프로그램의 다른 요청, 백신 검사)이 그 파일을 잠깐 열고만 있어도 거절되므로 1초쯤 다시 해 본다."""
+    for i in range(10):
+        try:
+            return do(*args)
+        except PermissionError:
+            if i == 9:
+                raise
+            time.sleep(0.1)
+
+
 def rec_path(rid):
     if not REC_ID_RE.match(rid or ""):
         raise KeyError(rid)
@@ -1162,7 +1173,7 @@ def save_record(rec):
         tmp = p.with_name(p.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False)
-        os.replace(tmp, p)
+        file_retry(os.replace, tmp, p)
 
 
 def update_record(rid, change):
@@ -2015,7 +2026,7 @@ def delete_audio(rec):
     p = audio_path(rec)
     if p is not None:
         try:
-            os.remove(p)
+            file_retry(os.remove, p)
         except FileNotFoundError:
             pass
         except OSError:
@@ -2054,7 +2065,7 @@ def _write_list(path, key, items):
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({key: items}, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    file_retry(os.replace, tmp, path)
 
 
 def load_folders():
@@ -8136,7 +8147,7 @@ def _write_record(path, rec):
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rec, f, ensure_ascii=False)
-    os.replace(tmp, path)
+    file_retry(os.replace, tmp, path)
 
 
 def trash_record(rid):
@@ -8152,7 +8163,7 @@ def trash_record(rid):
         except Exception:       # 읽을 수 없는 기록도 버리지 않고 옮긴다. 기한은 파일의 시각으로 센다
             log("record read before delete failed:", traceback.format_exc())
             os.utime(p)
-        os.replace(p, trash_path(rid))
+        file_retry(os.replace, p, trash_path(rid))
         return True
 
 
@@ -8167,7 +8178,7 @@ def restore_record(rid):
         if rec["folder"] not in load_folders():
             rec["folder"] = ""
         _write_record(p, rec)
-        os.replace(p, rec_path(rid))
+        file_retry(os.replace, p, rec_path(rid))
         return rec
 
 
@@ -8184,7 +8195,7 @@ def destroy_record(rid):
             except Exception:
                 log("record read before delete failed:", traceback.format_exc())
             try:
-                os.remove(p)
+                file_retry(os.remove, p)
             except FileNotFoundError:
                 pass
 
