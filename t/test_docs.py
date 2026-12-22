@@ -419,7 +419,7 @@ class Api(unittest.TestCase):
         self.assertEqual((j["brief"]["doc"], j["brief"]["title"]), (True, "새 이름"))
         code, text = srv.call("GET", "/api/record/text?id=%s&ts=0" % rid, raw=True)
         self.assertEqual(text, "고친 글입니다.\n\n둘째 쪽.")
-        self.assertEqual(srv.post("/api/record/delete?id=" + rid), (200, {"ok": True}))
+        self.assertEqual(srv.post("/api/record/delete?id=" + rid), (200, {"ok": True, "trashed": True}))
         self.assertEqual(srv.call("GET", "/api/record?id=" + rid)[0], 404)
 
 

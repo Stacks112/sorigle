@@ -566,8 +566,10 @@ process.on("exit", stopAll);
   const kept = fs.readdirSync(WORK + "/Sorigul/기록").filter(f => f.startsWith(rid2) && !f.endsWith(".json"));
   Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2).querySelector("td:last-child button").click();
   menuItem("지우기").click();
-  check("delete record + its audio", await until(async () => (await server("/api/records")).records.length === 1, 3000) && kept.length === 1 &&
-    !fs.existsSync(WORK + "/Sorigul/기록/" + kept[0]) && await until(() => rowsText().length === 1, 2000), kept);
+  check("deleted record goes to the trash with its audio", await until(async () => (await server("/api/records")).records.length === 1, 3000) && kept.length === 1 &&
+    fs.existsSync(WORK + "/Sorigul/기록/" + kept[0]) && await until(() => rowsText().length === 1, 2000), kept);
+  await fetch(base + "/api/record/delete?forever=1&id=" + rid2, { method: "POST" });
+  check("delete record + its audio", (await server("/api/trash")).records.length === 0 && !fs.existsSync(WORK + "/Sorigul/기록/" + kept[0]), kept);
 
   // 쪽 나누기: 기록 파일을 직접 22개 만든다
   for (let i = 0; i < 22; i++) {

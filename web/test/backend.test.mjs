@@ -24,7 +24,9 @@ py.runPython('import sys; sys.path.insert(0, "/sorigul/app"); import sorigul, so
 const W = py.pyimport("sorigul_web");
 
 // ---- 흉내 낸 엔진
-const calls = { transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
+const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 backend.js 의 IndexedDB)
+const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
+const calls = { purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null;
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
@@ -34,7 +36,8 @@ const bridge = {
   remember(key, json) { calls.marks.push([String(key), JSON.parse(String(json))]); },
   jobEnded() { calls.ended++; },
   working(on) { calls.work.push(!!on); },
-  keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); },
+  keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); if (keep) blobs.add(String(rid)); },
+  trashPurged() { calls.purged++; reconcile(); },
   async transcribe(quality, lang, hotwords, cb) {
     calls.transcribe.push({ quality: String(quality), lang: String(lang), hotwords: String(hotwords) });
     cb("download", 5, 10, ""); await sleep(5);
@@ -59,6 +62,13 @@ const bridge = {
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
     if (chatHold) await chatHold;
+    if (String(prompt).includes("[쓰는 언어]\n답은 모두 영어(English)로")) {   // 영어로 쓰라는 부탁
+      const p = String(prompt);
+      cb("piece", p.includes("[만든 글]") ? "Sure, here it is:\n**Subject:** Draft\n\nThe draft is due Tuesday." : p.includes("주제별로 묶어") ? "## Draft\n- They will redraw the draft [00:05]\n- Decision: Draft by Tuesday [00:05]\n- unfinished"
+        : p.includes("세 줄만 쓰세요") ? "- The draft is redrawn by Tuesday." : p.includes("담당자 | 할 일 | 기한 |") ? "Haneul | Send the draft | Tuesday | [00:10]\nTo be decided | Check the budget | None | -"
+        : p.includes("이 내용으로 회의록을 쓰세요") ? "# Meeting minutes\n## 안건\n1. Draft" : "## 한눈에 보기\n- The draft\n## Decisions\n- 없음", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
     if (String(prompt).includes("[옮길 줄]")) {   // 번역본: 번호 줄마다 "[EN] 원문" (2번은 빠뜨린다)
       const rows = String(prompt).split("[옮길 줄]\n")[1].split("\n[옮길 줄 끝]")[0].split("\n");
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
@@ -806,10 +816,80 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   req("POST", "/api/ai/reset");
 }
 
+// ---- 쓰는 언어: 기록에서 고른 언어가 쌍둥이들(짧은 글, 긴 글, 할 일, 보낼 글)까지 간다
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const post = (u, o) => req("POST", u, new TextEncoder().encode(JSON.stringify(o || {})), "application/json");
+  const get = (id) => req("GET", "/api/record?id=" + id).json;
+  const run = async (id, kinds, what) => {
+    req("POST", "/api/ai/reset");
+    const n0 = calls.chat.length, m0 = calls.marks.length;
+    const r = req("POST", "/api/ai/start?id=" + id + "&kinds=" + kinds + M);
+    ok(r.code === 200, what + " accepted " + r.text);
+    const s = await until(() => { const j = req("GET", "/api/state").json.ai_job; return j && ["done", "error"].includes(j.status) ? j : null; }, what, 15000);
+    ok(s.status === "done", what + ": " + s.error);
+    return { job: s, sent: calls.chat.slice(n0), marks: calls.marks.slice(m0).filter((m) => m[0] === "ai_inflight").map((m) => m[1]) };
+  };
+  post("/api/settings", { ai_title: false });
+  ok(get(rid).doc_lang === "ko" && req("GET", "/api/settings").json.doc_lang === "ko", "language: Korean by default");
+  ok(post("/api/record/save?id=" + rid, { doc_lang: "en" }).code === 200 && get(rid).doc_lang === "en" && req("GET", "/api/settings").json.doc_lang === "en", "language: saved on the record and as the default");
+  let x = await run(rid, "summary,minutes,tasks", "english documents"), docs = get(rid).docs;
+  ok(x.sent.length === 3 && x.sent.every((c) => c.prompt.includes("[쓰는 언어]\n답은 모두 영어(English)로") && c.system.includes("답은 영어(English)로") && !c.system.includes("한국어로")), "language: every prompt and system text asks for it");
+  ok(docs.summary.text === "## At a glance\n- The draft\n## Decisions\n- None" && docs.summary.lang === "en", "language: Korean headings left by the model are put right: " + docs.summary.text);
+  ok(docs.minutes.text === "# Meeting minutes\n## Agenda\n1. Draft" && docs.tasks.text === "Haneul | Send the draft | Tuesday | [00:10]\nTBD | Check the budget | -", "language: minutes and to-do rows: " + docs.tasks.text);
+  ok(x.job.doc_lang === "en" && x.marks.length === 2 && x.marks[0].lang === "en" && x.marks[1] === null, "language: the resume mark carries it");
+  const long = done2.job.record_id;
+  longScript = true;
+  post("/api/record/save?id=" + long, { doc_lang: "en" });
+  x = await run(long, "summary,minutes", "english documents of a long script");
+  docs = get(long).docs;
+  ok(x.sent.length >= 2 && x.sent.every((c) => c.prompt.includes("[쓰는 언어]") || c.prompt.startsWith("녹음을 받아쓴 글의 일부")), "language: long script, notes stay Korean and the rest is asked in English");
+  ok(docs.summary.text.startsWith("## At a glance\n- The draft is redrawn by Tuesday.\n\n## Draft\n- They will redraw the draft [00:05]\n") && docs.summary.text.includes("\n## Decisions\n- Draft by Tuesday [00:05]\n") && !/[가-힣]/.test(docs.summary.text), "language: long summary: " + docs.summary.text);
+  ok(docs.minutes.text.startsWith("# Meeting minutes\n- Meeting: ") && docs.minutes.text.includes("\n## Action items\n- ") && docs.minutes.text.endsWith("## Upcoming dates and other notes\n- To be confirmed"), "language: long minutes: " + docs.minutes.text);
+  longScript = false;
+  x = await run(rid, "rewrite&of=summary&to=mail", "english mail");
+  ok(x.sent[0].system.includes("답은 영어(English)로") && get(rid).rewrites.mail.text === "Subject: Draft\n\nThe draft is due Tuesday.", "language: the text to send follows its document: " + get(rid).rewrites.mail.text);
+  req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/ai/start?id=" + rid + "&kinds=translate&of=summary&to=en" + M).code === 409, "language: no translation into the language it is in");
+  post("/api/settings", { doc_lang: "ko" });
+}
+
 // ---- 지우기, 내보내기
 ok(/첫 문장입니다/.test(req("GET", "/api/record/text?id=" + imp).text), "text export");
 ok(/-->/.test(req("GET", "/api/record/srt?id=" + rid).text), "srt export");
-ok(req("POST", "/api/record/delete?id=" + imp).code === 200 && !JSON.parse(String(W.audio_ids())).includes(imp), "delete removes the record and its audio placeholder");
+ok(req("POST", "/api/record/delete?id=" + imp).code === 200 && req("GET", "/api/record?id=" + imp).code === 404 && JSON.parse(String(W.audio_ids())).includes(imp), "delete moves the record to the trash and keeps its audio placeholder");
+ok(req("POST", "/api/record/delete?id=" + imp + "&forever=1").code === 200 && !JSON.parse(String(W.audio_ids())).includes(imp), "delete removes the record and its audio placeholder");
+
+// ---- 사람 목록과 휴지통
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (u, o) => req("POST", u, J(o || {}), "application/json");
+  let r = post("/api/people/save", { name: "이하늘", org: "초록상사", email: "sky@test.invalid" });
+  const pid = r.json.person.id;
+  ok(r.code === 200 && req("GET", "/api/people").json.people.length === 1 && post("/api/people/save", { name: "이하늘" }).code === 409, "people: saved once");
+  ok(py.FS.analyzePath("/sorigul/기록/_people.json").exists, "people: kept with the records in browser storage");
+  r = post("/api/record/people?id=" + rid, { ids: [pid], extra: "손님 두 분" });
+  ok(r.json.people === "이하늘(초록상사), 손님 두 분" && req("GET", "/api/record?id=" + rid).json.people === r.json.people, "people: attendees of a record");
+  const file = req("GET", "/api/record/export?id=" + rid).text;
+  ok(file.includes("이하늘(초록상사)") && !file.includes(pid) && !file.includes("sky@test.invalid"), "people: no ids or addresses in the record file");
+  ok(req("GET", "/api/records").json.records.some((x) => x.id === rid), "people file is not taken for a record");
+
+  ok(req("POST", "/api/trash/empty").code === 200 && req("GET", "/api/records").json.trash === 0, "trash: emptied");      // 앞에서 지운 기록들
+  blobs.clear(); blobs.add(rid);
+  const n = req("GET", "/api/records").json.records.length;
+  ok(req("POST", "/api/record/delete?id=" + rid).json.trashed === true, "trash: deleted"); reconcile();
+  ok(blobs.has(rid) && req("GET", "/api/records").json.records.length === n - 1 && req("GET", "/api/trash").json.records[0].id === rid, "trash: sound kept, record hidden");
+  ok(req("GET", "/api/record?id=" + rid).code === 404 && req("GET", "/api/record?trash=1&id=" + rid).code === 200, "trash: opened only with trash=1");
+  ok(req("POST", "/api/trash/restore?id=" + rid).code === 200, "trash: restored"); reconcile();
+  ok(blobs.has(rid) && /\.m4a$/.test(String(W.audio_name(rid))) && req("GET", "/api/record?id=" + rid).json.has_audio, "trash: a restored record can be played");
+  req("POST", "/api/record/delete?id=" + rid);
+  py.runPython("import json, sorigul\np = sorigul.trash_path('" + rid + "')\nd = json.loads(p.read_text(encoding='utf-8'))\nd['trashed'] -= 31 * 86400\np.write_text(json.dumps(d), encoding='utf-8')");
+  const before = calls.purged;
+  ok(req("GET", "/api/records").json.trash === 0 && calls.purged === before + 1 && !blobs.has(rid), "trash: purge after 30 days frees the sound");
+  ok(req("GET", "/api/trash").json.records.length === 0 && calls.purged === before + 1, "trash: nothing more to purge");
+  const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
+  ok(/"\/api\/record\/delete" \|\| name === "\/api\/trash\/empty"\) reconcileAudio\(\)/.test(src) && /trashPurged: function \(\) \{ setTimeout\(reconcileAudio, 0\); persistSoon\(\); \}/.test(src), "trash: backend.js frees sounds after destroy, empty and purge");
+}
 ok(req("GET", "/api/settings").json.keep_audio === true, "settings read");
 ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ keep_audio: false })), "application/json").code === 200 && req("GET", "/api/settings").json.keep_audio === false, "settings write to the records folder");
 ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file sits where it is saved with the records");

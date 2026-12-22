@@ -320,6 +320,10 @@ function covers(ws, total) {
     L.missingDocs(rf, ["summary", "minutes"], "interview").join() === "summary" && L.missingDocs(rf, ["summary", "minutes"], "lecture").join() === "" &&
     L.missingDocs(rf, ["summary"]).join() === "" && L.missingDocs(rold, ["summary"], "meeting").join() === "" && L.missingDocs(rold, ["summary"], "call").join() === "summary" &&
     L.missingDocs(rf, ["minutes"], "call").join() === "");
+  const pl = rp({ ai: Object.assign({}, ma, { lang: "ja" }) }), rl = { docs: { summary: { text: "가", lang: "ja" }, minutes: { text: "나" } } };
+  check("resume: documents keep the language they were being written in; odd or missing ones are Korean", pl.lang === "ja" && pa.lang === "ko" && rp({ ai: Object.assign({}, ma, { lang: "x<y" }) }).lang === "ko", [pl, pa]);
+  check("missing docs: a document in another language counts as missing, one without a language is Korean", L.missingDocs(rl, ["summary", "minutes"], "", "ja").join() === "minutes" &&
+    L.missingDocs(rl, ["summary", "minutes"], "", "ko").join() === "summary" && L.missingDocs(rl, ["summary", "minutes"]).join() === "");
   check("missing docs: only kinds with no text yet", L.missingDocs({ docs: { summary: { text: "가" }, minutes: { text: "  " } } }, ["summary", "minutes", "tasks"]).join() === "minutes,tasks" && L.missingDocs(null, ["summary"]).join() === "summary" && L.missingDocs({ docs: {} }, null).length === 0);
   // ---- 일하는 동안의 안내와 끝났다는 알림
   const wh = L.workHint("default"), wg = L.workHint("granted");

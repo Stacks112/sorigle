@@ -157,6 +157,7 @@ const MOCK = `
              folder: r.folder, star: r.star, has_audio: r.has_audio, filename: r.filename,
              preview: r.script.replace(/\\[[0-9:]+\\]\\s?/g, "").replace(/\\s+/g, " ").trim().slice(0, 90) };
   }
+  var people = [{ id: "p1", name: "김민지", org: "마케팅", email: "minji@demo.invalid", note: "", used: 2 }, { id: "p2", name: "박준호", org: "개발", email: "", note: "", used: 1 }], trash = [];
   function find(id) { return recs.filter(function (r) { return r.id === id; })[0]; }
   function json(obj, status) { return Promise.resolve(new Response(JSON.stringify(obj), { status: status || 200, headers: { "Content-Type": "application/json" } })); }
   function text(t) { return Promise.resolve(new Response(t, { status: 200, headers: { "Content-Type": "text/plain" } })); }
@@ -168,7 +169,7 @@ const MOCK = `
     var u = new URL(url, "http://demo.local"), p = u.pathname, q = u.searchParams, m = (o.method || "GET").toUpperCase();
     var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
     if (p === "/api/state") return json({ app: "sorigul", version: "1.5.0", job: null, speakers: { ready: true, mb: 55, install: null, job: null }, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
-    if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }) });
+    if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }), trash: trash.length });
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
     if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
     if (p === "/api/folders/rename") { folders = folders.map(function (f) { return f === body.from ? body.to : f; }); recs.forEach(function (r) { if (r.folder === body.from) r.folder = body.to; }); return json({ folders: folders }); }
@@ -202,7 +203,25 @@ const MOCK = `
       return json({ ok: true, marks: r.marks });
     }
     if (p === "/api/record/speakers" && r) return json({ error: "미리보기에서는 말한 사람을 다시 나눌 수 없어요." }, 400);
-    if (p === "/api/record/delete" && r) { recs.splice(recs.indexOf(r), 1); return json({ ok: true }); }
+    if (p === "/api/record/delete" && r) { recs.splice(recs.indexOf(r), 1); r.trashed = Date.now() / 1000; trash.unshift(r); return json({ ok: true, trashed: true }); }
+    var gone = trash.filter(function (x) { return x.id === q.get("id"); })[0];
+    if (p === "/api/record/delete" && gone) { trash.splice(trash.indexOf(gone), 1); return json({ ok: true }); }
+    if (p === "/api/trash/restore" && gone) { trash.splice(trash.indexOf(gone), 1); recs.push(gone); return json({ ok: true, brief: brief(gone) }); }
+    if (p === "/api/trash/empty") { trash = []; return json({ ok: true }); }
+    if (p === "/api/trash") return json({ records: trash.map(function (x) { var b = brief(x); b.trashed = x.trashed; b.days_left = 30; return b; }), days: 30 });
+    if (p === "/api/people") return json({ people: people, max: 500 });
+    if (p.indexOf("/api/people/") === 0) {
+      if (p === "/api/people/delete") { people = people.filter(function (x) { return x.id !== body.id; }); return json({ ok: true }); }
+      var pp = people.filter(function (x) { return x.id === body.id; })[0];
+      if (!pp) { pp = { id: "p" + Date.now(), name: "", org: "", email: "", note: "", used: 0 }; people.push(pp); }
+      Object.keys(body).forEach(function (k) { pp[k] = body[k]; }); return json({ ok: true, person: pp });
+    }
+    if (p === "/api/record/people" && r) {
+      r.attendees = people.filter(function (x) { return body.ids.indexOf(x.id) >= 0; }).map(function (x) { return { id: x.id, name: x.name, org: x.org }; });
+      r.people_ids = r.attendees.map(function (x) { return x.id; }); r.people_extra = body.extra;
+      r.people = r.attendees.map(function (x) { return x.name + (x.org ? "(" + x.org + ")" : ""); }).concat(body.extra ? [body.extra] : []).join(", ");
+      return json({ ok: true, people: r.people, people_ids: r.people_ids, people_extra: r.people_extra, attendees: r.attendees, rewrites: {} });
+    }
     if (p === "/api/record/text" && r) return text(q.get("ts") === "1" ? r.script : r.script.replace(/\\[[0-9:]+\\]\\s?/g, ""));
     if (p === "/api/record/srt" && r) return text("1\\n00:00:00,000 --> 00:00:21,000\\n데모 자막이에요.\\n");
     if (p === "/api/record/share.html" || p === "/api/record/export" || p === "/api/record/import") return json({ error: "데모 화면이라 파일을 만들거나 가져오지 않아요." }, 409);

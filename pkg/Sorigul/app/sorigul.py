@@ -929,8 +929,9 @@ def selfcheck_cohere():
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
                  hotwords="", speakers="", terms=None, form="meeting", titled=False,
-                 title="", event=""):
+                 title="", event="", attend=None, people="", doc_lang=""):
         self.id = uuid.uuid4().hex
+        self.doc_lang = doc_lang  # 요약·회의록·할 일을 쓰는 언어 ("" = 설정에 남은 마지막 언어)
         self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
         self.speakers = speakers  # 말한 사람 나누기: "" (안 함), "auto", "2".."8"
@@ -941,6 +942,8 @@ class Job:
         self.filename = filename
         self.titled = titled      # 파일 이름이 사용자가 직접 적은 제목인가 (마이크 녹음)
         self.title = title        # 파일 이름 대신 쓸 제목 (일정으로 받아쓸 때). 비면 파일 이름에서
+        self.attend = list(attend or [])    # 사람 목록에서 고른 참석자의 id
+        self.people = people      # 그 밖의 참석자 (자유롭게 적은 이름)
         self.event = event        # 이 녹음을 시작한 일정의 id (기록이 생기면 그 일정에 이어 둔다)
         self.path = path
         self.lang = lang
@@ -1246,13 +1249,17 @@ def new_record(job):
         "audio": keep_audio(job, rid),
         "terms": list(job.terms),
         "title_by": "user" if job.titled else "auto",
+        "doc_lang": getattr(job, "doc_lang", "") or get_settings()["doc_lang"],
     }
+    if job.attend or job.people:
+        set_people(rec, job.attend, job.people, fit=True)
     voices = getattr(job, "spk_voices", None)
     if voices and speaker_count(rec["segments"]):
         rec["spk_voices"] = voices          # 참석자마다의 목소리 벡터 (이 기기 안에만, 화면에는 보내지 않음)
         if apply_voice_names(rec):           # 기억한 목소리와 닮은 참석자에게 이름을 붙인다
             rec["script"] = to_text(rec["segments"], timestamps=True, names=rec["spk_names"])
     save_record(rec)
+    touch_people(rec.get("people_ids"))
     if job.event:
         try:
             link_event(job.event, rid)
@@ -1328,6 +1335,8 @@ def record_view(rec):
     v["folder"] = rec["folder"]
     v["star"] = rec["star"]
     v["memo"] = rec["memo"]
+    v.update(people_view(rec))                             # 참석자: 목록에서 고른 사람(people_ids, attendees)과 따로 적은 이름(people_extra)
+    v["doc_lang"] = doc_lang(rec.get("doc_lang"))          # 요약·회의록·할 일을 쓰는 언어 (이 칸이 없는 예전 기록은 한국어)
     v["title_ai"] = has_ai_title(rec)                      # AI가 지은 제목인가 (참이면 '원래 제목으로'를 보인다)
     v["title_auto_from"] = rec["title_auto_from"] if v["title_ai"] else ""
     p = audio_path(rec)
@@ -1507,6 +1516,7 @@ def new_doc_record(name, pages, folder="", filename=None):
         "source": "doc", "pages": len(pages),
         "segments": segs, "script": doc_script(segs),
         "docs": {}, "folder": folder, "star": False, "memo": "", "audio": "", "terms": [],
+        "doc_lang": get_settings()["doc_lang"],
     }
     rec["title_by"] = "auto" if is_auto_title(rec) else "user"     # 이름을 따로 적었으면 사용자가 지은 제목이다
     save_record(rec)
@@ -1537,12 +1547,15 @@ def split_page_cites(text):
     return _PAGE_MULTI_RE.sub(one, text or "")
 
 
-def fix_page_cites(text, pages):
+def fix_page_cites(text, pages, lang="ko"):
     """문서에서 AI가 쓴 글 다듬기: 닫히지 않거나 모양이 다른 쪽 표시를 [p.N] 으로 맞추고, 문서에 없는 쪽과
     시각 표시(문서에는 시각이 없다)는 뗀다. 요약 틀의 '녹음에 없음'은 '문서에 없음'으로."""
     text = split_page_cites(text)
     text = re.sub(r"\[\s*[pP]\s*\.?\s*(\d{1,4})\s*\]", r"[p.\1]", text)
     text = re.sub(r"\[\s*(\d{1,4})\s*쪽\s*\]", r"[p.\1]", text)
+    if lang != "ko":
+        text = re.sub(r"\[\s*page\s*(\d{1,4})\s*\]", r"[p.\1]", text, flags=re.I)
+        text = re.sub(r"\[\s*第?\s*(\d{1,4})\s*(?:ページ|页|頁)\s*\]", r"[p.\1]", text)
     text = re.sub(r"\[[pP]\.(\d{1,4})(?=[ \t]*$)", r"[p.\1]", text, flags=re.M)
     text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text, flags=re.M)
 
@@ -1554,7 +1567,7 @@ def fix_page_cites(text, pages):
     lines = []
     for line in text.split("\n"):
         line = re.sub(r"[ \t]{2,}", " ", STAMP_RE.sub(fix, line)).rstrip()
-        lines.append(line.replace("- " + SUMMARY_NONE, "- " + DOCREC_NONE))
+        lines.append(line.replace("- " + lw(lang, SUMMARY_NONE), "- " + lw(lang, DOCREC_NONE)))
     return "\n".join(lines).strip()
 
 
@@ -1623,11 +1636,12 @@ def doc_words(prompt):
 
 def ai_prompt(job, prompt):
     """AI에게 보낼 (시스템 말, 부탁). 문서 기록이면 문서에 맞게 바꾼다. 일에 따로 정한 시스템 말(job.system)이 있으면 그대로 쓴다."""
+    lang = job_lang(job) if "\n%s\n" % LANG_MARK in prompt else "ko"    # 메모를 뽑는 부탁은 언어와 상관없이 한국어
     if getattr(job, "system", ""):
-        return job.system, prompt
+        return lang_system(job.system, lang), prompt
     if getattr(job, "doc", False):
-        return DOC_SYSTEM, doc_words(prompt)
-    return AI_SYSTEM, prompt
+        return lang_system(DOC_SYSTEM, lang), doc_words(prompt)
+    return lang_system(AI_SYSTEM, lang), prompt
 
 
 # 책갈피: 스크립트 줄의 시작 시각(초)으로 적어 둔다. 줄 번호가 아니라 시각이라 글을 고치거나 이름을 바꿔도 남는다.
@@ -2086,6 +2100,14 @@ def _move_records(mapping):
             if rec["folder"] in mapping:
                 rec["folder"] = mapping[rec["folder"]]
                 save_record(rec)
+        for p in trash_files():         # 휴지통의 기록도 새 이름의 폴더로 되살아나게
+            try:
+                rec = load_trashed(p.name[:-len(TRASH_SUFFIX)])
+            except Exception:
+                continue
+            if rec["folder"] in mapping:
+                rec["folder"] = mapping[rec["folder"]]
+                _write_record(p, rec)
 
 
 def save_folders(items):
@@ -2806,7 +2828,7 @@ def get_settings():
     except UserError:
         heads = []
     return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX], "ai_speed": speed,
-            "summary_heads": heads, "ai_title": d.get("ai_title") is not False}
+            "summary_heads": heads, "ai_title": d.get("ai_title") is not False, "doc_lang": doc_lang(d.get("doc_lang"))}
 
 
 def update_settings(change):
@@ -3289,8 +3311,9 @@ def ai_install_run(job):
 
 
 class AiJob:
-    def __init__(self, rid, kinds, model, form="meeting"):
+    def __init__(self, rid, kinds, model, form="meeting", lang="ko"):
         self.id = uuid.uuid4().hex
+        self.doc_lang = doc_lang(lang)      # 요약·회의록·할 일을 쓰는 언어 (시작할 때의 것으로 끝까지 간다)
         self.rid = rid
         self.kinds = list(kinds)
         self.model = model
@@ -3341,7 +3364,7 @@ class AiJob:
                 "done_kinds": list(self.done_kinds), "error": self.error,
                 "pull_done": self.pull_done, "pull_total": self.pull_total,
                 "elapsed": round((self.t_end or time.time()) - self.t_start, 1),
-                "speed": self.speed, "proc": self.proc, "form": self.form,
+                "speed": self.speed, "proc": self.proc, "form": self.form, "doc_lang": self.doc_lang,
                 "eta": None if (self.eta_at is None or self.t_end) else max(0, int(self.eta_at - time.time())),
             }
 
@@ -3512,6 +3535,208 @@ def memo_hint(rec):
     ) % memo
 
 
+SUMMARY_NONE = "녹음에 없음"  # 녹음에 그 소제목에 맞는 내용이 없을 때 그 아래에 쓰는 말
+
+
+# ---- 요약·회의록·할 일을 쓰는 언어 (doc_lang): 한국어(기본) / English / 日本語 / 中文 ----
+# 부탁은 늘 한국어로 하고, 끝에 '이 언어로 쓰라'는 칸([쓰는 언어])을 하나 더 붙인다 (lang_ask). 소제목과 '없음', '미정' 같은 자리 채우는 말은
+# 언어마다 아래 표에 정해 둔 것만 쓰게 해서, 글을 읽는 곳(소제목 맞추기, 할 일 줄, 결정·일정 알아보기 …)이 어느 언어로 쓴 글이든 알아본다.
+# 한국어일 때는 표의 말이 비어 있어서 부탁이 예전과 글자 하나 다르지 않다. 받아쓴 글에서 뽑는 메모(notes, todo_notes)는 언어와 상관없이 한국어다.
+#   words: 한국어 말 -> 그 언어에서 쓰는 말.  nobody / empty: 모델이 '미정' / '없음' 대신 자주 쓰는 다른 말
+#   due: 기한으로 보이는 말, not_due: 기한이 아닌 말.  due_ko: 기한을 날짜로 읽을 때 한국어 꼴로 바꾸는 규칙 (due_words)
+#   decided / dated: 표시가 없어도 결정·일정으로 보는 말.  chat: 보낼 글 앞에 붙는 군말
+DOC_LANG = {
+    "ko": {"name": "한국어", "own": "한국어", "words": {}},
+    "en": {
+        "name": "영어", "own": "English",
+        "words": {
+            "한눈에 보기": "At a glance", "결정된 것": "Decisions", "다음에 할 일": "Next steps",
+            "핵심 내용": "Key points", "설명과 예시": "Explanations and examples", "나온 용어": "Terms", "기억하거나 찾아볼 것": "To remember or look up",
+            "질문과 답": "Questions and answers", "눈여겨볼 말": "Notable quotes", "더 알아볼 것": "To follow up",
+            "연락한 까닭": "Reason for contact", "서로 바란 것": "What each side asked for", "정한 것": "What was agreed",
+            "회의록": "Meeting minutes", "회의명": "Meeting", "일시": "Date", "참석자": "Attendees", "안건": "Agenda", "논의 내용": "Discussion",
+            "결정 사항": "Decisions made", "할 일": "Action items", "다음 일정과 기타": "Upcoming dates and other notes",
+            "이야기한 내용": "Topics discussed", "없음": "None", "미정": "TBD", "확인 필요": "To be confirmed",
+            SUMMARY_NONE: "Not in the recording", DOCREC_NONE: "Not in the document", "결정": "Decision", "일정": "Schedule",
+            "담당자": "Owner", "기한": "due", "제목": "Subject", "정리한 내용을 보내 드려요": "Meeting notes",
+            "그 밖의 할 일 %d가지는 '할 일'에 있어요": "%d more in the action items",
+        },
+        "nobody": ("to be determined", "to be confirmed", "to be decided", "not decided", "unassigned", "unknown", "nobody", "not specified", "n/a", "none"),
+        "empty": ("n/a", "nothing", "no action items", "not specified", "not mentioned", "not applicable", "not in the notes", "to be determined"),
+        "due": (r"\d\s*(?:st|nd|rd|th|am|pm|days?|weeks?|months?|/|-)\b|\d/\d|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|"
+                r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*\d|\b(?:today|tonight|tomorrow|asap|immediately|weekend|quarter|q[1-4])\b|"
+                r"\b(?:next|this|end of(?: the)?|early|late|by)\s+(?:week|month|year|january|february|march|april|may|june|july|august|september|october|november|december)\b|"
+                r"\b(?:before|after)\s+the\b"),
+        "not_due": r"[$€£₩]\s*\d|\b(?:dollars?|usd|won|about|because)\b",
+        "due_ko": [
+            (r"\b(?:after|since|every|each|last)\b.*", "이후"),
+            (r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*,?\s+(\d{4})\b", lambda m: "%s년 %d월 %s일" % (m.group(3), _EN_MONTHS[m.group(1).lower()], m.group(2))),
+            (r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b", lambda m: "%d월 %s일" % (_EN_MONTHS[m.group(1).lower()], m.group(2))),
+            (r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b", lambda m: "%d월 %s일" % (_EN_MONTHS[m.group(2).lower()], m.group(1))),
+            (r"\bday after tomorrow\b", "모레"), (r"\btomorrow\b", "내일"), (r"\b(?:today|tonight)\b", "오늘"),
+            (r"\b(mon|tues|wednes|thurs|fri|satur|sun)day\s+next\s+week\b", lambda m: "다음 주 %s요일" % _EN_DAYS[m.group(1).lower()]),
+            (r"\bnext\s+week\s+(?:on\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b", lambda m: "다음 주 %s요일" % _EN_DAYS[m.group(1).lower()]),
+            (r"\b(?:(this|next)\s+)?(mon|tues|wednes|thurs|fri|satur|sun)day\b",
+             lambda m: ({"this": "이번 주 ", "next": "다음 "}.get((m.group(1) or "").lower(), "")) + _EN_DAYS[m.group(2).lower()] + "요일"),
+            (r"\b(?:within|in)\s+(\d{1,3})\s+days?\b", r"\1일 이내"), (r"\b(?:within|in)\s+(\d{1,2})\s+weeks?\b", r"\1주 이내"),
+            (r"\b(?:by|before|until|on|the|end of)\b", " "),
+        ],
+        "decided": r"\b(?:decided|agreed|approved|confirmed|settled|finali[sz]ed)\b",
+        "dated": (r"\bnext\s+(?:meeting|week)\b|\bdeadline\b|\bdue\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|"
+                  r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d"),
+        "chat": r"^(?:sure|of course|certainly|okay|ok|here is|here's|here are)\b.*",
+    },
+    "ja": {
+        "name": "일본어", "own": "日本語",
+        "words": {
+            "한눈에 보기": "ひと目でわかる要点", "결정된 것": "決まったこと", "다음에 할 일": "次にやること",
+            "핵심 내용": "主な内容", "설명과 예시": "説明と例", "나온 용어": "出てきた用語", "기억하거나 찾아볼 것": "覚えること・調べること",
+            "질문과 답": "質問と答え", "눈여겨볼 말": "注目したい発言", "더 알아볼 것": "さらに確認すること",
+            "연락한 까닭": "連絡の理由", "서로 바란 것": "お互いの要望", "정한 것": "合意したこと",
+            "회의록": "議事録", "회의명": "会議名", "일시": "日時", "참석자": "参加者", "안건": "議題", "논의 내용": "議論の内容",
+            "결정 사항": "決定事項", "할 일": "タスク", "다음 일정과 기타": "今後の予定とその他",
+            "이야기한 내용": "話した内容", "없음": "なし", "미정": "未定", "확인 필요": "要確認",
+            SUMMARY_NONE: "録音にありません", DOCREC_NONE: "文書にありません", "결정": "決定", "일정": "予定",
+            "담당자": "担当者", "기한": "期限", "제목": "件名", "정리한 내용을 보내 드려요": "まとめをお送りします",
+            "그 밖의 할 일 %d가지는 '할 일'에 있어요": "ほかの%d件は「タスク」にあります",
+        },
+        "nobody": ("不明", "未確定", "未決定", "担当者未定", "なし", "要確認", "該当なし"),
+        "empty": ("該当なし", "特になし", "ありません", "記載なし", "言及なし", "不明"),
+        "due": r"\d\s*(?:日|月|週|時|分|年|/)|[月火水木金土日]曜|(?:来|今|再来|毎)(?:週|月|年)|週末|月末|年末|明日|明後日|今日|本日|当日|すぐ|至急|まで|以内",
+        "not_due": r"円|内容|より",
+        "due_ko": [
+            (r".*(?:以降|毎週|毎月|毎日|先週|先月).*", "이후"),
+            (r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})日", r"\1년 \2월 \3일"), (r"(\d{1,2})月\s*(\d{1,2})日", r"\1월 \2일"),
+            (r"明後日", "모레"), (r"明日", "내일"), (r"(?:今日|本日)", "오늘"),
+            (r"(再来週|来週|今週)の?\s*([月火水木金土日])曜日?",
+             lambda m: {"再来週": "다다음 주 ", "来週": "다음 주 ", "今週": "이번 주 "}[m.group(1)] + _JA_DAYS[m.group(2)] + "요일"),
+            (r"([月火水木金土日])曜日?", lambda m: _JA_DAYS[m.group(1)] + "요일"),
+            (r"(\d{1,3})日以内", r"\1일 이내"), (r"(\d{1,2})週間以内", r"\1주 이내"), (r"(\d{1,2})日(?!\s*이내)", r"\1일"), (r"まで(?:に)?", " "),
+        ],
+        "decided": r"こと(?:に|と|が)(?:し|な|決)|決定|決め|決ま|合意|確定",
+        "dated": r"次回|次の会議|締め?切|期限|\d{1,2}月\d{1,2}日|[月火水木金土日]曜|(?:来|今)週",
+        "chat": r"^(?:はい|もちろん|承知しました|以下は|こちらは?).*",
+    },
+    "zh": {
+        "name": "중국어", "own": "中文",
+        "words": {
+            "한눈에 보기": "内容速览", "결정된 것": "已决定的事", "다음에 할 일": "下一步",
+            "핵심 내용": "核心内容", "설명과 예시": "说明与示例", "나온 용어": "出现的术语", "기억하거나 찾아볼 것": "需要记住或查阅的内容",
+            "질문과 답": "问题与回答", "눈여겨볼 말": "值得注意的话", "더 알아볼 것": "需要进一步了解的事",
+            "연락한 까닭": "联系原因", "서로 바란 것": "双方的诉求", "정한 것": "商定的事",
+            "회의록": "会议纪要", "회의명": "会议名称", "일시": "时间", "참석자": "参会人", "안건": "议题", "논의 내용": "讨论内容",
+            "결정 사항": "决定事项", "할 일": "待办事项", "다음 일정과 기타": "后续安排及其他",
+            "이야기한 내용": "讨论的话题", "없음": "无", "미정": "待定", "확인 필요": "待确认",
+            SUMMARY_NONE: "录音中没有", DOCREC_NONE: "文档中没有", "결정": "决定", "일정": "日程",
+            "담당자": "负责人", "기한": "期限", "제목": "主题", "정리한 내용을 보내 드려요": "发送整理的内容",
+            "그 밖의 할 일 %d가지는 '할 일'에 있어요": "其余%d项见“待办事项”",
+        },
+        "nobody": ("未定", "未知", "不明", "未确定", "无", "待确认", "未指定", "没有"),
+        "empty": ("没有", "暂无", "未提及", "不适用", "没有待办事项", "未定"),
+        "due": r"\d\s*(?:日|号|月|周|点|分|年|天|/)|(?:周|星期|礼拜)[一二三四五六日天末]|(?:下|本|这|上半|下半)(?:周|个?月|年)|月底|年底|明天|后天|今天|当天|立即|马上|尽快|之?前|以内",
+        "not_due": r"元|内容|关于",
+        "due_ko": [
+            (r".*(?:以后|之后|每周|每月|每天|上周|上个?月).*", "이후"),
+            (r"(\d{4})年\s*(\d{1,2})月\s*(\d{1,2})[日号]", r"\1년 \2월 \3일"), (r"(\d{1,2})月\s*(\d{1,2})[日号]", r"\1월 \2일"),
+            (r"后天", "모레"), (r"明天", "내일"), (r"今天", "오늘"),
+            (r"(下下|下|本|这)个?(?:周|星期|礼拜)([一二三四五六日天])",
+             lambda m: {"下下": "다다음 주 ", "下": "다음 주 "}.get(m.group(1), "이번 주 ") + _ZH_DAYS[m.group(2)] + "요일"),
+            (r"(?:周|星期|礼拜)([一二三四五六日天])", lambda m: _ZH_DAYS[m.group(1)] + "요일"),
+            (r"(\d{1,3})[天日](?:之?内|以内)", r"\1일 이내"), (r"(\d{1,2})周(?:之?内|以内)", r"\1주 이내"), (r"(\d{1,2})[号日]", r"\1일"), (r"(?:之?前|截止)", " "),
+        ],
+        "decided": r"决定|商定|确定|同意|通过了|敲定",
+        "dated": r"下次|截止|期限|\d{1,2}月\d{1,2}[日号]|(?:周|星期)[一二三四五六日天]|(?:下|本|这)周",
+        "chat": r"^(?:好的|当然|没问题|以下是|这是).*",
+    },
+}
+_EN_MONTHS = {m: i for i, m in enumerate("jan feb mar apr may jun jul aug sep oct nov dec".split(), 1)}
+_EN_DAYS = dict(zip("mon tues wednes thurs fri satur sun".split(), "월화수목금토일"))
+_JA_DAYS = dict(zip("月火水木金土日", "월화수목금토일"))
+_ZH_DAYS = dict(zip("一二三四五六日天", "월화수목금토일일"))
+LANG_MARK = "[쓰는 언어]"
+
+
+def doc_lang(v):
+    """쓰는 언어의 값. 모르는 값이면 한국어."""
+    return v if isinstance(v, str) and v in DOC_LANG else "ko"
+
+
+def written_lang(rec, kind):
+    """그 문서를 쓴 언어. 적혀 있지 않은 예전 문서는 한국어."""
+    d = (rec.get("docs") or {}).get(kind)
+    return doc_lang(d.get("lang")) if isinstance(d, dict) else "ko"
+
+
+def job_lang(job):
+    """그 AI 일이 글을 쓰는 언어."""
+    return doc_lang(getattr(job, "doc_lang", "ko"))
+
+
+def lw(lang, ko):
+    """글에 쓰는 정해 둔 말(소제목, '없음', '미정' …)을 그 언어로. 표에 없는 말('내 틀' 소제목 등)은 그대로."""
+    return DOC_LANG[lang]["words"].get(ko, ko)
+
+
+def _lang_key(t):
+    return _task_key(t).lower()
+
+
+def said(text, *words):
+    """text 가 정해 둔 말 words(한국어) 가운데 하나인가. 어느 언어로 적혀 있어도 알아본다."""
+    t = " ".join((text or "").replace("*", "").split()).lower()
+    return bool(t) and any(t == lw(lang, w).lower() for lang in DOC_LANG for w in words)
+
+
+def lang_ask(lang):
+    """부탁의 끝에 붙이는 '이 언어로 쓰라'는 칸. 한국어면 빈 글."""
+    if lang == "ko":
+        return ""
+    d = DOC_LANG[lang]
+    return (
+        "\n\n%s\n답은 모두 %s(%s)로 쓰세요. 위의 글이 한국어여도 뜻을 옮겨 %s로 쓰고, 한국어 문장을 섞지 마세요.\n"
+        "위 형식에 %s로 적혀 있는 소제목과 낱말은 글자를 바꾸지 말고 그대로 쓰세요. 괄호 안의 설명은 옮겨 적지 마세요.\n"
+        "사람 이름, 회사 이름, '참석자 2' 같은 표시, 숫자, 대괄호로 된 표시는 적힌 그대로 두세요."
+    ) % (LANG_MARK, d["name"], d["own"], d["name"], d["name"])
+
+
+def lang_system(system, lang):
+    """시스템 말의 '한국어로'를 그 언어로."""
+    if lang == "ko":
+        return system
+    return system.replace("한국어 비서", "비서").replace("답은 한국어로", "답은 %s(%s)로" % (DOC_LANG[lang]["name"], DOC_LANG[lang]["own"]))
+
+
+def lang_lines(text, lang):
+    """한국어로 남은 정해 둔 소제목과 '- 없음' 같은 줄, 대소문자가 다른 소제목을 표의 말로 맞춘다."""
+    if lang == "ko":
+        return text
+    words = DOC_LANG[lang]["words"]
+    same = {_lang_key(w): w for w in words.values()}
+    same.update((_lang_key(ko), w) for ko, w in words.items())
+    out = []
+    for line in (text or "").splitlines():
+        m = re.match(r"^(\s*#{1,6}\s+)(.+?)\s*#*\s*$", line)
+        if m:
+            line = m.group(1) + same.get(_lang_key(m.group(2)), m.group(2))
+        else:
+            m = re.match(r"^(\s*[-*•]\s*)(회의명|일시|참석자)(\s*[:：].*)$", line)
+            if m:
+                line = m.group(1) + lw(lang, m.group(2)) + m.group(3)
+            else:
+                m = re.match(r"^(\s*(?:[-*•]\s*)?)(없음|미정|확인 필요|%s)\s*$" % SUMMARY_NONE, line)
+                if m:
+                    line = m.group(1) + lw(lang, m.group(2))
+        out.append(re.sub(r"([:：]\s*)확인 필요\s*$", lambda m: m.group(1) + lw(lang, "확인 필요"), line))
+    return "\n".join(out)
+
+
+def due_words(due, lang):
+    """다른 언어로 적힌 기한을 parse_due 가 읽는 한국어 꼴로 바꾼다."""
+    for pat, new in DOC_LANG[lang].get("due_ko", ()):
+        due = re.sub(pat, new, due, flags=re.I)
+    return " ".join(due.split())
+
+
 STAMP_RULE = (
     "받아쓴 글의 문단 앞에는 [12:40] 이나 [1:02:03] 같은 시각 표시가 있습니다. "
     "항목마다 줄 끝에 그 내용이 나온 부분의 시각 표시를 대괄호째 붙이세요. 예: - 출시 일정을 3분기로 미룸 [12:40]\n"
@@ -3672,7 +3897,6 @@ SUMMARY_FORMS = ("meeting", "lecture", "interview", "call", "custom")
 SUMMARY_FORM_NAMES = {"meeting": "회의", "lecture": "강의·세미나", "interview": "면담·인터뷰", "call": "통화·상담", "custom": "내 틀"}
 SUMMARY_HEADS_MAX = 8       # '내 틀' 소제목 수
 SUMMARY_HEAD_CHARS = 40     # 소제목 하나의 글자 수
-SUMMARY_NONE = "녹음에 없음"  # 녹음에 그 소제목에 맞는 내용이 없을 때 그 아래에 쓰는 말
 AI_FORM_SRC_CHARS = 3600    # 긴 녹음을 회의 아닌 틀로 쓸 때 읽히는 정리의 글자 수 (회의록 말투 따라 쓰기와 같은 1800 토큰 안에서 쓴다)
 # 틀마다: (무슨 녹음인지, 어떻게 쓸지, [(소제목, 그 아래에 쓸 것)], 형식을 못 지켰을 때 정리를 넣을 소제목의 차례)
 FORM_SPECS = {
@@ -3728,25 +3952,25 @@ def form_spec(form, heads=None):
     return FORM_SPECS.get(form)
 
 
-def form_ask(form, heads, stamps):
+def form_ask(form, heads, stamps, lang="ko"):
     """회의가 아닌 틀의 요약 부탁. 소제목을 그 차례 그대로 쓰게 한다."""
     what, aim, spec, _main = form_spec(form, heads)
     lead = ("이 녹음은 %s입니다. 이 내용을 읽지 않은 사람도 %s 요약하세요." % (what, aim) if what
             else "이 내용을 읽지 않은 사람이 바로 이해하도록, 아래 소제목마다 그에 맞는 내용을 찾아 요약하세요.")
-    body = "\n\n".join("## %s\n- (%s) [시각]" % (h, guide or "이 소제목에 맞는 내용") for h, guide in spec)
+    body = "\n\n".join("## %s\n- (%s) [시각]" % (h if form == "custom" else lw(lang, h), guide or "이 소제목에 맞는 내용") for h, guide in spec)
     return (
         lead + " 아래 형식을 그대로 지키세요.\n"
         "소제목은 아래에 적힌 것만, 적힌 차례대로, 글자를 바꾸지 말고 '## '로 시작해 쓰세요. 다른 소제목은 만들지 마세요.\n"
         "내용은 '- '로 시작하는 짧은 항목으로 씁니다. 글에 그 소제목에 맞는 내용이 없으면 그 아래에 '- %s'이라고만 쓰세요. "
-        "글에 없는 내용은 지어내지 마세요.\n" % SUMMARY_NONE + stamps + "\n" + body
+        "글에 없는 내용은 지어내지 마세요.\n" % lw(lang, SUMMARY_NONE) + stamps + "\n" + body
     )
 
 
-def digest_capped(topics, limit=AI_FORM_SRC_CHARS):
+def digest_capped(topics, limit=AI_FORM_SRC_CHARS, lang="ko"):
     """부분마다 정리한 것을 limit 글자 안쪽으로: 주제마다 앞쪽 항목부터 남기고, 그래도 길면 줄 단위로 자른다."""
     keep = AI_PART_POINTS
     while True:
-        text = digest_text([{"title": t["title"], "points": t["points"][:keep]} for t in topics])
+        text = digest_text([{"title": t["title"], "points": t["points"][:keep]} for t in topics], lang)
         if len(text) <= limit or keep <= 2:
             break
         keep -= 1
@@ -3761,7 +3985,14 @@ _FORM_ECHO = re.compile(r"^\((?:[^()]*)\)$")          # 형식 보기의 '(…)'
 _FORM_EMPTY = {"없음", "녹음에없음", "해당없음", "내용없음", "글에없음", "확인필요"}
 
 
-def fit_form(text, heads, main=0, fallback=None):
+def is_empty_line(text, lang="ko"):
+    """'없음', '녹음에 없음'처럼 내용이 없다는 말뿐인 줄인가 (한국어와 쓰는 언어의 말)."""
+    k = _lang_key(text)
+    return k in _FORM_EMPTY or lang != "ko" and k in {
+        _lang_key(x) for x in DOC_LANG[lang]["empty"] + tuple(lw(lang, w) for w in ("없음", SUMMARY_NONE, DOCREC_NONE, "확인 필요"))}
+
+
+def fit_form(text, heads, main=0, fallback=None, lang="ko"):
     """AI가 쓴 요약을 틀의 소제목대로 다시 짠다: 소제목은 heads 그대로 그 차례로, 내용이 없는 소제목에는 '- 녹음에 없음'.
     AI가 소제목을 조금 바꿔 썼으면 낱말이 겹치는 것으로 맞춘다. 첫 소제목 앞의 머리말과 틀에 없는 소제목은 버린다.
     맞는 소제목이 하나도 없으면 AI가 쓴 항목을 모두 heads[main] 아래에 넣는다. 그래도 쓸 것이 없으면 fallback(정리한 항목 줄 목록)을 넣는다."""
@@ -3778,10 +4009,10 @@ def fit_form(text, heads, main=0, fallback=None):
         body = _FORM_ITEM.sub("", line).replace("[시각]", "").strip()
         if not body or _FORM_ECHO.match(STAMP_RE.sub("", body).strip()):
             continue
-        if _task_key(STAMP_RE.sub("", body)) in _FORM_EMPTY:
+        if is_empty_line(STAMP_RE.sub("", body), lang):
             continue
         (cur[1] if cur is not None else loose).append("- " + body)
-    keys = [_task_key(h) for h in heads]
+    keys = [_lang_key(h) for h in heads]
     got = [None] * len(heads)
     used = set()
     for exact in (True, False):
@@ -3789,7 +4020,7 @@ def fit_form(text, heads, main=0, fallback=None):
             if got[i] is not None or not k:
                 continue
             for j, (title, _lines) in enumerate(sections):
-                t = _task_key(title)
+                t = _lang_key(title)
                 if j in used or not t:
                     continue
                 if t == k if exact else (k in t or t in k):
@@ -3813,19 +4044,19 @@ def fit_form(text, heads, main=0, fallback=None):
             if k and k not in seen:
                 seen.add(k)
                 keep.append(l)
-        out.append("## %s\n%s" % (h, "\n".join(keep) if keep else "- " + SUMMARY_NONE))
+        out.append("## %s\n%s" % (h, "\n".join(keep) if keep else "- " + lw(lang, SUMMARY_NONE)))
     return "\n\n".join(out)
 
 
-def form_summary(form, heads, reply, duration, topics=None):
+def form_summary(form, heads, reply, duration, topics=None, lang="ko"):
     """회의가 아닌 틀의 요약을 마무리한다: 닫히지 않은 시각 표시를 닫고, 녹음보다 늦은 시각 표시는 떼고, 소제목을 틀대로 맞춘다."""
     _what, _aim, spec, main = form_spec(form, heads)
-    text = drop_late_stamps(clean_doc("summary", reply), duration)
+    text = drop_late_stamps(clean_doc("summary", reply, "ko" if form == "custom" else lang), duration)
     fallback = None
     if topics:
         fallback = [drop_late_stamps("- %s: %s" % (t["title"], body), duration) if t.get("title") else
                     drop_late_stamps("- " + body, duration) for t in topics for _k, body in t["points"]]
-    return fit_form(text, [h for h, _g in spec], main, fallback)
+    return fit_form(text, [h if form == "custom" else lw(lang, h) for h, _g in spec], main, fallback, lang)
 
 
 # 긴 녹음을 회의가 아닌 틀로 요약할 때: 작은 AI는 정리한 것을 통째로 읽고 소제목마다 나눠 쓰지 못한다(한 소제목에 몰아 쓴다).
@@ -3920,18 +4151,21 @@ def form_by_parts(job, rec, form, heads, topics):
         if job.cancel.is_set():
             raise Cancelled()
         job.set(step=total, steps=total)
-        lead = ai_chat(job, prompt_lead(rec, digest_capped(topics), FORM_WHAT.get(form, "녹음")),
+        lead = ai_chat(job, prompt_lead(rec, digest_capped(topics, lang=job_lang(job)), FORM_WHAT.get(form, "녹음"), job_lang(job)),
                        max_tokens=AI_LEAD_TOKENS, live=False)
         for j, (h, _g) in enumerate(spec):
             if h == FORM_LEAD:
                 body[j] = lead_lines(lead, topics)
     job.set(step=0, steps=0)
     dur = rec.get("duration")
-    return "\n\n".join("## %s\n%s" % (h, "\n".join(drop_late_stamps(l, dur) for l in got) if got else "- " + SUMMARY_NONE)
+    lang = job_lang(job)
+    return "\n\n".join("## %s\n%s" % (h if custom else lw(lang, h), "\n".join(drop_late_stamps(l, dur) for l in got) if got else "- " + lw(lang, SUMMARY_NONE))
                        for (h, _g), got in zip(spec, body))
 
 
-def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
+def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None, lang="ko"):
+    def w(ko):          # 글에 쓰는 정해 둔 말을 그 언어로 (한국어면 그대로)
+        return lw(lang, ko)
     head = "아래는 녹음을 %s입니다.\n%s\n\n" % (
         "받아쓴 글" if label == "받아쓴 글" else "받아쓴 글에서 차례대로 뽑은 메모", meeting_header(rec))
     if label == "받아쓴 글":
@@ -3942,17 +4176,17 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
     stamps = STAMP_RULE.replace("받아쓴 글의 문단 앞에는", "%s에는" % ("받아쓴 글의 문단 앞" if label == "받아쓴 글"
                                                               else "메모의 줄 끝"))
     if kind == "summary" and form_spec(form, heads):
-        ask = form_ask(form, heads, stamps)
+        ask = form_ask(form, heads, stamps, lang)
     elif kind == "summary":
         ask = (
             "이 내용을 읽지 않은 사람이 바로 이해하도록 요약하세요. 아래 형식을 그대로 지키세요.\n"
             "소제목은 '## '로 시작하는 짧은 말(15자 안쪽)로, 내용은 '- '로 시작하는 짧은 항목으로 씁니다.\n"
             + stamps + "\n"
-            "## 한눈에 보기\n- (가장 중요한 내용 2~3개) [시각]\n\n"
+            "## " + w("한눈에 보기") + "\n- (가장 중요한 내용 2~3개) [시각]\n\n"
             "## (이야기한 주제를 나타내는 짧은 소제목)\n- (그 주제의 핵심 내용) [시각]\n"
             "(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 8개까지)\n\n"
-            "## 결정된 것\n- (결정 내용) [시각] (없으면 '- 없음')\n\n"
-            "## 다음에 할 일\n- (누가 무엇을) (기한: 글에 나온 날짜나 때. 나오지 않았으면 미정) [시각] (없으면 '- 없음')"
+            "## " + w("결정된 것") + "\n- (결정 내용) [시각] (없으면 '- " + w("없음") + "')\n\n"
+            "## " + w("다음에 할 일") + "\n- (누가 무엇을) (" + w("기한") + ": 글에 나온 날짜나 때. 나오지 않았으면 " + w("미정") + ") [시각] (없으면 '- " + w("없음") + "')"
         )
     elif kind == "minutes" and style:
         # 예전 회의록의 짜임새와 말투를 따라 쓴다 (1.4.0). 보기에는 뼈대만 들어 있다.
@@ -3961,18 +4195,18 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
             "아래 [예전 회의록 보기]는 이 사람이 전에 쓴 다른 회의의 회의록에서 뼈대만 남긴 것입니다('…'는 줄인 자리). "
             "제목과 소제목, 항목의 순서, 번호와 기호를 쓰는 방식, 문장을 끝맺는 말투를 그 보기와 똑같이 따라 쓰세요.\n"
             "보기에 나오는 이름, 날짜, 숫자, 안건, 결정은 다른 회의의 것이니 절대 옮겨 쓰지 마세요. "
-            "내용은 아래 [%s]에 있는 것만 쓰고, 보기에 있는 칸인데 글에 내용이 없으면 '확인 필요'라고 쓰세요. '…'는 쓰지 마세요.\n"
+            "내용은 아래 [%s]에 있는 것만 쓰고, 보기에 있는 칸인데 글에 내용이 없으면 '%s'라고 쓰세요. '…'는 쓰지 마세요.\n"
             "보기에 시각 표시가 없더라도 안건, 논의, 결정, 할 일의 항목 끝에는 시각 표시를 붙이세요.\n"
-            % label + stamps + "\n[예전 회의록 보기]\n" + style + "\n[예전 회의록 보기 끝]"
+            % (label, w("확인 필요")) + ("" if lang == "ko" else "보기의 제목과 소제목은 짜임새만 따르고, 말은 %s로 옮겨 쓰세요.\n" % DOC_LANG[lang]["name"]) + stamps + "\n[예전 회의록 보기]\n" + style + "\n[예전 회의록 보기 끝]"
         )
     elif kind == "minutes":
         ask = (
-            "이 내용으로 회의록을 쓰세요. 아래 형식을 그대로 지키고, 글에 없는 항목은 '확인 필요'라고 쓰세요.\n"
+            "이 내용으로 회의록을 쓰세요. 아래 형식을 그대로 지키고, 글에 없는 항목은 '" + w("확인 필요") + "'라고 쓰세요.\n"
             "안건, 논의 내용, 결정 사항, 할 일의 항목 끝에는 시각 표시를 붙이세요.\n"
             + stamps + "\n"
-            "# 회의록\n- 회의명:\n- 일시:\n- 참석자:\n\n## 안건\n1. (안건) [시각]\n\n"
-            "## 논의 내용\n- (안건별로 누가 어떤 의견을 냈는지) [시각]\n\n## 결정 사항\n- (결정) [시각]\n\n"
-            "## 할 일\n- 담당자 / 할 일 / 기한 [시각]\n\n## 다음 일정과 기타\n-"
+            "# " + w("회의록") + "\n- " + w("회의명") + ":\n- " + w("일시") + ":\n- " + w("참석자") + ":\n\n## " + w("안건") + "\n1. (안건) [시각]\n\n"
+            "## " + w("논의 내용") + "\n- (안건별로 누가 어떤 의견을 냈는지) [시각]\n\n## " + w("결정 사항") + "\n- (결정) [시각]\n\n"
+            "## " + w("할 일") + "\n- 담당자 / 할 일 / 기한 [시각]\n\n## " + w("다음 일정과 기타") + "\n-"
         )
     else:
         if label == "할 일 메모":
@@ -3988,13 +4222,13 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None):
         ask = (
             lead +
             "줄마다 정확히 이 형식으로 한 가지씩 쓰세요:\n담당자 | 할 일 | 기한 | 시각\n"
-            "- 담당자: 그 일을 하겠다고 말했거나 부탁받은 사람. " + who_hint(rec) + ". 누가 할지 정말 알 수 없을 때만 '미정'\n"
+            "- 담당자: 그 일을 하겠다고 말했거나 부탁받은 사람. " + who_hint(rec) + ". 누가 할지 정말 알 수 없을 때만 '" + w("미정") + "'\n"
             "- 할 일: 무엇을 하는지 한 문장으로. 담당자나 기한을 여기에 다시 쓰지 마세요\n"
             "- 기한: 글에 나온 날짜나 때. 없으면 '-'\n"
             "- 시각: 그 말이 나온 부분의 시각 표시. [12:40] 같은 모양 그대로. 모르면 '-'\n"
-            "표 머리글, 번호, 다른 설명은 쓰지 말고 위 형식의 줄만 쓰세요. 할 일이 하나도 없으면 '없음'이라고만 쓰세요."
+            "표 머리글, 번호, 다른 설명은 쓰지 말고 위 형식의 줄만 쓰세요. 할 일이 하나도 없으면 '" + w("없음") + "'이라고만 쓰세요."
         )
-    return head + "위 [%s]%s 읽고 다음 일을 하세요.\n" % (label, "을" if label.endswith("글") else "를") + ask
+    return head + "위 [%s]%s 읽고 다음 일을 하세요.\n" % (label, "을" if label.endswith("글") else "를") + ask + lang_ask(lang)
 
 
 _TASK_NOBODY = {"", "-", "?", "없음", "미상", "불명", "모름", "확인필요", "담당자미정", "미정", "담당자", "누군가"}
@@ -4002,7 +4236,23 @@ _TASK_EMPTY = {"", "-", "없음", "할일", "무엇을하는지", "미정", "확
 
 
 def _task_key(t):
-    return re.sub(r"[^0-9A-Za-z가-힣]", "", t or "")
+    return re.sub(r"[^0-9A-Za-z가-힣\u3041-\u3096\u30a1-\u30fa\u30fc\u3005\u3400-\u4dbf\u4e00-\u9fff]", "", t or "")
+
+
+def is_nobody(who, lang="ko"):
+    """담당자 칸이 '누가 할지 모름'인가. 다른 언어의 '미정'(TBD, 未定, 待定)은 어느 글에서든 알아보고, 비슷한 말은 그 언어로 쓴 글에서만."""
+    return _task_key(who) in _TASK_NOBODY or said(who, "미정", "담당자") or (
+        lang != "ko" and _lang_key(who) in {_lang_key(x) for x in DOC_LANG[lang]["nobody"]})
+
+
+def is_no_task(what, lang="ko"):
+    return _task_key(what) in _TASK_EMPTY or (lang != "ko" and (
+        is_empty_line(what, lang) or said(what, "미정", "할 일")))
+
+
+def is_blank_cell(cell):
+    """기한이나 근거 칸이 비었다는 뜻인가 ('-', '없음', None …)."""
+    return cell == "-" or said(cell, "없음")
 
 
 DUE_RE = re.compile(
@@ -4011,13 +4261,16 @@ DUE_RE = re.compile(
 DUE_NOT_RE = re.compile(r"내용|다는|라는|보다|원$|만\s?원")
 
 
-def looks_like_due(due):
+def looks_like_due(due, lang="ko"):
     """기한 칸에 적힌 말이 때를 가리키는지 본다. 금액이나 설명이 잘못 들어온 것은 기한으로 치지 않는다."""
     due = (due or "").strip()
+    d = DOC_LANG[lang]
+    if lang != "ko" and 0 < len(due) <= 40 and re.search(d["due"], due, re.I) and not re.search(d["not_due"], due, re.I):
+        return True
     return bool(due) and len(due) <= 24 and bool(DUE_RE.search(due)) and not DUE_NOT_RE.search(due)
 
 
-def clean_tasks(text):
+def clean_tasks(text, lang="ko"):
     """AI가 쓴 할 일 줄을 다듬는다: 같은 일은 한 번만, 할 일을 되풀이한 근거는 빼고, '미정'은 맨 뒤로.
     형식에 맞는 줄이 하나도 없으면 글을 그대로 돌려준다."""
     rows, seen = [], {}
@@ -4029,23 +4282,23 @@ def clean_tasks(text):
         cells = [c.strip() for c in line.split("|")]
         if len(cells) < 2 or not cells[0] or not cells[1]:
             continue
-        if cells[0].replace("*", "") == "담당자" or not re.sub(r"[-:\s|]", "", "".join(cells)):
+        if said(cells[0], "담당자") or not re.sub(r"[-:\s|]", "", "".join(cells)):
             continue
         who = cells[0].replace("**", "").strip(" :：")
-        if _task_key(who) in _TASK_NOBODY:
+        if is_nobody(who, lang):
             who = "미정"
         what = cells[1].replace("**", "").strip()
-        key = _task_key(what)
-        if key in _TASK_EMPTY or is_talk(what):
+        key = _lang_key(what)
+        if is_no_task(what, lang) or is_talk(what):
             continue
         due = cells[2] if len(cells) > 2 else ""
-        if _task_key(due) in _TASK_EMPTY or not looks_like_due(due):
+        if is_no_task(due, lang) or not looks_like_due(due, lang):
             due = "-"
         why = " | ".join(c for c in cells[3:] if c)
-        wkey = _task_key(STAMP_RE.sub("", why))
+        wkey = _lang_key(STAMP_RE.sub("", why))
         if wkey and (wkey in key or key in wkey):   # 할 일을 그대로 되풀이한 근거
             why = " ".join(STAMP_RE.findall(why))
-        if why.strip() in ("-", "없음"):
+        if is_blank_cell(why.strip()):
             why = ""
         if key in seen:                              # 같은 일: 담당자가 정해진 쪽을 남긴다
             old = rows[seen[key]]
@@ -4059,7 +4312,7 @@ def clean_tasks(text):
         seen[key] = len(rows)
         rows.append([who, what, due, why])
     if not rows:
-        return text
+        return lw(lang, "없음") if lang != "ko" and is_empty_line(text, lang) else text
     order = []
     for r in rows:
         if r[0] not in order and r[0] != "미정":
@@ -4069,18 +4322,20 @@ def clean_tasks(text):
     for who in order:
         for r in rows:
             if r[0] == who:
-                out.append(" | ".join(r if r[3] else r[:3]))
+                out.append(" | ".join([lw(lang, "미정") if who == "미정" else who] + (r[1:] if r[3] else r[1:3])))
     return "\n".join(out)
 
 
-def clean_doc(kind, text):
+def clean_doc(kind, text, lang="ko"):
     """AI가 쓴 문서에서 자주 틀리는 모양을 바로잡는다."""
     text = re.sub(r"\[((?:\d{1,2}:)?\d{1,2}:\d{2})(?=[ \t]*$)", r"[\1]", text or "", flags=re.M)   # 닫히지 않은 시각 표시
     if kind == "minutes":
         text = re.sub(r"\(확인 필요\)\s*\[확인 필요\]|\[확인 필요\]", "확인 필요", text)
+        if lang != "ko":
+            text = re.sub(r"\[%s\]" % re.escape(lw(lang, "확인 필요")), lw(lang, "확인 필요"), text)
     if kind == "tasks":
-        text = clean_tasks(text)
-    return text
+        return clean_tasks(text, lang)
+    return lang_lines(text, lang)
 
 
 # ---- 긴 녹음: 메모를 부분마다 정리해서 요약과 회의록으로 엮기 ----
@@ -4126,7 +4381,7 @@ def drop_cut_tail(text):
     return "\n".join(lines)
 
 
-def prompt_part(rec, part, i, n):
+def prompt_part(rec, part, i, n, lang="ko"):
     return (
         "회의를 받아쓴 글에서 차례대로 뽑은 메모의 일부(%d/%d)입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n%s"
         "위 [메모]를 주제별로 묶어 정리하세요. 아래 형식만 쓰고 다른 말은 쓰지 마세요.\n"
@@ -4134,16 +4389,26 @@ def prompt_part(rec, part, i, n):
         "소제목은 1~2개, 소제목마다 항목은 3~5개만 쓰세요. "
         "메모를 줄마다 옮겨 적지 말고, 비슷한 내용은 한 줄로 합치고 덜 중요한 것은 빼세요.\n"
         "'~에 대해 논의함'처럼 무엇을 이야기했는지만 쓰지 말고, 어떻게 하기로 했는지나 무엇이 문제인지 그 내용을 쓰세요.\n"
-        "하기로 정한 것은 줄을 '- 결정: '으로, 다음 회의 날짜나 마감 같은 일정은 줄을 '- 일정: '으로 시작하세요.\n"
+        "하기로 정한 것은 줄을 '- %s: '으로, 다음 회의 날짜나 마감 같은 일정은 줄을 '- %s: '으로 시작하세요.\n"
         "줄 끝의 [12:40] 같은 시각 표시는 메모에 있는 것을 그대로 붙이고, 메모에 없는 내용은 쓰지 마세요."
-    ) % (i, n, meeting_header(rec), part, memo_hint(rec))
+    ) % (i, n, meeting_header(rec), part, memo_hint(rec), lw(lang, "결정"), lw(lang, "일정")) + lang_ask(lang)
 
 
-def parse_part(text, source=None):
+def _part_marks(lang):
+    """그 언어의 '결정:' '일정:' 표시를 읽는 정규식과, 표시가 없어도 결정·일정으로 보는 말."""
+    if lang == "ko":
+        return _PART_MARK, _DECIDED, _DATED
+    d = DOC_LANG[lang]
+    names = "|".join([re.escape(lw(lang, "결정")), re.escape(lw(lang, "일정")), "결정", "일정"])
+    return re.compile(r"^\**\s*(%s)\s*\**\s*[:：]\s*\**\s*(.+)$" % names, re.I), re.compile(d["decided"], re.I), re.compile(d["dated"], re.I)
+
+
+def parse_part(text, source=None, lang="ko"):
     """부분을 정리한 글을 [{"title": 소제목, "points": [[갈래, 내용], …]}, …]로 읽는다. 갈래: "", "결정", "일정".
     source(그 부분의 메모)를 주면, 메모에 없는 시각 표시는 지어낸 것이므로 뗀다."""
     topics, cur = [], None
     real = set(STAMP_RE.findall(source)) if source is not None else None
+    mark, decided, dated = _part_marks(lang)
     for raw in (text or "").splitlines():
         line = raw.strip()
         if not line:
@@ -4157,14 +4422,14 @@ def parse_part(text, source=None):
         if not m or TASK_MARK_RE.match(line):      # 할 일 줄은 따로 다룬다
             continue
         body = m.group(1).strip()
-        k = _PART_MARK.match(body)
-        kind, body = (k.group(1), k.group(2).strip()) if k else ("", body.strip("* "))
+        k = mark.match(body)
+        kind, body = ("결정" if said(k.group(1), "결정") else "일정", k.group(2).strip()) if k else ("", body.strip("* "))
         if real is not None:
             body = STAMP_RE.sub(lambda m: m.group(0) if m.group(0) in real else "", body).strip()
         if len(_task_key(STAMP_RE.sub("", body))) < 2:
             continue
         if not kind:
-            kind = "결정" if _DECIDED.search(body) else "일정" if _DATED.search(body) else ""
+            kind = "결정" if decided.search(body) else "일정" if dated.search(body) else ""
         if cur is None:
             cur = {"title": "", "points": []}
             topics.append(cur)
@@ -4191,7 +4456,7 @@ def is_vague(body):
     return len(re.sub(r"\s+", "", rest)) <= 18
 
 
-def tidy_topics(topics):
+def tidy_topics(topics, lang="ko"):
     """같은 소제목은 합치고, 되풀이한 항목은 빼고, 주제만 적은 줄은 솎고, 항목이 너무 많은 주제는 고르게 솎는다."""
     out, by_title, seen = [], {}, set()
     for t in topics:
@@ -4201,7 +4466,7 @@ def tidy_topics(topics):
         elif key in by_title:
             dst = by_title[key]
         else:
-            dst = {"title": t.get("title") or "이야기한 내용", "points": []}
+            dst = {"title": t.get("title") or lw(lang, "이야기한 내용"), "points": []}
             out.append(dst)
             by_title[key] = dst
         for kind, body in t.get("points") or []:
@@ -4224,9 +4489,9 @@ def tidy_topics(topics):
     return [t for t in out if t["points"]]
 
 
-def digest_text(topics):
+def digest_text(topics, lang="ko"):
     return "\n\n".join("## %s\n%s" % (t["title"], "\n".join(
-        "- " + (kind + ": " if kind else "") + body for kind, body in t["points"])) for t in topics)
+        "- " + (lw(lang, kind) + ": " if kind else "") + body for kind, body in t["points"])) for t in topics)
 
 
 def make_digest(job, rec, source):
@@ -4240,32 +4505,33 @@ def make_digest(job, rec, source):
         if job.cancel.is_set():
             raise Cancelled()
         job.set(step=i, steps=n)
-        reply = ai_chat(job, prompt_part(rec, part, i, n), max_tokens=AI_PART_TOKENS, live=False)
-        got = parse_part(drop_cut_tail(reply), part) or parse_part(part)   # 형식을 지키지 않았으면 메모 줄을 그대로 쓴다
+        reply = ai_chat(job, prompt_part(rec, part, i, n, job_lang(job)), max_tokens=AI_PART_TOKENS, live=False)
+        got = parse_part(drop_cut_tail(reply), part, job_lang(job)) or parse_part(part)   # 형식을 지키지 않았으면 메모 줄(한국어)을 그대로 쓴다
         topics.extend(got)
         avg = (time.time() - t0) / i
-        job.set(text=digest_text(tidy_topics(topics)), eta_at=time.time() + avg * (n - i + 1))
+        job.set(text=digest_text(tidy_topics(topics, job_lang(job)), job_lang(job)), eta_at=time.time() + avg * (n - i + 1))
     job.set(step=0, steps=0)
-    return tidy_topics(topics)
+    return tidy_topics(topics, job_lang(job))
 
 
 def tasks_by_parts(job, rec, topics):
     """메모에 '할 일' 줄이 하나도 없을 때: 주제별로 정리한 것을 몇 부분으로 나눠 부분마다 할 일을 찾게 하고 하나로 모은다.
     통째로 읽히면 글이 길어서 작은 PC에서는 그래픽 메모리가 모자라 멈췄다 (2026-12-16)."""
-    parts = split_lines(digest_text(topics), AI_TASK_PART_CHARS)
+    lang = job_lang(job)
+    parts = split_lines(digest_text(topics, lang), AI_TASK_PART_CHARS)
     n = len(parts)
     got = []
     for i, part in enumerate(parts, 1):
         if job.cancel.is_set():
             raise Cancelled()
         job.set(step=i, steps=n)
-        reply = ai_chat(job, prompt_doc("tasks", rec, part, "메모"), max_tokens=AI_TASK_PART_TOKENS, live=False)
-        rows = clean_tasks(drop_cut_tail(reply))
+        reply = ai_chat(job, prompt_doc("tasks", rec, part, "메모", lang=lang), max_tokens=AI_TASK_PART_TOKENS, live=False)
+        rows = clean_tasks(drop_cut_tail(reply), lang)
         if task_rows(rows):
             got.append(rows)
-            job.set(text=clean_tasks("\n".join(got)))
+            job.set(text=clean_tasks("\n".join(got), lang))
     job.set(step=0, steps=0)
-    return clean_tasks("\n".join(got)) if got else "없음"
+    return clean_tasks("\n".join(got), lang) if got else lw(lang, "없음")
 
 
 # ---- 메모에 적힌 '챙길 일'로 할 일 만들기 (2026-12-17) ----
@@ -4301,19 +4567,19 @@ def follow_lines(notes):
     return out
 
 
-def prompt_follow(rec, lines):
+def prompt_follow(rec, lines, lang="ko"):
     return (
         "회의 메모에서 뽑은 줄입니다.\n%s\n\n[메모]\n%s\n[메모 끝]\n\n%s"
         "위 [메모]의 줄 가운데 회의가 끝난 뒤에 누군가 해야 하는 일만 골라 줄마다 한 가지씩 쓰세요: "
         "하기로 한 일, 부탁받은 일, 아직 정해지지 않아 확인·검토·결정이 필요한 것.\n"
         "이미 끝난 일이나 단순한 설명은 빼고, 같은 일은 한 줄로 합치세요.\n"
         "줄마다 정확히 이 형식으로 쓰세요:\n담당자 | 할 일 | 기한 | 시각\n"
-        "- 담당자: 메모에 맡은 사람이 나오면 그 사람, 없으면 '미정'\n"
+        "- 담당자: 메모에 맡은 사람이 나오면 그 사람, 없으면 '%s'\n"
         "- 할 일: '○○ 확인', '○○ 정리', '○○ 제작'처럼 무엇을 하는지 30자 안쪽의 짧은 말로\n"
         "- 기한: 메모에 나온 날짜나 때. 없으면 '-'\n"
         "- 시각: 그 줄에 붙은 [12:40] 같은 시각 표시 그대로\n"
         "다른 설명은 쓰지 말고 위 형식의 줄만 쓰세요. [메모]에 없는 내용은 쓰지 마세요."
-    ) % (meeting_header(rec), "\n".join("- " + l for l in lines), memo_hint(rec))
+    ) % (meeting_header(rec), "\n".join("- " + l for l in lines), memo_hint(rec), lw(lang, "미정")) + lang_ask(lang)
 
 
 def stamp_seconds(text):
@@ -4464,6 +4730,7 @@ def key_rows(rows):
 
 def make_follow_tasks(job, rec, lines):
     """메모에서 고른 '챙길 일' 줄을 몇 줄씩 읽혀 할 일로 바꾸고, 맡은 사람이 없는 일은 그 말이 나온 곳을 보여 주고 묻는다."""
+    lang = job_lang(job)
     lines = lines[:AI_FOLLOW_MAX]
     batches = [lines[i:i + AI_FOLLOW_BATCH] for i in range(0, len(lines), AI_FOLLOW_BATCH)]
     has_spk = bool(speaker_count(rec.get("segments")))
@@ -4473,11 +4740,11 @@ def make_follow_tasks(job, rec, lines):
         if job.cancel.is_set():
             raise Cancelled()
         job.set(step=i, steps=total)
-        reply = ai_chat(job, prompt_follow(rec, batch), max_tokens=AI_FOLLOW_TOKENS, live=False)
-        rows = clean_tasks(drop_cut_row(reply))
+        reply = ai_chat(job, prompt_follow(rec, batch, lang), max_tokens=AI_FOLLOW_TOKENS, live=False)
+        rows = clean_tasks(drop_cut_row(reply), lang)
         if task_rows(rows):
             got.append(rows)
-    rows = drop_like_rows(task_rows(clean_tasks("\n".join(got)))) if got else []
+    rows = drop_like_rows(task_rows(clean_tasks("\n".join(got), lang))) if got else []
     if has_spk:
         for k, (who, what, due, stamp) in enumerate(rows):
             if job.cancel.is_set():
@@ -4498,16 +4765,16 @@ def make_follow_tasks(job, rec, lines):
         rows = mark_key(rows, read_key(reply, len(rows), key_count(len(rows))))
     job.set(step=0, steps=0)
     if not rows:
-        return "없음"
-    return clean_tasks("\n".join(" | ".join([who, what, due or "-", stamp or "-"]) for who, what, due, stamp in rows))
+        return lw(lang, "없음")
+    return clean_tasks("\n".join(" | ".join([who, what, due or "-", stamp or "-"]) for who, what, due, stamp in rows), lang)
 
 
-def prompt_lead(rec, text, what="회의"):
+def prompt_lead(rec, text, what="회의", lang="ko"):
     return (
         "아래는 %s 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n%s"
         "이 %s를 듣지 않은 사람이 바로 알 수 있게, 가장 중요한 내용 세 가지를 골라 '- '로 시작하는 한 문장씩 세 줄로 쓰세요. "
         "[정리]에 없는 내용은 쓰지 말고, 소제목이나 다른 말 없이 세 줄만 쓰세요."
-    ) % (what, meeting_header(rec), text, memo_hint(rec), what)
+    ) % (what, meeting_header(rec), text, memo_hint(rec), what) + lang_ask(lang)
 
 
 def lead_lines(reply, topics):
@@ -4523,15 +4790,15 @@ def lead_lines(reply, topics):
 
 
 def task_rows(text):
-    """할 일 문서의 줄을 (담당자, 할 일, 기한, 시각)으로 읽는다."""
+    """할 일 문서의 줄을 (담당자, 할 일, 기한, 시각)으로 읽는다. 어느 언어로 썼든 담당자가 없으면 '미정', 기한이 없으면 ""."""
     rows = []
     for line in (text or "").splitlines():
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or not _task_key(cells[1]):
+        if len(cells) < 2 or not cells[0] or not cells[1] or said(cells[0], "담당자") or not _task_key(cells[1]):
             continue
-        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
+        due = cells[2] if len(cells) > 2 and not is_blank_cell(cells[2]) else ""
         m = STAMP_RE.search(" ".join(cells[3:]))
-        rows.append((cells[0].replace("*", ""), cells[1], due, m.group(0) if m else ""))
+        rows.append(("미정" if said(cells[0], "미정") else cells[0].replace("*", ""), cells[1], due, m.group(0) if m else ""))
     return rows
 
 
@@ -4539,37 +4806,42 @@ def _decisions(topics, kind):
     return ["- " + body for t in topics for k, body in t["points"] if k == kind]
 
 
-def build_summary(topics, lead, rows):
-    out = ["## 한눈에 보기"] + lead + [""]
+def build_summary(topics, lead, rows, lang="ko"):
+    def w(ko):
+        return lw(lang, ko)
+    out = ["## " + w("한눈에 보기")] + lead + [""]
     for t in topics:
         out += ["## " + t["title"]] + ["- " + body for _k, body in t["points"]] + [""]
-    out += ["## 결정된 것"] + (_decisions(topics, "결정")[:12] or ["- 없음"]) + [""]
+    out += ["## " + w("결정된 것")] + (_decisions(topics, "결정")[:12] or ["- " + w("없음")]) + [""]
     rows, more = key_rows(rows)
-    out += ["## 다음에 할 일"] + ([("- %s: %s (기한: %s) %s" % (who, what, due or "미정", stamp)).rstrip()
-                               for who, what, due, stamp in rows] or ["- 없음"])
+    out += ["## " + w("다음에 할 일")] + ([("- %s: %s (%s: %s) %s" % (w("미정") if who == "미정" else who, what, w("기한"), due or w("미정"), stamp)).rstrip()
+                                       for who, what, due, stamp in rows] or ["- " + w("없음")])
     if more:
-        out.append("- 그 밖의 할 일 %d가지는 '할 일'에 있어요" % more)
+        out.append("- " + w("그 밖의 할 일 %d가지는 '할 일'에 있어요") % more)
     return "\n".join(out).strip()
 
 
-def build_minutes(rec, topics, rows):
+def build_minutes(rec, topics, rows, lang="ko"):
+    def w(ko):
+        return lw(lang, ko)
+    check = w("확인 필요")
     people = (rec.get("people") or "").strip()
     if not people and speaker_count(rec.get("segments")):
         people = ", ".join(x["name"] for x in speaker_names(rec))
-    out = ["# 회의록", "- 회의명: " + (rec.get("title") or "확인 필요"), "- 일시: " + (rec.get("date") or "확인 필요"),
-           "- 참석자: " + (people or "확인 필요"), "", "## 안건"]
+    out = ["# " + w("회의록"), "- %s: " % w("회의명") + (rec.get("title") or check), "- %s: " % w("일시") + (rec.get("date") or check),
+           "- %s: " % w("참석자") + (people or check), "", "## " + w("안건")]
     for i, t in enumerate(topics, 1):
         m = STAMP_RE.search(" ".join(body for _k, body in t["points"]))
         out.append(("%d. %s %s" % (i, t["title"], m.group(0) if m else "")).rstrip())
-    out += ["", "## 논의 내용"]
+    out += ["", "## " + w("논의 내용")]
     for i, t in enumerate(topics, 1):
         talk = ["- " + body for k, body in t["points"] if not k]
         if talk:
             out += ["### %d. %s" % (i, t["title"])] + talk
-    out += ["", "## 결정 사항"] + (_decisions(topics, "결정") or ["- 확인 필요"])
-    out += ["", "## 할 일"] + ([("- %s / %s / %s %s" % (who, unkey(what), due or "미정", stamp)).rstrip()
-                             for who, what, due, stamp in rows] or ["- 확인 필요"])
-    out += ["", "## 다음 일정과 기타"] + (_decisions(topics, "일정") or ["- 확인 필요"])
+    out += ["", "## " + w("결정 사항")] + (_decisions(topics, "결정") or ["- " + check])
+    out += ["", "## " + w("할 일")] + ([("- %s / %s / %s %s" % (w("미정") if who == "미정" else who, unkey(what), due or w("미정"), stamp)).rstrip()
+                                     for who, what, due, stamp in rows] or ["- " + check])
+    out += ["", "## " + w("다음 일정과 기타")] + (_decisions(topics, "일정") or ["- " + check])
     return "\n".join(out).strip()
 
 
@@ -4689,6 +4961,7 @@ def run_ai_job(job):
         t_doc = None
         topics = None       # 긴 녹음: 메모를 부분마다 정리한 것. 요약과 회의록이 함께 쓴다
         rows = None         # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다
+        lang = job.doc_lang
         follow = follow_lines(source) if label == "메모" else []     # 메모에 적힌 챙길 일
         use_follow = len(follow) >= AI_FOLLOW_MIN
         for kind in job.kinds:
@@ -4706,7 +4979,7 @@ def run_ai_job(job):
             by_parts = label == "메모" and (kind != "tasks" or not (use_follow or task_lines(source)))
             if by_parts and topics is None:
                 memo = memo_text(rec)   # 메모를 고쳤으면 새로 정리한다
-                h2 = script_hash(source, job.model + "\ndigest" + DIGEST_VER + ("\nmemo\n" + memo if memo else ""))
+                h2 = script_hash(source, job.model + "\ndigest" + DIGEST_VER + ("\nmemo\n" + memo if memo else "") + ("\nlang\n" + lang if lang != "ko" else ""))
                 kept = rec.get("digest") or {}
                 if kept.get("hash") == h2 and kept.get("topics"):
                     topics = kept["topics"]
@@ -4716,14 +4989,14 @@ def run_ai_job(job):
             form_doc = kind == "summary" and job.form != "meeting"     # 회의가 아닌 틀의 요약은 할 일 줄을 쓰지 않는다
             if label == "메모" and rows is None and not form_doc:
                 had = ((rec.get("docs") or {}).get("tasks") or {}).get("text") or ""
-                if "tasks" not in job.kinds and task_rows(had):
+                if "tasks" not in job.kinds and task_rows(had) and written_lang(rec, "tasks") == lang:
                     rows = had          # 이미 만들어 둔(고쳤을 수도 있는) 할 일을 그대로 쓴다
                 elif use_follow:        # 메모에 적힌 챙길 일을 할 일로 바꾼다
                     rows = make_follow_tasks(job, rec, follow)
                     job.set(status="writing", kind=kind, text="", step=0, steps=0)
                 elif task_lines(source):
                     tsrc, tlab = doc_source("tasks", source, label)
-                    rows = clean_tasks(ai_chat(job, prompt_doc("tasks", rec, tsrc, tlab), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"))
+                    rows = clean_tasks(ai_chat(job, prompt_doc("tasks", rec, tsrc, tlab, lang=lang), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"), lang)
                 elif topics is not None:    # 메모에 '할 일' 줄이 하나도 없다: 정리한 것을 나눠 읽혀서 찾는다
                     rows = tasks_by_parts(job, rec, topics)
             if kind == "tasks" and rows is not None:
@@ -4732,22 +5005,22 @@ def run_ai_job(job):
                 text = form_by_parts(job, rec, job.form, job.heads, topics)
                 job.set(status="writing", kind=kind, text="", step=0, steps=0)
             elif form_doc:      # 요약 틀, 짧은 녹음: 받아쓴 글을 통째로 읽혀 틀대로 쓰게 한다
-                reply = ai_chat(job, prompt_doc(kind, rec, src, lab, form=job.form, heads=job.heads), max_tokens=1800)
-                text = form_summary(job.form, job.heads, reply, rec.get("duration"))
+                reply = ai_chat(job, prompt_doc(kind, rec, src, lab, form=job.form, heads=job.heads, lang=lang), max_tokens=1800)
+                text = form_summary(job.form, job.heads, reply, rec.get("duration"), lang=lang)
             elif by_parts and kind == "summary":
-                lead = ai_chat(job, prompt_lead(rec, digest_text(topics)), max_tokens=AI_LEAD_TOKENS, live=False)
-                text = build_summary(topics, lead_lines(lead, topics), task_rows(rows))
+                lead = ai_chat(job, prompt_lead(rec, digest_text(topics, lang), lang=lang), max_tokens=AI_LEAD_TOKENS, live=False)
+                text = build_summary(topics, lead_lines(lead, topics), task_rows(rows), lang)
             elif by_parts and not style:
-                text = build_minutes(rec, topics, task_rows(rows))
+                text = build_minutes(rec, topics, task_rows(rows), lang)
             elif by_parts:      # 예전 회의록의 짜임새를 따라 쓸 때: 짧게 정리한 것을 읽혀서 끝까지 쓰게 한다
-                short = digest_text(topics) + ("\n\n## 할 일\n" + rows if rows else "")
-                text = drop_cut_tail(ai_chat(job, prompt_doc(kind, rec, short, lab, style), max_tokens=1800))
+                short = digest_text(topics, lang) + ("\n\n## %s\n" % lw(lang, "할 일") + rows if rows else "")
+                text = drop_cut_tail(ai_chat(job, prompt_doc(kind, rec, short, lab, style, lang=lang), max_tokens=1800))
             else:
-                text = ai_chat(job, prompt_doc(kind, rec, src, lab, style), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
-            text = clean_doc(kind, text)
+                text = ai_chat(job, prompt_doc(kind, rec, src, lab, style, lang=lang), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
+            text = clean_doc(kind, text, "ko" if kind == "summary" and job.form == "custom" else lang)    # '내 틀'의 소제목은 사용자가 적은 그대로
             if job.doc:     # 문서: 쪽 표시만 남기고 시각 표시와 없는 쪽은 뗀다
-                text = fix_page_cites(text, doc_pages(rec))
-            doc = {"text": text, "made": time.time(), "model": job.model}
+                text = fix_page_cites(text, doc_pages(rec), lang)
+            doc = {"text": text, "made": time.time(), "model": job.model, "lang": lang}
             if kind == "summary":       # 어느 틀로 썼는지 남긴다 (예전 기록에는 없다: 회의)
                 doc["form"] = job.form
                 doc["src"] = script_src
@@ -4784,7 +5057,8 @@ TITLE_MAX = 30              # 제목의 글자 수
 TITLE_TOKENS = 48
 TITLE_NO_SRC = "요약이나 회의록을 먼저 만들어 주세요."
 TITLE_NONE = "알맞은 제목을 짓지 못했어요. 제목은 그대로예요. 다시 시도해 주세요."
-_TITLE_FORM_RE = re.compile(r"^#\s*회의록\s*$|^[-*]?\s*(?:회의명|일시|참석자)\s*:")
+_TITLE_FORM_RE = re.compile(r"^#\s*(?:%s)\s*$|^[-*]?\s*(?:%s)\s*:" % (
+    "|".join(re.escape(lw(l, "회의록")) for l in DOC_LANG), "|".join(re.escape(lw(l, x)) for x in ("회의명", "일시", "참석자") for l in DOC_LANG)))
 _TITLE_EXT_RE = re.compile(r"\.(?:mp3|m4a|mp4|aac|wav|ogg|oga|opus|webm|flac|pdf|txt|md|docx?|hwpx?)$", re.I)
 _TITLE_TALK_RE = re.compile(     # 제목이 아니라 문장이나 거절하는 말
     r"(?:니다|[^\W필수개중주소민동가]요|까|한다|했다|된다|됐다|이다|없다|있다)$|죄송|수 없|드립니다|습니다|입니다")
@@ -4925,7 +5199,7 @@ def auto_ai(job, rec):
         with _state_lock:
             if _ai_job is not None and _ai_job.active:
                 return
-            ai = AiJob(rec["id"], kinds, model, form)
+            ai = AiJob(rec["id"], kinds, model, form, doc_lang(rec.get("doc_lang")))
             _ai_job = ai
         update_settings({"ai_model": model})
         log("auto ai job start:", rec["id"], ",".join(kinds), model, form)
@@ -5828,7 +6102,7 @@ def trans_units(of, text, names=()):
                 pad_l = cell[:len(cell) - len(cell.lstrip())]
                 pad_r = cell[len(cell.rstrip()):]
                 pos = i - first
-                if pos in (1, 2) and core and core not in ("-", "없음", "미정"):
+                if pos in (1, 2) and core and not is_blank_cell(core) and not said(core, "미정"):
                     parts.append(pad_l)
                     parts.extend(_tr_text_parts(core, items, names, lead=False))
                     parts.append(pad_r)
@@ -6379,8 +6653,9 @@ REWRITE_SYSTEM = (                  # 메일에는 인사말과 맺음말이 있
     "주어진 글에 있는 내용만 쓰고, 없는 내용은 지어내지 않습니다. "
     "답은 한국어로, 바로 붙여 넣을 수 있는 글만 쓰고 다른 말은 붙이지 않습니다."
 )
-_RW_FIRST = re.compile(r"결정|정한|할 일|한눈에|다음")
-_RW_SUBJECT = re.compile(r"^(?:메일\s*)?제목\s*[:：]\s*(.*)$")
+_RW_FIRST = re.compile("|".join(["결정|정한|할 일|한눈에|다음"] + [re.escape(lw(l, x)) for l in DOC_LANG if l != "ko" for x in (
+    "결정된 것", "결정 사항", "정한 것", "할 일", "다음에 할 일", "한눈에 보기", "다음 일정과 기타")]), re.I)
+_RW_SUBJECT = re.compile(r"^(?:메일\s*)?(?:%s)\s*[:：]\s*(.*)$" % "|".join(re.escape(lw(l, "제목")) for l in DOC_LANG), re.I)
 _RW_CHAT = re.compile(r"^(?:네|물론|알겠습니다|좋습니다)[,.! ].*|.*(?:메신저|메일|보낼 글|초안).*[:：]$")
 
 
@@ -6403,7 +6678,7 @@ def rewrite_source(text):
     return "\n\n".join(keep[i] for i in sorted(keep))
 
 
-def prompt_rewrite(rec, source, of, to):
+def prompt_rewrite(rec, source, of, to, lang="ko"):
     p = "아래 [만든 글]은 %s입니다.\n%s\n\n[만든 글]\n%s\n[만든 글 끝]\n\n" % (DOC_NAMES[of], meeting_header(rec), source)
     if to == "messenger":
         p += ("위 [만든 글]을 메신저로 보낼 짧은 글로 바꿔 쓰세요.\n"
@@ -6411,15 +6686,15 @@ def prompt_rewrite(rec, source, of, to):
               "- 정해진 것과 할 일을 먼저 쓰고, 할 일은 맡은 사람과 기한이 글에 있으면 함께 쓰세요.\n" % REWRITE_LINES)
     else:
         p += ("위 [만든 글]을 메일로 보낼 글로 바꿔 쓰세요.\n"
-              "- 첫 줄은 '제목: '으로 시작하는 메일 제목입니다.\n"
+              "- 첫 줄은 '" + lw(lang, "제목") + ": '으로 시작하는 메일 제목입니다.\n"
               "- 그다음 인사 한 줄, 무엇에 대한 메일인지 한두 문장, 정해진 것, 할 일, 맺음말 한 줄의 차례로 짧게 쓰세요.\n"
               "- 할 일은 한 줄에 하나씩 쓰고, 맡은 사람과 기한이 글에 있으면 함께 쓰세요. 맡은 사람을 모르면 비워 두고 지어내지 마세요.\n")
     p += ("- 보통 글로만 쓰세요. #, **, 표 같은 꾸밈은 쓰지 말고, 줄을 나열할 때는 '- '만 쓰세요.\n"
           "- [만든 글]에 없는 이름, 날짜, 숫자를 새로 쓰지 마세요.")
-    return p
+    return p + lang_ask(lang)
 
 
-def clean_rewrite(text, to, title=""):
+def clean_rewrite(text, to, title="", lang="ko"):
     """모델이 쓴 글을 붙여 넣을 보통 글로 다듬는다: 꾸밈·시각 표시·앞의 군말을 떼고, 메신저용은 5줄까지, 메일은 첫 줄을 제목으로.
     쓸 내용이 없으면 ""."""
     lines = []
@@ -6441,14 +6716,15 @@ def clean_rewrite(text, to, title=""):
             if m:
                 subject, lines = m.group(1).strip(), lines[i + 1:]
                 break
-    if subject is None and len(lines) > 1 and _RW_CHAT.match(lines[0]) and not lines[0].startswith("- "):
+    chat = _RW_CHAT if lang == "ko" else re.compile("(?:%s)|(?:%s)" % (_RW_CHAT.pattern, DOC_LANG[lang]["chat"]), re.I)
+    if subject is None and len(lines) > 1 and chat.match(lines[0]) and not lines[0].startswith("- "):
         lines = lines[1:]
     if to == "messenger":
         return "\n".join([x for x in lines if x][:REWRITE_LINES])
     body = re.sub(r"^\s*(?:메일\s*)?(?:본문|내용)\s*[:：]\s*", "", "\n".join(lines).strip())
     if not body:
         return ""
-    return "제목: %s\n\n%s" % (subject or " ".join((title or "").split()) or "정리한 내용을 보내 드려요", body)
+    return "%s: %s\n\n%s" % (lw(lang, "제목"), subject or " ".join((title or "").split()) or lw(lang, "정리한 내용을 보내 드려요"), body)
 
 
 def record_rewrites(rec):
@@ -6460,7 +6736,7 @@ def record_rewrites(rec):
         if not (isinstance(x, dict) and isinstance(x.get("text"), str) and x["text"].strip() and x.get("of") in REWRITE_OF):
             continue
         made = x.get("made")
-        out[to] = {"text": x["text"], "of": x["of"], "made": made if isinstance(made, (int, float)) else 0,
+        out[to] = {"text": (mail_to_line(rec) if to == "mail" else "") + x["text"], "of": x["of"], "made": made if isinstance(made, (int, float)) else 0,
                    "model": x.get("model") if isinstance(x.get("model"), str) else "",
                    "stale": x.get("src") != trans_hash(trans_source(rec, x["of"]))}
     return out
@@ -6504,12 +6780,13 @@ def run_rewrite_job(job):
             raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
         if not model_present(job.model, set(refresh_ai_status()["models"])):
             ai_pull(job)
-        prompt = prompt_rewrite(rec, rewrite_source(src), job.of, job.to)
+        lang = job.doc_lang = written_lang(rec, job.of)     # 보낼 글은 바탕이 된 글의 언어로 쓴다
+        prompt = prompt_rewrite(rec, rewrite_source(src), job.of, job.to, lang)
         text = ""
         for _try in range(2):              # 쓸 내용이 없으면 한 번 더 묻는다
             job.set(status="writing", kind="rewrite", text="")
             reply = ai_chat(job, prompt, max_tokens=REWRITE_TOKENS[job.to])
-            text = clean_rewrite(reply, job.to, rec.get("title"))
+            text = clean_rewrite(reply, job.to, rec.get("title"), lang)
             if text or job.cancel.is_set():
                 break
         if job.cancel.is_set():
@@ -6518,6 +6795,8 @@ def run_rewrite_job(job):
             raise UserError(REWRITE_NONE)
         entry = {"text": text, "of": job.of, "made": time.time(), "model": job.model, "src": trans_hash(src)}
         update_record(job.rid, lambda r: set_rewrite(r, job.to, entry))
+        if job.to == "mail":        # 받는 사람은 기록에 남기지 않고 보일 때마다 붙인다 (record_rewrites)
+            text = mail_to_line(rec) + text
         job.set(text=text, done_kinds=["rewrite"], status="done", t_end=time.time())
         log("rewrite done:", job.rid, job.of, job.to, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
@@ -7089,7 +7368,8 @@ REC_FILE_MAX_SCRIPT = 5000000           # 스크립트의 글자 수 (넘으면 
 REC_FILE_MAX_DOC = 1000000              # 요약·회의록·번역본 하나의 글자 수
 REC_FILE_MAX_TIME = 359999.0            # 시각(초): 99:59:59
 # 내보내지 않는 칸: 이 기기에서만 뜻이 있는 것(id, 녹음 파일 이름), 목소리에서 나온 것, 다시 만들 수 있는 AI 메모, 되돌리기용 옛 글
-REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "fix_undo")
+REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "fix_undo",
+                 "people_ids", "people_was", "people_extra", "trashed")     # 사람 목록과 이어진 참석자: 글로 쓴 people 만 나간다
 _WIN_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 
 
@@ -7168,17 +7448,17 @@ def task_people(text):
         if line.endswith("|"):
             line = line[:-1]
         cells = [c.strip() for c in line.split("|")]
-        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or re.match(r"^[-:\s]*$", "".join(cells)):
+        if len(cells) < 2 or not cells[0] or not cells[1] or said(cells[0], "담당자") or re.match(r"^[-:\s]*$", "".join(cells)):
             continue
-        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
+        due = cells[2] if len(cells) > 2 and not is_blank_cell(cells[2]) else ""
         why = " | ".join(cells[3:])
-        bare = [re.sub(r"[^0-9A-Za-z가-힣]", "", STAMP_RE.sub("", t)) for t in (why, cells[1])]
-        if why in ("-", "없음"):
+        bare = [_task_key(STAMP_RE.sub("", t)) for t in (why, cells[1])]
+        if is_blank_cell(why):
             why = ""
         elif bare[0] and bare[1] and (bare[0] in bare[1] or bare[1] in bare[0]):     # 할 일을 되풀이한 근거는 시각만 남긴다
             why = " ".join(STAMP_RE.findall(why))
         people.setdefault(cells[0].replace("**", ""), []).append((cells[1], due, why))
-    return sorted(people.items(), key=lambda x: x[0] == "미정")         # 담당자가 없는 일은 맨 뒤에
+    return sorted(people.items(), key=lambda x: said(x[0], "미정"))         # 담당자가 없는 일은 맨 뒤에
 
 
 def share_tasks(text):
@@ -7288,6 +7568,9 @@ def share_html(rec, parts=SHARE_PARTS):
         if content:
             body.append((kind, content))
     info = '<p class="info">%s</p>' % _sh("%s · %s" % (share_date(rec), share_length(rec)))
+    people = "" if doc else _flat(rec.get("people") or "")
+    if people:
+        info += '\n<p class="info">%s</p>' % _sh("참석자: " + people)
     who = [x["name"] for x in speaker_names(rec)]
     if who:
         info += '\n<p class="info">%s</p>' % _sh("말한 사람: " + ", ".join(who))
@@ -7316,7 +7599,7 @@ def md_doc(text, base=3, own=""):
     own: 이 글의 이름('회의록'). 첫 줄이 그 이름뿐인 제목이면 뺀다 (바로 위에 같은 제목이 있으므로)."""
     lines = [x.rstrip() for x in re.split(r"\r?\n", text or "") if not re.match(r"^\s*(?:```|~~~)", x)]
     first = next((i for i, x in enumerate(lines) if x.strip()), None)
-    if first is not None and own and re.sub(r"[#*\s:]", "", lines[first]) == re.sub(r"\s", "", own) and lines[first].lstrip()[:1] in "#*":
+    if first is not None and own and said(re.sub(r"[#*:]", "", lines[first]), own) and lines[first].lstrip()[:1] in "#*":
         lines[first] = ""
     head = re.compile(r"^\s*(#{1,6})\s+(.*?)\s*#*$")
     levels = [len(m.group(1)) for m in map(head.match, lines) if m]
@@ -7357,7 +7640,8 @@ def md_tasks(text):
             out.append(_md("- [ ] %s: %s%s%s" % (who, what, " (%s)" % due if due else "", " " + cite if why else "")))
     if out:
         return "\n".join(out)
-    return "" if (text or "").strip(" \n-*•.") in ("없음", "할 일 없음") else md_doc(text, own="할 일")
+    bare = (text or "").strip(" \n-*•.")
+    return "" if bare == "할 일 없음" or said(bare, "없음") else md_doc(text, own="할 일")
 
 
 def md_script(rec):
@@ -7407,7 +7691,12 @@ def record_markdown(rec, parts=SHARE_PARTS):
     elif _in_num(rec.get("duration")) > 0:
         info.append("길이: " + share_length(rec).replace("녹음 길이 ", ""))
     named = [x["name"] for x in speaker_names(rec) if x["name"] != SPK_LABEL % x["n"]]
-    if named:
+    people = "" if doc else _flat(rec.get("people") or "")
+    if people:
+        info.append("참석자: " + people)
+        if any(x not in people for x in named):
+            info.append("말한 사람: " + ", ".join(named))
+    elif named:
         info.append("참석자: " + ", ".join(named))
     if rec.get("folder"):
         info.append("폴더: " + rec["folder"])
@@ -7535,6 +7824,8 @@ def read_record_file(data):
         "star": src.get("star") is True, "memo": _in_str(src.get("memo"), 20000), "audio": "", "terms": [],
         "title_by": "user",         # 가져온 기록의 제목은 AI가 스스로 바꾸지 않는다
     }
+    if isinstance(src.get("doc_lang"), str) and src["doc_lang"] in DOC_LANG:
+        rec["doc_lang"] = src["doc_lang"]
     if doc:
         top = segs[-1]["page"] if segs else 0
         rec.update(source="doc", pages=int(_in_num(src.get("pages"), lo=top, hi=9999, default=top)))
@@ -7560,6 +7851,8 @@ def read_record_file(data):
         entry = dict(_in_made(d), text=_in_str(d["text"], REC_FILE_MAX_DOC))
         if isinstance(d.get("form"), str) and d["form"] in SUMMARY_FORMS:
             entry["form"] = d["form"]
+        if isinstance(d.get("lang"), str) and d["lang"] in DOC_LANG:
+            entry["lang"] = d["lang"]
         if d.get("edited"):
             entry["edited"] = _in_num(d["edited"], default=now)
         try:
@@ -7617,11 +7910,326 @@ def import_record(data):
             rec["folder"] = ""
         while True:
             rid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
-            if not rec_path(rid).exists():
+            if not rec_path(rid).exists() and not trash_path(rid).exists():
                 break
         rec = dict({"id": rid}, **rec)
         save_record(rec)
     return rec
+
+
+# ----------------------------------------------------------------------------
+# 사람 목록: 여러 기록에서 함께 쓰는 참석자 (기록/_people.json). 이 기기 안에만 두고, 내보내는 파일에는 넣지 않는다.
+# 기록에는 고른 사람의 id(people_ids), 고를 때의 이름과 소속(people_was), 따로 적은 이름(people_extra)과 함께
+# 그것을 이어 쓴 글(people)을 둔다. AI 부탁, 회의록 머리, 내보내기는 예전처럼 people 만 읽는다.
+# 목록에서 이름을 고치거나 지워도 기록의 글은 그대로이고, 그 기록의 참석자를 다시 고칠 때 새로 쓴다.
+# ----------------------------------------------------------------------------
+PEOPLE_PATH = RECORDS_DIR / "_people.json"
+PEOPLE_MAX = 500
+PEOPLE_LIMITS = {"name": 60, "org": 60, "email": 120, "note": 300}
+PEOPLE_TEXT_MAX = 500           # 기록 하나의 참석자 글 (/api/record/save 의 people 과 같다)
+PEOPLE_BAD = "요청이 올바르지 않아요."
+PEOPLE_TOO_LONG = "참석자가 너무 많아요. 모두 합쳐 %d자까지 적을 수 있어요." % PEOPLE_TEXT_MAX
+_EMAIL_RE = re.compile(r"^[^\s@,;<>\"]+@[^\s@,;<>\"]+$")
+_people_lock = threading.RLock()        # _rec_lock 을 쥔 채로 잡지 않는다
+
+
+class SamePerson(UserError):
+    """이름이 같은 사람이 이미 있다 (pid)."""
+    def __init__(self, pid, name):
+        UserError.__init__(self, "‘%s’은(는) 이미 목록에 있어요. 다른 사람이면 이름 뒤에 구분할 말을 붙여 주세요." % name)
+        self.pid = pid
+
+
+def load_people():
+    """사람 목록 (이름 차례). 모양이 이상한 것은 뺀다."""
+    try:
+        with open(PEOPLE_PATH, "r", encoding="utf-8") as f:
+            d = json.load(f)
+    except FileNotFoundError:
+        return []
+    except Exception:
+        log("unreadable:", PEOPLE_PATH.name)
+        return []
+    items = d.get("people") if isinstance(d, dict) else None
+    out = [x for x in items if isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]
+           and all(isinstance(x.get(k), str) for k in PEOPLE_LIMITS) and x["name"]] if isinstance(items, list) else []
+    return sorted(out, key=lambda x: (x["name"].casefold(), x["id"]))
+
+
+def _people_line(value, limit):
+    """한 줄 글: 제어 문자와 겹친 빈칸을 없앤다."""
+    if not isinstance(value, str):
+        raise UserError(PEOPLE_BAD)
+    value = " ".join(CTRL_RE.sub(" ", value).split())
+    if len(value) > limit:
+        raise UserError("글이 너무 길어요. %d자까지 쓸 수 있어요." % limit)
+    return value
+
+
+def save_person(data):
+    """사람 하나를 더하거나(id 없음) 고친다(id). 고칠 때 없는 칸은 그대로 둔다. 그런 id 가 없으면 KeyError."""
+    pid = data.get("id") or ""
+    if not isinstance(pid, str):
+        raise UserError(PEOPLE_BAD)
+    got = {k: _people_line(data[k], limit) for k, limit in PEOPLE_LIMITS.items() if k in data}
+    if got.get("email") and not _EMAIL_RE.match(got["email"]):
+        raise UserError("메일 주소를 다시 확인해 주세요.")
+    with _people_lock:
+        items = load_people()
+        p = next((x for x in items if x["id"] == pid), None) if pid else None
+        if pid and p is None:
+            raise KeyError(pid)
+        if p is None:
+            p = dict({k: "" for k in PEOPLE_LIMITS}, id=uuid.uuid4().hex[:12], made=time.time(), used=0)
+        p = dict(p, **got)
+        if not p["name"]:
+            raise UserError("이름을 적어 주세요.")
+        same = next((x for x in items if x["id"] != p["id"] and x["name"].casefold() == p["name"].casefold()), None)
+        if same:
+            raise SamePerson(same["id"], same["name"])
+        if not pid and len(items) >= PEOPLE_MAX:
+            raise UserError("사람은 %d명까지 넣을 수 있어요." % PEOPLE_MAX)
+        _write_list(PEOPLE_PATH, "people", [x for x in items if x["id"] != p["id"]] + [p])
+    return p
+
+
+def delete_person(pid):
+    with _people_lock:
+        items = load_people()
+        left = [x for x in items if x["id"] != pid]
+        if len(left) == len(items):
+            raise KeyError(pid)
+        _write_list(PEOPLE_PATH, "people", left)
+
+
+def touch_people(ids):
+    """참석자로 고른 때를 적는다 (고를 때 최근에 쓴 사람부터 보이려고)."""
+    ids = set(ids or [])
+    if not ids:
+        return
+    with _people_lock:
+        items = load_people()
+        if any(x["id"] in ids for x in items):
+            _write_list(PEOPLE_PATH, "people", [dict(x, used=time.time()) if x["id"] in ids else x for x in items])
+
+
+def people_list(counts=True):
+    """화면에 보낼 목록. records: 그 사람을 참석자로 고른 기록의 수 (휴지통은 세지 않는다)."""
+    items, n = load_people(), {}
+    if counts and items:
+        for p in record_files():
+            try:
+                for pid in set(record_people_ids(load_record(p.stem))):
+                    n[pid] = n.get(pid, 0) + 1
+            except Exception:
+                continue
+    return {"people": [dict(x, records=n.get(x["id"], 0)) if counts else x for x in items], "max": PEOPLE_MAX}
+
+
+def person_label(name, org):
+    return "%s(%s)" % (name, org) if org else name
+
+
+def record_people_ids(rec):
+    ids = rec.get("people_ids")
+    return [x for x in ids if isinstance(x, str)] if isinstance(ids, list) else []
+
+
+def _people_was(rec):
+    """고를 때 적어 둔 이름과 소속: {id: (이름, 소속)}"""
+    was = rec.get("people_was") if isinstance(rec.get("people_was"), dict) else {}
+    return {k: (v[0], v[1]) for k, v in was.items()
+            if isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v) and v[0]}
+
+
+def set_people(rec, ids, extra, fit=False):
+    """기록의 참석자를 정하고 글(people)을 새로 쓴다: "이름(소속), 이름, 따로 적은 이름". 목록에서 지운 사람은 이미 이 기록에
+    있던 것이면 그때의 이름으로 남긴다. fit: 목록에 없는 사람은 건너뛰고, 글이 너무 길면 뒤에서부터 뺀다 (새 기록을 만들 때)."""
+    if not isinstance(ids, list) or len(ids) > PEOPLE_MAX or not all(isinstance(x, str) for x in ids) or not isinstance(extra, str):
+        raise UserError(PEOPLE_BAD)
+    extra = " ".join(CTRL_RE.sub(" ", extra).split())
+    if fit:
+        extra = extra[:PEOPLE_TEXT_MAX].strip()
+    have = _people_was(rec)
+    have.update((x["id"], (x["name"], x["org"])) for x in load_people())
+    ids = list(dict.fromkeys(ids))
+    if fit:
+        ids = [x for x in ids if x in have]
+    elif any(x not in have for x in ids):
+        raise UserError("목록에 없는 사람이 있어요. 참석자를 다시 골라 주세요.")
+    while True:
+        text = ", ".join([person_label(*have[x]) for x in ids] + ([extra] if extra else []))
+        if len(text) <= PEOPLE_TEXT_MAX:
+            break
+        if not fit:
+            raise UserError(PEOPLE_TOO_LONG)
+        ids.pop()
+    rec["people"] = text
+    if ids:
+        rec.update(people_ids=ids, people_was={x: list(have[x]) for x in ids}, people_extra=extra)
+    else:
+        unlink_people(rec)
+
+
+def unlink_people(rec):
+    """참석자를 글로만 둔다 (예전 기록과 같은 모양)."""
+    for k in ("people_ids", "people_was", "people_extra"):
+        rec.pop(k, None)
+
+
+def people_view(rec):
+    """화면에 보낼 참석자. 고른 사람이 없으면 글 전체가 '그 밖의 참석자'(people_extra)다."""
+    was = _people_was(rec)
+    ids = [x for x in record_people_ids(rec) if x in was]
+    if not ids:
+        text = rec.get("people")
+        return {"people_ids": [], "attendees": [], "people_extra": text if isinstance(text, str) else ""}
+    extra = rec.get("people_extra")
+    return {"people_ids": ids, "attendees": [{"id": x, "name": was[x][0], "org": was[x][1]} for x in ids],
+            "people_extra": extra if isinstance(extra, str) else ""}
+
+
+def mail_to_line(rec):
+    """메일로 보낼 글의 첫 줄: 고른 참석자 가운데 메일 주소가 있는 사람. 없으면 ""."""
+    ids = record_people_ids(rec)
+    if not ids:
+        return ""
+    mails = {x["id"]: x["email"] for x in load_people() if x["email"]}
+    to = list(dict.fromkeys(mails[x] for x in ids if x in mails))
+    return "받는 사람: %s\n" % ", ".join(to) if to else ""
+
+
+# ----------------------------------------------------------------------------
+# 휴지통: 지운 기록은 <id>.json 을 <id>.trash.json 으로 바꿔 두고 "trashed"(지운 때)를 적는다. 녹음 파일은 제자리에 둔다.
+# 이름이 기록 파일 모양이 아니어서 목록, 찾기, 달력, 모든 기록에 묻기, 일정의 '기록 보기'에서 저절로 빠진다.
+# TRASH_DAYS 가 지난 것은 목록을 볼 때 아주 지운다 (따로 도는 시계는 없다).
+# ----------------------------------------------------------------------------
+TRASH_DAYS = 30
+TRASH_SUFFIX = ".trash.json"
+
+
+def trash_path(rid):
+    return rec_path(rid).with_name(rid + TRASH_SUFFIX)
+
+
+def trash_files():
+    """휴지통에 있는 기록 파일. 같은 id 의 기록이 살아 있으면 뺀다 (녹음 파일을 함께 쓰므로 건드리면 안 된다)."""
+    try:
+        return [p for p in RECORDS_DIR.iterdir() if p.name.endswith(TRASH_SUFFIX) and REC_ID_RE.match(p.name[:-len(TRASH_SUFFIX)])
+                and not rec_path(p.name[:-len(TRASH_SUFFIX)]).exists()]
+    except OSError:
+        return []
+
+
+def load_trashed(rid):
+    try:
+        with _rec_lock, open(trash_path(rid), "r", encoding="utf-8") as f:
+            rec = json.load(f)
+    except FileNotFoundError:
+        raise KeyError(rid)
+    rec.setdefault("docs", {})
+    rec.setdefault("segments", [])
+    return rec_defaults(rec)
+
+
+def _write_record(path, rec):
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False)
+    os.replace(tmp, path)
+
+
+def trash_record(rid):
+    """기록을 휴지통으로 옮긴다. 그런 기록이 없으면 False."""
+    with _rec_lock:
+        p = rec_path(rid)
+        try:
+            rec = load_record(rid)
+            rec["trashed"] = time.time()
+            _write_record(p, rec)
+        except KeyError:
+            return False
+        except Exception:       # 읽을 수 없는 기록도 버리지 않고 옮긴다. 기한은 파일의 시각으로 센다
+            log("record read before delete failed:", traceback.format_exc())
+            os.utime(p)
+        os.replace(p, trash_path(rid))
+        return True
+
+
+def restore_record(rid):
+    """휴지통에서 되살린다. 있던 폴더가 없어졌으면 폴더 없이. 휴지통에 없으면 KeyError."""
+    with _meta_lock, _rec_lock:
+        p = trash_path(rid)
+        if rec_path(rid).exists():
+            raise KeyError(rid)
+        rec = load_trashed(rid)
+        rec.pop("trashed", None)
+        if rec["folder"] not in load_folders():
+            rec["folder"] = ""
+        _write_record(p, rec)
+        os.replace(p, rec_path(rid))
+        return rec
+
+
+def destroy_record(rid):
+    """기록(휴지통에 있는 것도)과 딸린 녹음을 아주 지운다."""
+    with _rec_lock:
+        for p in (rec_path(rid), trash_path(rid)):
+            try:
+                with open(p, "r", encoding="utf-8") as f:
+                    rec = json.load(f)
+                delete_audio(rec)
+            except FileNotFoundError:
+                continue
+            except Exception:
+                log("record read before delete failed:", traceback.format_exc())
+            try:
+                os.remove(p)
+            except FileNotFoundError:
+                pass
+
+
+def trash_purged():
+    """기한이 지난 기록을 저절로 지운 뒤에 부른다. 설치판은 할 것이 없고, 웹판은 여기서 따로 둔 녹음 소리를 치운다."""
+
+
+def list_trash():
+    """휴지통 목록 (늦게 지운 것부터). 기한이 지난 것은 여기서 아주 지운다."""
+    now, out, gone = time.time(), [], 0
+    with _rec_lock:
+        for p in trash_files():
+            rid, at, brief = p.name[:-len(TRASH_SUFFIX)], None, None
+            try:
+                rec = load_trashed(rid)
+                if rec.get("id") != rid:
+                    raise ValueError("bad record")
+                at, brief = rec.get("trashed"), record_brief(rec)
+            except Exception:
+                log("trashed record unreadable:", p.name)
+            try:
+                if isinstance(at, bool) or not isinstance(at, (int, float)):
+                    at = p.stat().st_mtime
+                left = at + TRASH_DAYS * 86400 - now
+                if left <= 0:
+                    destroy_record(rid)
+                    gone += 1
+                elif brief:
+                    out.append(dict(brief, trashed=at, days_left=min(TRASH_DAYS, int(left // 86400) + 1)))
+            except OSError:
+                log("trash purge failed:", traceback.format_exc())
+    if gone:
+        log("trash purged:", gone)
+        trash_purged()
+    out.sort(key=lambda r: r["trashed"], reverse=True)
+    return out
+
+
+def empty_trash():
+    with _rec_lock:
+        rids = [p.name[:-len(TRASH_SUFFIX)] for p in trash_files()]
+        for rid in rids:
+            destroy_record(rid)
+    return len(rids)
 
 
 # ----------------------------------------------------------------------------
@@ -8171,16 +8779,17 @@ def dated_tasks(rec):
         base = datetime.date.fromisoformat(rec.get("date") or "")
     except ValueError:
         base = datetime.date.fromtimestamp(rec.get("created") or time.time())
+    lang = written_lang(rec, "tasks")
     out = []
     for line in (((rec.get("docs") or {}).get("tasks") or {}).get("text") or "").splitlines():
         line = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
         line = line[1:] if line.startswith("|") else line
         cells = [c.strip() for c in (line[:-1] if line.endswith("|") else line).split("|")]
-        if len(cells) < 2 or not cells[0] or not cells[1] or cells[0] == "담당자" or re.match(r"^[-:\s]*$", "".join(cells)):
+        if len(cells) < 2 or not cells[0] or not cells[1] or said(cells[0], "담당자") or re.match(r"^[-:\s]*$", "".join(cells)):
             continue
         what = STAMP_RE.sub("", cells[1]).replace("**", "").replace(KEY_MARK, "").strip()
-        due = cells[2] if len(cells) > 2 and cells[2] not in ("-", "없음") else ""
-        date = parse_due(due, base)
+        due = cells[2] if len(cells) > 2 and not is_blank_cell(cells[2]) else ""
+        date = parse_due(due_words(due, lang), base)
         if date is None and not due:        # 기한 칸이 비었으면 할 일 글의 '…까지' 바로 앞만 본다
             for m in re.finditer("까지", what):
                 date = parse_due(what[max(0, m.start() - 24):m.start()], base, at_end=True)
@@ -9407,7 +10016,13 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if path == "/api/records":
                 touch()
-                return self._send(200, {"records": list_records()})
+                return self._send(200, {"records": list_records(), "trash": len(list_trash())})
+            if path == "/api/trash":
+                touch()
+                return self._send(200, {"records": list_trash(), "days": TRASH_DAYS})
+            if path == "/api/people":
+                touch()
+                return self._send(200, people_list(q.get("counts") != "0"))
             if path == "/api/record/audio":
                 touch()
                 return self._audio(q)
@@ -9443,6 +10058,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:
                     rec = load_record(q.get("id", ""))
                 except KeyError:
+                    if path == "/api/record" and q.get("trash") == "1":
+                        try:            # 휴지통에 있는 기록은 이렇게 물을 때만 보인다
+                            rec = load_trashed(q.get("id", ""))
+                            return self._send(200, dict(record_view(rec), trashed=rec.get("trashed") or 0))
+                        except KeyError:
+                            pass
                     return self._send(404, {"error": "기록을 찾지 못했어요."})
                 if path == "/api/record":
                     return self._send(200, record_view(rec))
@@ -9508,9 +10129,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._record_import()
             if path in ("/api/events/import", "/api/events/clear", "/api/events/link"):
                 return self._events_post(path)
+            if path in ("/api/people/save", "/api/people/delete", "/api/record/people"):
+                return self._people_post(path, q)
             self._drain()
             if path == "/api/record/delete":
                 return self._delete_record(q)
+            if path == "/api/trash/restore":
+                try:
+                    rec = restore_record(q.get("id", ""))
+                except KeyError:
+                    return self._send(404, {"error": "휴지통에서 그 기록을 찾지 못했어요."})
+                log("record restored:", rec["id"])
+                return self._send(200, {"ok": True, "brief": record_brief(rec)})
+            if path == "/api/trash/empty":
+                n = empty_trash()
+                log("trash emptied:", n)
+                return self._send(200, {"ok": True, "deleted": n})
             if path == "/api/record/title/restore":
                 try:
                     rec = restore_title(q.get("id", ""))
@@ -9736,6 +10370,10 @@ class Handler(BaseHTTPRequestHandler):
                     change["summary_heads"] = clean_heads(data["summary_heads"])
                 except UserError as e:
                     return self._send(400, {"error": str(e)})
+            if "doc_lang" in data:
+                if doc_lang(data["doc_lang"]) != data["doc_lang"]:
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                change["doc_lang"] = data["doc_lang"]
             if change:
                 update_settings(change)
             return self._send(200, get_settings())
@@ -9834,7 +10472,12 @@ class Handler(BaseHTTPRequestHandler):
         ai = _ai_job
         writing = set(ai.kinds) if (ai is not None and ai.active and ai.rid == q.get("id")) else set()
 
+        if "doc_lang" in data and doc_lang(data["doc_lang"]) != data["doc_lang"]:
+            return self._send(400, {"error": "쓰는 언어를 다시 골라 주세요."})
+
         def change(rec):
+            if "doc_lang" in data:
+                rec["doc_lang"] = data["doc_lang"]
             if terms is not None:
                 rec["terms"] = terms
             if isinstance(data.get("folder"), str):
@@ -9848,6 +10491,8 @@ class Handler(BaseHTTPRequestHandler):
                 rec["memo"] = data["memo"]
             if isinstance(data.get("title"), str) and data["title"].strip()[:200] != (rec.get("title") or ""):
                 title_by_user(rec)
+            if isinstance(data.get("people"), str) and data["people"].strip()[:500] != (rec.get("people") or ""):
+                unlink_people(rec)      # 참석자를 글로 다시 적었다: 목록에서 고른 것과는 떼어 놓는다
             for key, limit in (("title", 200), ("people", 500), ("date", 40)):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
@@ -9873,6 +10518,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         except UserError as e:
             return self._send(400, {"error": str(e)})
+        if "doc_lang" in data:
+            update_settings({"doc_lang": data["doc_lang"]})     # 마지막에 고른 언어가 새 기록의 기본이 된다
         out = {"ok": True, "brief": record_brief(rec)}
         if isinstance(data.get("script"), str):
             out["script_edited_loose"] = script_loose(rec)
@@ -9960,23 +10607,54 @@ class Handler(BaseHTTPRequestHandler):
         ai = _ai_job
         if ai is not None and ai.active and ai.rid == q.get("id"):
             return self._send(409, {"error": "이 기록으로 AI가 글을 만드는 중이에요. 끝난 뒤에 지워 주세요."})
+        rid, sj = q.get("id", ""), _spk_job
+        if sj is not None and sj.active and sj.rid == rid:
+            return self._send(409, {"error": "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 지워 주세요."})
         try:
-            p = rec_path(q.get("id", ""))
+            rec_path(rid)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
-        with _rec_lock:
-            try:
-                delete_audio(load_record(p.stem))
-            except KeyError:
-                pass
-            except Exception:
-                log("record read before delete failed:", traceback.format_exc())
-            try:
-                os.remove(p)
-            except FileNotFoundError:
-                pass
-        log("record deleted:", p.name)
-        return self._send(200, {"ok": True})
+        if q.get("forever") == "1":
+            destroy_record(rid)
+            log("record destroyed:", rid)
+            return self._send(200, {"ok": True})
+        if not trash_record(rid):       # 이미 휴지통에 있거나 없는 기록
+            return self._send(200, {"ok": True, "trashed": trash_path(rid).is_file()})
+        log("record trashed:", rid)
+        return self._send(200, {"ok": True, "trashed": True})
+
+    def _people_post(self, path, q):
+        """사람 목록: 더하기·고치기({id?, name, org, email, note}), 지우기({id}), 기록의 참석자 정하기(?id=, {ids, extra})"""
+        data = self._read_json(64 * 1024, PEOPLE_BAD)
+        if data is None:
+            return None
+        try:
+            if path == "/api/people/save":
+                return self._send(200, {"ok": True, "person": save_person(data)})
+            if path == "/api/people/delete":
+                if not isinstance(data.get("id"), str):
+                    return self._send(400, {"error": PEOPLE_BAD})
+                delete_person(data["id"])
+                return self._send(200, {"ok": True})
+        except KeyError:
+            return self._send(404, {"error": "목록에서 그 사람을 찾지 못했어요."})
+        except SamePerson as e:
+            return self._send(409, {"error": str(e), "same_id": e.pid})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        old = []
+
+        def change(rec):
+            old.extend(record_people_ids(rec))
+            set_people(rec, data.get("ids"), data.get("extra", ""))
+        try:
+            rec = update_record(q.get("id", ""), change)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        touch_people(set(record_people_ids(rec)) - set(old))
+        return self._send(200, dict(people_view(rec), ok=True, people=rec["people"], rewrites=record_rewrites(rec)))
 
     def _ai_install(self):
         global _ai_install
@@ -10160,6 +10838,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "요약 틀이 올바르지 않아요."})
         if form == "custom" and "summary" in kinds and not get_settings()["summary_heads"]:
             return self._send(400, {"error": "‘내 틀’의 소제목을 먼저 적고 저장해 주세요."})
+        lang = q.get("doc_lang") or doc_lang(rec.get("doc_lang"))      # 쓰는 언어. 없으면 기록에 남은 것
+        if doc_lang(lang) != lang:
+            return self._send(400, {"error": "쓰는 언어를 다시 골라 주세요."})
         with _state_lock:
             if _current is not None and _current.active:
                 return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
@@ -10167,7 +10848,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "AI가 이미 다른 글을 만드는 중이에요."})
             if _spk_job is not None and _spk_job.active:
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
-            job = AiJob(rid, kinds, model, form)
+            job = AiJob(rid, kinds, model, form, lang)
             _ai_job = job
         update_settings({"ai_model": model})
         log("ai job start:", rid, ",".join(kinds), model, form)
@@ -10192,6 +10873,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
         if not trans_source(rec, of):
             return self._send(409, {"error": TRANS_MISSING[of]})
+        if of != "script" and ((rec.get("docs") or {}).get(of) or {}).get("lang") == to:       # 이미 그 언어로 쓴 글 (언어가 적히지 않은 예전 글은 모르므로 그대로 옮긴다)
+            return self._send(409, {"error": "이 글은 이미 %s로 쓰여 있어서 번역하지 않아도 돼요." % TRANS_LANGS[to]})
         with _state_lock:
             if _current is not None and _current.active:
                 return self._send(409, {"error": "지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
@@ -10605,8 +11288,16 @@ class Handler(BaseHTTPRequestHandler):
         except UserError as e:
             self._drain()
             return self._send(400, {"error": str(e)})
+        attend, people = [x for x in (q.get("attend") or "").split(",") if x], q.get("people") or ""
+        try:
+            known = {x["id"] for x in load_people()} if attend else ()
+            set_people({}, [x for x in attend if x in known], people)       # 너무 길면 받아쓰기 전에 알린다
+        except UserError as e:
+            self._drain()
+            return self._send(400, {"error": str(e)})
         form = q.get("form") or "meeting"       # 자동으로 만드는 요약의 틀. 없으면 회의 (예전과 같다)
-        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS:
+        lang_to = q.get("doc_lang") or ""      # 자동으로 만드는 글을 쓰는 언어. 없으면 설정에 남은 마지막 언어
+        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS or (lang_to and lang_to not in DOC_LANG):
             self._drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
         if form == "custom" and auto != "none" and not get_settings()["summary_heads"]:
@@ -10645,7 +11336,8 @@ class Handler(BaseHTTPRequestHandler):
                 tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
                           auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
-                          title=title, event=(q.get("event") or "")[:64])
+                          title=title, event=(q.get("event") or "")[:64],
+                          attend=attend, people=people, doc_lang=lang_to)
                 _current = job
         if busy:
             self._drain()
@@ -10671,6 +11363,8 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
             return self._send(500, {"error": job.error})
+        if lang_to:
+            update_settings({"doc_lang": lang_to})
         log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto, "form=" + form,
             "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms))
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
