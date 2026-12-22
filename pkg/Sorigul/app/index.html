@@ -681,6 +681,8 @@
               <button type="button" id="vw-list" aria-pressed="true">목록</button>
               <button type="button" id="vw-cal" aria-pressed="false">달력</button>
             </div>
+            <button type="button" id="btn-import-rec" title="내보낸 기록 파일 (.sorigul.json)을 새 기록으로 가져와요"><i data-icon="upload"></i>기록 가져오기</button>
+            <input type="file" id="import-file" class="hidden" accept=".json,application/json">
           </div>
           <table class="rtable" id="rec-table">
             <colgroup><col><col style="width:84px"><col style="width:100px"><col style="width:112px"><col style="width:48px"></colgroup>
@@ -2724,6 +2726,10 @@
       { text: "슬라이드를 PDF로 저장", icon: "print", id: "btn-pdf-slides", disabled: !slideItems().length, run: function () { if (slidesEditingCheck()) printDoc("slides"); } },
       { text: "슬라이드 파일 (.pptx)", icon: "download", id: "btn-pptx-slides", disabled: !slideItems().length, run: slidesPptx },
       { sep: true },
+      { label: "다른 사람에게 보내기 · 다른 기기로 옮기기" },
+      { text: "공유용 파일 (.html)", icon: "download", id: "btn-share-html", run: shareHtml },
+      { text: "기록 파일 (.sorigul.json)", icon: "download", id: "btn-export-rec", run: exportRec },
+      { sep: true },
       { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }
     ].filter(function (it) {      // 문서: 자막과 회의록·할 일은 없고, 스크립트는 '본문'
       if (!isDocRec()) return true;
@@ -2737,6 +2743,42 @@
       .then(function (t) { download(t, fileStem() + "_자막.srt"); })
       .catch(function () { toast("자막 파일을 만들지 못했어요."); });
   }
+  // 공유용 파일과 기록 파일: 고치던 글을 먼저 저장하고 서버가 만든 파일을 내려받는다
+  function saveRecFile(path, type, ext, msg, failMsg) {
+    if (!rec) return;
+    var id = rec.id, name = fileStem() + ext;
+    flushSave().then(function () { return api("GET", path + "?id=" + enc(id)); })
+      .then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (t) { downloadBlob(new Blob([t], { type: type }), name, msg); })
+      .catch(function () { toast(failMsg); });
+  }
+  function shareHtml() {
+    saveRecFile("/api/record/share.html", "text/html;charset=utf-8", ".html",
+      "다운로드 폴더에 저장했어요. 받은 사람은 프로그램 없이 열어 볼 수 있어요.", "공유용 파일을 만들지 못했어요.");
+  }
+  function exportRec() {
+    saveRecFile("/api/record/export", "application/json;charset=utf-8", ".sorigul.json",
+      "다운로드 폴더에 저장했어요. 녹음 소리는 들어 있지 않아요.", "기록 파일을 만들지 못했어요.");
+  }
+  // 기록 파일 가져오기: 늘 새 기록이 된다 (있던 기록은 그대로)
+  function importRec(f) {
+    if (f.size > 20 * 1048576) { toast("기록 파일이 너무 커요. 20MB까지 가져올 수 있어요."); return; }
+    var btn = $("btn-import-rec"); btn.disabled = true;
+    api("POST", "/api/record/import", f).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) {
+        if (!r.ok || !j.id) { toast(j.error || "기록을 가져오지 못했어요."); return; }
+        var open = function () { return openRecord(j.id, { note: j.brief && j.brief.doc ? "가져온 기록이에요." : "가져온 기록이에요. 녹음 소리는 들어 있지 않아요." }); };
+        loadRecords();
+        if (view !== "records") { toast("기록을 가져왔어요.", "열기", open); return; }
+        return open().then(function () { toast("기록을 가져왔어요."); });
+      });
+    }).catch(function () { toast("기록을 가져오지 못했어요."); }).then(function () { btn.disabled = false; });
+  }
+  $("btn-import-rec").addEventListener("click", function () { $("import-file").click(); });
+  $("import-file").addEventListener("change", function () {
+    var f = this.files && this.files[0]; this.value = "";
+    if (f) importRec(f);
+  });
   function openResults() { api("POST", "/api/open-results").then(function () { toast("저장 폴더를 열었어요."); }).catch(function () {}); }
 
   // ---------------------------------------------------------------- 문서 기록: 녹음에만 있는 것은 감추고 말을 바꾼다

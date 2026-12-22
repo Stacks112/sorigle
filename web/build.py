@@ -21,10 +21,13 @@ APP = ROOT / "pkg" / "Sorigul" / "app"
 # (찾을 글, 바꿀 글, 나와야 하는 횟수)
 PATCHES = [
     # 주소가 "/" 로 시작하면 깃헙 페이지의 다른 곳을 가리킨다
-    ('<link rel="icon" href="/icon.ico">', '<link rel="icon" href="icon.ico">', 1),
+    ('<link rel="icon" href="/icon.ico">', '<link rel="icon" href="icon.ico">\n@HEAD@', 1),
+    # 홈 화면에서 앱처럼 열면 노치와 홈 막대까지 화면이 된다. 가려지지 않게 비우는 것은 아래 EXTRA_CSS
+    ('<meta name="viewport" content="width=device-width, initial-scale=1">',
+     '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">', 1),
     # 브라우저 안의 뒷부분을 화면보다 먼저 싣는다
     ('<script>\n(function () {\n  "use strict";\n  var $ = function (id) { return document.getElementById(id); };',
-     '<script src="lib.js?v=@V@"></script>\n<script src="backend.js?v=@V@"></script>\n'
+     '<script src="lib.js?v=@V@"></script>\n<script src="backend.js?v=@V@"></script>\n<script src="install.js?v=@V@"></script>\n'
      '<script>\n(function () {\n  "use strict";\n  var $ = function (id) { return document.getElementById(id); };', 1),
     # 브라우저에 이미 받아 둔 AI 모델을 다시 올릴 때도 같은 막대가 나오므로 '내려받는 중'이라고 못 박지 않는다
     ('        s = "AI 모델을 내려받는 중… (처음 한 번만)";',
@@ -38,6 +41,9 @@ PATCHES = [
     ('<p class="optnote" style="margin-bottom:10px">받아쓴 글은 ‘받아쓴 글’ 폴더에도 글 파일로 저장돼요.</p>',
      '<p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니, '
      '남겨 둘 글은 기록 화면의 ‘내보내기’로 내려받아 두세요.</p>', 1),
+    # 설정 맨 아래에 홈 화면에 추가하는 법 (단추는 install.js 가 보이고 감춘다)
+    ('<i data-icon="folder"></i>저장 폴더 열기</button>\n      </div>\n',
+     '<i data-icon="folder"></i>저장 폴더 열기</button>\n      </div>\n@INSTALL@', 1),
     # 웹의 받아쓰기 모델은 낱말 힌트를 받지 못한다. 낱말은 받아쓴 뒤 바로잡기와 AI 글에 쓴다
     ('" · 자료 낱말 " + job.terms + "개를 썼어요"', '" · 자료 낱말 " + job.terms + "개로 받아쓴 글을 바로잡을 수 있어요"', 1),
     ('"단어장에 적어 둔 말 " + n + "개를 더 잘 알아듣게 해요."',
@@ -77,10 +83,42 @@ PATCHES = [
     ('녹음 길이와 PC 성능에 따라 몇 분에서 수십 분까지 걸려요.', '녹음 길이와 기기 성능에 따라 몇 분에서 수십 분까지 걸려요.', 2),
 ]
 
-# 설치판에만 있는 단추와 알림은 감춘다
-EXTRA_CSS = "<style>#btn-open-folder, #gone { display: none !important; }</style>\n"
+# 휴대폰 홈 화면에 앱처럼 추가하기 (web/README.md '홈 화면에 추가'). 서비스 워커는 두지 않는다
+HEAD = """<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#ffffff">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="소리글">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">"""
 
-FILES = ["lib.js", "worker.js", "speakers.js", "spk-worker.js", "ai-worker.js", "backend.js", "sorigul_web.py"]
+INSTALL = """      <div class="set-sec" id="set-install">
+        <h3>휴대폰에서 앱처럼 쓰기</h3>
+        <div id="install-how">
+          <p class="optnote">안드로이드 크롬: 메뉴(⋮) → ‘홈 화면에 추가’ 또는 ‘앱 설치’</p>
+          <p class="optnote">아이폰 사파리: 공유 단추 → ‘홈 화면에 추가’</p>
+          <button type="button" id="btn-install" class="hidden" style="margin-top:10px">앱으로 설치</button>
+        </div>
+        <p class="hidden" id="install-done" role="status">앱으로 설치되어 있어요</p>
+        <p class="optnote" style="margin-top:10px">휴대폰에서는 받아쓰기가 PC보다 훨씬 오래 걸리고, 긴 녹음은 끝까지 받아쓰지 못할 수 있어요.</p>
+      </div>
+"""
+
+# 설치판에만 있는 단추와 알림은 감춘다.
+# 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대)
+EXTRA_CSS = """<style>
+#btn-open-folder, #gone { display: none !important; }
+.app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+.modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }
+.dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
+.toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
+#web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+</style>
+"""
+
+FILES = ["lib.js", "worker.js", "speakers.js", "spk-worker.js", "ai-worker.js", "backend.js", "install.js", "sorigul_web.py",
+         "manifest.webmanifest"]
+ICONS = ["icon-192.png", "icon-512.png", "icon-maskable-512.png", "apple-touch-icon.png"]
 SAMPLES = ["sample-en.wav", "sample-long.flac"]
 
 
@@ -99,7 +137,7 @@ def build(out):
         found = html.count(old)
         if found != count:
             raise SystemExit("바꿔 끼울 자리가 %d번 나와야 하는데 %d번 나왔어요: %s" % (count, found, old[:60]))
-        html = html.replace(old, new.replace("@V@", v))
+        html = html.replace(old, new.replace("@V@", v).replace("@HEAD@", HEAD).replace("@INSTALL@", INSTALL))
     if "</head>" not in html:
         raise SystemExit("</head> 를 찾지 못했어요")
     html = html.replace("</head>", EXTRA_CSS + "</head>", 1)
@@ -114,6 +152,9 @@ def build(out):
         shutil.copyfile(APP / "icon.ico", out / "icon.ico")
     for name in FILES:
         shutil.copyfile(WEB / name, out / name)
+    (out / "icons").mkdir(exist_ok=True)
+    for name in ICONS:
+        shutil.copyfile(WEB / "icons" / name, out / "icons" / name)
     for name in SAMPLES:
         shutil.copyfile(WEB / "test" / name, out / "test" / name)
     (out / ".nojekyll").write_text("", encoding="utf-8")

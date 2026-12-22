@@ -418,6 +418,11 @@ TS=$($PY -I -B "$ROOT/t/test_slides.py" 2>&1)
 echo "$TS" | grep -E '(FAIL|ERROR)' | head -5
 check "test_slides.py all passed" "$(echo "$TS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== share file + record export/import (t/test_share.py)"
+TSH=$($PY -I -B "$ROOT/t/test_share.py" 2>&1)
+echo "$TSH" | tail -20
+check "test_share.py all passed" "$(echo "$TSH" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
