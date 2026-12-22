@@ -503,6 +503,21 @@
   .drop .small { color: var(--muted); font-size: 13.5px; }
   .drop.has { border-style: solid; border-color: var(--leaf-line); background: var(--leaf-pale); }
   .fname { font-weight: 700; font-size: 16px; word-break: break-all; }
+  /* 여러 파일: 새 받아쓰기 창에서 고른 파일 목록과, 홈·진행 화면의 대기 목록 */
+  .dropcol { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .dropcol .drop { flex: 1 1 auto; height: auto; }
+  .flist { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
+  .flist li { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; min-height: 40px; font-size: 14px; }
+  .flist li + li { border-top: 1px solid var(--line); }
+  .flist .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .flist .sz { flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .flist .icon-btn { flex: none; width: 32px; min-height: 32px; }
+  .flist.why li { display: block; padding: 8px 12px; overflow-wrap: anywhere; }
+  .flist.why span { display: block; color: var(--clay-ink); font-size: 13px; }
+  .queue { margin-top: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .queue h2 { font-size: 16px; }
+  .queue .q-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .queue .q-now { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
   .opts { display: flex; flex-direction: column; gap: 16px; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .seg label { position: relative; display: block; border: 1px solid var(--line-strong); border-radius: 10px; padding: 8px 12px; cursor: pointer; background: var(--field); font-weight: 400; transition: border-color .15s, background-color .15s; }
@@ -671,6 +686,20 @@
           <p id="home-ai-text"></p>
           <button type="button" id="btn-home-ai">준비 방법 보기</button>
         </div>
+        <div id="queue-home">
+          <section id="queue" class="card queue hidden" aria-labelledby="queue-title">
+            <div class="q-head"><h2 id="queue-title" tabindex="-1"></h2><button type="button" class="link" id="queue-close">닫기</button></div>
+            <p class="q-now" id="queue-now" aria-live="polite"></p>
+            <ol class="flist" id="queue-list" aria-label="대기 중인 파일"></ol>
+            <ul class="flist why" id="queue-fails" aria-label="문제가 있었던 파일"></ul>
+            <div class="row" id="queue-acts">
+              <button type="button" class="primary" id="queue-resume">이어서 받아쓰기</button>
+              <button type="button" id="queue-empty">대기 목록 비우기</button>
+              <button type="button" id="queue-clear">대기 중인 파일 모두 취소</button>
+            </div>
+            <p class="optnote" id="queue-note">창을 닫거나 새로 고치면 대기 중인 파일은 사라져요.</p>
+          </section>
+        </div>
         <div class="sec-head">
           <h2>최근 기록</h2>
           <button type="button" class="ghost" id="btn-all-records">모두 보기</button>
@@ -775,6 +804,7 @@
             <button type="button" id="btn-cancel">그만하기</button>
           </div>
         </div>
+        <div id="queue-run"></div>
       </div>
     </section>
 
@@ -1087,11 +1117,12 @@
       <div id="new-error" class="notice hidden" role="alert" style="margin-bottom:16px"></div>
       <p class="optnote" style="margin:-6px 0 14px">녹음이 아니라 PDF나 글 파일인가요? <button type="button" class="link" id="btn-new-doc">문서 올리기</button></p>
       <div class="newgrid">
+        <div class="dropcol">
         <div id="drop" class="drop" tabindex="0" role="button" aria-label="녹음 파일 고르기" data-autofocus>
           <div id="drop-empty">
             <i data-icon="upload"></i>
             <div class="big">녹음 파일을 여기에 끌어다 놓으세요</div>
-            <div class="small">또는 여기를 눌러서 고르세요<br>m4a, mp3, wav, 동영상 파일도 돼요</div>
+            <div class="small">또는 여기를 눌러서 고르세요<br>m4a, mp3, wav, 동영상 파일도 돼요 · 여러 개를 한 번에 골라도 돼요</div>
           </div>
           <div id="drop-file" class="hidden">
             <i data-icon="wave"></i>
@@ -1099,7 +1130,12 @@
             <div class="small"><span id="file-size"></span> · 다른 파일로 바꾸려면 여기를 누르세요</div>
           </div>
         </div>
-        <input id="file" type="file" class="hidden" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.wma,.amr,.3gp,.mp4,.mov,.mkv,.webm">
+        <div id="files-box" class="hidden">
+          <ol class="flist" id="file-list" aria-label="고른 파일"></ol>
+          <p class="optnote" style="margin-top:6px">위에서부터 하나씩 차례로 받아써요. 고른 설정과 메모는 모든 파일에 똑같이 써요.</p>
+        </div>
+        </div>
+        <input id="file" type="file" multiple class="hidden" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.wma,.amr,.3gp,.mp4,.mov,.mkv,.webm">
         <div class="opts">
           <label class="field">녹음에 나오는 말
             <select id="lang">
@@ -1550,7 +1586,7 @@
   var view = "home", version = "";
   var records = [], recordsLoaded = false, folders = [], vocab = { words: [], max: 50 }, settings = { theme: "light", keep_audio: true };
   var listFilter = { kind: "all", folder: "" }, sortDesc = true, page = 0;
-  var file = null, jobId = null, seenJob = null, nSeg = 0, timer = null, fails = 0, uploading = false, handledJob = null, runJob = null;
+  var files = [], jobId = null, seenJob = null, nSeg = 0, timer = null, fails = 0, uploading = false, handledJob = null, runJob = null;
   var models = {}, modelMb = {}, engines = null;
   var rec = null, docTab = "summary", scriptEdited = false, scriptEditing = false, docEditing = false, docSig = "";
   var dirty = {}, saveTimer = null;
@@ -1677,6 +1713,7 @@
       if (NAV_OF[name] === id) $(id).setAttribute("aria-current", "page"); else $(id).removeAttribute("aria-current");
     });
     if (name !== "rec") document.title = "소리글";
+    if (name === "home" || name === "run") $("queue-" + name).appendChild($("queue"));
     return true;
   }
   function goHome(err) {
@@ -2165,14 +2202,35 @@
   }
 
   // ---------------------------------------------------------------- 새 받아쓰기 창
-  function setFile(f) {
-    file = f || null;
+  // 파일을 하나만 고르면 예전 그대로이고, 여러 개면 끌어다 놓는 칸 아래에 목록을 보인다
+  function setFiles(list) {
+    files = Array.prototype.slice.call(list || []);
+    var n = files.length, ul = $("file-list");
     $("new-error").classList.add("hidden");
-    $("drop").classList.toggle("has", !!file);
-    $("drop-empty").classList.toggle("hidden", !!file);
-    $("drop-file").classList.toggle("hidden", !file);
-    if (file) { $("file-name").textContent = file.name; $("file-size").textContent = fmtSize(file.size); }
-    $("btn-start").disabled = !file || uploading;
+    $("drop").classList.toggle("has", n > 0);
+    $("drop-empty").classList.toggle("hidden", n > 0);
+    $("drop-file").classList.toggle("hidden", !n);
+    if (n) {
+      $("file-name").textContent = n === 1 ? files[0].name : "파일 " + n + "개를 골랐어요";
+      $("file-size").textContent = (n > 1 ? "모두 " : "") + fmtSize(files.reduce(function (t, f) { return t + f.size; }, 0));
+    }
+    $("files-box").classList.toggle("hidden", n < 2);
+    clear(ul);
+    if (n > 1) files.forEach(function (f, i) {
+      ul.appendChild(fileRow(f.name, f.size, "목록에서 빼기", function () {
+        setFiles(files.filter(function (x, k) { return k !== i; }));
+        (ul.querySelectorAll("button")[Math.min(i, files.length - 1)] || $("drop")).focus();
+      }));
+    });
+    $("btn-start").disabled = !n;
+  }
+  function fileRow(name, size, label, remove) {
+    var li = el("li"), nm = el("span", "nm", name), b = el("button", "icon-btn ghost");
+    nm.title = name;
+    b.type = "button"; b.setAttribute("aria-label", name + " " + label); b.title = label; b.appendChild(icon("close"));
+    b.addEventListener("click", remove);
+    li.appendChild(nm); li.appendChild(el("span", "sz", fmtSize(size))); li.appendChild(b);
+    return li;
   }
   function setQuality(v) {
     Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) { r.checked = r.value === v; });
@@ -2217,8 +2275,7 @@
   }
   $("auto").addEventListener("change", renderAutoForm);
   $("auto-form").addEventListener("change", renderAutoForm);
-  function openNew(f, keepTerms) {
-    if (uploading) return;
+  function openNew(f, keepTerms) {      // f: 없음, 파일 하나, 또는 파일 여러 개
     if (!keepTerms) newTerms = [];
     var o = loadOpts();
     $("lang").value = o.lang || "ko"; if (!$("lang").value) $("lang").value = "ko";
@@ -2230,7 +2287,7 @@
     wantSpk = !!o.speakers; $("spk-count").value = parseSpk(o.speakers) || "auto";
     $("new-memo").value = "";
     renderVocabOption(); renderAutoNote(); renderAutoForm(); renderSpkOption(); renderTermsOption(); renderNewStyle();
-    setFile(f || null);
+    setFiles(!f ? [] : Array.isArray(f) ? f : [f]);
     openDialog("dlg-new");
     loadVocab(); schedule(0);
   }
@@ -2255,7 +2312,7 @@
   var drop = $("drop"), input = $("file");
   drop.addEventListener("click", function () { input.click(); });
   activateOnKey(drop, function () { input.click(); });
-  input.addEventListener("change", function () { if (input.files && input.files[0]) setFile(input.files[0]); input.value = ""; });
+  input.addEventListener("change", function () { if (input.files && input.files[0]) setFiles(input.files); input.value = ""; });
   ["dragenter", "dragover"].forEach(function (ev) {
     window.addEventListener(ev, function (e) {
       e.preventDefault();
@@ -2267,16 +2324,16 @@
   window.addEventListener("drop", function (e) {
     var fs = e.dataTransfer && e.dataTransfer.files;
     if (!fs || !fs.length) return;
-    var many = fs.length > 1;
     if (dlgStack.indexOf("dlg-doc") >= 0) { setDocFile(fs[0]); return; }
-    if (isDocFile(fs[0]) && (dlgStack.indexOf("dlg-new") >= 0 || (view === "home" && !dlgStack.length))) {   // PDF·글 파일은 문서 올리기로
-      if (dlgStack.indexOf("dlg-new") >= 0) closeDialog("dlg-new");
+    var inNew = dlgStack.indexOf("dlg-new") >= 0;
+    if (!inNew && (view !== "home" || dlgStack.length)) return;
+    var sounds = Array.prototype.filter.call(fs, function (f) { return !isDocFile(f); });
+    if (!sounds.length) {      // PDF·글 파일은 문서 올리기로
+      if (inNew) closeDialog("dlg-new");
       openDoc(fs[0]); return;
     }
-    if (dlgStack.indexOf("dlg-new") >= 0) setFile(fs[0]);
-    else if (view === "home" && !dlgStack.length) openNew(fs[0]);
-    else return;
-    if (many) toast("한 번에 한 파일씩 받아써요. 첫 번째 파일을 골랐어요.");
+    if (inNew) setFiles(sounds); else openNew(sounds);
+    if (sounds.length < fs.length) toast("문서 파일은 빼고 녹음 파일만 골랐어요. 문서는 ‘문서 올리기’에서 올려 주세요.");
   });
   Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
     r.addEventListener("change", function () { syncSeg("quality"); updateHint(); renderTermsOption(); });
@@ -2285,7 +2342,7 @@
   $("new-cancel").addEventListener("click", function () { closeDialog("dlg-new"); });
   $("btn-go-vocab").addEventListener("click", function () { closeDialog("dlg-new"); goVocab(); });
   $("btn-start").addEventListener("click", function () {
-    if (!file || uploading) return;
+    if (!files.length) return;
     var o = currentOpts();
     if (o.quality === "cohere" && cohereMissing()) {
       showNewError("Cohere(시험용) 엔진이 아직 설치되지 않아서 시작하지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 실행한 뒤 다시 열어 주세요. 지금은 ‘정확하게’나 ‘빠르게’를 골라 주세요.");
@@ -2301,7 +2358,8 @@
     saveOpts(kept);
     o.memo = $("new-memo").value.trim();
     o.terms = newTerms.slice();
-    var f = file;
+    if (files.length > 1 || queueBusy()) { enqueue(files, o); return; }
+    var f = files[0];
     startUpload(f, f.name, o, function (msg) { openNew(f, true); showNewError(msg); });
   });
   function showNewError(m) { var e = $("new-error"); e.textContent = m; e.classList.remove("hidden"); }
@@ -2540,28 +2598,161 @@
   $("btn-new-doc").addEventListener("click", function () { closeDialog("dlg-new"); openDoc(null); });
 
   // ---------------------------------------------------------------- 받아쓰기 시작과 진행
-  function startUpload(blob, name, o, onFail) {
+  // item: 대기 목록에서 차례가 된 파일 (qu.cur). 이때는 보고 있는 화면과 열어 둔 창을 건드리지 않는다
+  function startUpload(blob, name, o, onFail, item) {
     if (uploading) return;
     uploading = true; nSeg = 0; $("live").textContent = ""; $("btn-cancel").disabled = false;
-    closeDialog("dlg-new");
-    show("run"); renderRun({ status: "opening", filename: name });
+    if (!item) { closeDialog("dlg-new"); show("run"); }
+    renderRun({ status: "opening", filename: name });
     var url = "/api/start?name=" + enc(name) + "&lang=" + enc(o.lang || "ko") + "&quality=" + enc(o.quality || "accurate") +
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
               (o.auto && o.auto !== "none" && o.autoForm && o.autoForm !== "meeting" ? "&form=" + enc(o.autoForm) : "") +
               (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
               (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "");
     api("POST", url, blob).then(function (r) {
-      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j }; });
+      return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
     }).then(function (res) {
       uploading = false;
-      if (!res.ok) { show("home"); onFail(res.j.error || "시작하지 못했어요. 다시 시도해 주세요."); return; }
-      newTerms = [];
+      if (!res.ok) { if (!item) show("home"); onFail(res.j.error || "시작하지 못했어요. 다시 시도해 주세요.", res.status); return; }
+      if (!item) {
+        if (dlgStack.indexOf("dlg-new") < 0) newTerms = [];
+        if (!qu.waiting.length) queueReset();      // 올리는 사이에 대기 목록에 넣은 파일은 그대로 둔다
+        qu.cur = item = { name: name };
+      }
+      item.id = res.j.id; item.phase = "run"; item.blob = null;
       jobId = res.j.id; seenJob = jobId; poll();
     }).catch(function () {
-      uploading = false; show("home"); onFail("파일을 열지 못했어요. 다시 시도해 주세요.");
+      uploading = false; if (!item) show("home"); onFail("파일을 열지 못했어요. 다시 시도해 주세요.", 0);
     });
   }
+
+  // ---------------------------------------------------------------- 대기 목록 (여러 파일을 차례로 받아쓰기)
+  // 서버는 한 번에 하나만 받아쓴다. 나머지 File 은 이 화면의 메모리에만 두고, 앞 파일이 다 끝나면 하나씩 /api/start 로 보낸다.
+  // 설치판과 웹판이 같은 코드를 쓴다. 파일 하나는 받아쓰기(말한 사람 나누기 포함)와 뒤따르는 자동 요약까지 끝나야 끝난 것으로 친다.
+  // (자동 요약이 도는 동안에는 /api/start 가 거절되고, 그 사이에 다른 녹음이 끝나면 그 녹음의 요약이 건너뛰어진다)
+  //   cur.phase: "up" 올리는 중, "run" 받아쓰는 중, "after" 자동 요약이 도는 중
+  //   fails: 받아쓰지 못한 파일, notes: 글은 받아썼지만 요약이나 말한 사람 나누기가 안 된 파일
+  var qu = { waiting: [], cur: null, paused: false, done: 0, stopped: 0, fails: [], notes: [], sig: "" }, quSeq = 0, jobActive = null;
+  function queueReset() { qu.waiting = []; qu.cur = null; qu.paused = false; qu.done = 0; qu.stopped = 0; qu.fails = []; qu.notes = []; }
+  function queueTotal() { return qu.done + qu.stopped + qu.fails.length + (qu.cur ? 1 : 0) + qu.waiting.length; }
+  function queueOn() { return queueTotal() > 1 || qu.waiting.length > 0; }       // 파일 하나만 받아쓸 때는 예전 그대로
+  function queueGoing() { return qu.waiting.length > 0 && !qu.paused; }          // 저절로 이어서 시작할 파일이 있다
+  function queueBusy() { return uploading || !!qu.cur || qu.waiting.length > 0 || !!jobActive; }
+  function enqueue(list, o) {
+    var busy = queueBusy();
+    if (!busy) queueReset();
+    else if (!qu.cur && !qu.waiting.length && jobActive) { queueReset(); qu.cur = { name: jobActive.filename, id: jobActive.id, phase: "run" }; }
+    list.forEach(function (f) { qu.waiting.push({ key: ++quSeq, blob: f, name: f.name, size: f.size, o: o }); });
+    newTerms = [];
+    closeDialog("dlg-new");
+    if (!busy) { show("run"); renderBetween(); }
+    else if (qu.paused) { goHome(null); toast("대기 목록 끝에 넣었어요. ‘이어서 받아쓰기’를 누르면 시작해요."); }
+    else toast("대기 목록 끝에 넣었어요. 앞 파일이 끝나면 이어서 받아써요.");
+    renderQueue(); schedule(0);
+  }
+  function startNext() {
+    var item = qu.cur = qu.waiting.shift();
+    item.phase = "up"; item.missed = 0;
+    startUpload(item.blob, item.name, item.o, function (msg, status) {
+      if (status === 409) { queuePutBack(item); return; }       // 그 사이에 다른 일이 시작됐다: 끝나면 다시
+      if (status) { queueFail(msg); return; }
+      // 보내지 못했다: 소리글이 꺼진 것이면 목록을 그대로 두고 기다리고, 파일을 못 읽은 것이면 다음 파일로
+      api("GET", "/api/ping").then(function (r) { if (r.ok) queueFail(msg); else queuePutBack(item); }, function () { queuePutBack(item); });
+    }, item);
+    renderQueue();
+  }
+  function queuePutBack(item) { qu.cur = null; qu.waiting.unshift(item); queueSettle(); schedule(1000); }
+  function queueFail(msg) {
+    qu.fails.push({ name: qu.cur.name, why: msg }); qu.cur = null;
+    if (queueOn()) queueSettle();
+    else { hideRunNav(); if (view === "run") goHome(msg); else toast(msg); }      // 나머지를 모두 뺐으면 하나만 받아쓸 때처럼 알린다
+    schedule(0);
+  }
+  // 파일 하나가 끝난 뒤: 이어서 할 파일이 없으면 진행 화면에서 홈으로 (결과는 대기 목록 칸에 남는다)
+  function queueSettle() {
+    if (!qu.waiting.length) qu.paused = false;
+    if (queueOn()) {      // 하나만 받아쓸 때의 화면은 handleJob 이 정한다
+      hideRunNav();
+      if (view === "run") { if (queueGoing()) renderBetween(); else goHome(null); }
+    }
+    renderQueue();
+  }
+  function renderBetween() {
+    renderRun({ status: "between" });
+    $("run-status").textContent = aiActive() ? "받아쓴 글로 AI가 글을 만드는 중…" : "다음 파일을 준비하는 중…";
+    $("run-sub").textContent = "끝나면 다음 파일 ‘" + qu.waiting[0].name + "’ 을(를) 이어서 받아써요.";
+  }
+  // 상태를 확인할 때마다: 자동 요약이 끝났는지 보고, 쉬고 있으면 다음 파일을 시작한다
+  function queueTick(st) {
+    var c = qu.cur, a = st.ai_job;
+    var going = function (j) { return !!j && ["done", "error", "cancelled"].indexOf(j.status) < 0; };
+    if (c && c.phase === "run") {
+      // 다른 창이 먼저 결과를 가져가면 이 창에는 끝났다는 소식이 오지 않는다 (늦게 온 답일 수 있어 세 번 본다)
+      c.missed = st.job && st.job.id === c.id ? 0 : (c.missed || 0) + 1;
+      if (c.missed >= 3) { qu.notes.push({ name: c.name, why: "결과를 확인하지 못했어요. 내 기록에서 확인해 주세요." }); qu.done++; qu.cur = null; queueSettle(); }
+    } else if (c && c.phase === "after") {
+      var mine = a && c.rid && a.rid === c.rid ? a : null;
+      if (!going(mine)) {
+        if (mine && mine.status === "error") qu.notes.push({ name: c.name, why: "글은 받아썼지만 AI가 글을 만들지 못했어요. " + (mine.error || "") });
+        if (mine && mine.status === "cancelled" && qu.waiting.length) qu.paused = true;
+        qu.done++; qu.cur = null; queueSettle();
+      }
+    }
+    if (!qu.cur && queueGoing() && !going(st.job) && !going(a) && !spkJobActive()) startNext();
+    else renderQueue();
+  }
+  function renderQueue() {
+    var on = queueOn(), n = qu.waiting.length, over = !qu.cur && !n, bad = qu.fails.concat(qu.notes);
+    var title = over ? (qu.done === queueTotal() ? "파일 " + qu.done + "개를 모두 받아썼어요" : "파일 " + queueTotal() + "개 중 " + qu.done + "개를 받아썼어요") :
+      qu.paused ? "대기 목록을 잠깐 멈췄어요" : "여러 파일 받아쓰기 · " + (queueTotal() - n + (qu.cur ? 0 : 1)) + " / " + queueTotal();
+    var now = over ? [qu.fails.length ? "받아쓰지 못한 파일 " + qu.fails.length + "개" : "", qu.stopped ? "멈춘 파일 " + qu.stopped + "개" : ""].filter(Boolean).join(" · ") :
+      qu.cur ? (qu.cur.phase === "after" ? "AI가 글을 만드는 중: " : "받아쓰는 중: ") + qu.cur.name :
+      qu.paused ? "대기 중인 파일 " + n + "개는 그대로 있어요." : "하던 일이 끝나면 다음 파일을 시작해요.";
+    var sig = JSON.stringify([on, title, now, qu.paused, qu.waiting.map(function (x) { return x.key; }), bad]);
+    if (sig === qu.sig) return;
+    qu.sig = sig;
+    $("queue").classList.toggle("hidden", !on);
+    $("queue-title").textContent = title;
+    $("queue-now").textContent = now; $("queue-now").classList.toggle("hidden", !now);
+    var ul = $("queue-list"), old = Array.prototype.indexOf.call(ul.querySelectorAll("button"), document.activeElement);
+    var key = old >= 0 ? document.activeElement.getAttribute("data-key") : "";
+    clear(ul);
+    qu.waiting.forEach(function (x) {
+      var li = fileRow(x.name, x.size, "대기 목록에서 빼기", function () { queueRemove(x.key); });
+      li.querySelector("button").setAttribute("data-key", x.key);
+      ul.appendChild(li);
+    });
+    if (old >= 0) (ul.querySelector('[data-key="' + key + '"]') || ul.querySelectorAll("button")[Math.min(old, n - 1)] || $("queue-title")).focus();
+    ul.classList.toggle("hidden", !n);
+    var fl = $("queue-fails"); clear(fl);
+    bad.forEach(function (x) { var li = el("li", null, x.name); li.appendChild(el("span", null, x.why)); fl.appendChild(li); });
+    fl.classList.toggle("hidden", !bad.length);
+    $("queue-acts").classList.toggle("hidden", !n);
+    $("queue-resume").classList.toggle("hidden", !qu.paused); $("queue-empty").classList.toggle("hidden", !qu.paused);
+    $("queue-clear").classList.toggle("hidden", qu.paused);
+    $("queue-note").classList.toggle("hidden", !n);
+    $("queue-close").classList.toggle("hidden", !over);
+  }
+  function queueRemove(key) {
+    qu.waiting = qu.waiting.filter(function (x) { return key !== null && x.key !== key; });
+    if (!qu.waiting.length) qu.paused = false;
+    renderQueue(); schedule(0);
+  }
+  $("queue-clear").addEventListener("click", function () { queueRemove(null); });
+  $("queue-empty").addEventListener("click", function () { queueRemove(null); });
+  $("queue-close").addEventListener("click", function () { queueReset(); renderQueue(); });
+  $("queue-resume").addEventListener("click", function () {
+    if (!qu.waiting.length) return;
+    qu.paused = false; renderQueue();
+    if (show("run") && !qu.cur) renderBetween();
+    schedule(0);
+  });
   $("btn-cancel").addEventListener("click", function () {
+    if (qu.waiting.length) { qu.paused = true; renderQueue(); }      // 멈춘 뒤에 다음 파일을 말없이 시작하지 않는다
+    if (!uploading && !jobActive && (!qu.cur || qu.cur.phase === "after")) {      // 파일과 파일 사이: 도는 것은 자동 요약뿐이다
+      if (qu.cur) api("POST", "/api/ai/cancel").catch(function () {});
+      goHome(null); return;
+    }
     $("btn-cancel").disabled = true; $("run-status").textContent = "멈추는 중…";
     api("POST", "/api/cancel").catch(function () {});
   });
@@ -2618,10 +2809,13 @@
       if (st.ai) { var was = aiReady(); ai = st.ai; if (was !== aiReady()) renderAutoNote(); renderHomeAi(); renderInstall(); }
       aiJob = st.ai_job || null;
       if (st.speakers) { spk = st.speakers; renderSpk(); }
+      jobActive = st.job && ["done", "error", "cancelled"].indexOf(st.job.status) < 0 ? st.job : null;
       if (uploading) { schedule(1000); return; }
       var next = handleJob(st.job);
       handleAi();
       handleSpkJob();
+      queueTick(st);
+      if (next == null && (qu.cur || queueGoing())) next = 1000;
       if (next == null) next = instActive() || spkInstActive() || spkJobActive() ? 1000 : view === "rec" || (view === "records" && askAllJob()) ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
       schedule(next);
     }).catch(function () {
@@ -2631,8 +2825,9 @@
     });
   }
   function handleJob(job) {
-    if (!job) { hideRunNav(); if (view === "run") goHome(null); return null; }
+    if (!job) { hideRunNav(); if (view === "run") { if (queueGoing()) renderBetween(); else goHome(null); } return null; }
     var ended = ["done", "error", "cancelled"].indexOf(job.status) >= 0;
+    var mine = !!(qu.cur && qu.cur.id === job.id), many = mine && queueOn();
     if (job.id !== jobId) {
       jobId = job.id; $("live").textContent = "";
       if (nSeg !== 0) { nSeg = 0; return 0; }
@@ -2642,11 +2837,17 @@
       if (handledJob !== job.id) {
         handledJob = job.id; $("btn-cancel").disabled = false; hideRunNav();
         api("POST", "/api/reset").catch(function () {});
-        jobId = null; nSeg = 0; setFile(null);
+        jobId = null; nSeg = 0;
+        if (dlgStack.indexOf("dlg-new") < 0) setFiles([]);      // 다음 녹음을 고르는 중이면 그대로 둔다
+        if (mine) { qu.cur.phase = "after"; qu.cur.rid = job.record_id; if (job.spk_error) qu.notes.push({ name: qu.cur.name, why: job.spk_error }); }
         var note = "다 받아썼어요 · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "") +
                    (job.spk_count ? " · 참석자 " + job.spk_count + "명으로 나눴어요" : "") + (job.spk_error ? " · " + job.spk_error : "") +
                    (job.terms && job.quality !== "cohere" ? " · 자료 낱말 " + job.terms + "개를 썼어요" : "");
-        if (job.record_id && view === "run") openRecord(job.record_id, { note: note }).then(function () { offerFix(job); });
+        if (many) {      // 여러 파일: 진행 화면에 머물거나 홈으로. 기록은 최근 기록과 알림에서 연다
+          loadRecords(); queueSettle();
+          toast("‘" + (job.filename || "녹음") + "’ 을(를) 다 받아썼어요.", "열기", function () { openRecord(job.record_id, { note: note }).then(function () { offerFix(job); }); });
+        }
+        else if (job.record_id && view === "run") openRecord(job.record_id, { note: note }).then(function () { offerFix(job); });
         else {
           loadRecords();
           if (view === "run") goHome(null);
@@ -2660,7 +2861,13 @@
         handledJob = job.id; $("btn-cancel").disabled = false; hideRunNav();
         api("POST", "/api/reset").catch(function () {});
         jobId = null; nSeg = 0;
-        if (job.status === "error") { if (view === "run") goHome(job.error || "문제가 생겼어요."); else toast(job.error || "받아쓰는 중에 문제가 생겼어요."); }
+        if (mine) {
+          if (job.status === "error") qu.fails.push({ name: qu.cur.name, why: job.error || "받아쓰는 중에 문제가 생겼어요." });
+          else { qu.stopped++; qu.paused = qu.waiting.length > 0; }
+          qu.cur = null;
+        }
+        if (many && job.status === "error") { queueSettle(); toast("‘" + (job.filename || "녹음") + "’ 은(는) 받아쓰지 못했어요."); }
+        else if (job.status === "error") { if (view === "run") goHome(job.error || "문제가 생겼어요."); else toast(job.error || "받아쓰는 중에 문제가 생겼어요."); }
         else { if (view === "run") goHome(null); toast("받아쓰기를 멈췄어요."); }
       }
       return null;
@@ -5360,6 +5567,11 @@
       form = "meeting";
       if (o.auto) toast("‘내 틀’에 저장한 소제목이 없어서 요약은 회의 틀로 만들어요.");
     }
+    if (uploading || qu.waiting.length) {      // 대기 목록이 도는 동안에는 녹음을 이 화면에 그대로 둔다
+      recMsg("고른 파일들을 차례로 받아쓰는 중이에요. 다 끝난 뒤에 ‘다시 받아쓰기’를 눌러 주세요. 녹음한 내용은 사라지지 않았어요.");
+      $("rec-save").classList.remove("hidden");
+      return;
+    }
     startUpload(blob, title + ".webm", {
       lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto: o.auto || (aiReady() ? "summary" : "none"), autoForm: form,
       vocab: !!o.vocab && vocab.words.length > 0, folder: "", memo: $("recorder-memo").value.trim()
@@ -5383,14 +5595,19 @@
     try { navigator.sendBeacon("/api/bye"); } catch (e) {}
   });
   window.addEventListener("beforeunload", function (e) {
-    if (view === "run" || aiBusyHere || askAllJob() || recState.active) { e.preventDefault(); e.returnValue = ""; }
+    if (view === "run" || qu.waiting.length || aiBusyHere || askAllJob() || recState.active) { e.preventDefault(); e.returnValue = ""; }
   });
 
   // ---------------------------------------------------------------- 시작
   window.sorigul = {
     show: show, home: goHome, records: goRecords, vocab: goVocab, openNew: openNew, openRecorder: openRecorder,
     openSettings: openSettings, openRecord: openRecord, setDocTab: setDocTab, seekTo: seekTo, topWords: topWords, splitSentences: splitSentences,
-    openDoc: openDoc, readDocFile: readDocFile, splitTextPages: splitTextPages, goPage: goPage
+    openDoc: openDoc, readDocFile: readDocFile, splitTextPages: splitTextPages, goPage: goPage,
+    // 시험용: 대기 목록이 지금 어떤지
+    queueState: function () {
+      return { running: qu.cur ? qu.cur.name : null, phase: qu.cur ? qu.cur.phase : null, waiting: qu.waiting.map(function (x) { return x.name; }),
+               paused: qu.paused, done: qu.done, stopped: qu.stopped, failed: qu.fails.map(function (x) { return { name: x.name, error: x.why }; }) };
+    }
   };
   show("home"); renderHome();
   loadSettings(); loadRecords(); loadVocab();
