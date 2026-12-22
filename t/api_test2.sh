@@ -370,6 +370,16 @@ CT=$($PY -I "$ROOT/t/test_cohere.py" 2>&1)
 echo "$CT" | grep -E '(FAIL|ERROR)' | head -5
 check "test_cohere.py all passed" "$(echo "$CT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== lifting quiet speech: same as web/lib.js, on only when asked (t/test_level.py, needs node)"
+TL=$($PY -I -B "$ROOT/t/test_level.py" 2>&1)
+echo "$TL" | grep -E '(FAIL|ERROR)' | head -5
+check "test_level.py all passed" "$(echo "$TL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== transcription cut off by a crash (t/test_unfinished.py, server killed and started again)"
+TU=$($PY -I -B "$ROOT/t/test_unfinished.py" 2>&1)
+echo "$TU" | grep -E '(FAIL|ERROR)' | head -5
+check "test_unfinished.py all passed" "$(echo "$TU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== one-button AI program install (t/test_install.py)"
 IT=$($PY -I "$ROOT/t/test_install.py" 2>&1)
 echo "$IT" | grep -E '(FAIL|ERROR)' | head -5
