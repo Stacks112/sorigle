@@ -2,7 +2,7 @@
 // 화면에서 16kHz 한 채널 소리를 받아, 모델 두 개를 불러와 '누가 언제 말했는지'를 돌려줍니다.
 // 계산은 speakers.js (self.SorigulSpk) 가 하고, 여기는 모델을 불러와 돌리는 일만 합니다.
 // 도구(Transformers.js)는 jsDelivr 에서, 모델 파일은 그 도구가 Hugging Face 에서 받아 옵니다. 녹음은 어디로도 보내지 않습니다.
-import "./speakers.js?v=20261222i";
+import "./speakers.js?v=20261222j";
 const S = self.SorigulSpk;
 
 const TJS_VERSION = "4.3.2";

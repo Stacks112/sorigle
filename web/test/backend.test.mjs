@@ -181,6 +181,7 @@ ok(req("POST", "/api/start?name=a.m4a").code === 400, "empty upload is refused")
 let r = req("POST", q, new Uint8Array([120]), "application/octet-stream");
 ok(r.code === 200 && r.json.ok, "start accepted");
 ok(req("POST", q, new Uint8Array([120])).code === 409, "second start while busy is refused");
+ok(req("GET", "/api/unfinished").json.jobs.length === 0 && !py.FS.analyzePath("/sorigul/기록/_unfinished.json").exists, "web: a running job leaves no installed-build note (backend.js has its own resume)");
 const done = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "job done");
 ok(done.job.n_segments === 4 && done.job.record_id, "job finished with segments and a record");
 ok(done.job.spk_count === 2 && !done.job.spk_error, "speakers were assigned by the installed code");
@@ -192,6 +193,7 @@ ok(calls.keep.length === 1 && calls.keep[0][0] === rid && calls.keep[0][1] === t
 ok(JSON.parse(String(W.audio_ids())).includes(rid) && /\.m4a$/.test(String(W.audio_name(rid))), "placeholder audio file exists");
 let rec = req("GET", "/api/record?id=" + rid).json;
 ok(rec.folder === "주간 회의" && rec.has_audio === true && rec.times.length === 4 && rec.speakers === 2, "record view");
+ok(done.job.level === false && rec.level === false && !calls.logs.some((t) => t.includes("lift")), "web: the installed build's lifting option stays out of it (the worker always levels)");
 ok(/참석자 1/.test(rec.script), "script names the speakers");
 ok(done.job.auto_started === true, "auto summary started");
 await until(() => { const s = req("GET", "/api/state").json; return s.ai_job && s.ai_job.status === "done"; }, "auto ai done");

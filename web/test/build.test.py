@@ -52,6 +52,9 @@ with tempfile.TemporaryDirectory() as d:
     check('<option value="auto">' not in html, "자동 언어 없음")
     check('href="/icon.ico"' not in html, "아이콘 주소")
     check("#btn-open-folder, #gone { display: none !important; }" in html, "설치판 전용 단추 감춤")
+    check("#level-field, #unfinished, #set-done-sec { display: none !important; }" in html and all(html.count('id="%s"' % k) == 1 for k in ("level-field", "unfinished", "set-done-sec")),
+          "작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드, 끝나면 알림 설정은 웹에서 감춤 (웹은 제 방식이 있음)")
+    check("if (window.SORIGUL_WEB) return;" in html[html.index("function doneTick("):][:120], "끝났다는 알림은 웹에서 두 번 가지 않음")
     check((out / "app" / "sorigul.py").read_bytes() == (WEB.parent / "pkg/Sorigul/app/sorigul.py").read_bytes(), "뒷부분은 설치판 그대로")
     for name in ["index.html", "backend.js", "sorigul_web.py", "ai-worker.js", "spk-worker.js", "speakers.js",
                  "install.js", "manifest.webmanifest"]:

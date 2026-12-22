@@ -53,6 +53,10 @@
 - (1.6.0) **일정 알림**: 소리글이 열려 있으면 가져온 오늘 일정이 시작하기 10분 전과 시작할 때 화면 위쪽에 `녹음 시작`·`닫기` 단추와 함께 알립니다. 설정의 `일정 알림 받기`(기본은 꺼짐)를 켜면 브라우저 알림으로도 알리며, 허용을 묻는 창은 이 스위치를 켤 때만 뜹니다. 종일 일정과 이미 기록이 있는 일정은 알리지 않고, 일정마다 많아야 두 번이며, 녹음하는 중에는 알리지 않습니다. 소리글을 닫으면 알리지 않습니다. 시험: `uitest/run_inline.js`(시각과 알림은 흉내). **진짜 브라우저의 알림과, 뒤로 간 탭에서 얼마나 늦어지는지는 확인하지 못했습니다.**
 - (버전은 그대로) **휴대폰 너비 화면**: 640px 까지는 왼쪽 메뉴가 아래쪽 탭 막대가 되고, 내 기록은 제목 아래에 작은 한 줄이 붙는 모양이 되며, 기록 화면은 `본문`과 `요약·문서`를 바꿔 가며 봅니다. 데스크톱 크롬 안에서 390px 과 360px 너비로 넘치는 화면이 없는 것은 손으로 확인했고, **실제 휴대폰에서는 아직 확인하지 못했습니다** (`uitest/run_phone.js` 의 2부는 크로미움이 있는 곳에서만 돕니다).
 
+- (2026-12-22, 버전은 그대로) **웹판에만 있던 세 가지를 설치판에도**:
+  - **작은 소리 키우기 (시험)**: 새 받아쓰기 창의 스위치(기본은 꺼짐, `/api/start?level=1`). 소리를 20~30초 조각으로 나눠 멀리서 작게 말한 대목만 키운 뒤 받아씁니다(`lift_audio`, `even_loudness`, `lift_quiet`; 셈은 `web/lib.js` 와 같고 `t/test_level.py` 가 견줍니다. 한쪽을 고치면 다른 쪽도 고치세요). Cohere 는 웹판처럼 말소리 찾기로 조각을 가리고, 통째로 작은 조각도 키워서 다시 찾습니다. Whisper 는 소리 크기만으로 말이 있는 조각을 가리고(`energy_speech`), 통째로 작은 조각을 되살리지는 않습니다. 말한 사람 나누기는 원래 소리로 합니다. 웹판은 예전처럼 늘 켜져 있고 스위치가 없습니다. **설치판의 진짜 엔진으로는 한 번도 재 보지 못했습니다.**
+  - **끊긴 받아쓰기 이어서 하기**: 받아쓰는 중에 프로그램이나 PC 가 꺼지면 다음에 열 때 홈에서 묻습니다(`기록/_unfinished.json`, 녹음은 `runtime/work/`). 스스로 다시 시작하지 않고, 이어서 하면 같은 선택지로 처음부터 받아씁니다. 여러 파일을 넣었을 때는 받아쓰던 파일 하나만 남습니다. 웹판은 예전처럼 `web/backend.js` 가 합니다. API 는 `docs/BACKEND_CONTRACT.md` "Unfinished transcription".
+  - **끝나면 알림 받기**: 설정의 스위치(기본은 꺼짐). 20초 넘게 걸린 일이 끝났을 때 다른 창을 보고 있으면 시스템 알림을 한 번 보냅니다(`doneTick`). 웹판의 알림은 그대로 `web/backend.js` 에 있습니다.
 - (1.6.0) **설치판 1.6.0**: 1.5.0 뒤에 `sorigul.py`·`index.html` 에 넣은 것(위의 `(1.6.0)` 항목 모두)을 설치판 zip 에 담고 `VERSION` 을 1.6.0 으로 올렸습니다. 모두 설치판 서버(가짜 Whisper·가짜 Ollama)와 jsdom 화면으로 시험했고, 웹판 전용 코드(`web/`)에 기대는 것은 없습니다. 화면은 `http://127.0.0.1:<포트>/` 로 열어서 복사와 브라우저 알림에 필요한 조건(보안 컨텍스트)에 맞습니다. 윈도우에는 파이썬이 쓸 시간대 자료가 없어서 일정 파일은 서울·도쿄 같은 여름 시간 없는 곳만 바르게 바꿉니다(`t/test_events.py` 가 자료가 없는 모습으로 시험). 함께 고친 것: 윈도우에서 다른 곳이 잠깐 연 파일은 바꿔 놓거나 지우지 못하므로 1초쯤 다시 해 보고(`file_retry`), 지운 기록의 녹음은 화면이 바로 놓아줍니다(`releaseAudio`; 놓지 않으면 휴지통을 비워도 녹음이 남을 수 있음). **윈도우에서 돌려 보지는 못했습니다.** 웹판에만 있는 것: 위 1.5.0 항목에 적은 것과 ‘홈 화면에 추가’.
 
 아직 없는 것: 유튜브 링크 받아쓰기.
@@ -88,7 +92,7 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 244개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 246개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 342개 중 341개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
@@ -107,6 +111,9 @@ node uitest/run_events.js                             # 일정 파일 가져오�
 node uitest/run_people.js                             # 사람 목록, 참석자 고르기, 휴지통, 자주 나온 낱말(기록 파일을 직접 만들어 엶, 마이크는 흉내): 52개
 venv/bin/python -I t/test_people_trash.py             # 사람 목록과 참석자 글, 휴지통, API (16개, api_test2.sh 안에서도 돎)
 node uitest/run_inline.js                             # 스크립트 한 줄 고치기와 자막 파일, 요약 언어, 일정 알림(화면의 시각을 옮겨 가며, 마이크와 알림은 흉내, 가짜 AI): 67개
+node uitest/run_unfinished.js                         # 작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드(서버를 껐다 켬), 끝나면 알림(알림과 시각은 흉내): 31개
+venv/bin/python -I t/test_level.py                    # 작은 소리 키우기: 웹판과 같은 결과인지(node 필요), 언제 키우는지, 엔진이 받는 소리(가짜 엔진) (17개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_unfinished.py               # 끝내지 못한 받아쓰기: 서버를 강제로 끄고 다시 켬, API (8개, api_test2.sh 안에서도 돎)
 node uitest/run_phone.js                              # 휴대폰 너비 화면: 1부는 jsdom, 2부는 진짜 브라우저(Playwright 의 크로미움이 있어야 하고, 없으면 실패 1개로 셈)로 크기와 자리를 재고 phone-shots/ 에 사진을 남김
 venv/bin/python -I t/test_doc_lang.py                 # 글을 쓰는 언어: 한국어 부탁이 예전과 같은지, 언어마다의 소제목·할 일 줄, 긴 녹음, API (22개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_events.py                   # 일정 파일 읽기, 할 일의 기한 읽기, 내보내기, API (27개, api_test2.sh 안에서도 돎)
@@ -196,6 +203,8 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
     ‘공유 중지’를 눌렀을 때 녹음이 깔끔하게 끝나는지, 좁은 화면에서 달력 모양은 확인하지 못했습니다. 달력은 서버의 `/api/records` 를 바꾸지 않고 목록과 같은 자료(폴더·찾기 적용)를 날짜로 나눠 보여 줍니다.
 20. (1.6.0) 윈도우의 Edge 앱 창에서 일정 알림(허용을 묻는 창, 창을 내려 두었을 때 얼마나 늦는지)과 복사, 여러 파일 고르기,
     다운로드한 파일 이름, 재생하던 녹음을 지우고 휴지통을 비웠을 때 녹음 파일이 실제로 없어지는지는 확인하지 못했습니다.
+21. (2026-12-22) 설치판의 작은 소리 키우기: 진짜 Whisper·Cohere 로 받아써 본 적이 없어서 글이 나아지는지, 잡음이 많은 녹음에서 헛말이 느는지 모릅니다. 그래서 시험으로 두고 기본은 꺼 두었습니다.
+    끊긴 받아쓰기는 리눅스에서 서버를 강제로 끄는 것으로만 시험했고, 윈도우에서 PC 가 꺼졌을 때는 보지 못했습니다. Edge 앱 창에서 끝나면 알림이 실제로 뜨는지, 창을 오래 내려 두었을 때 얼마나 늦는지도 모릅니다.
 
 ## 지켜야 할 것
 

@@ -605,6 +605,9 @@ def energy_speech(audio, sr=SR, frame=0.03, min_gap=0.3, min_len=0.2):
     return [(round(s, 3), round(e, 3)) for s, e in merged if e - s >= min_len]
 
 
+_vad_told = False
+
+
 def detect_speech(audio, sr=SR):
     """말소리 구간 [(시작, 끝), ...] 초. faster-whisper 안의 Silero VAD, 안 되면 소리 크기로 찾는다."""
     try:
@@ -613,8 +616,143 @@ def detect_speech(audio, sr=SR):
         ts = get_speech_timestamps(audio, opts, sampling_rate=sr)
         return [(t["start"] / sr, t["end"] / sr) for t in ts]
     except Exception:
-        log("silero vad failed, energy detector instead:", traceback.format_exc())
+        global _vad_told
+        if not _vad_told:       # 작은 소리 키우기는 조각마다 부르므로 한 번만 적는다
+            _vad_told = True
+            log("silero vad failed, energy detector instead:", traceback.format_exc())
         return energy_speech(audio, sr)
+
+
+# 작은 소리 키우기 (시험). 웹판(web/lib.js 의 evenLoudness, liftQuiet)과 같은 상수, 같은 셈이다. 한쪽을 고치면 다른 쪽도 고친다
+# (t/test_level.py 가 두 쪽의 결과를 견준다).
+LEVEL = {
+    "hop_sec": 0.05,        # 소리 크기를 재는 칸
+    "reach_sec": 0.5,       # 크기를 이만큼 앞뒤로 넓혀 봄 (낱말 사이에서 출렁이지 않게)
+    "max_gain": 8,          # 가장 많이 키워도 8배
+    "floor_pct": 0.1,       # 조각에서 가장 조용한 10% 칸을 바닥 잡음으로 봄
+    "target_pct": 0.9,      # 조각에서 큰 쪽 90% 자리의 크기를 큰 목소리 크기로 봄
+    "lift_from": 2,         # 바닥 잡음의 2배부터 키우기 시작해서
+    "lift_full": 4,         # 4배부터는 다 키움
+    "min_speech_sec": 2,    # 조각에 또렷한 말소리가 이만큼은 있어야 키움
+}
+RESCUE = {
+    "target": 0.08,         # 통째로 작은 조각에서 큰 쪽 90% 자리의 크기를 이만큼으로 맞춤
+    "max_gain": 30,         # 30배로도 모자랄 만큼 조용하면 바닥 잡음으로 보고 그대로 둠
+    "min_gain": 1.5,        # 이보다 덜 키워도 되면 이미 충분히 큼
+    "min_speech_sec": 3,    # 키운 소리에서 말소리가 이만큼은 잡혀야 씀
+}
+LEVEL_WINDOW = (20, 30)     # 소리를 이 길이(초) 사이의 가장 조용한 자리에서 잘라 조각마다 키움 (웹판의 planWindows 와 같다)
+LEVEL_SILENCE = 0.003       # 가장 큰 곳도 이보다 작은 조각은 말이 없는 것으로 보고 건드리지 않음 (위와 같다)
+
+
+def _js_round(v):
+    return int(math.floor(v + 0.5))
+
+
+def _slots(x, hop, n):
+    """hop 칸마다의 소리 크기(RMS) n 개. 마지막 칸은 모자라도 있는 만큼으로 잰다."""
+    import numpy as np
+    out = np.zeros(n, dtype=np.float32)
+    full = min(n, len(x) // hop)
+    if full:
+        d = x[:full * hop].astype(np.float64).reshape(full, hop)
+        out[:full] = np.sqrt(np.sum(d * d, axis=1) / hop)
+    if n > full:
+        d = x[full * hop:].astype(np.float64)
+        out[full] = np.sqrt(np.sum(d * d) / max(1, len(d)))
+    return out
+
+
+def even_loudness(samples, sr=SR):
+    """한 조각에서 작은 말소리만 키운 새 소리 (길이는 그대로, 원래 소리는 건드리지 않음)."""
+    import numpy as np
+    x = np.asarray(samples, dtype=np.float32)
+    hop = max(1, _js_round(LEVEL["hop_sec"] * sr))
+    n = -(-len(x) // hop)
+    if n < 4:
+        return x.copy()
+    level = _slots(x, hop, n)
+    reach = max(1, _js_round(LEVEL["reach_sec"] / LEVEL["hop_sec"]))
+    spans = [(max(0, i - reach), min(n, i + reach + 1)) for i in range(n)]
+    peak = np.array([level[a:b].max() for a, b in spans], dtype=np.float32)
+    env = np.array([np.sum(peak[a:b], dtype=np.float64) / (b - a) for a, b in spans], dtype=np.float32)
+    floor = max(1e-5, float(np.sort(level)[int(math.floor(n * LEVEL["floor_pct"]))]))
+    target = float(np.sort(env)[min(n - 1, int(math.floor(n * LEVEL["target_pct"])))])
+    e = env.astype(np.float64)
+    want = np.minimum(LEVEL["max_gain"], np.maximum(1, target / np.maximum(e, 1e-6)))
+    k = np.clip((e / floor - LEVEL["lift_from"]) / (LEVEL["lift_full"] - LEVEL["lift_from"]), 0, 1)
+    gain = (1 + (want - 1) * k).astype(np.float32).astype(np.float64)
+    p = np.arange(len(x), dtype=np.float64) / hop - 0.5
+    i0 = np.clip(np.floor(p), 0, n - 1).astype(np.int64)
+    i1 = np.minimum(n - 1, i0 + 1)
+    f = np.clip(p - i0, 0, 1)
+    return np.clip(x * (gain[i0] * (1 - f) + gain[i1] * f), -1, 1).astype(np.float32)
+
+
+def lift_quiet(samples, sr=SR):
+    """통째로 작게 녹음된 조각을 고르게 키운 (새 소리, 키운 배수). 키울 필요가 없거나 너무 조용하면 None."""
+    import numpy as np
+    x = np.asarray(samples, dtype=np.float32)
+    hop = max(1, _js_round(LEVEL["hop_sec"] * sr))
+    n = len(x) // hop
+    if n < 4:
+        return None
+    ref = float(np.sort(_slots(x, hop, n))[min(n - 1, int(math.floor(n * LEVEL["target_pct"])))])
+    if not ref > 1e-5:
+        return None
+    gain = RESCUE["target"] / ref
+    if gain < RESCUE["min_gain"] or gain > RESCUE["max_gain"]:
+        return None
+    return np.clip(x.astype(np.float64) * gain, -1, 1).astype(np.float32), _js_round(gain * 100) / 100
+
+
+def level_windows(audio, sr=SR):
+    """소리를 20~30초 사이의 가장 조용한 자리에서 자른 [(시작 표본, 끝 표본), ...]. 빈틈도 겹침도 없다."""
+    import numpy as np
+    total, out, pos = len(audio), [], 0
+    lo, hi, hop = int(LEVEL_WINDOW[0] * sr), int(LEVEL_WINDOW[1] * sr), int(round(0.1 * sr))
+    while total - pos > hi:
+        r = frame_rms(audio[pos + lo:pos + hi], 0.1, sr).astype(np.float64) ** 2
+        end = pos + lo + (int(np.argmin(r[:-1] + r[1:])) + 1) * hop      # 0.2초 칸의 가운데
+        out.append((pos, end))
+        pos = end
+    if total > pos:
+        out.append((pos, total))
+    return out
+
+
+def lift_audio(audio, detect, rescue=False, cancel=None, sr=SR):
+    """작은 소리 키우기: 조각마다 말소리가 2초 넘게 들릴 때만 그 안의 작은 말소리를 키운다. (새 소리, 키운 조각 수).
+    detect(소리) 는 말소리 구간 [(시작, 끝), ...] 초를 돌려준다. rescue 면 말소리가 거의 안 잡힌 조각을 통째로 키워
+    다시 찾아보고, 3초 넘게 잡힐 때만 쓴다. 받은 소리는 고치지 않는다 (말한 사람 나누기는 원래 소리로 한다)."""
+    import numpy as np
+    out, n = None, 0
+
+    def heard(clip):
+        return sum(e - s for s, e in detect(clip))
+    for a, b in level_windows(audio, sr):
+        if _is_set(cancel):
+            raise Cancelled()
+        clip = audio[a:b]
+        rms = frame_rms(clip, 0.2, sr)
+        if len(rms) == 0 or float(rms.max()) < LEVEL_SILENCE:
+            continue
+        new, sec = clip, heard(clip)
+        if rescue and sec < LEVEL["min_speech_sec"]:
+            up = lift_quiet(clip, sr)
+            if up is not None:
+                again = heard(up[0])
+                if again >= RESCUE["min_speech_sec"]:
+                    new, sec = up[0], again
+        if sec >= LEVEL["min_speech_sec"]:
+            new = even_loudness(new, sr)
+        if new is clip or np.array_equal(new, clip):
+            continue
+        if out is None:
+            out = np.array(audio, dtype=np.float32)
+        out[a:b] = new
+        n += 1
+    return (audio if out is None else out), n
 
 
 def _quiet_cut(rms, frame, lo, hi):
@@ -929,8 +1067,10 @@ def selfcheck_cohere():
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
                  hotwords="", speakers="", terms=None, form="meeting", titled=False,
-                 title="", event="", attend=None, people="", doc_lang=""):
+                 title="", event="", attend=None, people="", doc_lang="", level=False):
         self.id = uuid.uuid4().hex
+        self.level = level        # 작은 소리 키우기 (시험)
+        self.level_n = None       # 소리를 키운 조각 수 (None = 켜지 않았거나 키우다 실패함)
         self.doc_lang = doc_lang  # 요약·회의록·할 일을 쓰는 언어 ("" = 설정에 남은 마지막 언어)
         self.form = form if form in SUMMARY_FORMS else "meeting"   # 자동으로 만드는 요약의 틀
         self.terms = list(terms or [])  # 자료 낱말: 이번 녹음에만 쓰는 낱말
@@ -997,7 +1137,7 @@ class Job:
                 "auto_started": self.auto_started, "form": self.form,
                 "speakers": self.speakers, "spk_progress": round(self.spk_progress, 3),
                 "spk_count": self.spk_count, "spk_error": self.spk_error,
-                "terms": len(self.terms),
+                "terms": len(self.terms), "level": bool(self.level),
             }
             if FAKE:
                 view["hotwords"] = self.hotwords
@@ -1016,6 +1156,113 @@ def decode(path):
         log("decode by path failed, retry with file object:", repr(first))
         with open(path, "rb") as f:
             return decode_audio(f, sampling_rate=16000)
+
+
+# ----------------------------------------------------------------------------
+# 끝내지 못한 받아쓰기: 받아쓰는 동안 기록/_unfinished.json 에 적어 두고, 일이 끝나면(잘 됐든 아니든, 멈췄든) 지운다.
+# 그 사이에 프로그램이나 PC 가 꺼지면 적어 둔 것과 올린 녹음(runtime/work)이 남고, 다음에 켰을 때 홈에서 이어 할지 묻는다.
+# 스스로 다시 시작하지는 않는다. 같은 파일(이름과 크기)은 마지막 것 하나만 둔다.
+# ----------------------------------------------------------------------------
+UNFINISHED_PATH = RECORDS_DIR / "_unfinished.json"
+UNFINISHED_MAX = 5              # 녹음을 함께 맡아 두므로 많이 쌓지 않는다
+KEEP_UNFINISHED = True          # 웹판은 끈다 (탭이 잠들었을 때 다시 시작하는 일은 web/backend.js 가 한다)
+START_KEYS = ("lang", "quality", "folder", "vocab", "auto", "memo", "title", "titled", "speakers", "terms", "attend", "people",
+              "form", "doc_lang", "event", "level")      # /api/start 의 선택지 가운데 적어 두었다가 그대로 다시 쓰는 것
+_UNFINISHED_FILE_RE = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,8})?\Z")
+_unfinished_lock = threading.RLock()
+
+
+def _read_unfinished():
+    with _unfinished_lock:
+        try:
+            with open(UNFINISHED_PATH, "r", encoding="utf-8") as f:
+                return [x for x in json.load(f)["jobs"] if isinstance(x, dict)]
+        except FileNotFoundError:
+            return []
+        except Exception:
+            log("unfinished note unreadable:", traceback.format_exc())
+            return []
+
+
+def load_unfinished():
+    """끝내지 못한 받아쓰기, 새것부터. 녹음이 없어졌거나 크기가 다른 것은 뺀다."""
+    out = []
+    for x in _read_unfinished() if KEEP_UNFINISHED else []:
+        try:
+            if _UNFINISHED_FILE_RE.match(x["file"]) and isinstance(x["id"], str) and isinstance(x["name"], str) \
+                    and all(isinstance(v, str) for v in x["q"].values()) and (WORK_DIR / x["file"]).stat().st_size == x["size"]:
+                out.append(dict(x, created=float(x["created"])))
+        except (KeyError, TypeError, ValueError, AttributeError, OSError):
+            pass
+    out.sort(key=lambda x: x["created"], reverse=True)
+    return out
+
+
+def _save_unfinished(items):
+    if not items:
+        try:
+            file_retry(os.remove, UNFINISHED_PATH)
+        except FileNotFoundError:
+            pass
+        return
+    RECORDS_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = UNFINISHED_PATH.with_name(UNFINISHED_PATH.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"jobs": items}, f, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())        # PC 가 갑자기 꺼져도 남아 있게
+    file_retry(os.replace, tmp, UNFINISHED_PATH)
+
+
+def note_unfinished(job, q):
+    """받아쓰기를 시작할 때 적어 둔다. 적지 못해도 받아쓰기는 그대로 한다."""
+    if not KEEP_UNFINISHED:
+        return
+    try:
+        new = {"id": job.id, "name": job.filename, "file": job.path.name, "size": job.path.stat().st_size,
+               "created": time.time(), "q": {k: q[k] for k in START_KEYS if q.get(k)}}
+        with _unfinished_lock:
+            old = [x for x in load_unfinished() if x["file"] != new["file"]]
+            keep = [x for x in old if (x["name"], x["size"]) != (new["name"], new["size"])][:UNFINISHED_MAX - 1]
+            _save_unfinished([new] + keep)
+            for x in old:
+                if x not in keep:
+                    drop_work_file(x["file"])
+    except Exception:
+        log("unfinished note failed:", traceback.format_exc())
+
+
+def forget_unfinished(jid, audio=False):
+    """적어 둔 것을 지운다. audio 면 맡아 둔 녹음도 지운다. 그런 것이 없으면 False."""
+    if not KEEP_UNFINISHED:
+        return False
+    try:
+        with _unfinished_lock:
+            gone = [x for x in load_unfinished() if x["id"] == jid]
+            items = _read_unfinished()      # 녹음을 이미 기록으로 옮긴 것도 지운다
+            rest = [x for x in items if x.get("id") != jid]
+            if len(rest) < len(items):
+                _save_unfinished(rest)
+            for x in gone if audio else ():
+                drop_work_file(x["file"])
+        return bool(gone)
+    except Exception:
+        log("unfinished note not removed:", traceback.format_exc())
+        return False
+
+
+def drop_work_file(name):
+    try:
+        os.remove(WORK_DIR / name)
+    except OSError:
+        pass
+
+
+def unfinished_view():
+    """화면에 보낼 모양. 지금(또는 막 끝난) 일은 끊긴 것이 아니므로 뺀다."""
+    cur = _current
+    return [{"id": x["id"], "name": x["name"], "created": x["created"]}
+            for x in load_unfinished() if cur is None or x["id"] != cur.id]
 
 
 def run_job(job):
@@ -1038,22 +1285,35 @@ def run_job(job):
             raise Cancelled()
 
         language = None if job.lang == "auto" else job.lang
+        heard = audio       # 받아쓰기 모델에 들려줄 소리 (말한 사람 나누기는 원래 소리로 한다)
+        if job.level:
+            # Cohere 는 웹판처럼 말소리 찾기로, Whisper 는 소리 크기로 말이 있는 조각을 가린다
+            by_vad = MODELS[job.quality]["engine"] == "cohere"
+            try:
+                t0 = time.time()
+                heard, job.level_n = lift_audio(audio, detect_speech if by_vad else energy_speech, rescue=by_vad, cancel=job.cancel)
+                log("quiet speech lifted in %d windows, %.1fs" % (job.level_n, time.time() - t0))
+            except Cancelled:
+                raise
+            except Exception:
+                heard = audio
+                log("lifting failed, using the sound as it is:", traceback.format_exc())
         if MODELS[job.quality]["engine"] == "cohere":
             # 시험용 엔진: 말소리 찾기와 30초 창 나누기는 엔진 안에서 한다. 단어장(hotwords)은 없다.
             def on_progress(p):
                 with job.lock:
                     job.progress = max(job.progress, min(0.999, float(p)))
-            segments, _info = model.transcribe(audio, language=language, cancel=job.cancel, on_progress=on_progress)
+            segments, _info = model.transcribe(heard, language=language, cancel=job.cancel, on_progress=on_progress)
         else:
             opts = dict(language=language, beam_size=5, condition_on_previous_text=False)
             if job.hotwords and (FAKE or whisper_takes_hotwords()):
                 opts["hotwords"] = job.hotwords
             try:
-                segments, _info = model.transcribe(audio, vad_filter=True, **opts)
+                segments, _info = model.transcribe(heard, vad_filter=True, **opts)
             except Exception:
                 # 말소리 구간 찾기(VAD)가 안 되는 PC에서는 그 기능 없이 진행한다
                 log("transcribe with VAD failed, retry without:", traceback.format_exc())
-                segments, _info = model.transcribe(audio, vad_filter=False, **opts)
+                segments, _info = model.transcribe(heard, vad_filter=False, **opts)
 
         for seg in segments:
             if job.cancel.is_set():
@@ -1062,6 +1322,7 @@ def run_job(job):
             with job.lock:
                 job.segments.append(item)
                 job.progress = max(job.progress, min(0.999, float(seg.end) / duration))
+        segments = heard = None     # 키운 소리를 쥐고 있지 않게
 
         if job.speakers and job.segments:
             # 말한 사람 나누기: 안 되더라도 받아쓴 글은 그대로 남긴다
@@ -1086,21 +1347,26 @@ def run_job(job):
         RESULT_DIR.mkdir(parents=True, exist_ok=True)
         out = unique_path(RESULT_DIR, safe_stem(job.filename) + "_받아쓰기", ".txt")
         rec = new_record(job)
+        forget_unfinished(job.id)
         # 글 파일에도 목소리로 알아본 이름을 쓴다 (기록을 먼저 만든다)
         out.write_text(to_text(job.segments, names=rec.get("spk_names")), encoding="utf-8-sig")
         auto_ai(job, rec)  # '받아쓴 뒤 자동으로' - 끝났다고 알리기 전에 AI 일을 걸어 둔다
         job.set(progress=1.0, status="done", t_end=time.time(), result_file=out.name, record_id=rec["id"])
         log("job done:", job.filename, job.quality, "%.0fs audio" % duration, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
+        forget_unfinished(job.id)       # 끝났다고 알리기 전에 치운다
         job.set(status="cancelled", t_end=time.time())
         log("job cancelled:", job.filename)
     except UserError as e:
+        forget_unfinished(job.id)
         job.set(status="error", error=str(e), t_end=time.time())
     except MemoryError:
+        forget_unfinished(job.id)
         job.set(status="error", t_end=time.time(),
                 error="컴퓨터 메모리가 모자라요. 다른 프로그램을 닫거나 '빠르게'로 다시 해 보세요.")
     except Exception:
         log("job failed:", traceback.format_exc())
+        forget_unfinished(job.id)
         job.set(status="error", t_end=time.time(),
                 error="받아쓰는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
     finally:
@@ -1262,6 +1528,8 @@ def new_record(job):
         "title_by": "user" if job.titled else "auto",
         "doc_lang": getattr(job, "doc_lang", "") or get_settings()["doc_lang"],
     }
+    if job.level_n is not None:
+        rec["level"], rec["level_n"] = True, job.level_n        # 작은 소리 키우기를 켰고, 그만큼의 조각을 키웠다
     if job.attend or job.people:
         set_people(rec, job.attend, job.people, fit=True)
     voices = getattr(job, "spk_voices", None)
@@ -1355,6 +1623,8 @@ def record_view(rec):
     # 어느 엔진으로 받아썼는지 (1.3.0 부터 적는다. 예전 기록은 "")
     v["engine"] = rec.get("engine") if isinstance(rec.get("engine"), str) else ""
     v["quality"] = rec.get("quality") if isinstance(rec.get("quality"), str) else ""
+    v["level"] = rec.get("level") is True                  # 작은 소리 키우기를 켜고 받아썼는가, 키운 조각 수
+    v["level_n"] = int(_in_num(rec.get("level_n"))) if v["level"] else 0
     v["terms"] = record_terms(rec)                         # 자료 낱말 (1.4.1 부터)
     v["can_undo_fix"] = isinstance(rec.get("fix_undo"), dict)
     v["asks"] = record_asks(rec)                           # 이 녹음에 물어본 것과 답 (오래된 것부터)
@@ -7985,6 +8255,8 @@ def read_record_file(data):
     }
     if isinstance(src.get("doc_lang"), str) and src["doc_lang"] in DOC_LANG:
         rec["doc_lang"] = src["doc_lang"]
+    if src.get("level") is True and not doc:
+        rec["level"], rec["level_n"] = True, int(_in_num(src.get("level_n"), hi=1e6))
     if doc:
         top = segs[-1]["page"] if segs else 0
         rec.update(source="doc", pages=int(_in_num(src.get("pages"), lo=top, hi=9999, default=top)))
@@ -10186,6 +10458,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/record/audio":
                 touch()
                 return self._audio(q)
+            if path == "/api/unfinished":
+                touch()
+                return self._send(200, {"jobs": unfinished_view()})
             if path == "/api/folders":
                 touch()
                 return self._send(200, {"folders": load_folders()})
@@ -10292,6 +10567,8 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/api/people/save", "/api/people/delete", "/api/record/people"):
                 return self._people_post(path, q)
             self._drain()
+            if path in ("/api/unfinished/resume", "/api/unfinished/drop"):
+                return self._unfinished_post(path, q)
             if path == "/api/record/delete":
                 return self._delete_record(q)
             if path == "/api/trash/restore":
@@ -11428,21 +11705,39 @@ class Handler(BaseHTTPRequestHandler):
                 started = bool(st.auto_started)
         return self._send(200, {"ok": True, "id": rec["id"], "brief": record_brief(rec), "ai": started})
 
-    def _start(self, q):
+    def _unfinished_post(self, path, q):
+        """끝내지 못한 받아쓰기를 같은 선택지로 처음부터 다시 시작하거나(resume), 적어 둔 것과 녹음을 치운다(drop)."""
+        jid, cur = q.get("id", ""), _current
+        kept = next((x for x in load_unfinished() if x["id"] == jid), None)
+        if kept is not None and cur is not None and cur.active and cur.id == jid:
+            return self._send(409, {"error": "지금 받아쓰는 중이에요."})
+        if path == "/api/unfinished/drop":
+            forget_unfinished(jid, audio=True)
+            return self._send(200, {"ok": True, "jobs": unfinished_view()})
+        if kept is None:
+            return self._send(404, {"error": "맡아 둔 녹음을 찾지 못했어요. 파일을 다시 넣어 주세요."})
+        opts = dict(kept["q"], name=kept["name"])
+        if opts.get("folder") and opts["folder"] not in load_folders():
+            opts["folder"] = ""         # 그 사이에 폴더를 지웠다: 폴더 없이 넣는다
+        return self._start(opts, kept)
+
+    def _start(self, q, kept=None):
+        """받아쓰기 시작. kept 를 주면 올라온 파일 대신 맡아 둔 녹음(끝내지 못한 받아쓰기)을 쓴다."""
         global _current
+        drain = self._drain if kept is None else (lambda: None)
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length = kept["size"] if kept else int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = 0
         if length <= 0:
             return self._send(400, {"error": "빈 파일이에요."})
         if length > MAX_UPLOAD:
-            self._drain()
+            drain()
             return self._send(413, {"error": "파일이 너무 커요 (8GB까지)."})
         lang = q.get("lang", "ko")
         quality = q.get("quality", "accurate")
         if lang not in LANGS or quality not in MODELS:
-            self._drain()
+            drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
         name = (q.get("name") or "녹음")[:200]
         folder = (q.get("folder") or "").strip()
@@ -11454,35 +11749,36 @@ class Handler(BaseHTTPRequestHandler):
         try:
             terms = clean_terms(q["terms"].split("\n")) if q.get("terms") else []
         except UserError as e:
-            self._drain()
+            drain()
             return self._send(400, {"error": str(e)})
         attend, people = [x for x in (q.get("attend") or "").split(",") if x], q.get("people") or ""
         try:
             known = {x["id"] for x in load_people()} if attend else ()
             set_people({}, [x for x in attend if x in known], people)       # 너무 길면 받아쓰기 전에 알린다
         except UserError as e:
-            self._drain()
+            drain()
             return self._send(400, {"error": str(e)})
         form = q.get("form") or "meeting"       # 자동으로 만드는 요약의 틀. 없으면 회의 (예전과 같다)
+        level = q.get("level", "0")            # 작은 소리 키우기 (시험)
         lang_to = q.get("doc_lang") or ""      # 자동으로 만드는 글을 쓰는 언어. 없으면 설정에 남은 마지막 언어
-        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS or (lang_to and lang_to not in DOC_LANG):
-            self._drain()
+        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS or (lang_to and lang_to not in DOC_LANG) or level not in ("0", "1"):
+            drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
         if form == "custom" and auto != "none" and not get_settings()["summary_heads"]:
-            self._drain()
+            drain()
             return self._send(400, {"error": "‘내 틀’의 소제목을 먼저 적고 저장해 주세요."})
         if speakers and not speakers_ready():
-            self._drain()
+            drain()
             return self._send(400, {"error": SPK_MISSING})
         if len(memo) > 5000:
-            self._drain()
+            drain()
             return self._send(400, {"error": "메모가 너무 길어요. 5000자까지 쓸 수 있어요."})
         if folder and folder not in load_folders():
-            self._drain()
+            drain()
             return self._send(400, {"error": "그런 폴더가 없어요."})
         if MODELS[quality]["engine"] == "cohere":
             if not cohere_installed():
-                self._drain()
+                drain()
                 return self._send(400, {"error": COHERE_MISSING})
             vocab = "0"  # 이 엔진은 단어장을 쓰지 못한다
         # 자료 낱말을 앞에, 단어장을 뒤에 둔다. Cohere 는 낱말을 듣는 데 쓰지 못하고, 받아쓴 뒤 '낱말 바로잡기'에만 쓴다
@@ -11501,22 +11797,22 @@ class Handler(BaseHTTPRequestHandler):
                 busy = False
                 ext = re.sub(r"[^A-Za-z0-9]", "", Path(name).suffix)[:8]
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
-                tmp = WORK_DIR / (uuid.uuid4().hex + ("." + ext if ext else ""))
+                tmp = WORK_DIR / (kept["file"] if kept else uuid.uuid4().hex + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
                           auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
                           title=title, event=(q.get("event") or "")[:64],
-                          attend=attend, people=people, doc_lang=lang_to)
+                          attend=attend, people=people, doc_lang=lang_to, level=level == "1")
                 _current = job
         if busy:
-            self._drain()
+            drain()
             if _ai_job is not None and _ai_job.active:
                 return self._send(409, {"error": "AI가 글을 만드는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."})
             if _spk_job is not None and _spk_job.active:
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."})
             return self._send(409, {"error": "지금 다른 파일을 받아쓰는 중이에요."})
         try:
-            remaining = length
-            with open(tmp, "wb") as f:
+            remaining = 0 if kept else length
+            with open(tmp, "rb" if kept else "wb") as f:
                 while remaining > 0:
                     chunk = self.rfile.read(min(remaining, 1 << 20))
                     if not chunk:
@@ -11526,15 +11822,15 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             log("upload failed:", traceback.format_exc())
             job.set(status="error", error="파일을 여는 중에 문제가 생겼어요. 다시 시도해 주세요.")
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
+            if kept is None:
+                drop_work_file(tmp.name)
             return self._send(500, {"error": job.error})
         if lang_to:
             update_settings({"doc_lang": lang_to})
         log("job start:", name, "%d bytes" % length, lang, quality, "auto=" + auto, "form=" + form,
-            "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms))
+            "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms),
+            "level" if level == "1" else "", "resumed" if kept else "")
+        note_unfinished(job, q)
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 
@@ -11584,10 +11880,18 @@ def already_running(port):
 
 
 def clean_work_dir():
+    """지난번에 남은 작업 파일을 치운다. 끝내지 못한 받아쓰기의 녹음은 남긴다."""
     try:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
+        with _unfinished_lock:
+            items = load_unfinished()
+            try:
+                _save_unfinished(items)     # 녹음이 없어진 것은 여기서 지워진다
+            except OSError:
+                log("unfinished note not cleaned:", traceback.format_exc())
+        keep = {x["file"] for x in items}
         for p in WORK_DIR.iterdir():
-            if p.is_file():
+            if p.is_file() and p.name not in keep:
                 try:
                     p.unlink()
                 except OSError:

@@ -587,6 +587,7 @@ def install(bridge):
     S.SETTINGS_PATH = S.RECORDS_DIR / "_settings.json"
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
+    S.KEEP_UNFINISHED = False       # 끊긴 받아쓰기를 다시 시작하는 일은 backend.js 가 한다 (resumeAfterSleep)
     # 엔진은 브라우저가 맡는다
     S.ensure_model = lambda job, key: _FakeModel()
     S.decode = _ctx_decode

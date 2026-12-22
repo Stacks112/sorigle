@@ -222,6 +222,11 @@ Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|aut
   When asked for and the speaker parts are not installed -> 400 with the `SPK_MISSING` text (check
   `speakers.ready` in `/api/state` first). The split runs after the transcription (job status `speakers`); if it
   fails the transcript is still saved and the job ends `done` with `spk_error` set.
+- `level` (작은 소리 키우기, trial): `0` (default) | `1`. Other values -> 400 `"설정이 올바르지 않아요."`. With 1 the server raises quiet
+  speech before transcribing (`lift_audio`; same arithmetic as `web/lib.js` `evenLoudness`/`liftQuiet`). The job shows
+  `"level": bool`; the record stores `level: true` and `level_n` (number of 20-30 s windows raised; 0 = nothing to raise) and the
+  record view always has both (`false`, 0 when it was off or the lifting failed and the sound was used as it is).
+  The web page never sends it: there the worker always levels.
 1.3.0 `quality=cohere` (trial engine): when the Cohere engine is not installed -> 400
 `{"error": "Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요."}`
 (check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
@@ -328,6 +333,17 @@ AI job starts; if they were all removed while transcribing, no AI job is started
   1 otherwise. Details go to `runtime/log.txt`. Used by `app/setup-cohere.ps1`.
 - Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-<VERSION>.zip`),
   `t/run_api_test.sh` (runs the old `t/api_test.sh` against a temp copy).
+
+## Unfinished transcription (끝내지 못한 받아쓰기; installed build only)
+While a job runs, `기록/_unfinished.json` holds `{"jobs": [{"id", "name", "file", "size", "created", "q"}]}`: `file` is the uploaded
+audio in `runtime/work/`, `q` the `/api/start` options as sent (`START_KEYS`). The entry goes away when the job ends (done, error,
+cancelled). If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
+audio is missing or has another size are dropped. One entry per file (same name and size: the newest), five at most. Nothing restarts by itself.
+- `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now.
+- `POST /api/unfinished/resume?id=` -> as `/api/start` (200 `{"ok", "id": <new job id>}`, 400/409 with the same texts; the entry stays
+  when it is refused). Starts from the beginning with the kept audio and options; a folder deleted meanwhile becomes "no folder". 404 unknown id.
+- `POST /api/unfinished/drop?id=` -> 200 `{"ok": true, "jobs": [...]}`; removes the entry and the kept audio. 409 for the running job.
+On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume).
 
 ## 1.4.1 additions
 
