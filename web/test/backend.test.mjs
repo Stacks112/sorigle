@@ -694,6 +694,17 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(r.code === 200 && r.ct === "text/html; charset=utf-8" && r.json === null, "share: html comes back with its type");
   ok(r.text.startsWith("<!DOCTYPE html>") && r.text.includes("달빛보드 일정부터 볼게요.") && r.text.includes('<section id="script">') && !/<script|https?:\/\//i.test(r.text), "share: self-contained page with the script text");
   ok(req("GET", "/api/record/share.html?id=" + rid + "&parts=memo").code === 400 && req("GET", "/api/record/share.html?id=20991231-000000-ffffff").code === 404, "share: bad parts and unknown id refused");
+  r = req("GET", "/api/record/export.md?id=" + rid);
+  ok(r.code === 200 && r.ct === "text/markdown; charset=utf-8" && r.text.startsWith("# ") && r.text.includes("\n## 받아쓴 글\n\n") && r.text.includes("달빛보드 일정부터 볼게요."), "markdown: comes back with its type and the script");
+  ok(req("GET", "/api/record/export.md?id=" + rid + "&parts=memo").code === 400 && req("GET", "/api/record/export.md?id=20991231-000000-ffffff").code === 404, "markdown: bad parts and unknown id refused");
+  ok(!/^## /m.test(req("GET", "/api/record/export.md?id=" + rid + "&parts=summary").text.replace(/^## 요약$/m, "")), "markdown: only the chosen part");
+  {
+    const post = (p, o) => req("POST", p, J(o), "application/json");
+    const saved = post("/api/record/save?id=" + rid, { script: old.script.replace("달빛보드 일정부터 볼게요.", "별빛보드 일정부터 볼게요.") }).json;
+    ok(saved.ok && saved.script_edited_loose === false && req("GET", "/api/record/srt?id=" + rid).text.includes("별빛보드 일정부터 볼게요."), "srt follows an edited script");
+    post("/api/record/save?id=" + rid, { script: old.script });
+    ok(req("GET", "/api/record/srt?id=" + rid).text.includes("달빛보드 일정부터 볼게요."), "srt follows it back");
+  }
   r = req("GET", "/api/record/export?id=" + rid);
   ok(r.code === 200 && r.json.app === "sorigul" && r.json.kind === "record" && r.json.format === 1 && r.json.record.script === old.script, "export: the record file");
   ok(!("id" in r.json.record) && !("audio" in r.json.record) && !/voice/.test(Object.keys(r.json.record).join()), "export: no id, audio name or voices");
@@ -705,6 +716,45 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(!JSON.parse(String(W.audio_ids())).includes(r.json.id) && calls.keep.length === keep0, "import: no audio placeholder is made");
   ok(req("POST", "/api/record/import", J({ app: "x" }), "application/json").code === 400 && req("POST", "/api/record/import", new Uint8Array([1, 2]), "").code === 400, "import: other files refused");
   ok(req("GET", "/api/records").json.records.length === persist0 + 1 && req("POST", "/api/record/delete?id=" + r.json.id).code === 200, "import: listed, then deleted");
+}
+
+// ---- 일정 파일: 가져오기, 받아쓴 기록을 일정에 잇기, 할 일을 캘린더 파일로 (backend.js 는 파일을 바이트로, 글을 받을 때 형식만 넘긴다)
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const day = new Date(), two = (n) => String(n).padStart(2, "0");
+  const ymd = (d) => "" + d.getFullYear() + two(d.getMonth() + 1) + two(d.getDate());
+  const file = ["BEGIN:VCALENDAR", "BEGIN:VEVENT", "UID:a@test", "DTSTART:20261212T050000Z", "SUMMARY:화분\\, 고르기", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:b@test", "DTSTART;TZID=Asia/Seoul:20261212T140000", "SUMMARY:서울 시각", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:c@test", "DTSTART;TZID=America/New_York:20261212T140000", "SUMMARY:먼 곳", "END:VEVENT",
+    "BEGIN:VEVENT", "UID:d@test", "DTSTART:" + ymd(day), "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:물 주기", "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  const saves = calls.persist;
+  let r = req("POST", "/api/events/import", new TextEncoder().encode(file), "text/calendar");
+  ok(r.code === 200 && r.json.ok && r.json.added === 6 && r.json.total === 6, "events: file imported");
+  ok(r.json.tz_unknown === 1, "events: no zone data here, so only the zone with summer time is flagged");
+  const list = req("GET", "/api/events").json.events, by = (u) => list.filter((e) => e.uid === u);
+  const local = (t) => { const d = new Date(t); return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + "T" + two(d.getHours()) + ":" + two(d.getMinutes()); };
+  ok(by("a@test")[0].start === local("2026-12-12T05:00:00Z") && by("a@test")[0].title === "화분, 고르기", "events: UTC becomes this browser's time");
+  ok(by("b@test")[0].start === local("2026-12-12T05:00:00Z") && !by("b@test")[0].tz_guess, "events: Seoul time is right without zone data");
+  ok(by("c@test")[0].start === "2026-12-12T14:00" && by("c@test")[0].tz_guess, "events: unknown zone kept as written");
+  ok(by("d@test").length === 3 && by("d@test").every((e) => e.all_day && e.repeat), "events: a daily rule is expanded");
+  ok(req("GET", "/api/events?from=2026-12-01&to=2026-12-13").json.events.length >= 3 && req("GET", "/api/events?from=x").code === 400, "events: range");
+  ok(req("POST", "/api/events/import", new Uint8Array([1, 2]), "").code === 400, "events: other files refused");
+  await until(() => { const j = req("GET", "/api/state").json; return !(j.job && ["done", "error", "cancelled"].indexOf(j.job.status) < 0) && !(j.ai_job && ["done", "error", "cancelled"].indexOf(j.ai_job.status) < 0); }, "events: idle");
+  req("POST", "/api/reset");
+  r = req("POST", "/api/start?name=x.m4a&lang=ko&quality=fast&auto=none&title=" + encodeURIComponent("화분, 고르기") + "&event=" + by("a@test")[0].id, new Uint8Array([0]));
+  ok(r.code === 200, "events: transcription for an event starts");
+  const job = await until(() => { const j = req("GET", "/api/state").json.job; return j && j.status === "done" ? j : null; }, "events: transcription done");
+  const made = req("GET", "/api/record?id=" + job.record_id).json;
+  ok(made.title === "화분, 고르기" && req("GET", "/api/events").json.events.find((e) => e.uid === "a@test").rid === job.record_id, "events: the record is linked");
+  req("POST", "/api/record/save?id=" + job.record_id, J({ date: "2026-12-09", docs: { tasks: "김하늘 | 시안 보내기 | 금요일 | -\n미정 | 모이기 | - | -" } }), "application/json");
+  r = req("GET", "/api/record/tasks/dates?id=" + job.record_id);
+  ok(r.json.dated === 1 && r.json.undated === 1, "tasks file: counts");
+  const got = W.handle("GET", "/api/record/tasks.ics?id=" + job.record_id, new Uint8Array(0), "").toJs();
+  const text = new TextDecoder().decode(got[2]);
+  ok(got[0] === 200 && got[1] === "text/calendar; charset=utf-8" && text.includes("DTSTART;VALUE=DATE:20261211\r\n") && text.includes("SUMMARY:김하늘: 시안 보내기\r\n"), "tasks file: text/calendar");
+  ok(req("POST", "/api/record/delete?id=" + job.record_id).code === 200 && req("GET", "/api/events").json.events.find((e) => e.uid === "a@test").rid === "", "events: link gone with the record");
+  ok(req("POST", "/api/events/clear", J({}), "application/json").json.total === 0 && calls.persist >= saves, "events: cleared");
+  req("POST", "/api/reset");
 }
 
 // ---- 메모 반영과 AI 제목: 설치판과 같은 부탁과 규칙이 run_ai_job, run_title_job 의 쌍둥이로 돈다

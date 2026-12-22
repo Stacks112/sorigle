@@ -67,7 +67,8 @@ records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may st
 - NEW `star`: bool (non-bool values are ignored).
 - NEW `memo`: str, max 20000 chars, else 400 `{"error":"메모가 너무 길어요. 20000자까지 쓸 수 있어요."}`.
 - 200 `{"ok": true, "brief": <brief as above>}`. 404 unknown id. 400 `{"error":"저장할 내용이 올바르지 않아요."}`
-  for empty/invalid JSON.
+  for empty/invalid JSON. (after 1.5.0: when `script` was sent, also `"script_edited_loose": bool`; see
+  "Edited script and the timed segments".)
 
 ### POST /api/record/mark?id=&t=<seconds>&on=1|0   (after 1.4.1: bookmarks on script lines, 책갈피)
 Sets (`on=1`) or clears (`on=0`) a bookmark on the script line that starts at `t` seconds (the line's time stamp; the page
@@ -91,6 +92,7 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
 200 `{"ok": true}`; also deletes the kept audio file. 409 while the AI is writing for this record. 404 bad id.
 
 ### GET /api/record/text?id=&ts=0|1 , GET /api/record/srt?id=   (unchanged, text/plain)
+After 1.5.0 both carry the user's edits to the script (see "Edited script and the timed segments").
 
 ### GET /api/record/audio?id=
 - 404 `{"error":"다시 들을 녹음 파일이 없어요."}` when the record has no kept audio (or file missing);
@@ -778,10 +780,48 @@ Everything else is made safe instead of refused (`read_record_file`): only known
 cannot come in), text is length-capped and characters that cannot be stored are removed, numbers must be finite and are clamped
 (NaN/Infinity -> default), items with a wrong shape are dropped. Hashes (`src`) are kept, so 'stale' marks stay right.
 A new key stored in a record has to be added to `read_record_file`, or it is lost on import.
+Segments keep `p` (below) in the file; `o` (the words before an edit) is never written to it.
+
+### GET /api/record/export.md?id=[&parts=script,summary,minutes,tasks]   (added after 1.5.0)
+-> 200 `text/markdown; charset=utf-8`, `Content-Disposition: attachment; filename="record.md"; filename*=UTF-8''<title>.md`
+(`download_stem`). 404 unknown id; a bad `parts` -> 400 as for the share page. UTF-8 without BOM, `\n` line ends.
+`record_markdown(rec, parts)`: `# title`; a list `- 날짜:`, `- 길이:` (documents `- 쪽 수: N쪽`), `- 참석자:` (only speakers the user or a
+remembered voice named), `- 폴더:`; then `## 요약`, `## 회의록`, `## 할 일`, `## 받아쓴 글` (documents `## 본문`), in this order. A section with
+nothing in it is left out (to-dos that only say `없음` too). The memo and the questions are not in the file.
+- AI documents (`md_doc`): the largest heading used becomes `###` and the others keep their distance (at most `######`); a first heading that
+  only repeats the section's name is dropped; `*`/`•` items become `- `, `1)` becomes `1.`, nested items indent by 4 spaces; every other line
+  is its own paragraph; `|` rows stay together; code fences are dropped.
+- To-dos (`md_tasks`): `- [ ] 담당자: 할 일 (기한) [시각]`, `미정` last; a free-text reason (old records) follows as ` — 근거`. Text that is not a table: as written.
+- Script (`md_script`): one paragraph per line, `**화자** [mm:ss] 글`; documents get `### N쪽` per page.
+- Time and page marks stay plain text. No HTML: a `<` that could start a tag is written `\<`.
+
+## Edited script and the timed segments — added after 1.5.0, VERSION not bumped
+`/api/record/save` stores the edited `script` and then moves the edit into `segments` (`follow_script`), so .srt and `/api/record/text`
+have the edited words. One script line is one paragraph, which is one or more segments.
+- Reading: `script_lines` / `split_who` are the inverse of `to_text` (`[mm:ss]`, `[h:mm:ss]`, old `[HH:MM:SS]`, then a known speaker's `이름: `).
+  Text on the very next line (no blank line, no stamp) belongs to the line above.
+- Matching: when the stamps and speakers of all timed lines equal the paragraphs in order, they are paired one to one. Otherwise only a line
+  whose stamp + speaker occurs once on both sides **and** whose previous and next lines are also the paragraph's neighbours is paired.
+  A changed line followed by a separate paragraph without a stamp is not paired. A script with no stamps at all: paired in order
+  when the number of lines and the speakers are the same and every changed line is still at least half like the old one.
+- The new words of a paired line are compared with the transcribed words and go to the segments those came from. Segment times never change,
+  and the number of segments stays the same (one may become empty; .srt skips it). Unpaired segments keep their text.
+- Segment keys: `p: 1` = a paragraph starts here (written once a record's segments were changed; `build_paragraphs` then uses only these), `o` = the
+  transcribed text of a segment whose words were changed (so several saves in a row give the same result as one). A new speaker split removes both.
+- `script_edited_loose` (record, `GET /api/record`, save response): true when, after this, the words of the script still differ from the
+  words of the segments. Joining or splitting lines without changing words is not loose. Always false for documents. The page then shows one line after
+  saving the .srt.
+- Records edited before this existed have no `script_edited_loose`; `/srt`, `/text` and `/api/record` apply the same steps to a copy when read
+  (`timed_record`) and the next script save stores it.
+- Documents: the text between `[p.N]` marks goes to page N's segment when that mark occurs once and its neighbours are unchanged.
+- `/api/record/fix-apply` changes only the words after the stamp and the speaker's name, and also reaches words that lie across two segments.
 
 ### Page
-내보내기 menu: `btn-share-html`, `btn-export-rec` (unsaved edits are saved first). 내 기록: `btn-import-rec` with the hidden picker
+내보내기 menu: `btn-share-html`, `btn-export-md`, `btn-export-rec` (unsaved edits are saved first). 내 기록: `btn-import-rec` with the hidden picker
 `import-file`. The web version needs no code of its own: `web/backend.js` passes these routes through.
+Summary, minutes and to-do tabs: `btn-doc-copy` copies the text as it is; `btn-doc-copy-more` opens a menu with `btn-copy-plain`,
+`btn-copy-md` and `btn-copy-chat`. The last two are made in the page (`window.sorigul.mdFromDoc(text, kind)`, `chatFromDoc(text, kind)`), so
+they also work on unsaved edits and translations. `mdFromDoc` follows `md_doc`/`md_tasks` but keeps the heading levels as written.
 
 ## Text to send (보낼 글 만들기) — added after 1.5.0, VERSION not bumped
 
@@ -893,3 +933,42 @@ Names the record on request, hand-made titles included, whatever the setting is.
 
 ### Web version
 Awaited twins of `auto_title` and `run_title_job`. The title job leaves no `ai_inflight` mark.
+
+## Calendar files (일정 파일) — added after 1.5.0, VERSION not bumped
+No accounts, no network, no alerts. The user gives the app a standard iCalendar file (`.ics`) from whatever calendar app they use.
+Events live in `기록/_events.json` (`{"events": [...]}`), at most 2,000. Times are converted to this device's local time once, at import.
+
+### POST /api/events/import   (body = the .ics file, ≤ 2 MB; UTF-8, else CP949)
+-> `{"ok": true, "added", "updated", "removed", "total", "skipped_rules", "cancelled", "capped", "dropped", "out_of_range", "bad", "tz_unknown"}` (all numbers).
+400 with a Korean `error` when it is too big, not a calendar file, or has no events.
+- An event is known by its UID (plus the occurrence's original start for repeating ones); the same one is updated in place and keeps its `rid`.
+  Occurrences of an imported UID that the file no longer has are removed (`removed`), except linked ones and past ones that only left the window.
+- Repeats: `FREQ=DAILY|WEEKLY|MONTHLY` with `INTERVAL`, `COUNT`, `UNTIL`, `WKST`, weekly `BYDAY` (plain days), monthly `BYMONTHDAY` equal to the start day;
+  `EXDATE` and `RECURRENCE-ID` (one changed or cancelled day) are honoured. Expanded from 30 days ago to 180 days ahead, at most 500 per file
+  (nearest to today kept, the rest counted in `capped`); none in that window: `out_of_range`. Any other rule or `RDATE`: first date only, counted in `skipped_rules`.
+- `TZID`: `zoneinfo`; without zone data (the web version, an installed copy without `tzdata`) a short list of zones without summer time (Seoul, Tokyo, …) and
+  fixed-offset `VTIMEZONE`s still work. Anything else is read as local time, `tz_guess: true`, counted in `tz_unknown`.
+- `dropped`: over 2,000 in all, the ones farthest from today go first, linked ones last. `bad`: no readable `DTSTART`.
+
+### GET /api/events?from=YYYY-MM-DD&to=YYYY-MM-DD   (both days included; either may be left out)
+-> `{"events": [{"id", "uid", "title", "start", "end", "last", "all_day", "place", "people": [str], "note", "tz_guess", "repeat", "rid"}], "total", "max": 2000}`, earliest first.
+`start`/`end` are `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DD` for all-day events (`end` = last day). `last` = last day it covers. `total` counts all stored events.
+`rid` is the record made for the event, `""` when there is none or it was deleted. Bad dates: 400.
+
+### POST /api/events/clear   `{}` all, `{"id"}` one, `{"uid"}` one event with all its days -> `{"ok": true, "total"}`; 404 when not found
+### POST /api/events/link   `{"id", "rid"}` (`rid: ""` unlinks) -> `{"ok": true, "total"}`; 404 when the event or record is not found
+
+### POST /api/start: two more parameters
+`title=` (≤ 100 chars): the record's title instead of the file name; counts as typed by the user (`titled=1`). `event=`: an event id; the new record is linked to it
+(an id that is not found is ignored).
+
+### GET /api/record/tasks/dates?id=
+-> `{"dated": 2, "undated": 1, "tasks": [{"n", "who", "what", "due", "date": "YYYY-MM-DD"|""}]}`. The page asks this first to say how many to-dos are left out.
+### GET /api/record/tasks.ics?id=
+`text/calendar; charset=utf-8`, attachment: one all-day `VEVENT` per to-do with a date (`UID` = `<record id>-task-<n>@sorigul`). 404 when no to-do has a date.
+Dates are read from the due column (`parse_due`), or, when it is empty, from words right before `까지` in the task. Relative days and a missing year count from the record's `date`
+(the next such day on or after it). Not read: `다음 주`, `월말`, `연말`, `매주 …`, `다음 금요일` (without `주`), `지난 …`.
+
+### Page
+Calendar view of 내 기록: `#btn-events-import`, `#events-file`, `#events-msg`, `#btn-events-clear`, `#cal-day-events`; home: `#home-events`; new transcription dialog: `#new-title` (shown only when it was
+opened from an event); to-do tab: `#tasks-ics`, `#btn-tasks-ics`, `#tasks-ics-note`. Several files for one event get numbered titles and the event is linked to the first.
