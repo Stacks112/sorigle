@@ -33,7 +33,9 @@ ws.onmessage = (ev) => {
     const d = m.params.exceptionDetails;
     problems.push("uncaught: " + ((d.exception && d.exception.description) || d.text || "").slice(0, 200));
   } else if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
-    problems.push("console: " + m.params.args.map((a) => a.value || a.description || "").join(" ").slice(0, 200));
+    const show = (a) => a.value !== undefined ? String(a.value)
+      : a.preview && a.preview.properties ? a.preview.properties.map((p) => `${p.name}=${p.value}`).join(",") : (a.description || "");
+    problems.push("console: " + m.params.args.map(show).join(" ").slice(0, 200));
   }
 };
 const send = (method, params = {}) => new Promise((res) => { const id = ++seq; waiting.set(id, res); ws.send(JSON.stringify({ id, method, params })); });
@@ -82,10 +84,14 @@ const shown = await run(`JSON.stringify({ buttons: document.querySelectorAll("bu
 note("notice", "after " + (shown.value || shown.error));
 
 // What the app adds on top of the web page (native.js): saving files, the back button, the screen staying on.
-const check = (name, ok, detail) => { if (!ok) failed = true; note(ok ? "notice" : "error", `${name} ${ok ? "ok" : "FAILED"} ${detail || ""}`); };
+const passed = [];
+const check = (name, ok, detail) => {
+  if (ok) { passed.push(detail ? `${name} (${detail})` : name); return; }
+  failed = true; note("error", `${name} FAILED ${detail || ""}`);
+};
 if (!failed) {
   const shell = await run(`JSON.stringify({ native: !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()), hook: !!window.sorigulNative })`);
-  check("shell", /"native":true,"hook":true/.test(shell.value || ""), shell.value || shell.error);
+  check("shell", /"native":true,"hook":true/.test(shell.value || ""), /"native":true,"hook":true/.test(shell.value || "") ? "" : shell.value || shell.error);
 
   // Saving: the page clicks a link with a download attribute; the app writes the file and opens the share sheet.
   await run(`(function () { var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["smoke test"], { type: "text/plain" })); a.download = "smoke-test.txt"; document.body.appendChild(a); a.click(); a.remove(); })()`);
@@ -98,7 +104,7 @@ if (!failed) {
   check("save file", size === 10, `size ${size}`);
   await sleep(1500);
   const sheet = focus();
-  check("share sheet", /chooser|resolver/i.test(sheet), sheet.replace(/[{}]/g, " ").slice(-70));
+  check("share sheet", /chooser|resolver/i.test(sheet), /chooser|resolver/i.test(sheet) ? "" : sheet.replace(/[{}]/g, " ").slice(-70));
   await pressBack();
   check("sheet closed", focus().includes(APP), "");
 
@@ -120,8 +126,16 @@ if (!failed) {
   await pressBack();
   await sleep(1000);
   const alive = adb("shell", "pidof", APP).trim();
-  check("back on home hides the app", !focus().includes(APP) && alive !== "", `alive ${alive !== ""}`);
+  let where = focus();
+  if (where.includes(APP)) {   // say why: ask for the same thing directly and look again
+    const direct = await run(`Capacitor.nativePromise("App", "minimizeApp", {}).then(() => "resolved", e => "rejected " + ((e && e.message) || e))`, 10000);
+    const open = await run(`JSON.stringify({ menu: !!document.querySelector(".menu:not(.hidden)"), modal: !!document.querySelector(".modal:not(.hidden)"), home: !document.getElementById("view-home").classList.contains("hidden") })`);
+    await sleep(1500);
+    note("warning", `home back: direct call ${direct.value || direct.error}; page ${open.value || open.error}; focus then ${focus().replace(/[{}]/g, " ").slice(-60)}`);
+  }
+  check("back on home hides the app", !where.includes(APP) && alive !== "", `alive ${alive !== ""} focus ${where.replace(/[{}]/g, " ").slice(-60)}`);
 }
+if (passed.length) note("notice", "ok: " + passed.join("; "));
 note(problems.length ? "warning" : "notice", `page errors ${problems.length}` + (problems.length ? ": " + problems.slice(0, 4).join(" | ") : ""));
 ws.close();
 process.exit(failed ? 1 : 0);
