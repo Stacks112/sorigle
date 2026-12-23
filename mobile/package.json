@@ -1,0 +1,19 @@
+{
+  "name": "sorigul-mobile",
+  "version": "1.6.0",
+  "private": true,
+  "description": "소리글 휴대폰 앱: 웹 소리글을 앱 틀에 담는다",
+  "scripts": {
+    "www": "python3 ../web/build.py www",
+    "android": "cap add android && bash prepare-android.sh && cap sync android",
+    "ios": "cap add ios && bash prepare-ios.sh && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "9.2.1",
+    "@capacitor/core": "9.2.1",
+    "@capacitor/ios": "9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "9.2.1"
+  }
+}
