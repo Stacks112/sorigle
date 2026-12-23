@@ -521,6 +521,15 @@ was put to sleep while answering never restarts documents or re-asks the questio
   closed app or a sleeping tab the next job with the same hash and `n` goes on from the next piece (`step` too); anything else
   is ignored and replaced. Removed when the stage is saved (`keep_stage`). Never in `/api/record` or the record file. The web
   version also copies the record to browser storage after every piece (`part_saved`).
+- Long meetings: no AI prompt grows with the length of the recording. The two prompts that read the whole topic digest at once
+  (the "한눈에 보기" lines of the meeting 요약, and 회의록 written like an old sample) use `digest_whole`: up to
+  `AI_WHOLE_SRC_CHARS` (8000) characters the digest goes in unchanged; above that every topic keeps fewer points (down to one)
+  until it fits. The to-do rows added for the sample 회의록 stop at `AI_ROWS_CHARS` (3000). A `할 일:` list longer than
+  `AI_WHOLE_SRC_CHARS` is asked in parts of about `AI_TASK_PART_CHARS`, no line dropped. The saved digest and the 요약 and
+  회의록 the program builds from it are never shortened. `t/test_long_meeting.py --sizes` prints the longest prompt per stage.
+  The follow-up lines turned into 할 일 are no longer only the first `AI_FOLLOW_MAX` (64): a recording longer than an hour
+  reads 64 lines per hour up to `AI_FOLLOW_CAP` (192, `follow_limit`), and when there are more lines than that they are
+  picked evenly over the whole recording (`follow_pick`). Up to one hour nothing changes.
 - Web version: `resumePlan` also returns `since` (the `t` of the `ai_inflight` mark = when the cut-off job began) and
   `missingDocs(record, kinds, form, lang, since)` counts a document whose `made` is earlier than that as missing, so a
   re-make in the same form and language that a sleeping tab cut off starts again too (the old text was still there).
