@@ -28,7 +28,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Build the web files
-        run: python3 web/build.py mobile/www
+        run: python3 mobile/build-www.py
       - name: Make the Android project
         working-directory: mobile
         run: |
@@ -87,7 +87,7 @@ jobs:
         with:
           node-version: 24
       - name: Build the web files
-        run: python3 web/build.py mobile/www
+        run: python3 mobile/build-www.py
       - name: Make the iPhone project
         working-directory: mobile
         run: |

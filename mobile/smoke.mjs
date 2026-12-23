@@ -1,6 +1,11 @@
 // Talks to the app's WebView over the Chrome DevTools protocol (port 9222,
 // forwarded by smoke.sh) and reports what it finds as workflow notices.
-const PORT = 9222, WAIT_MS = 300000;
+import { execFileSync } from "node:child_process";
+
+const PORT = 9222, WAIT_MS = 300000, APP = "io.github.stacks112.sorigul";
+const adb = (...args) => { try { return execFileSync("adb", args, { encoding: "utf8", timeout: 30000 }); } catch (e) { return ""; } };
+const focus = () => (adb("shell", "dumpsys", "window").match(/mCurrentFocus=.*/) || [""])[0];
+const pressBack = async () => { adb("shell", "input", "keyevent", "4"); await sleep(1500); };
 const note = (kind, text) => console.log(`::${kind} title=smoke::${String(text).replace(/[\r\n]+/g, " ").slice(0, 900)}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,8 +78,50 @@ if (!failed) {
   note("notice", "records " + (recs.value || recs.error));
   if (!recs.value) failed = true;
 }
-const shown = await run(`JSON.stringify({ buttons: document.querySelectorAll("button").length, text: document.body.innerText.length, dialogs: document.querySelectorAll("dialog[open]").length })`);
+const shown = await run(`JSON.stringify({ buttons: document.querySelectorAll("button").length, text: document.body.innerText.length, dialogs: document.querySelectorAll(".modal:not(.hidden)").length })`);
 note("notice", "after " + (shown.value || shown.error));
+
+// What the app adds on top of the web page (native.js): saving files, the back button, the screen staying on.
+const check = (name, ok, detail) => { if (!ok) failed = true; note(ok ? "notice" : "error", `${name} ${ok ? "ok" : "FAILED"} ${detail || ""}`); };
+if (!failed) {
+  const shell = await run(`JSON.stringify({ native: !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()), hook: !!window.sorigulNative })`);
+  check("shell", /"native":true,"hook":true/.test(shell.value || ""), shell.value || shell.error);
+
+  // Saving: the page clicks a link with a download attribute; the app writes the file and opens the share sheet.
+  await run(`(function () { var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["smoke test"], { type: "text/plain" })); a.download = "smoke-test.txt"; document.body.appendChild(a); a.click(); a.remove(); })()`);
+  let size = -1;
+  for (let i = 0; i < 10 && size < 0; i++) {
+    await sleep(1000);
+    const st = await run(`Capacitor.nativePromise("Filesystem", "stat", { path: "smoke-test.txt", directory: "CACHE" }).then(s => s.size)`, 10000);
+    if (typeof st.value === "number") size = st.value;
+  }
+  check("save file", size === 10, `size ${size}`);
+  await sleep(1500);
+  const sheet = focus();
+  check("share sheet", /chooser|resolver/i.test(sheet), sheet.replace(/[{}]/g, " ").slice(-70));
+  await pressBack();
+  check("sheet closed", focus().includes(APP), "");
+
+  const keep = /KEEP_SCREEN_ON/.test(adb("shell", "dumpsys", "window", "windows"));
+  check("screen stays on", keep, "");
+
+  // Back button: closes a dialog, leaves a view for home, and on home puts the app in the background.
+  await run(`window.sorigul.openSettings()`);
+  await sleep(700);
+  const opened = await run(`!document.getElementById("dlg-settings").classList.contains("hidden")`);
+  await pressBack();
+  const closed = await run(`document.getElementById("dlg-settings").classList.contains("hidden")`);
+  check("back closes a dialog", opened.value === true && closed.value === true && focus().includes(APP), `${opened.value} ${closed.value}`);
+  await run(`window.sorigul.records()`);
+  await sleep(500);
+  await pressBack();
+  const home = await run(`!document.getElementById("view-home").classList.contains("hidden")`);
+  check("back goes home", home.value === true && focus().includes(APP), String(home.value));
+  await pressBack();
+  await sleep(1000);
+  const alive = adb("shell", "pidof", APP).trim();
+  check("back on home hides the app", !focus().includes(APP) && alive !== "", `alive ${alive !== ""}`);
+}
 note(problems.length ? "warning" : "notice", `page errors ${problems.length}` + (problems.length ? ": " + problems.slice(0, 4).join(" | ") : ""));
 ws.close();
 process.exit(failed ? 1 : 0);

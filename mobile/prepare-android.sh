@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 안드로이드 프로젝트(cap add android 로 만든 android/)에 소리글의 아이콘과 마이크 권한을 넣는다.
+# 안드로이드 프로젝트(cap add android 로 만든 android/)에 소리글의 아이콘과 마이크 권한을 넣고, 화면이 꺼지지 않게 한다.
 # 쓰는 법: mobile 폴더에서  bash prepare-android.sh
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -14,6 +14,25 @@ for p in RECORD_AUDIO MODIFY_AUDIO_SETTINGS; do
     sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$p\" />\n</manifest>#" "$MANIFEST"
   fi
 done
+
+# 받아쓰는 동안 화면이 꺼지면 일이 멈춘다. 앱이 보이는 동안에는 화면을 켜 둔다.
+ACTIVITY=android/app/src/main/java/io/github/stacks112/sorigul/MainActivity.java
+[ -f "$ACTIVITY" ] || { echo "MainActivity.java 를 찾지 못했어요: $ACTIVITY" >&2; exit 1; }
+cat > "$ACTIVITY" <<'JAVA'
+package io.github.stacks112.sorigul;
+
+import android.os.Bundle;
+import android.view.WindowManager;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+}
+JAVA
 
 # 아이콘: 크기별로 줄여 넣는다 (ImageMagick 이 없으면 기본 아이콘을 그대로 둔다)
 if command -v convert >/dev/null 2>&1; then

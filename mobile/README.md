@@ -3,6 +3,14 @@
 웹 소리글(`web/`)을 앱 틀(Capacitor 9)에 담은 것입니다. 화면과 기능은 웹 소리글과 같고, 녹음과 받아쓴 글은 휴대폰 안에만 남습니다.
 받아쓰기와 요약에 쓰는 AI 모델은 처음 쓸 때 인터넷에서 내려받습니다 (수백 MB에서 몇 GB). 와이파이에서 쓰세요.
 
+웹 소리글과 다른 점 (`native.js`):
+
+- 파일로 저장하기를 누르면 공유 창이 열립니다. 거기서 저장할 곳이나 보낼 앱을 고릅니다.
+- 안드로이드의 뒤로 단추는 열린 창을 닫고, 기록에서는 목록으로, 그 밖에는 홈으로 갑니다. 홈에서는 앱을 뒤로 보냅니다.
+- 앱이 보이는 동안에는 화면이 꺼지지 않습니다 (화면이 꺼지면 받아쓰기가 멈추기 때문입니다).
+- PDF 로 저장하기는 아직 쓸 수 없습니다.
+
+안드로이드 앱은 빌드할 때마다 가상 폰에서 켜 봅니다 (`smoke.sh`): 화면이 뜨는지, 앱 안의 엔진이 준비되는지, 파일 저장과 뒤로 단추가 되는지.
 아직 실제 휴대폰에서 확인하지 못했습니다: 휴대폰에서 AI 모델이 도는 속도와 메모리, 마이크 녹음, 앱 안에서 파일 고르기.
 
 ## 안드로이드
@@ -20,7 +28,7 @@
 ```bash
 git clone https://github.com/Stacks112/sorigle.git
 cd sorigle
-python3 web/build.py mobile/www
+python3 mobile/build-www.py
 cd mobile
 npm ci
 npx cap add ios
@@ -41,7 +49,7 @@ npx cap open ios
 Node 24 이상, JDK 21, Android SDK 가 있어야 합니다.
 
 ```bash
-python3 web/build.py mobile/www
+python3 mobile/build-www.py
 cd mobile
 npm ci
 npx cap add android
