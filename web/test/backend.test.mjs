@@ -27,7 +27,7 @@ const W = py.pyimport("sorigul_web");
 const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 backend.js 의 IndexedDB)
 const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
 const calls = { purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
-let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null;
+let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null, chatLeft = -1;
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
@@ -59,6 +59,8 @@ const bridge = {
   async chat(model, system, prompt, maxTokens, cb) {
     calls.chat.push({ model: String(model), system: String(system), prompt: String(prompt), maxTokens });
     if (chatFail) return JSON.stringify({ ok: false, error: "" });
+    if (chatLeft === 0) return JSON.stringify({ ok: false, error: "여기서 끊김" });
+    if (chatLeft > 0) chatLeft--;
     if (chatHiccup > 0) { chatHiccup--; cb("piece", "쓰다 만 글", 0, 0); return JSON.stringify({ ok: false, retry: true, error: "잠깐 걸림" }); }
     cb("pull", "", 1, 2); await sleep(2); cb("ready", "gpu", 0, 0);
     if (chatHold) await chatHold;
@@ -264,6 +266,33 @@ ok(rec2.docs.minutes.text.startsWith("# 회의록\n- 회의명: ") && rec2.docs.
   "long script: the minutes are put together to the end: " + rec2.docs.minutes.text);
 ok(rec2.docs.tasks.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]", "task rows are cleaned: one row per task, no repeated reason: " + rec2.docs.tasks.text);
 ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
+
+// ---- 긴 글을 만들다 끊기면: 다 읽은 조각은 (브라우저 저장소에도) 남고, 다시 시작하면 그다음 조각부터 한다
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const parts = (id) => { const f = JSON.parse(py.FS.readFile("/sorigul/기록/" + id + ".json", { encoding: "utf8" })); return ["notes_part", "todo_part", "digest_part"].map((k) => f[k] ? f[k].parts.length + "/" + f[k].n : "-").join(); };
+  req("POST", "/api/reset"); req("POST", "/api/ai/reset");
+  ok(req("POST", "/api/start?name=cut.mp3&lang=ko&quality=fast&auto=none", new Uint8Array([120])).code === 200, "web resume: long start accepted");
+  const cut = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "web resume: job");
+  const id = cut.job.record_id, url = "/api/ai/start?id=" + id + "&kinds=summary,minutes,tasks" + M;
+  let n0 = calls.chat.length, p0 = calls.persist;
+  chatLeft = 1;
+  ok(req("POST", url).code === 200, "web resume: documents start");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "error", "web resume: cut off");
+  const first = calls.chat.slice(n0), total = Number(/^1\/(\d+)/.exec(parts(id).split(",")[0])[1]);
+  ok(total >= 2 && first.length === 2 && parts(id) === "1/" + total + ",-,-", "web resume: the finished piece is in the record: " + parts(id));
+  ok(calls.persist >= p0 + 2, "web resume: browser storage is told after the piece, not only at the end: " + (calls.persist - p0));
+  chatLeft = -1; n0 = calls.chat.length;
+  req("POST", "/api/ai/reset");
+  ok(req("POST", url).code === 200, "web resume: started again");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "web resume: done", 15000);
+  const again = calls.chat.slice(n0);
+  ok(again[0].prompt === first[1].prompt && !again.some((c) => c.prompt === first[0].prompt), "web resume: goes on with the second piece");
+  ok(parts(id) === "-,-,-", "web resume: nothing unfinished is left: " + parts(id));
+  const docs = req("GET", "/api/record?id=" + id).json.docs;
+  ok(["summary", "minutes", "tasks"].every((k) => docs[k].text.replace("cut", "long") === rec2.docs[k].text), "web resume: the documents equal those of an uninterrupted run");
+  req("POST", "/api/record/delete?id=" + id); req("POST", "/api/reset"); req("POST", "/api/ai/reset");
+}
 longScript = false;
 
 // ---- 요약 틀: 웹판의 run_ai_job 쌍둥이도 틀을 따르고, 끊겼을 때 다시 시작하는 표시에 틀을 적는다

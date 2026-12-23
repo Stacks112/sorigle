@@ -4776,21 +4776,28 @@ def digest_text(topics, lang="ko"):
         "- " + (lw(lang, kind) + ": " if kind else "") + body for kind, body in t["points"])) for t in topics)
 
 
-def make_digest(job, rec, source):
-    """메모를 몇 부분으로 나눠 부분마다 주제별로 정리하게 한다. 어느 부분도 글 길이 한도에 걸리지 않을 만큼 작게 나눈다."""
+def make_digest(job, rec, source, h=""):
+    """메모를 몇 부분으로 나눠 부분마다 주제별로 정리하게 한다. 어느 부분도 글 길이 한도에 걸리지 않을 만큼 작게 나눈다.
+    h 를 주면 부분마다 저장해 두고, 끊겼던 것은 이어서 한다 (make_notes 와 같다)."""
     body, _todo = split_task_notes(source)
     parts = split_lines(body, AI_PART_CHARS)
     n = len(parts)
-    topics = []
+    made = saved_parts(rec, "digest_part", h, n, list)      # 부분마다 읽어 낸 주제들
+    had = len(made)
+    topics = [t for got in made for t in got]
+    if had:
+        job.set(text=digest_text(tidy_topics(topics, job_lang(job)), job_lang(job)))
     t0 = time.time()
-    for i, part in enumerate(parts, 1):
+    for i, part in enumerate(parts[had:], had + 1):
         if job.cancel.is_set():
             raise Cancelled()
         job.set(step=i, steps=n)
         reply = ai_chat(job, prompt_part(rec, part, i, n, job_lang(job)), max_tokens=AI_PART_TOKENS, live=False)
         got = parse_part(drop_cut_tail(reply), part, job_lang(job)) or parse_part(part)   # 형식을 지키지 않았으면 메모 줄(한국어)을 그대로 쓴다
         topics.extend(got)
-        avg = (time.time() - t0) / i
+        made.append(got)
+        save_parts(job, "digest_part", h, n, made)
+        avg = (time.time() - t0) / (i - had)
         job.set(text=digest_text(tidy_topics(topics, job_lang(job)), job_lang(job)), eta_at=time.time() + avg * (n - i + 1))
     job.set(step=0, steps=0)
     return tidy_topics(topics, job_lang(job))
@@ -5159,20 +5166,74 @@ def watch_ai_proc(job):
         time.sleep(0.3 if tries < 10 else 3)
 
 
-def make_notes(job, rec, script, base=0, total=0):
+# 긴 녹음의 글 만들기는 조각마다 AI를 한 번씩 부르는 단계(메모, 할 일 메모, 부분 정리)가 오래 걸린다. 단계 중간에 끊겨도
+# (탭이 잠듦, 창을 닫음, 그만하기, 오류) 다 한 조각을 버리지 않게, 조각 하나가 끝날 때마다 기록에
+# {"hash": 그 단계 결과의 해시, "n": 조각 수, "parts": [조각마다의 결과]} 로 적어 두고 다음에는 그다음 조각부터 한다.
+# 글이나 모델, 속도가 바뀌면 해시가 달라져 쓰지 않는다. 단계를 마치면 결과를 저장하면서 지운다.
+PART_KEYS = {"notes": "notes_part", "todo_notes": "todo_part", "digest": "digest_part"}
+
+
+def saved_parts(rec, key, h, n, kind):
+    """끊겼던 단계에서 이미 해 둔 조각들의 결과 (앞에서부터). 해시나 조각 수가 다르면 []."""
+    p = rec.get(key)
+    if not h or not isinstance(p, dict) or p.get("hash") != h or p.get("n") != n:
+        return []
+    parts = p.get("parts")
+    if not isinstance(parts, list) or len(parts) > n or not all(isinstance(x, kind) for x in parts):
+        return []
+    return list(parts)
+
+
+def save_parts(job, key, h, n, parts):
+    """조각 하나를 마칠 때마다 부른다. 기록의 다른 칸(그사이 고친 제목, 메모)은 건드리지 않는다."""
+    if not h:
+        return
+    data = {"hash": h, "n": n, "parts": list(parts)}
+    try:
+        update_record(job.rid, lambda r: r.__setitem__(key, data))
+    except KeyError:        # 그사이 기록을 지웠다: 더 만들 까닭이 없다
+        raise
+    except Exception:       # 이어서 하기 위한 것일 뿐이다. 적지 못해도 하던 일은 계속한다
+        log("ai part not saved:", traceback.format_exc())
+        return
+    part_saved()
+
+
+def part_saved():
+    """웹판이 바꿔 끼운다: 조각을 적을 때마다 브라우저 저장소에도 옮겨야 탭이 잠들어도 남는다."""
+
+
+def keep_stage(rid, key, value):
+    """단계 하나의 결과를 저장하고, 이어서 하려고 적어 둔 것은 지운다.
+    뒤 단계는 앞 단계의 결과로 하므로, 앞 단계를 새로 마쳤으면 뒤 단계에 남아 있던 것도 옛것이라 함께 지운다."""
+    order = list(PART_KEYS)
+    def change(r):
+        r[key] = value
+        for k in order[order.index(key):]:
+            r.pop(PART_KEYS[k], None)
+    update_record(rid, change)
+
+
+def make_notes(job, rec, script, base=0, total=0, h=""):
     fast = job.speed == "fast"
     chunks = split_chunks(script, AI_FAST_CHUNK if fast else AI_CHUNK)
     n = len(chunks)
-    job.set(status="notes", step=base, steps=total or n, text="")
-    notes = []
+    made = saved_parts(rec, "notes_part", h, n, str)
+    had = len(made)         # 끊기기 전에 이미 읽은 조각 수
+    notes = ["(%d/%d)\n%s" % (i, n, part) for i, part in enumerate(made, 1)]
+    job.set(status="notes", step=base + had, steps=total or n, text="\n\n".join(notes))
+    if had:
+        log("ai notes: continuing after %d/%d" % (had, n))
     t0 = time.time()
-    for i, chunk in enumerate(chunks, 1):
+    for i, chunk in enumerate(chunks[had:], had + 1):
         job.set(step=base + i)
         part = ai_chat(job, prompt_notes(rec, chunk, i, n, fast),
                        max_tokens=AI_FAST_NOTE_TOKENS if fast else AI_NOTE_TOKENS, live=False)
         notes.append("(%d/%d)\n%s" % (i, n, part))
-        # 남은 시간 어림: 남은 조각 + 문서 하나에 조각 한 개 반쯤
-        avg = (time.time() - t0) / i
+        made.append(part)
+        save_parts(job, "notes_part", h, n, made)
+        # 남은 시간 어림: 남은 조각 + 문서 하나에 조각 한 개 반쯤 (이번에 읽은 조각에 걸린 시간으로만 잰다)
+        avg = (time.time() - t0) / (i - had)
         job.set(text="\n\n".join(notes), eta_at=time.time() + avg * ((n - i) + 1.5 * len(job.kinds)))
     # 메모는 줄이지 않는다: 요약과 회의록은 메모를 부분으로 나눠 읽히고(make_digest), 할 일은 '할 일' 줄만 읽힌다.
     # 예전에는 메모가 길면 반으로 줄였는데, 그때 구체적인 내용이 많이 사라졌다.
@@ -5180,20 +5241,22 @@ def make_notes(job, rec, script, base=0, total=0):
     return (text + "\n\n" + todo).strip() if todo else text
 
 
-def make_todo(job, rec, script, base=0, total=0):
+def make_todo(job, rec, script, base=0, total=0, h=""):
     """받아쓴 글을 조각마다 한 번 더 읽혀서 '- 할 일: …' 줄만 모은다. 할 일이 없으면 빈 글."""
     chunks = split_chunks(script, AI_FAST_CHUNK if job.speed == "fast" else AI_CHUNK)
     n = len(chunks)
-    job.set(status="notes", step=base, steps=total or n)
-    out = []
+    made = saved_parts(rec, "todo_part", h, n, list)        # 조각마다의 할 일 줄
+    had = len(made)
+    job.set(status="notes", step=base + had, steps=total or n)
     t0 = time.time()
-    for i, chunk in enumerate(chunks, 1):
+    for i, chunk in enumerate(chunks[had:], had + 1):
         job.set(step=base + i)
         reply = ai_chat(job, prompt_todo(rec, chunk, i, n), max_tokens=AI_TODO_TOKENS, live=False)
-        out.extend("- 할 일: " + line[2:] for line in task_lines(drop_cut_tail(reply))[:AI_TODO_LINES])
-        avg = (time.time() - t0) / i
+        made.append(["- 할 일: " + line[2:] for line in task_lines(drop_cut_tail(reply))[:AI_TODO_LINES]])
+        save_parts(job, "todo_part", h, n, made)
+        avg = (time.time() - t0) / (i - had)
         job.set(eta_at=time.time() + avg * (n - i) + 20 * len(job.kinds))
-    return "\n".join(out)
+    return "\n".join(line for lines in made for line in lines)
 
 
 def run_ai_job(job):
@@ -5229,15 +5292,15 @@ def run_ai_job(job):
             if have_notes:
                 notes = cached["text"]
             else:
-                notes = make_notes(job, rec, script, 0, total)
-                update_record(job.rid, lambda r: r.__setitem__("notes", {"hash": h, "text": notes}))
+                notes = make_notes(job, rec, script, 0, total, h)
+                keep_stage(job.rid, "notes", {"hash": h, "text": notes})
             if have_todo:
                 todo = kept_todo["text"]
             elif len(follow_lines(notes)) >= AI_FOLLOW_MIN:
                 todo = ""   # 메모에 챙길 일이 적혀 있으면 그 줄로 할 일을 만든다. 받아쓴 글을 한 번 더 읽히지 않는다
             else:       # 메모에 챙길 일이 거의 없으면 받아쓴 글을 한 번 더 읽혀서 찾는다
-                todo = make_todo(job, rec, script, 0 if have_notes else n_chunks, total)
-                update_record(job.rid, lambda r: r.__setitem__("todo_notes", {"hash": h_todo, "text": todo}))
+                todo = make_todo(job, rec, script, 0 if have_notes else n_chunks, total, h_todo)
+                keep_stage(job.rid, "todo_notes", {"hash": h_todo, "text": todo})
                 log("ai todo notes: %d lines" % len(task_lines(todo)))
             source, label = drop_late_stamps((notes + "\n\n" + todo).strip() if todo else notes, rec.get("duration")), "메모"
         t_doc = None
@@ -5266,8 +5329,8 @@ def run_ai_job(job):
                 if kept.get("hash") == h2 and kept.get("topics"):
                     topics = kept["topics"]
                 else:
-                    topics = make_digest(job, rec, source)
-                    update_record(job.rid, lambda r: r.__setitem__("digest", {"hash": h2, "topics": topics}))
+                    topics = make_digest(job, rec, source, h2)
+                    keep_stage(job.rid, "digest", {"hash": h2, "topics": topics})
             form_doc = kind == "summary" and job.form != "meeting"     # 회의가 아닌 틀의 요약은 할 일 줄을 쓰지 않는다
             if label == "메모" and rows is None and not form_doc:
                 had = ((rec.get("docs") or {}).get("tasks") or {}).get("text") or ""
@@ -7797,7 +7860,7 @@ REC_FILE_MAX_SCRIPT = 5000000           # 스크립트의 글자 수 (넘으면 
 REC_FILE_MAX_DOC = 1000000              # 요약·회의록·번역본 하나의 글자 수
 REC_FILE_MAX_TIME = 359999.0            # 시각(초): 99:59:59
 # 내보내지 않는 칸: 이 기기에서만 뜻이 있는 것(id, 녹음 파일 이름), 목소리에서 나온 것, 다시 만들 수 있는 AI 메모, 되돌리기용 옛 글
-REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "fix_undo",
+REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "digest_part", "notes_part", "todo_part", "fix_undo",
                  "people_ids", "people_was", "people_extra", "trashed")     # 사람 목록과 이어진 참석자: 글로 쓴 people 만 나간다
 _WIN_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 

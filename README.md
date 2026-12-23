@@ -92,7 +92,7 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 246개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 247개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 342개 중 341개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
@@ -113,6 +113,7 @@ venv/bin/python -I t/test_people_trash.py             # 사람 목록과 참석�
 node uitest/run_inline.js                             # 스크립트 한 줄 고치기와 자막 파일, 요약 언어, 일정 알림(화면의 시각을 옮겨 가며, 마이크와 알림은 흉내, 가짜 AI): 67개
 node uitest/run_unfinished.js                         # 작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드(서버를 껐다 켬), 끝나면 알림(알림과 시각은 흉내): 31개
 venv/bin/python -I t/test_level.py                    # 작은 소리 키우기: 웹판과 같은 결과인지(node 필요), 언제 키우는지, 엔진이 받는 소리(가짜 엔진) (17개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_notes_resume.py             # 긴 녹음의 글 만들기가 끊겼을 때 다 읽은 조각 다음부터 이어서 하는지, 결과가 끊기지 않은 것과 같은지 (19개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_unfinished.py               # 끝내지 못한 받아쓰기: 서버를 강제로 끄고 다시 켬, API (8개, api_test2.sh 안에서도 돎)
 node uitest/run_phone.js                              # 휴대폰 너비 화면: 1부는 jsdom, 2부는 진짜 브라우저(Playwright 의 크로미움이 있어야 하고, 없으면 실패 1개로 셈)로 크기와 자리를 재고 phone-shots/ 에 사진을 남김
 venv/bin/python -I t/test_doc_lang.py                 # 글을 쓰는 언어: 한국어 부탁이 예전과 같은지, 언어마다의 소제목·할 일 줄, 긴 녹음, API (22개, api_test2.sh 안에서도 돎)
