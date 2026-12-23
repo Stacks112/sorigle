@@ -521,6 +521,9 @@ was put to sleep while answering never restarts documents or re-asks the questio
   closed app or a sleeping tab the next job with the same hash and `n` goes on from the next piece (`step` too); anything else
   is ignored and replaced. Removed when the stage is saved (`keep_stage`). Never in `/api/record` or the record file. The web
   version also copies the record to browser storage after every piece (`part_saved`).
+- Web version: `resumePlan` also returns `since` (the `t` of the `ai_inflight` mark = when the cut-off job began) and
+  `missingDocs(record, kinds, form, lang, since)` counts a document whose `made` is earlier than that as missing, so a
+  re-make in the same form and language that a sleeping tab cut off starts again too (the old text was still there).
 - Web version: `ai_inflight` adds `"form"`; `resumePlan` returns it; `missingDocs(record, kinds, form)` counts a
   요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
   same form; the resume call sends `&form=`. A transcription cut off by sleep restarts with its whole `/api/start`
