@@ -6,6 +6,7 @@ on:
     branches: [main, claude/mobile-app]
     paths:
       - "mobile/**"
+      - "!mobile/README.md"
       - "web/**"
       - "pkg/Sorigul/app/index.html"
       - "pkg/Sorigul/app/sorigul.py"
