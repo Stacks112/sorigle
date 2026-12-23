@@ -9,15 +9,17 @@ if ! /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$PLIST" >
 fi
 # 받아쓰는 동안 화면이 꺼지면 일이 멈춘다. 앱이 보이는 동안에는 화면을 켜 둔다.
 python3 - ios/App/App/AppDelegate.swift <<'PY'
+import re
 import sys
 path = sys.argv[1]
 text = open(path, encoding="utf-8").read()
 line = "UIApplication.shared.isIdleTimerDisabled = true"
-mark = "// Override point for customization after application launch."
 if line not in text:
-    if text.count(mark) != 1:
+    # 앱이 켜질 때 불리는 함수의 첫 줄에 끼운다
+    text, n = re.subn(r"(didFinishLaunchingWithOptions[^\n]*\{\n)([ \t]*)",
+                      lambda m: m.group(1) + m.group(2) + line + "\n" + m.group(2), text, count=1)
+    if n != 1:
         raise SystemExit("AppDelegate.swift 에서 끼울 자리를 찾지 못했어요")
-    text = text.replace(mark, mark + "\n        " + line)
     open(path, "w", encoding="utf-8").write(text)
 PY
 echo "ios 준비 끝"
