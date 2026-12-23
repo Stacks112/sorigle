@@ -3168,6 +3168,8 @@ AI_TASK_PART_TOKENS = 500   # 그 부분 하나에서 쓰는 할 일의 길이(�
 AI_PART_TOKENS = 520        # 부분마다 정리해 쓰는 글의 길이(토큰)
 AI_PART_POINTS = 7          # 소제목 하나에 남기는 항목 수
 AI_LEAD_TOKENS = 260        # '한눈에 보기' 세 줄의 길이(토큰)
+AI_WHOLE_SRC_CHARS = 8000   # 정리한 것을 통째로 읽힐 때의 글자 수: 55분 회의는 이 안쪽이라 그대로 읽히고, 두세 시간 회의만 줄여 읽힌다
+AI_ROWS_CHARS = 3000        # 예전 회의록 말투로 쓸 때 그 뒤에 붙여 읽히는 할 일 줄의 글자 수
 DIGEST_VER = "3"            # 부분마다 정리하는 방식이 바뀌면 올린다
 
 AI_SYSTEM = (
@@ -4248,17 +4250,29 @@ def form_ask(form, heads, stamps, lang="ko"):
     )
 
 
-def digest_capped(topics, limit=AI_FORM_SRC_CHARS, lang="ko"):
-    """부분마다 정리한 것을 limit 글자 안쪽으로: 주제마다 앞쪽 항목부터 남기고, 그래도 길면 줄 단위로 자른다."""
+def digest_capped(topics, limit=AI_FORM_SRC_CHARS, lang="ko", least=2):
+    """부분마다 정리한 것을 limit 글자 안쪽으로: 주제마다 앞쪽 항목부터 (적어도 least 개) 남기고, 그래도 길면 줄 단위로 자른다."""
     keep = AI_PART_POINTS
     while True:
         text = digest_text([{"title": t["title"], "points": t["points"][:keep]} for t in topics], lang)
-        if len(text) <= limit or keep <= 2:
+        if len(text) <= limit or keep <= least:
             break
         keep -= 1
     if len(text) > limit:
         text = text[:limit].rsplit("\n", 1)[0]
     return text
+
+
+def digest_whole(topics, lang="ko"):
+    """정리한 것을 통째로 읽힐 글. AI_WHOLE_SRC_CHARS 안쪽이면 그대로, 아주 긴 회의라 넘으면 그 안쪽으로 줄인다.
+    끝 무렵의 주제가 잘려 나가지 않게 주제마다 한 항목까지 줄여 본다."""
+    text = digest_text(topics, lang)
+    return text if len(text) <= AI_WHOLE_SRC_CHARS else digest_capped(topics, AI_WHOLE_SRC_CHARS, lang, 1)
+
+
+def first_lines(text, limit):
+    """앞에서부터 limit 글자 안쪽의 줄만. 넘지 않으면 그대로."""
+    return text if len(text) <= limit else text[:limit + 1].rpartition("\n")[0] or text[:limit]
 
 
 _FORM_HEAD = re.compile(r"^\s*(?:#{1,6}\s*(.+?)\s*#*|\*\*(.+?)\*\*\s*[:：]?)\s*$")
@@ -4834,7 +4848,8 @@ FOLLOW_RE = re.compile(
 )
 AI_FOLLOW_MIN = 3           # 메모에 챙길 일이 이만큼은 있어야 이 방식으로 할 일을 만든다
 AI_FOLLOW_BATCH = 8         # 한 번에 읽히는 메모 줄 수
-AI_FOLLOW_MAX = 64          # 읽히는 메모 줄은 여기까지
+AI_FOLLOW_MAX = 64          # 읽히는 메모 줄은 여기까지 (한 시간까지의 녹음. 더 긴 녹음은 길이에 맞춰 늘린다: follow_limit)
+AI_FOLLOW_CAP = 192         # 아무리 긴 녹음이라도 읽히는 메모 줄은 여기까지
 AI_FOLLOW_TOKENS = 450      # 한 번에 쓰는 할 일의 길이(토큰)
 AI_OWNER_TOKENS = 16        # 맡은 사람을 답하는 길이(토큰)
 OWNER_BEFORE = 30           # 맡은 사람을 물을 때 보여 주는 받아쓴 글: 그 시각의 몇 초 앞부터
@@ -5017,10 +5032,32 @@ def key_rows(rows):
     return [(who, unkey(what), due, stamp) for who, what, due, stamp in use], len(rows) - len(use)
 
 
+def follow_limit(rec):
+    """'챙길 일' 줄을 몇 줄까지 읽힐지. 한 시간까지의 녹음은 AI_FOLLOW_MAX 줄, 더 긴 녹음은 길이에 맞춰 늘린다 (AI_FOLLOW_CAP 까지).
+    두세 시간 회의에서 뒤쪽 이야기의 할 일이 통째로 빠지지 않게."""
+    try:
+        sec = int(float(rec.get("duration") or 0))
+    except (TypeError, ValueError):
+        sec = 0
+    n = -(-sec * AI_FOLLOW_MAX // 3600)                 # 한 시간에 AI_FOLLOW_MAX 줄 (올림)
+    n = -(-n // AI_FOLLOW_BATCH) * AI_FOLLOW_BATCH      # 한 번에 읽히는 줄 수의 배수로
+    return max(AI_FOLLOW_MAX, min(AI_FOLLOW_CAP, n))
+
+
+def follow_pick(lines, limit):
+    """줄이 limit 보다 많으면 앞에서부터가 아니라 처음부터 끝까지 고르게 limit 줄을 고른다 (차례는 그대로).
+    한 시간까지의 녹음은 예전처럼 앞의 AI_FOLLOW_MAX 줄."""
+    if len(lines) <= limit:
+        return list(lines)
+    if limit <= AI_FOLLOW_MAX:
+        return list(lines[:limit])
+    return [lines[i * len(lines) // limit] for i in range(limit)]
+
+
 def make_follow_tasks(job, rec, lines):
     """메모에서 고른 '챙길 일' 줄을 몇 줄씩 읽혀 할 일로 바꾸고, 맡은 사람이 없는 일은 그 말이 나온 곳을 보여 주고 묻는다."""
     lang = job_lang(job)
-    lines = lines[:AI_FOLLOW_MAX]
+    lines = follow_pick(lines, follow_limit(rec))
     batches = [lines[i:i + AI_FOLLOW_BATCH] for i in range(0, len(lines), AI_FOLLOW_BATCH)]
     has_spk = bool(speaker_count(rec.get("segments")))
     total = len(batches) * (2 if has_spk else 1)
@@ -5341,7 +5378,16 @@ def run_ai_job(job):
                     job.set(status="writing", kind=kind, text="", step=0, steps=0)
                 elif task_lines(source):
                     tsrc, tlab = doc_source("tasks", source, label)
-                    rows = clean_tasks(ai_chat(job, prompt_doc("tasks", rec, tsrc, tlab, lang=lang), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"), lang)
+                    # 아주 긴 회의라 '할 일' 줄이 많으면 몇 부분으로 나눠 묻는다 (줄을 버리지 않는다)
+                    tparts = [tsrc] if len(tsrc) <= AI_WHOLE_SRC_CHARS else split_lines(tsrc, AI_TASK_PART_CHARS)
+                    got = []
+                    for tpart in tparts:
+                        if job.cancel.is_set():
+                            raise Cancelled()
+                        got.append(ai_chat(job, prompt_doc("tasks", rec, tpart, tlab, lang=lang), max_tokens=AI_TASK_TOKENS, live=kind == "tasks"))
+                    if len(got) > 1:        # 쓰다 만 줄과 '없음'이라고만 한 답은 뺀다
+                        got = [g for g in map(drop_cut_row, got) if task_rows(clean_tasks(g, lang))] or [lw(lang, "없음")]
+                    rows = clean_tasks("\n".join(got), lang)
                 elif topics is not None:    # 메모에 '할 일' 줄이 하나도 없다: 정리한 것을 나눠 읽혀서 찾는다
                     rows = tasks_by_parts(job, rec, topics)
             if kind == "tasks" and rows is not None:
@@ -5353,12 +5399,12 @@ def run_ai_job(job):
                 reply = ai_chat(job, prompt_doc(kind, rec, src, lab, form=job.form, heads=job.heads, lang=lang), max_tokens=1800)
                 text = form_summary(job.form, job.heads, reply, rec.get("duration"), lang=lang)
             elif by_parts and kind == "summary":
-                lead = ai_chat(job, prompt_lead(rec, digest_text(topics, lang), lang=lang), max_tokens=AI_LEAD_TOKENS, live=False)
+                lead = ai_chat(job, prompt_lead(rec, digest_whole(topics, lang), lang=lang), max_tokens=AI_LEAD_TOKENS, live=False)
                 text = build_summary(topics, lead_lines(lead, topics), task_rows(rows), lang)
             elif by_parts and not style:
                 text = build_minutes(rec, topics, task_rows(rows), lang)
             elif by_parts:      # 예전 회의록의 짜임새를 따라 쓸 때: 짧게 정리한 것을 읽혀서 끝까지 쓰게 한다
-                short = digest_text(topics, lang) + ("\n\n## %s\n" % lw(lang, "할 일") + rows if rows else "")
+                short = digest_whole(topics, lang) + ("\n\n## %s\n" % lw(lang, "할 일") + first_lines(rows, AI_ROWS_CHARS) if rows else "")
                 text = drop_cut_tail(ai_chat(job, prompt_doc(kind, rec, short, lab, style, lang=lang), max_tokens=1800))
             else:
                 text = ai_chat(job, prompt_doc(kind, rec, src, lab, style, lang=lang), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)

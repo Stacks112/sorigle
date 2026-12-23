@@ -480,6 +480,11 @@ TNR=$($PY -I -B "$ROOT/t/test_notes_resume.py" 2>&1)
 echo "$TNR" | grep -E "^(FAIL|ERROR):|^RESULT:" | sed 's/^/  /'
 check "test_notes_resume.py all passed" "$(echo "$TNR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== long meetings: no AI prompt grows without limit (t/test_long_meeting.py, fake AI)"
+TLM=$($PY -I -B "$ROOT/t/test_long_meeting.py" 2>&1)
+echo "$TLM" | grep -E "^(FAIL|ERROR):|^RESULT:" | sed 's/^/  /'
+check "test_long_meeting.py all passed" "$(echo "$TLM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== document records (문서 분석: /api/doc/start, t/test_docs.py)"
 DOCB='{"name":"안내서.pdf","auto":"none","pages":[{"n":1,"text":"첫 쪽의 지어낸 안내 글입니다.\n\n둘째 문단입니다."},{"n":2,"text":"둘째 쪽 글입니다."}]}'
 check "doc start 200" "$(post_code /api/doc/start "$DOCB")" "200"
