@@ -124,9 +124,9 @@ if (!failed) {
   const home = await run(`!document.getElementById("view-home").classList.contains("hidden")`);
   check("back goes home", home.value === true && focus().includes(APP), String(home.value));
   await pressBack();
-  await sleep(1000);
-  const alive = adb("shell", "pidof", APP).trim();
   let where = focus();
+  for (let i = 0; i < 8 && where.includes(APP); i++) { await sleep(1000); where = focus(); }   // the task slides away, give it time
+  const alive = adb("shell", "pidof", APP).trim();
   if (where.includes(APP)) {   // say why: ask for the same thing directly and look again
     const direct = await run(`Capacitor.nativePromise("App", "minimizeApp", {}).then(() => "resolved", e => "rejected " + ((e && e.message) || e))`, 10000);
     const open = await run(`JSON.stringify({ menu: !!document.querySelector(".menu:not(.hidden)"), modal: !!document.querySelector(".modal:not(.hidden)"), home: !document.getElementById("view-home").classList.contains("hidden") })`);
@@ -136,6 +136,9 @@ if (!failed) {
   check("back on home hides the app", !where.includes(APP) && alive !== "", `alive ${alive !== ""} focus ${where.replace(/[{}]/g, " ").slice(-60)}`);
 }
 if (passed.length) note("notice", "ok: " + passed.join("; "));
+// Closing the share sheet above makes the share call end as cancelled; that one is expected.
+const real = problems.filter((p) => !/Share canceled/i.test(p));
+problems.length = 0; problems.push(...real);
 note(problems.length ? "warning" : "notice", `page errors ${problems.length}` + (problems.length ? ": " + problems.slice(0, 4).join(" | ") : ""));
 ws.close();
 process.exit(failed ? 1 : 0);
