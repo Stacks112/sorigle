@@ -325,6 +325,11 @@ function covers(ws, total) {
   check("missing docs: a document in another language counts as missing, one without a language is Korean", L.missingDocs(rl, ["summary", "minutes"], "", "ja").join() === "minutes" &&
     L.missingDocs(rl, ["summary", "minutes"], "", "ko").join() === "summary" && L.missingDocs(rl, ["summary", "minutes"]).join() === "");
   check("missing docs: only kinds with no text yet", L.missingDocs({ docs: { summary: { text: "가" }, minutes: { text: "  " } } }, ["summary", "minutes", "tasks"]).join() === "minutes,tasks" && L.missingDocs(null, ["summary"]).join() === "summary" && L.missingDocs({ docs: {} }, null).length === 0);
+  const rs = { docs: { summary: { text: "가", made: (NOW - 20 * 60 * 1000) / 1000 }, minutes: { text: "나", made: (NOW - 2 * 60 * 1000) / 1000 }, tasks: { text: "다" } } };
+  check("resume: a documents plan carries when the cut-off job began", pa.since === ma.t, pa);
+  check("missing docs: a document written before the cut-off job began counts as missing (re-make cut off); one written during it, or with no time, does not",
+    L.missingDocs(rs, ["summary", "minutes", "tasks"], "", "", ma.t).join() === "summary" && L.missingDocs(rs, ["summary", "minutes", "tasks"]).join() === "" &&
+    L.missingDocs(rs, ["summary", "minutes"], "", "", 0).join() === "" && L.missingDocs(rs, ["summary"], "", "", "x").join() === "");
   // ---- 일하는 동안의 안내와 끝났다는 알림
   const wh = L.workHint("default"), wg = L.workHint("granted");
   check("work hint: asks to keep the tab on screen; offers the notify button only while permission is undecided", /이 탭을 화면에 열어 두세요/.test(wh.text) && wh.button === "끝나면 알림 받기" && wg.button === "" && /알림으로 알려 드려요/.test(wg.text) && L.workHint("denied").button === "" && L.workHint("").button === "" && !/알림/.test(L.workHint(undefined).text));

@@ -516,6 +516,14 @@ was put to sleep while answering never restarts documents or re-asks the questio
 - Caches: `notes`, `todo_notes` and `digest` are keyed by script/notes text, model, mode and version only — they hold
   form-independent material and are shared across forms, so a second 요약 in another form re-uses them. No 요약 text
   is cached anywhere, so a form never gets another form's 요약.
+- Unfinished stages: while one of those three is being made, every finished piece is saved in the record as `notes_part`,
+  `todo_part` or `digest_part` = `{"hash": <hash of the result>, "n": <pieces>, "parts": [...]}` (`save_parts`). After a stop, an error, a
+  closed app or a sleeping tab the next job with the same hash and `n` goes on from the next piece (`step` too); anything else
+  is ignored and replaced. Removed when the stage is saved (`keep_stage`). Never in `/api/record` or the record file. The web
+  version also copies the record to browser storage after every piece (`part_saved`).
+- Web version: `resumePlan` also returns `since` (the `t` of the `ai_inflight` mark = when the cut-off job began) and
+  `missingDocs(record, kinds, form, lang, since)` counts a document whose `made` is earlier than that as missing, so a
+  re-make in the same form and language that a sleeping tab cut off starts again too (the old text was still there).
 - Web version: `ai_inflight` adds `"form"`; `resumePlan` returns it; `missingDocs(record, kinds, form)` counts a
   요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
   same form; the resume call sends `&form=`. A transcription cut off by sleep restarts with its whole `/api/start`
@@ -807,7 +815,7 @@ own text stays as text.
 {"app": "sorigul", "kind": "record", "format": 1, "version": "<VERSION>", "record": {...the stored record...}}
 ```
 Left out of `record` (`REC_FILE_SKIP`, and any key with `voice` in its name): `id`, `audio`, `updated`, `spk_voices`, `spk_auto`,
-the AI's re-makeable notes (`digest`, `notes`, `todo_notes`) and the one-step undo of word fixes (`fix_undo`). `filename` is cut to its last part.
+the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undo of word fixes (`fix_undo`). `filename` is cut to its last part.
 Raise `REC_FILE_FORMAT` when a later change makes older versions misread the file.
 
 ### POST /api/record/import  (body = that file, UTF-8, a BOM is fine)

@@ -297,7 +297,8 @@ def _async_twin(fn, swaps):
 
 
 def _ai_mark(job):
-    """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다."""
+    """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다
+    (긴 글은 다 읽은 조각 다음부터: 설치판의 save_parts)."""
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
             "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
@@ -587,6 +588,7 @@ def install(bridge):
     S.SETTINGS_PATH = S.RECORDS_DIR / "_settings.json"
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
+    S.part_saved = _persist         # 글 만들기의 조각 하나를 마칠 때마다 브라우저 저장소에 옮긴다 (탭이 잠들어도 거기까지는 남게)
     S.KEEP_UNFINISHED = False       # 끊긴 받아쓰기를 다시 시작하는 일은 backend.js 가 한다 (resumeAfterSleep)
     # 엔진은 브라우저가 맡는다
     S.ensure_model = lambda job, key: _FakeModel()
@@ -615,7 +617,7 @@ def install(bridge):
         ("tasks_by_parts(job, rec, topics)", "await web_tasks_by_parts(job, rec, topics)"),
         ("make_follow_tasks(job, rec, follow)", "await web_make_follow_tasks(job, rec, follow)"),
         ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
-        ("make_digest(job, rec, source)", "await web_make_digest(job, rec, source)"),
+        ("make_digest(job, rec, source, ", "await web_make_digest(job, rec, source, "),
         ("auto_title(job)", "await web_auto_title(job)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
