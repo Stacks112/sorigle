@@ -1,0 +1,8 @@
+{
+  "appId": "io.github.stacks112.sorigul",
+  "appName": "소리글",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
