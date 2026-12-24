@@ -61,7 +61,9 @@ CASES = [   # (이름, 기록에 더할 것, 만들 것, 틀, 예전 회의록, 
     ("long+custom", {"script": LONG}, "summary", "custom", "", False),
     ("doc", {"source": "doc", "pages": 2, "script": "[p.1] 녹음 장비는 시각에 맞춰 켭니다. 화분은 창가에 둡니다.\n\n[p.2] 둘째 쪽입니다."}, "summary", "lecture", "", False),
 ]
-# 이 기능을 넣기 전의 프로그램으로 뽑은 것: 경우마다 (AI에게 보낸 부탁의 수, 부탁과 결과를 모두 이은 글의 해시)
+# 이 기능을 넣기 전의 프로그램으로 뽑은 것: 경우마다 (AI에게 보낸 부탁의 수, 부탁과 결과를 모두 이은 글의 해시).
+# 할 일을 찾는 부탁(is_todo)은 세지 않는다. 그 부탁의 글귀와 할 일을 만드는 길을 2026-12-25에 바꾸면서, 할 일이 들어가는
+# long 과 long+style 만 새로 뽑았다. 나머지는 바꾸기 전의 프로그램으로도 같은 값이 나온다.
 GOLDEN = {
     "short": (3, "b714bb8f3f2cd83c10995470f7fd0a3061d45d6c"),
     "short+memo": (3, "3440c30bc72b0c44ecaf5a517f16cd824651d969"),
@@ -69,16 +71,21 @@ GOLDEN = {
     "interview": (1, "c50be177b8fb52983957fdda9dc44fe22f6eab5a"),
     "call": (1, "9265be18c4ac6d18dfa3544e472f8c53412c9e7c"),
     "custom": (1, "a216bc29f00cc529b5aadbc43b0d492c58153eb6"),
-    "long": (9, "cf46e092a22ba0fa7edc00c22330b24476d13f3d"),
-    "long+style": (9, "85787380217ff0da66ccc7bae0345d994060bb66"),
+    "long": (6, "22e84eee12c549229e61eb92457adde42687fa60"),
+    "long+style": (6, "4fb31fe131c44417f47f835a1db316077bb9d633"),
     "long+follow": (15, "6e668d1f2971ad15da6ab7000290f64a356cd900"),
-    "long+call": (10, "4f3767b0f198ead5ce883f5fd9b27126c03658f8"),
-    "long+lecture": (11, "3acecda448b7933caa49df7f6413c9f956e0faa7"),
-    "long+custom": (10, "de493447e1cc352a3d6fb8751aaa8adc88ecafe8"),
+    "long+call": (7, "bd0d0343dc859a7a25f17660d7e715f4469f8f6e"),
+    "long+lecture": (8, "2946306704ea25ce41d8fdeebed058090b1995fd"),
+    "long+custom": (7, "da3193372953834529f917b627539e8c731b42c8"),
     "doc": (1, "59b483dca938dcb60e5ae26972335e4a5b1d6622"),
 }
 GOLDEN_REWRITE = "e846048eb6c2df8eaaecb63ff1694bda345dbbe4"
 _n = [0]
+
+
+def is_todo(prompt):
+    """받아쓴 글을 한 번 더 읽혀 할 일을 찾는 부탁인가."""
+    return "누군가 실제로 해야 할 일을" in prompt
 
 
 def run_case(m, case, lang=None):
@@ -97,10 +104,12 @@ def run_case(m, case, lang=None):
     def chat(job, prompt, max_tokens, live=True):
         system, prompt = m.ai_prompt(job, prompt)
         sent.append((system, prompt, max_tokens))
-        if follow and prompt.startswith("녹음을 받아쓴 글의 일부를 드립니다.") and "해야 하는 일만 찾으세요" not in prompt:
+        if follow and prompt.startswith("녹음을 받아쓴 글의 일부를 드립니다."):
             return FOLLOW
+        if follow and is_todo(prompt):      # 받아쓴 글에서 바로 찾은 할 일이 없어야 메모의 챙길 일을 쓴다
+            return "없음"
         if follow and "담당자 | 할 일 | 기한 | 시각" in prompt and "[쓰는 언어]" not in prompt:
-            return "\n".join("미정 | %d번 화분 자리와 물 주는 날 %s | - | [%02d:10]" % (len(sent) * 100 + i, "가나다라마바사아"[i] * 6, i) for i in range(8))
+            return "\n".join("미정 | %d번 화분 자리와 물 주는 날 %s | - | [%02d:10]" % (len([x for x in sent if not is_todo(x[1])]) * 100 + i, "가나다라마바사아"[i] * 6, i) for i in range(8))
         return m.clean_ai_text(stub.answer_for(prompt))
     m.ai_chat, m.start_ollama, m.model_present = chat, lambda: True, lambda tag, have: True
     m.refresh_ai_status, m.watch_ai_proc = lambda: {"models": []}, lambda job: None
@@ -112,7 +121,9 @@ def run_case(m, case, lang=None):
 
 
 def digest(m, case):
+    """할 일을 찾는 부탁은 빼고 견준다: 그 글귀는 2026-12-25에 일부러 바꿨다 (t/test_direct_tasks.py 에서 본다)."""
     sent, rec = run_case(m, case)
+    sent = [x for x in sent if not is_todo(x[1])]
     blob = "\n===\n".join("%s\n%s\n%d" % x for x in sent) + "".join("\n###%s\n%s" % (k, rec["docs"][k]["text"]) for k in case[2].split(","))
     return len(sent), hashlib.sha1(blob.encode("utf-8")).hexdigest()
 
@@ -195,7 +206,9 @@ class Languages(unittest.TestCase):
             for name in ("long", "long+follow"):
                 sent, docs, _rec = self.docs(name, lang)
                 notes = [x for x in sent if "[쓰는 언어]" not in x[1]]
-                self.assertTrue(notes and all(p.startswith("녹음을 받아쓴 글의 일부") for _s, p, _t in notes))      # 메모는 한국어 그대로
+                todo = [x for x in notes if is_todo(x[1])]
+                memo = [x for x in notes if x[1].startswith("녹음을 받아쓴 글의 일부")]
+                self.assertTrue(memo and len(todo) == len(memo) and len(memo) + len(todo) == len(notes))      # 메모와 할 일 메모는 한국어 그대로
                 self.assertTrue(all(x[0] == s.AI_SYSTEM for x in notes))
                 self.assertGreaterEqual(len(sent) - len(notes), 3)
                 self.assertTrue(docs["summary"].startswith("## %s\n- " % w("한눈에 보기")))

@@ -28,6 +28,7 @@ const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 b
 const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
 const calls = { purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null, chatLeft = -1;
+let todoMode = "direct";    // 긴 글에서 할 일을 찾는 흉내. direct: 받아쓴 글 조각마다 세 가지, one: 첫 조각에서 하나만, follow: 하나도 없고 메모에 '확인 필요' 줄이 있음
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
 const LINES = ["달빛보드 일정부터 볼게요.", "네, 다음 주 화요일까지 시안을 드릴게요.", "예산은 김하늘 님이 확인해 주세요.", "알겠습니다. 목요일에 다시 모이죠."];
 const bridge = {
@@ -125,6 +126,14 @@ const bridge = {
       cb("piece", "시안은 다음 주 화요일까지 드리기로 했어요. [00:04]", 0, 0); await sleep(2); cb("piece", " [9:59:59]", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("누군가 실제로 해야 할 일을")) {   // 받아쓴 글 한 조각에서 할 일 찾기: 조각마다 같은 일, 그 조각에 없는 시각을 섞는다
+      const at = /\[\d\d:\d\d\]/.exec(String(prompt).split("[받아쓴 글]\n")[1])[0];
+      cb("piece", todoMode === "direct" ? "- 화요일까지 시안 보내기 (김하늘) " + at + "\n- 예산 다시 확인하기 (미정) " + at + "\n- 목요일 모임 자리 잡기 (박바다) [9:59:59]"
+        : todoMode === "one" && at === "[00:00]" ? "- 화요일까지 시안 보내기 (김하늘) " + at : "없음", 0, 0);
+      return JSON.stringify({ ok: true });
+    }
+    if (String(prompt).includes("이 일을 맡은 사람을 고르세요")) { cb("piece", "참석자 2", 0, 0); return JSON.stringify({ ok: true }); }   // 맡은 사람 묻기
+    if (String(prompt).includes("회의 메모에서 뽑은 줄입니다")) { cb("piece", "미정 | 색 값 알아보기 | - | [00:05]", 0, 0); return JSON.stringify({ ok: true }); }   // 메모의 챙길 일을 할 일로
     if (String(prompt).includes("담당자 | 할 일 | 기한 | 시각") && longScript) {   // 할 일: 같은 일을 두 번 쓰고, 근거에 할 일을 되풀이하는 작은 모델 흉내
       cb("piece", "김하늘 | 시안 보내기 | 화요일 | 시안 보내기 [00:10]\n미정 | 시안 보내기 | - | -", 0, 0);
       return JSON.stringify({ ok: true });
@@ -137,7 +146,7 @@ const bridge = {
     if (String(prompt).includes("세 줄만 쓰세요")) { cb("piece", "- 시안을 화요일까지 다시 그린다.", 0, 0); return JSON.stringify({ ok: true }); }
     cb("piece", "## 정리\n", 0, 0); await sleep(2); cb("piece", "- 시안은 화요일까지", 0, 0);
     if (String(prompt).includes("받아쓴 글의 일부(")) cb("piece", " [00:05]", 0, 0);
-    if (String(prompt).includes("받아쓴 글의 일부(")) cb("piece", "\n- 할 일: 김하늘이 화요일까지 시안 보내기 [00:10]", 0, 0);
+    if (String(prompt).includes("받아쓴 글의 일부(") && todoMode === "follow") cb("piece", "\n- 첫째 색 값은 확인 필요 [00:05]\n- 둘째 종이 값은 확인 필요 [00:05]\n- 셋째 인쇄 날짜는 확인 필요 [00:05]", 0, 0);
     return JSON.stringify({ ok: true });
   },
 };
@@ -254,18 +263,46 @@ await until(() => req("GET", "/api/state").json.ai_job.status === "done", "long 
 const rec2 = req("GET", "/api/record?id=" + done2.job.record_id).json;
 ok(rec2.docs.summary && rec2.docs.minutes && rec2.docs.tasks, "all three documents for a long script");
 ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 560), "notes were taken in pieces first (fast mode)");
-const taskCall = calls.chat.find((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각"));
-ok(taskCall && taskCall.maxTokens === 1100 && taskCall.prompt.includes("[할 일 메모]\n- 김하늘이 화요일까지 시안 보내기 [00:10]") && !taskCall.prompt.includes("- 시안은 화요일까지"),
-  "tasks are written from the marked task lines of the notes only");
+// 할 일: 받아쓴 글에서 바로 찾은 줄을 그대로 쓴다 (make_direct_tasks 의 쌍둥이). AI에게 줄을 다시 쓰게 하지 않는다
+const nNotes = calls.chat.filter((c) => c.maxTokens === 560).length, nTodo = calls.chat.filter((c) => c.maxTokens === 240).length;
+ok(nNotes >= 2 && nTodo === nNotes && calls.chat.filter((c) => c.maxTokens === 240).every((c) => c.prompt.includes("누군가 실제로 해야 할 일을")), "long script: every piece is read once more for tasks: " + nTodo + "/" + nNotes);
+ok(!calls.chat.some((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각")) && !calls.chat.some((c) => [1100, 450, 48, 16].includes(c.maxTokens)), "long script: the direct task lines are used without another writing call");
 // 긴 글의 요약과 회의록: 한 번에 길게 쓰게 하지 않고, 부분마다 정리한 것을 엮는다 (make_digest 의 쌍둥이)
-ok(calls.chat.some((c) => c.maxTokens === 520) && !calls.chat.some((c) => c.maxTokens === 1800) && calls.chat.filter((c) => c.maxTokens === 1100).length === 1,
-  "long script: notes are tidied part by part, the task rows are written once, and no long single write");
-ok(rec2.docs.summary.text === "## 한눈에 보기\n- 시안을 화요일까지 다시 그린다.\n\n## 시안 일정\n- 시안을 다시 그리기로 함 [00:05]\n- 시안은 화요일까지 [00:05]\n- 색은 그대로 둠\n\n## 결정된 것\n- 시안을 다시 그리기로 함 [00:05]\n- 시안은 화요일까지 [00:05]\n\n## 다음에 할 일\n- 김하늘: 시안 보내기 (기한: 화요일) [00:10]",
+ok(calls.chat.some((c) => c.maxTokens === 520) && !calls.chat.some((c) => c.maxTokens === 1800),
+  "long script: notes are tidied part by part, and no long single write");
+ok(rec2.docs.summary.text === "## 한눈에 보기\n- 시안을 화요일까지 다시 그린다.\n\n## 시안 일정\n- 시안을 다시 그리기로 함 [00:05]\n- 시안은 화요일까지 [00:05]\n- 색은 그대로 둠\n\n## 결정된 것\n- 시안을 다시 그리기로 함 [00:05]\n- 시안은 화요일까지 [00:05]\n\n## 다음에 할 일\n- 김하늘: 화요일까지 시안 보내기 (기한: 화요일) [00:00]\n- 박바다: 목요일 모임 자리 잡기 (기한: 미정)\n- 미정: 예산 다시 확인하기 (기한: 미정) [00:00]",
   "long script: the summary is put together to the end: " + rec2.docs.summary.text);
-ok(rec2.docs.minutes.text.startsWith("# 회의록\n- 회의명: ") && rec2.docs.minutes.text.includes("\n## 안건\n1. 시안 일정 [00:05]\n") && rec2.docs.minutes.text.includes("\n## 할 일\n- 김하늘 / 시안 보내기 / 화요일 [00:10]\n") && rec2.docs.minutes.text.endsWith("## 다음 일정과 기타\n- 확인 필요"),
+ok(rec2.docs.minutes.text.startsWith("# 회의록\n- 회의명: ") && rec2.docs.minutes.text.includes("\n## 안건\n1. 시안 일정 [00:05]\n") && rec2.docs.minutes.text.includes("\n## 할 일\n- 김하늘 / 화요일까지 시안 보내기 / 화요일 [00:00]\n- 박바다 / 목요일 모임 자리 잡기 / 미정\n- 미정 / 예산 다시 확인하기 / 미정 [00:00]\n") && rec2.docs.minutes.text.endsWith("## 다음 일정과 기타\n- 확인 필요"),
   "long script: the minutes are put together to the end: " + rec2.docs.minutes.text);
-ok(rec2.docs.tasks.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]", "task rows are cleaned: one row per task, no repeated reason: " + rec2.docs.tasks.text);
+ok(rec2.docs.tasks.text === "김하늘 | 화요일까지 시안 보내기 | 화요일 | [00:00]\n박바다 | 목요일 모임 자리 잡기 | -\n미정 | 예산 다시 확인하기 | - | [00:00]", "long script: tasks come from the direct pass, one row per task: " + rec2.docs.tasks.text);
 ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
+
+// ---- 긴 글의 할 일을 만드는 다른 길들: 말한 사람을 나눈 기록, 찾은 일이 셋이 안 될 때
+{
+  const make = async (mode, extra) => {
+    todoMode = mode;
+    req("POST", "/api/reset"); req("POST", "/api/ai/reset");
+    const n0 = calls.chat.length;
+    ok(req("POST", "/api/start?name=path.mp3&lang=ko&quality=fast&auto=all" + (extra || ""), new Uint8Array([120])).code === 200, mode + ": long start accepted");
+    const s = await until(() => { const j = req("GET", "/api/state").json; return j.job && j.job.status === "done" && j.ai_job && ["done", "error"].includes(j.ai_job.status) ? j : null; }, mode + ": done", 15000);
+    ok(s.ai_job.status === "done", mode + ": " + s.ai_job.error);
+    const id = s.job.record_id, text = req("GET", "/api/record?id=" + id).json.docs.tasks.text;
+    req("POST", "/api/record/delete?id=" + id + "&forever=1");
+    return { sent: calls.chat.slice(n0), text };
+  };
+  let x = await make("direct", "&speakers=auto");
+  let own = x.sent.filter((c) => c.maxTokens === 16);
+  ok(own.length === 1 && own[0].prompt.includes("이 부분에서 나온 할 일: 예산 다시 확인하기\n") && own[0].prompt.includes("참석자 2: "), "direct tasks: only the task without an owner is asked about, through the awaited twin: " + own.length);
+  ok(x.text === "김하늘 | 화요일까지 시안 보내기 | 화요일 | [00:00]\n참석자 2 | 예산 다시 확인하기 | - | [00:00]\n박바다 | 목요일 모임 자리 잡기 | -", "direct tasks: the owner is filled in: " + x.text);
+  x = await make("one");
+  const tc = x.sent.filter((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각"));
+  ok(tc.length === 1 && tc[0].maxTokens === 1100 && tc[0].prompt.includes("[할 일 메모]\n- ★ 화요일까지 시안 보내기 (김하늘) [00:00]\n[할 일 메모 끝]") && !tc[0].prompt.includes("- 시안은 화요일까지"),
+    "one direct task: the rows are written once, from the marked task lines only");
+  ok(x.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]", "one direct task: rows are cleaned: one row per task, no repeated reason: " + x.text);
+  x = await make("follow");
+  ok(x.sent.some((c) => c.maxTokens === 450) && !x.sent.some((c) => c.maxTokens === 1100) && x.sent.filter((c) => c.maxTokens === 240).length === nTodo && x.text === "미정 | 색 값 알아보기 | - | [00:05]", "no direct task: the follow-up lines of the notes are used: " + x.text);
+  todoMode = "direct";
+}
 
 // ---- 긴 글을 만들다 끊기면: 다 읽은 조각은 (브라우저 저장소에도) 남고, 다시 시작하면 그다음 조각부터 한다
 {
@@ -917,7 +954,7 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   docs = get(long).docs;
   ok(x.sent.length >= 2 && x.sent.every((c) => c.prompt.includes("[쓰는 언어]") || c.prompt.startsWith("녹음을 받아쓴 글의 일부")), "language: long script, notes stay Korean and the rest is asked in English");
   ok(docs.summary.text.startsWith("## At a glance\n- The draft is redrawn by Tuesday.\n\n## Draft\n- They will redraw the draft [00:05]\n") && docs.summary.text.includes("\n## Decisions\n- Draft by Tuesday [00:05]\n") && !/[가-힣]/.test(docs.summary.text), "language: long summary: " + docs.summary.text);
-  ok(docs.minutes.text.startsWith("# Meeting minutes\n- Meeting: ") && docs.minutes.text.includes("\n## Action items\n- ") && docs.minutes.text.endsWith("## Upcoming dates and other notes\n- To be confirmed"), "language: long minutes: " + docs.minutes.text);
+  ok(docs.minutes.text.startsWith("# Meeting minutes\n- Meeting: ") && docs.minutes.text.includes("\n## Action items\n- ") && !/시안|예산/.test(docs.minutes.text) && docs.minutes.text.endsWith("## Upcoming dates and other notes\n- To be confirmed"), "language: long minutes: " + docs.minutes.text);
   longScript = false;
   x = await run(rid, "rewrite&of=summary&to=mail", "english mail");
   ok(x.sent[0].system.includes("답은 영어(English)로") && get(rid).rewrites.mail.text === "Subject: Draft\n\nThe draft is due Tuesday.", "language: the text to send follows its document: " + get(rid).rewrites.mail.text);

@@ -72,7 +72,8 @@ class FakeAI:
                              + [line % (t, i) for i in range(self.follow) for line in ("- %s 모종 %d개는 확인 필요 [00:20]", "- 할 일: %s 모종 %d개 사기 [00:20]")])
         if st == "todo":
             # 세 번째 조각마다 할 일이 없고, 나머지는 한도(AI_TODO_LINES)보다 많이 답한다
-            return "없음" if int(t, 16) % 3 == 0 else "\n".join("- 할 일: %s 물뿌리개 %d개 챙기기 [00:3%d]" % (t, i, i) for i in range(5)) + "\n"
+            at = s.STAMP_RE.findall(prompt.split("[받아쓴 글 끝]")[0])
+            return "없음" if int(t, 16) % 3 == 0 else "\n".join("- %s 물뿌리개 %d개 챙기기 (참석자 %d) %s" % (t, i, i + 1, at[i % len(at)]) for i in range(5)) + "\n"
         if st == "digest":
             return "## 주제 %s\n- 첫째 자리 %s번 [00:05]\n- 결정: 금요일에 %s 심기\n## 물 주기\n- 아침마다 %s번 자리에 물 주기\n- 쓰다 만" % (t[:2], t, t, t)
         if st == "lead":
@@ -107,7 +108,8 @@ def old_todo(rec, script, ask, fast):
     out = []
     for i, c in enumerate(chunks, 1):
         reply = ask(s.prompt_todo(rec, c, i, len(chunks)), s.AI_TODO_TOKENS)
-        out.extend("- 할 일: " + line[2:] for line in s.task_lines(s.drop_cut_tail(reply))[:s.AI_TODO_LINES])
+        lines = [] if reply == "없음" else s.drop_cut_tail(reply).splitlines()[:s.AI_TODO_LINES]
+        out.extend("- 할 일: " + ("" if k else s.KEY_MARK + " ") + line[2:] for k, line in enumerate(lines))     # 조각마다 첫 줄에 꼭 챙길 일 표시
     return "\n".join(out)
 
 
@@ -400,15 +402,20 @@ class Ignored(Base):
         self.assertNoParts(s.load_record(rid))
 
     def test_new_notes_drop_later_leftovers(self):
-        """할 일 메모를 만들다 끊긴 뒤 글을 고쳤고, 새 메모에는 챙길 일이 있어 그 단계를 다시 하지 않는다: 옛것이 남지 않는다."""
+        """할 일 메모를 만들다 끊긴 뒤 글을 고쳤다: 새 메모에 챙길 일이 있어도 할 일 메모를 첫 조각부터 다시 만들고, 옛것은 남지 않는다."""
         rid = self.record()
         self.ai.fail_at = {"todo": (3, boom)}
         self.run_job(rid)
         self.assertIn("todo_part", s.load_record(rid))
         s.update_record(rid, lambda r: r.__setitem__("script", r["script"].replace("꽃씨", "씨앗", 1)))
-        self.ai.calls, self.ai.fail_at, self.ai.follow = [], {}, 2
+        self.ai.calls, self.ai.fail_at, self.ai.follow = [], {"todo": (1, boom)}, 2
+        self.assertEqual(self.run_job(rid).status, "error")
+        self.assertNotIn("todo_part", s.load_record(rid))       # 메모를 새로 마친 순간 옛 할 일 조각은 지워진다
+        n = self.ai.count("notes")
+        self.ai.calls, self.ai.fail_at = [], {}
         self.assertEqual(self.run_job(rid).status, "done")
-        self.assertEqual(self.ai.count("todo"), 0)
+        self.assertEqual((self.ai.count("notes"), self.ai.steps("todo")), (0, list(range(1, n + 1))))
+        self.assertGreaterEqual(len(s.follow_lines(s.load_record(rid)["notes"]["text"])), s.AI_FOLLOW_MIN)
         self.assertNoParts(s.load_record(rid))
 
 

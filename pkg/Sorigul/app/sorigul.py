@@ -4057,23 +4057,58 @@ def who_hint(rec):
 
 # 할 일은 메모와 따로 한 번 더 읽혀서 찾는다 (2026-12-16). 메모와 한꺼번에 적게 했더니 작은 모델이 둘 중 하나를 놓쳤다:
 # 메모 뒤에 적게 하면 메모를 길게 쓰는 날에는 '할 일' 줄을 한 줄도 쓰지 않았고, 먼저 적게 하면 메모가 반으로 줄고 할 일이 60줄 가까이 나왔다.
-TODO_VER = "1"              # 할 일을 찾는 방식이 바뀌면 올린다
-AI_TODO_TOKENS = 170        # 조각 하나에서 찾는 할 일의 길이(토큰)
+# 할 일은 받아쓴 글에서 바로 뽑은 줄을 그대로 쓴다 (2026-12-25). 메모에서 '확인 필요' 같은 말이 든 줄만 골라 할 일로 바꾸던 방식은
+# 회의에서 실제로 맡기로 한 일을 많이 놓쳤다. 같은 회의 글로 재 보니 받아쓴 글을 조각마다 읽혀 '무엇을 어떻게 하기 (맡은 사람) [시각]'
+# 꼴의 문장으로 받는 쪽이 훨씬 잘 맞았고, 조각마다 가장 먼저 적은 일이 가장 중요한 일이었다 (AI에게 번호로 고르게 하면 앞 번호만 골랐다).
+# 글귀는 웹판의 작은 모델(gemma-4-e2b)에 지어낸 회의 글을 읽혀 보고 정했다: 칸마다의 설명을 목록으로 적으면 그 목록을 따라 적었다.
+TODO_VER = "2"              # 할 일을 찾는 방식이 바뀌면 올린다
+AI_TODO_TOKENS = 240        # 조각 하나에서 찾는 할 일의 길이(토큰)
 AI_TODO_LINES = 3           # 조각 하나에서 받는 할 일 줄 수
+TODO_EXAMPLE = "회의실 예약 시간을 다시 확인해서 알려 주기"      # 부탁에 보기로 든 줄. 답에 그대로 나오면 버린다
 
 
 def prompt_todo(rec, chunk, i, n):
+    spk = bool(speaker_count(rec.get("segments")))
     return (
-        "녹음을 받아쓴 글의 일부를 드립니다.\n%s\n\n"
-        "이 부분에서 회의가 끝난 뒤에 누군가 해야 하는 일만 찾으세요.\n%s\n"
-        "줄마다 '- 할 일: '로 시작해서 누가 언제까지 무엇을 하는지 한 문장으로 적으세요. "
-        "예: - 할 일: 참석자 2가 금요일까지 ○○ 보내기 [12:40]\n"
-        "맡은 사람은 %s. 누가 할지 알 수 없으면 '미정'이라고 쓰세요.\n"
-        "분명히 하기로 한 일만, 많아도 %d줄까지 쓰세요. 이 부분에 그런 일이 없으면 '없음'이라고만 쓰세요. "
-        "글에 없는 내용은 쓰지 마세요.\n%s%s\n"
-        "아래는 받아쓴 글의 일부(%d/%d)입니다.\n[받아쓴 글]\n%s" % (
-            meeting_header(rec), TASK_DEF, who_hint(rec), AI_TODO_LINES, STAMP_RULE, spk_rule(rec), i, n, chunk)
-    )
+        "아래는 회의를 받아쓴 글의 한 대목입니다. 줄마다 %s 붙어 있습니다.\n\n[받아쓴 글]\n%s\n[받아쓴 글 끝]\n\n"
+        "이 대목에서 회의가 끝난 뒤에 누군가 실제로 해야 할 일을 가장 중요한 것부터 최대 %d가지만 쓰세요. "
+        "하기로 정한 일, 부탁받은 일, 더 확인하거나 정해야 하는 일만 쓰고, 이미 끝난 일이나 단순한 설명은 쓰지 마세요.\n"
+        "줄마다 '- '로 시작하고, 무엇을 어떻게 할지 알 수 있게 구체적인 한 문장으로 쓰되 '~하기'로 끝내세요. "
+        "문장 끝에 그 일을 맡은 사람%s 괄호 안에 쓰고, 그 뒤에 그 일이 나온 줄의 시각 표시를 그대로 붙이세요. "
+        "맡은 사람이 분명하지 않으면 (미정)이라고 쓰세요.\n"
+        "예: - %s (%s) [12:40]\n"
+        "받아쓴 글에 없는 것은 지어내지 마세요. 해야 할 일이 없으면 '없음'이라고만 쓰세요."
+    ) % ("시각과 말한 사람이" if spk else "시각이", chunk, AI_TODO_LINES, "을" if spk else "의 이름을",
+         TODO_EXAMPLE, (SPK_LABEL % 9) if spk else "김지수")
+
+
+_TODO_OWNER_END = re.compile(r"\s*[(（]([^()（）]{1,24})[)）]\s*[.。]?\s*$")
+
+
+def todo_lines(reply, chunk=""):
+    """받아쓴 글 한 조각에서 받은 답을 '- 할 일: …' 줄로 바꾼다 (많아도 AI_TODO_LINES 줄).
+    '- 무엇을 하기 (맡은 사람) [시각]' 꼴의 줄만 받는다. 그 조각에 없는 시각 표시는 떼고, 보기로 든 줄과 설명을 옮긴 줄은 버린다.
+    조각에서 가장 먼저 적은 일에는 꼭 챙길 일 표시를 붙인다."""
+    out = []
+    for raw in (reply or "").splitlines():
+        m = _PART_ITEM.match(raw.strip())
+        if not m:
+            continue
+        t = m.group(1).replace("**", "").strip()
+        t = re.sub(r"^\[?\s*할\s?일\s*\]?\s*[:：]\s*", "", t)
+        stamps = STAMP_RE.findall(t)
+        body = STAMP_RE.sub(" ", t).strip()
+        mo = _TODO_OWNER_END.search(body)
+        who = mo.group(1).strip() if mo else ""
+        what = " ".join((body[:mo.start()] if mo else body).split()).rstrip(" .。")
+        if len(_task_key(what)) < 4 or is_no_task(what) or is_talk(what) or _task_key(TODO_EXAMPLE) in _task_key(what):
+            continue
+        stamp = next((x for x in stamps if not chunk or x in chunk), "")
+        line = what + (" (%s)" % who if who else "") + (" " + stamp if stamp else "")
+        out.append("- 할 일: " + (KEY_MARK + " " if not out else "") + line)
+        if len(out) >= AI_TODO_LINES:
+            break
+    return out
 
 
 # 회의에서 한 말을 옮겨 적은 줄: '○○ 방식 설명', '○○ 소개함'. 회의 뒤에 할 일이 아니다.
@@ -4113,7 +4148,7 @@ def split_task_notes(notes):
 def doc_source(kind, source, label):
     """문서를 만들 때 AI에게 읽힐 글. 할 일은 메모에 '할 일:' 줄이 있으면 그 줄만 읽힌다."""
     if kind == "tasks" and label == "메모":
-        lines = task_lines(source)
+        lines = ["- " + unkey(l[2:]) for l in task_lines(source)]     # 꼭 챙길 일 표시는 AI에게 보이지 않는다
         if lines:
             return "\n".join(lines), "할 일 메모"
     return source, label
@@ -5095,6 +5130,74 @@ def make_follow_tasks(job, rec, lines):
     return clean_tasks("\n".join(" | ".join([who, what, due or "-", stamp or "-"]) for who, what, due, stamp in rows), lang)
 
 
+_DUE_IN = re.compile(
+    r"((?:오늘|내일|모레|금일|익일|이번\s?주(?:\s?[월화수목금토일]요일)?|다음\s?주(?:\s?[월화수목금토일]요일)?|[월화수목금토일]요일|"
+    r"\d{1,2}월\s?\d{1,2}일|\d{1,2}일|\d{1,2}월\s?(?:초|중순|말)|이번\s?달\s?말|다음\s?달\s?(?:초|말)?|월말|주말|연말|연내|"
+    r"다음\s?회의|\d{1,2}시))\s?(?:까지|안에|안으로|전까지|중으로)")
+
+
+def due_in(what):
+    """할 일 문장에 적힌 기한 ('금요일까지 …' 의 '금요일'). 없으면 ""."""
+    m = _DUE_IN.search(what or "")
+    return " ".join(m.group(1).split()) if m else ""
+
+
+def todo_rows(lines):
+    """받아쓴 글에서 뽑은 '무엇을 하기 (맡은 사람) [시각]' 줄을 (담당자, 할 일, 기한, 시각)으로 읽는다.
+    꼭 챙길 일 표시는 할 일 앞에 그대로 둔다. 맡은 사람이 없거나 '미정'이면 '미정'."""
+    rows = []
+    for line in lines or []:
+        t = re.sub(r"^\s*[-*•]\s*", "", line).strip()
+        key = is_key(t)
+        if key:
+            t = unkey(t)
+        m = STAMP_RE.search(t)
+        stamp = m.group(0) if m else ""
+        body = STAMP_RE.sub(" ", t).strip()
+        mo = _TODO_OWNER_END.search(body)
+        who = mo.group(1).strip() if mo else ""
+        what = " ".join((body[:mo.start()] if mo else body).split())
+        if len(_task_key(what)) < 4:
+            continue
+        if not who or is_nobody(who):
+            who = "미정"
+        rows.append((who, (KEY_MARK + " " if key else "") + what, due_in(what), stamp))
+    return rows
+
+
+def spread_key(rows):
+    """꼭 챙길 일 표시가 AI_KEY_CAP 개보다 많으면 처음부터 끝까지 고르게 그만큼만 남긴다. 표시한 일을 앞에 둔다."""
+    keys = [i for i, r in enumerate(rows) if is_key(r[1])]
+    if len(keys) > AI_KEY_CAP:
+        keep = {keys[k * len(keys) // AI_KEY_CAP] for k in range(AI_KEY_CAP)}
+        rows = [r if i in keep or not is_key(r[1]) else (r[0], unkey(r[1]), r[2], r[3]) for i, r in enumerate(rows)]
+    if len(rows) <= AI_KEY_MIN:         # 할 일이 몇 안 되면 따로 표시하지 않는다
+        return [(who, unkey(what), due, stamp) for who, what, due, stamp in rows]
+    return [r for r in rows if is_key(r[1])] + [r for r in rows if not is_key(r[1])]
+
+
+def make_direct_tasks(job, rec, rows):
+    """받아쓴 글에서 바로 뽑은 할 일을 다듬는다: 거의 같은 일은 하나만 남기고, 맡은 사람이 빠진 일은 그 말이 나온 곳을 보여 주고 묻는다.
+    꼭 챙길 일은 AI에게 다시 묻지 않고, 조각마다 가장 먼저 적은 일로 한다."""
+    lang = job_lang(job)
+    rows = [list(r) for r in drop_like_rows(rows)]
+    ask = [k for k, r in enumerate(rows) if r[0] == "미정" and r[3]] if speaker_count(rec.get("segments")) else []
+    for n, k in enumerate(ask, 1):
+        if job.cancel.is_set():
+            raise Cancelled()
+        ctx, allowed = owner_context(rec, stamp_seconds(rows[k][3]))
+        if not ctx:
+            continue
+        job.set(step=n, steps=len(ask))
+        reply = ai_chat(job, prompt_owner(unkey(rows[k][1]), ctx), max_tokens=AI_OWNER_TOKENS, live=False)
+        rows[k][0] = read_owner(reply, allowed)
+    job.set(step=0, steps=0)
+    rows = spread_key([tuple(r) for r in rows])
+    if not rows:
+        return lw(lang, "없음")
+    return clean_tasks("\n".join(" | ".join([who, what, due or "-", stamp or "-"]) for who, what, due, stamp in rows), lang)
+
+
 def prompt_lead(rec, text, what="회의", lang="ko"):
     return (
         "아래는 %s 내용을 주제별로 정리한 것입니다.\n%s\n\n[정리]\n%s\n[정리 끝]\n\n%s"
@@ -5289,7 +5392,7 @@ def make_todo(job, rec, script, base=0, total=0, h=""):
     for i, chunk in enumerate(chunks[had:], had + 1):
         job.set(step=base + i)
         reply = ai_chat(job, prompt_todo(rec, chunk, i, n), max_tokens=AI_TODO_TOKENS, live=False)
-        made.append(["- 할 일: " + line[2:] for line in task_lines(drop_cut_tail(reply))[:AI_TODO_LINES]])
+        made.append(todo_lines(drop_cut_tail(reply), chunk))
         save_parts(job, "todo_part", h, n, made)
         avg = (time.time() - t0) / (i - had)
         job.set(eta_at=time.time() + avg * (n - i) + 20 * len(job.kinds))
@@ -5325,7 +5428,8 @@ def run_ai_job(job):
             have_notes = bool(cached.get("hash") == h and cached.get("text"))
             have_todo = kept_todo.get("hash") == h_todo and isinstance(kept_todo.get("text"), str)
             n_chunks = len(split_chunks(script, AI_FAST_CHUNK if job.speed == "fast" else AI_CHUNK))
-            total = n_chunks * ((not have_notes) + (not have_todo))
+            need_todo = not have_todo and not job.doc       # 문서에는 할 일이 없다: 한 번 더 읽히지 않는다
+            total = n_chunks * ((not have_notes) + need_todo)
             if have_notes:
                 notes = cached["text"]
             else:
@@ -5333,9 +5437,9 @@ def run_ai_job(job):
                 keep_stage(job.rid, "notes", {"hash": h, "text": notes})
             if have_todo:
                 todo = kept_todo["text"]
-            elif len(follow_lines(notes)) >= AI_FOLLOW_MIN:
-                todo = ""   # 메모에 챙길 일이 적혀 있으면 그 줄로 할 일을 만든다. 받아쓴 글을 한 번 더 읽히지 않는다
-            else:       # 메모에 챙길 일이 거의 없으면 받아쓴 글을 한 번 더 읽혀서 찾는다
+            elif not need_todo:
+                todo = ""
+            else:       # 할 일은 받아쓴 글을 한 번 더 읽혀서 찾는다 (메모만으로는 맡기로 한 일을 많이 놓친다)
                 todo = make_todo(job, rec, script, 0 if have_notes else n_chunks, total, h_todo)
                 keep_stage(job.rid, "todo_notes", {"hash": h_todo, "text": todo})
                 log("ai todo notes: %d lines" % len(task_lines(todo)))
@@ -5344,7 +5448,9 @@ def run_ai_job(job):
         topics = None       # 긴 녹음: 메모를 부분마다 정리한 것. 요약과 회의록이 함께 쓴다
         rows = None         # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다
         lang = job.doc_lang
-        follow = follow_lines(source) if label == "메모" else []     # 메모에 적힌 챙길 일
+        direct = todo_rows(task_lines(source)) if label == "메모" else []     # 받아쓴 글에서 바로 뽑은 할 일
+        use_direct = lang == "ko" and len(direct) >= AI_FOLLOW_MIN      # 다른 언어로 쓰는 문서는 AI가 그 언어로 옮겨 적게 둔다
+        follow = follow_lines(source) if label == "메모" and not use_direct else []     # 그런 일이 거의 없을 때만: 메모에 적힌 챙길 일
         use_follow = len(follow) >= AI_FOLLOW_MIN
         for kind in job.kinds:
             if job.cancel.is_set():
@@ -5373,6 +5479,9 @@ def run_ai_job(job):
                 had = ((rec.get("docs") or {}).get("tasks") or {}).get("text") or ""
                 if "tasks" not in job.kinds and task_rows(had) and written_lang(rec, "tasks") == lang:
                     rows = had          # 이미 만들어 둔(고쳤을 수도 있는) 할 일을 그대로 쓴다
+                elif use_direct:        # 받아쓴 글에서 바로 뽑은 할 일을 그대로 쓴다. 맡은 사람이 빠진 일만 따로 묻는다
+                    rows = make_direct_tasks(job, rec, direct)
+                    job.set(status="writing", kind=kind, text="", step=0, steps=0)
                 elif use_follow:        # 메모에 적힌 챙길 일을 할 일로 바꾼다
                     rows = make_follow_tasks(job, rec, follow)
                     job.set(status="writing", kind=kind, text="", step=0, steps=0)
