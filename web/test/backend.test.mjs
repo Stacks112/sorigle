@@ -296,7 +296,7 @@ ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
   ok(x.text === "김하늘 | 화요일까지 시안 보내기 | 화요일 | [00:00]\n참석자 2 | 예산 다시 확인하기 | - | [00:00]\n박바다 | 목요일 모임 자리 잡기 | -", "direct tasks: the owner is filled in: " + x.text);
   x = await make("one");
   const tc = x.sent.filter((c) => c.prompt.includes("담당자 | 할 일 | 기한 | 시각"));
-  ok(tc.length === 1 && tc[0].maxTokens === 1100 && tc[0].prompt.includes("[할 일 메모]\n- ★ 화요일까지 시안 보내기 (김하늘) [00:00]\n[할 일 메모 끝]") && !tc[0].prompt.includes("- 시안은 화요일까지"),
+  ok(tc.length === 1 && tc[0].maxTokens === 1100 && tc[0].prompt.includes("[할 일 메모]\n- 화요일까지 시안 보내기 (김하늘) [00:00]\n[할 일 메모 끝]") && !tc[0].prompt.includes("★") && !tc[0].prompt.includes("- 시안은 화요일까지"),
     "one direct task: the rows are written once, from the marked task lines only");
   ok(x.text === "김하늘 | 시안 보내기 | 화요일 | [00:10]", "one direct task: rows are cleaned: one row per task, no repeated reason: " + x.text);
   x = await make("follow");
