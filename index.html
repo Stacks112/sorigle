@@ -67,7 +67,7 @@
   button.icon-btn { width: 36px; padding: 0; }
   button.link { background: none; border: 0; min-height: 0; padding: 0; color: var(--leaf-strong); text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
   button.link:hover:not(:disabled) { background: none; color: var(--ink); }
-  input[type="text"], input[type="search"], input[type="date"], input:not([type]), select, textarea {
+  input[type="text"], input[type="password"], input[type="search"], input[type="date"], input:not([type]), select, textarea {
     font: inherit; font-size: 15px; color: var(--ink); background: var(--field);
     border: 1px solid var(--line-strong); border-radius: 10px; min-height: 38px; padding: 7px 12px; width: 100%;
     transition: border-color .15s;
@@ -616,6 +616,12 @@
   .set-sec { padding: 4px 0 18px; }
   .set-sec + .set-sec { border-top: 1px solid var(--line); padding-top: 18px; }
   .set-sec h3 { font-size: 15px; margin-bottom: 10px; }
+  .cloud-care { margin: 10px 0 14px; padding: 10px 14px 10px 30px; border: 1px solid var(--line-strong); border-radius: 12px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
+  .cloud-care li + li { margin-top: 4px; }
+  .cloud-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+  .cloud-row input[type="password"], .cloud-row select { flex: 1 1 180px; width: auto; min-width: 0; max-width: 100%; }
+  .cloud-row label { font-size: 13.5px; color: var(--soft); }
+  .cloud-link { font-size: 14px; font-weight: 600; color: var(--leaf-strong); text-decoration: underline; text-underline-offset: 3px; }
   .menu { position: fixed; z-index: 70; min-width: 200px; max-width: 280px; max-height: 60vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); padding: 6px; }
   .menu .mitem { width: 100%; justify-content: flex-start; border: 0; background: transparent; font-weight: 500; text-align: left; white-space: normal; padding: 6px 10px; }
   .menu .mitem.on { color: var(--leaf-strong); }
@@ -951,7 +957,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
         </div>
         <div class="card rlist" id="recent"></div>
         <div class="card list-empty hidden" id="recent-empty"><b>아직 기록이 없어요</b>받아쓴 녹음이 여기에 차곡차곡 쌓여요.</div>
-        <p class="phone-only home-quiet">녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.</p>
+        <p class="phone-only home-quiet"><span class="js-privacy">녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.</span></p>
       </div>
     </section>
 
@@ -1235,6 +1241,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
                 </div>
               </div>
               <p class="hint" id="ai-hint"></p>
+              <p class="hint hidden" id="cloud-remind" role="status"><b>이 기록의 받아쓴 글이 구글 서버로 나가요.</b></p>
             </div>
             <div class="transbar hidden" id="trans-doc" role="group" aria-label="만든 글 번역본">
             <span class="tlabel">번역</span>
@@ -1407,7 +1414,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
       </div>
     </section>
 
-    <footer class="quiet"><i data-icon="lock"></i>녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.</footer>
+    <footer class="quiet"><i data-icon="lock"></i><span class="js-privacy">녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.</span></footer>
   </div>
 </div>
 
@@ -1628,6 +1635,34 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
           <span class="switch"><input type="checkbox" id="set-ai-title" role="switch"><span></span></span>
         </div>
         <p class="optnote" style="margin-top:6px">첫 요약이나 회의록을 만들면 파일 이름 대신 내용에 맞는 짧은 제목을 붙여요. 직접 적은 제목은 바꾸지 않아요.</p>
+      </div>
+      <div class="set-sec" id="set-cloud">
+        <h3 id="cloud-label">클라우드 AI (선택)</h3>
+        <p class="optnote">처음에는 이 기기 안의 AI만 써요. 긴 녹음을 더 꼼꼼하게 정리하고 싶으면, 본인이 만든 구글의 무료 키로 구글의 큰 AI(Gemini)를 골라 쓸 수 있어요. 받아쓰기는 늘 이 기기 안에서 해요.</p>
+        <ul class="cloud-care">
+          <li>이 선택지를 켜고 고른 때에만 받아쓴 글이 구글 서버로 나가요.</li>
+          <li>구글의 무료 키로 보낸 글은 구글이 서비스를 고치는 데 쓸 수 있고, 사람이 읽을 수도 있어요(구글의 약관).</li>
+          <li>회사 기밀이나 개인 정보가 담긴 녹음에는 브라우저 안의 AI를 쓰세요.</li>
+          <li>키는 이 브라우저에만 저장돼요.</li>
+        </ul>
+        <a class="cloud-link" id="cloud-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 키 만들기</a>
+        <div class="cloud-row">
+          <label class="sr-only" for="cloud-key">구글 Gemini 키</label>
+          <input type="password" id="cloud-key" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="만든 키를 여기에 붙여 넣으세요">
+          <button type="button" class="primary" id="btn-cloud-save">저장</button>
+          <button type="button" id="btn-cloud-clear">지우기</button>
+        </div>
+        <div class="cloud-row">
+          <button type="button" id="btn-cloud-test">연결 확인</button>
+          <label for="cloud-model">모델</label>
+          <select id="cloud-model"></select>
+        </div>
+        <p class="optnote" id="cloud-state" role="status" style="margin-top:8px"></p>
+        <div class="toggle-row" style="margin-top:10px">
+          <label for="set-cloud-default"><b>클라우드 AI를 기본으로 쓰기</b></label>
+          <span class="switch"><input type="checkbox" id="set-cloud-default" role="switch" aria-describedby="cloud-default-note"><span></span></span>
+        </div>
+        <p class="optnote" id="cloud-default-note" style="margin-top:6px">켜면 질문, 번역, 퀴즈, 보낼 글, 슬라이드, 제목 짓기와 받아쓴 뒤 저절로 만드는 요약까지 모두 구글로 보내서 만들어요. 꺼 두면 문서를 만들 때 직접 고른 때에만 보내요.</p>
       </div>
       <div class="set-sec">
         <h3 id="style-label">회의록 말투 따라 쓰기</h3>
@@ -1910,9 +1945,9 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261225a"></script>
-<script src="backend.js?v=20261225a"></script>
-<script src="install.js?v=20261225a"></script>
+<script src="lib.js?v=20261226a"></script>
+<script src="backend.js?v=20261226a"></script>
+<script src="install.js?v=20261226a"></script>
 <script>
 (function () {
   "use strict";
@@ -1977,7 +2012,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   var models = {}, modelMb = {}, engines = null;
   var rec = null, docTab = "summary", scriptEdited = false, scriptEditing = false, docEditing = false, docSig = "";
   var dirty = {}, saveTimer = null;
-  var ai = null, aiJob = null, handledAi = null, aiBusyHere = false, aiSelectSig = "";
+  var ai = null, aiJob = null, handledAi = null, aiBusyHere = false, aiSelectSig = "", aiSelectChosen = "", cloudPick = "";
   var rows = [], matches = [], matchCur = -1, userScrollAt = 0, progScroll = false;
   var marksOnly = false;   // 책갈피만 보기
 
@@ -2083,7 +2118,11 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   function fileStem() { return safeName(rec && rec.title, isDocRec() ? "문서" : "녹음"); }
   function loadOpts() { try { return JSON.parse(localStorage.getItem(LS_OPTS) || "{}") || {}; } catch (e) { return {}; } }
   function saveOpts(o) { try { localStorage.setItem(LS_OPTS, JSON.stringify(o)); } catch (e) {} }
-  function aiReady() { return !!(ai && ai.known && ai.running); }
+  // 클라우드 AI(구글 Gemini): 키를 넣어 둔 때에만 고를 수 있고, '기본으로 쓰기'를 켜지 않았으면 문서를 만들 때 직접 고른 때에만 쓴다
+  function cloudKey() { return !!(ai && ai.cloud && ai.cloud.has_key); }
+  function cloudOn() { return cloudKey() && !!ai.cloud.default_on; }
+  function aiReady() { return !!(ai && ai.known && (ai.running || cloudOn())); }
+  function docsReady() { return aiReady() || !!(ai && ai.known && cloudKey()); }      // 요약·회의록·할 일은 기기 안의 AI가 없어도 클라우드를 골라 만들 수 있다
 
   // ---------------------------------------------------------------- 화면 바꾸기
   var views = { home: $("view-home"), records: $("view-records"), run: $("view-run"), rec: $("view-rec"), vocab: $("view-vocab"), recorder: $("view-recorder") };
@@ -2250,14 +2289,14 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   }
   function renderHomeAi() {
     var tip = $("home-ai"), txt = $("home-ai-text");
-    var need = !!(ai && ai.known && !ai.running);
+    var need = !!(ai && ai.known && !ai.running && !cloudOn());
     tip.classList.toggle("hidden", !need);
     if (need) txt.textContent = ai.installed ? "이 PC 안의 AI가 꺼져 있어요. 켜 두면 받아쓴 글로 요약과 회의록을 만들 수 있어요."
                                              : "요약과 회의록을 만들려면 이 PC에 무료 AI 프로그램을 한 번 설치해야 해요.";
     var instNow = instActive();
     if (instNow) { tip.classList.remove("hidden"); txt.textContent = "AI 프로그램을 설치하는 중이에요. 끝나면 요약과 회의록을 만들 수 있어요."; }
-    $("home-ai-install").classList.toggle("hidden", !(ai && ai.known && (instNow || (!ai.running && !ai.installed))));
-    $("home-ai-off").classList.toggle("hidden", !(ai && ai.known && !instNow && !ai.running && ai.installed));
+    $("home-ai-install").classList.toggle("hidden", !(ai && ai.known && (instNow || (!ai.running && !ai.installed && !cloudOn()))));
+    $("home-ai-off").classList.toggle("hidden", !(ai && ai.known && !instNow && !ai.running && ai.installed && !cloudOn()));
     $("home-ai-ok").classList.toggle("hidden", !(aiReady() && !instNow));
   }
   $("btn-home-ai").addEventListener("click", function () { renderHomeAi(); openDialog("dlg-ai"); });
@@ -2470,7 +2509,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     (rec && rec.id === id ? flushSave() : Promise.resolve()).then(function () {
       if (rec && rec.id === id) rec.titleTouched = false;
-      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=title&model=" + enc(chosenModel()));
+      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=title&model=" + enc(helperModel()));
     }).then(function (res) {
       toast(res.ok ? "제목을 짓고 있어요." : res.j.error || "시작하지 못했어요.");
       schedule(0);
@@ -3021,7 +3060,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $("vocab-note").textContent = n ? "웹판에서는 단어장의 말 " + n + "개를 받아쓴 뒤 ‘낱말 바로잡기’에서 써요." : "단어장이 비어 있어서 지금은 쓸 수 없어요.";
   }
   function renderAutoNote() {
-    $("auto-note").textContent = aiReady() ? "" :
+    $("auto-note").textContent = cloudOn() ? "클라우드 AI를 기본으로 쓰고 있어요. 저절로 만드는 글도 받아쓴 글을 구글 서버로 보내서 만들어요." : aiReady() ? "" :
       "이 PC 안의 AI가 아직 준비되지 않았어요. 준비되지 않았으면 받아쓰기만 하고, 요약은 나중에 기록 화면에서 만들 수 있어요.";
   }
   // 받아쓴 뒤 자동으로 만드는 요약의 틀: '요약만' 또는 '세 가지'를 고를 때만 보인다. 기록 화면의 요약 틀과 같은 값을 쓴다
@@ -3594,7 +3633,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
       fails = 0; $("gone").classList.add("hidden");
       if (st.version) { version = st.version; $("ver").textContent = "소리글 " + version; }
       models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) engines = st.engines; updateHint();
-      if (st.ai) { var was = aiReady(); ai = st.ai; if (was !== aiReady()) renderAutoNote(); renderHomeAi(); renderInstall(); }
+      if (st.ai) { var was = aiReady() + "|" + cloudOn(); ai = st.ai; if (was !== aiReady() + "|" + cloudOn()) renderAutoNote(); renderPrivacy(); renderHomeAi(); renderInstall(); }
       aiJob = st.ai_job || null;
       if (st.speakers) { spk = st.speakers; renderSpk(); }
       jobActive = st.job && ["done", "error", "cancelled"].indexOf(st.job.status) < 0 ? st.job : null;
@@ -3685,7 +3724,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     lineEnd(true); flushSave();
     return getJSON("/api/record?id=" + enc(id)).then(function (j) {
       if (!show("rec")) return;
-      rec = j; rec.docs = rec.docs || {}; dirty = {}; scriptEdited = false; aiSelectSig = ""; docSig = "";
+      rec = j; rec.docs = rec.docs || {}; dirty = {}; scriptEdited = false; aiSelectSig = ""; cloudPick = ""; docSig = "";
       rec.trans = rec.trans || {}; transOn = {}; transRowsSig = ""; transNoteSrc();
       $("rec-title").value = rec.title || ""; renderTitleNote();
       $("rec-date").value = /^\d{4}-\d{2}-\d{2}$/.test(rec.date || "") ? rec.date : "";
@@ -4869,36 +4908,55 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   // AI 상태
   function aiActive() { return !!aiJob && ["done", "error", "cancelled"].indexOf(aiJob.status) < 0; }
   function chosenModel() { return $("ai-model").value || (ai && ai.chosen) || ""; }
+  // 요약·회의록·할 일이 아닌 AI 일(질문, 번역, 퀴즈, 보낼 글, 슬라이드, 제목)에 쓸 모델: 클라우드는 '기본으로 쓰기'를 켠 때에만
+  function helperModel() {
+    if (cloudOn() && view !== "rec") return ai.chosen;
+    var v = chosenModel();
+    return v === "cloud" && !cloudOn() ? (ai && ai.device) || "" : v;
+  }
+  function ownMakeTab() { return docTab === "ask" || docTab === "quiz" || docTab === "slides"; }
+  function pickNeeded() { return !!ai && !ai.running && !cloudOn() && !$("ai-model").value; }
   function renderMakeLabel() {
     if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || docTab === "slides") return;
     $("btn-make-label").textContent = KIND_NAME[docTab] + (docText(docTab) ? " 다시 만들기" : " 만들기");
   }
   function renderModelSelect() {
     if (!ai) return;
-    var sig = JSON.stringify(ai.choices) + "|" + ai.chosen;
+    // 클라우드 AI는 쓸 수 있는 탭에서만 보인다. 기기 안의 AI가 없으면 클라우드만 남으므로, 저절로 골라지지 않게 빈 줄을 먼저 둔다
+    var offer = cloudOn() || !ownMakeTab(), list = (ai.choices || []).filter(function (c) { return c.cloud ? offer : ai.running || !cloudKey(); });
+    var ask = cloudKey() && !ai.running && !cloudOn();
+    var sig = JSON.stringify(list) + "|" + ai.chosen + "|" + ask;
     if (sig === aiSelectSig) return;
-    var sel = $("ai-model"), keep = aiSelectSig ? sel.value : ai.chosen;
-    aiSelectSig = sig; clear(sel);
-    (ai.choices || []).forEach(function (c) {
-      var o = el("option", null, (c.recommended ? c.name + " (" + c.tag + ")" : c.tag) + (c.ready ? "" : c.gb ? " · 처음에 약 " + c.gb + "GB 내려받기" : " · 처음에 한 번 내려받기"));
+    var sel = $("ai-model"), keep = aiSelectSig && ai.chosen === aiSelectChosen ? sel.value : ai.chosen;
+    if (offer && cloudPick && rec && cloudPick === rec.id) keep = "cloud";
+    else if (keep === "cloud" && !cloudOn()) keep = ai.device;
+    aiSelectSig = sig; aiSelectChosen = ai.chosen; clear(sel);
+    if (ask) { var o0 = el("option", null, "AI를 골라 주세요"); o0.value = ""; sel.appendChild(o0); }
+    list.forEach(function (c) {
+      var o = el("option", null, c.cloud ? c.name : (c.recommended ? c.name + " (" + c.tag + ")" : c.tag) + (c.ready ? "" : c.gb ? " · 처음에 약 " + c.gb + "GB 내려받기" : " · 처음에 한 번 내려받기"));
       o.value = c.tag; sel.appendChild(o);
     });
-    sel.value = keep; if (sel.value !== keep) sel.value = ai.chosen;
+    sel.value = keep; if (sel.value !== keep) sel.value = ask ? "" : ai.chosen;
     renderHint();
   }
   function renderHint() {
     if (!ai) return;
     var tag = chosenModel(), c = null, parts = [];
+    $("cloud-remind").classList.toggle("hidden", $("ai-model").value !== "cloud");
+    if (pickNeeded()) { $("ai-hint").textContent = "이 기기 안의 AI는 아직 준비되지 않았어요(홈 화면에서 준비할 수 있어요). 클라우드 AI로 만들려면 위에서 골라 주세요."; return; }
     (ai.choices || []).forEach(function (x) { if (x.tag === tag) c = x; });
     if (c && c.note) parts.push(c.note + ".");
-    if (ai.ram_gb) {
+    if (ai.ram_gb && !(c && c.cloud)) {
       parts.push("이 PC의 메모리는 " + Math.round(ai.ram_gb) + "GB예요.");
       if (c && c.ram && ai.ram_gb < c.ram - 0.6) parts.push("이 모델에는 모자라서 많이 느리거나 안 될 수 있어요.");
     }
     if (c && !c.ready) parts.push("처음 한 번은 모델을 내려받느라 인터넷이 필요해요.");
     $("ai-hint").textContent = parts.join(" ");
   }
-  $("ai-model").addEventListener("change", renderHint);
+  $("ai-model").addEventListener("change", function () {
+    cloudPick = this.value === "cloud" && rec ? rec.id : "";       // 이 기록을 보는 동안만 기억한다
+    renderAi(); renderHint();
+  });
   // 남은 시간은 어림이라 대강만 말한다
   function fmtLeft(sec) {
     if (sec < 60) return "1분 안쪽";
@@ -4908,6 +4966,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   }
   // 요약이 느릴 때 왜 느린지, 무엇을 바꾸면 빨라지는지 알려 준다
   function aiRunNote() {
+    if (aiJob.model === "cloud") return "구글의 AI가 쓰고 있어요. 받아쓴 글이 구글 서버로 나가요.";
     var parts = [], first = ai && ai.choices && ai.choices[0];
     if (aiJob.proc === "cpu" || aiJob.proc === "mixed") {
       parts.push(aiJob.proc === "cpu" ? "그래픽 가속 없이 AI를 돌리고 있어서 시간이 많이 걸려요." : "AI 모델이 그래픽 카드 메모리에 다 들어가지 않아서 시간이 걸려요.");
@@ -4934,16 +4993,16 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     var showing = { wait: false, install: false, off: false, run: false, ready: false };
     if (here) showing.run = true;
     else if (!ai || !ai.known) showing.wait = true;
-    else if (instActive() || (!ai.running && !ai.installed)) showing.install = true;
-    else if (!ai.running) showing.off = true;
+    else if (instActive() && !cloudOn()) showing.install = true;
+    else if (!ai.running && !(ownMakeTab() ? aiReady() : docsReady())) showing[ai.installed ? "off" : "install"] = true;
     else showing.ready = true;
     Object.keys(showing).forEach(function (k) { $("ai-" + k).classList.toggle("hidden", !showing[k]); });
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
     if (showing.ready) {
       renderModelSelect(); renderMakeLabel(); renderForm();
-      var ownMake = docTab === "ask" || docTab === "quiz" || docTab === "slides";
+      var ownMake = ownMakeTab();
       $("btn-make").classList.toggle("hidden", ownMake); $("btn-make-all").classList.toggle("hidden", ownMake || isDocRec());
-      $("btn-make").disabled = active; $("btn-make-all").disabled = active;
+      $("btn-make").disabled = $("btn-make-all").disabled = active || pickNeeded();
       if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
       else renderHint();
     }
@@ -4969,6 +5028,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
         }
         if (aiJob.kinds.length > 1 && aiJob.kind !== "title") s += " (" + (aiJob.done_kinds.length + 1) + "/" + aiJob.kinds.length + ")";
       } else if (aiJob.status === "next") s = "답을 다 썼어요. 이어서 물어볼 질문을 고르는 중…";
+      if (aiJob.note) { s = aiJob.note; busy = true; }
       if ($("btn-ai-cancel").disabled) s = "멈추는 중…";
       d = (d ? d + " · " : "") + "걸린 시간 " + fmtDur(aiJob.elapsed);
       if (typeof aiJob.eta === "number" && aiJob.status !== "pulling") d += " · 남은 시간 약 " + fmtLeft(aiJob.eta);
@@ -5029,7 +5089,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $(p + "-copy").setAttribute("aria-pressed", shown ? "true" : "false");
     var editing = of === "script" ? scriptEditing : docEditing;
     $(p + "-orig").disabled = $(p + "-copy").disabled = editing;
-    var mk = $("btn-" + p), aiOn = !!(ai && ai.running);
+    var mk = $("btn-" + p), aiOn = aiReady();
     mk.disabled = busy || !src || !aiOn || editing;
     mk.classList.toggle("hidden", !src);
     $("btn-" + p + "-clear").classList.toggle("hidden", !t);
@@ -5085,14 +5145,14 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   function transMake(of) {
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요. 끝난 뒤에 번역해 주세요."); return; }
-    if (!ai || !ai.running) { renderAi(); return; }
+    if (!aiReady()) { renderAi(); return; }
     var p = transPre(of), to = $(p + "-lang").value, t = transOf(of);
     if (t && !confirm("이미 만든 " + TRANS_NAME[of] + " 번역본(" + transLangName(of) + ")을 새 번역본(" + TRANS_LANG[to] + ")으로 바꿔요. 계속할까요?")) return;
     $("ai-error").classList.add("hidden");
     $("btn-" + p).disabled = true;
     var id = rec.id;
     flushSave().then(function () {
-      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=translate&of=" + enc(of) + "&to=" + enc(to) + "&model=" + enc(chosenModel()));
+      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=translate&of=" + enc(of) + "&to=" + enc(to) + "&model=" + enc(helperModel()));
     }).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "번역을 시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
@@ -5222,7 +5282,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     eachEl(".js-ask-start", function (b) { b.disabled = true; });
     eachEl(".js-ask-next", function (b) { b.disabled = true; });
     var after = prev && prev.id ? { rid: rec.id, id: prev.id, q: prev.q, next: "" } : askAfter && askAfter.rid === rec.id ? askAfter : null;
-    var body = { id: rec.id, q: q, model: chosenModel() };
+    var body = { id: rec.id, q: q, model: helperModel() };
     if (after) body.after = after.id;
     postJSON("/api/ask", body).then(function (res) {
       if (res.ok && after) { after.next = res.j.id; askAfter = after; }
@@ -5356,10 +5416,10 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     tg.setAttribute("aria-expanded", open ? "true" : "false");
     $("btn-askall").disabled = aiActive() || askAll.sending;
     if (!open) return;
-    var inst = !!ai && ai.known && (instActive() || (!ai.running && !ai.installed));
+    var inst = !!ai && ai.known && !cloudOn() && (instActive() || (!ai.running && !ai.installed));
     $("askall-ai-wait").classList.toggle("hidden", !!job || !!(ai && ai.known));
     $("askall-ai-install").classList.toggle("hidden", !!job || !inst);
-    $("askall-ai-off").classList.toggle("hidden", !!job || inst || !ai || !ai.known || ai.running);
+    $("askall-ai-off").classList.toggle("hidden", !!job || inst || !ai || !ai.known || aiReady());
     $("askall-run").classList.toggle("hidden", !job);
     if (job) {
       var p = aiPrep();
@@ -5367,16 +5427,18 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
         p.s = "기록에서 관련된 곳을 찾는 중…" + (job.steps ? " (" + job.step + "/" + job.steps + ")" : "");
         if (job.steps) { p.busy = false; p.pct = Math.max(3, job.step / job.steps * 100); }
       } else if (job.status === "writing") p.s = "답을 쓰는 중…";
+      if (job.note) { p.s = job.note; p.busy = true; }
       if ($("btn-askall-cancel").disabled) p.s = "멈추는 중…";
       $("askall-status").textContent = p.s;
       $("askall-sub").textContent = (p.d ? p.d + " · " : "") + "걸린 시간 " + fmtDur(job.elapsed);
-      $("askall-run-note").textContent = job.proc ? aiRunNote() : "";
+      $("askall-run-note").textContent = job.proc || job.model === "cloud" ? aiRunNote() : "";
       $("askall-bar").classList.toggle("busy", p.busy); $("askall-bar-fill").style.width = p.busy ? "" : p.pct.toFixed(1) + "%";
     }
     $("askall-note").textContent = !job && aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 물어볼 수 있어요." :
       $("askall-scope").value === "none" ? "기록을 읽지 않고 AI가 아는 것만으로 답해요. 기록 내용은 답에 쓰이지 않아요." :
       items.length || job ? "답은 기록에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 표시를 눌러 직접 확인해 보세요." :
       "여러 기록에서 관련된 곳을 찾아 한 번에 답하고, 어느 기록의 어디인지 알려 줘요.";
+    if (!aiActive() && cloudOn()) $("askall-note").textContent += " 클라우드 AI를 쓰고 있어서 질문과 찾은 부분이 구글 서버로 나가요.";
     $("btn-askall-clear").classList.toggle("hidden", !items.length);
     $("btn-askall-clear").disabled = !!job;
     var live = job ? { id: job.id, thread: job.thread, q: job.question, scope: job.scope, a: job.status === "writing" ? job.text : "", live: true } : null;
@@ -5397,7 +5459,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     askAll.open = true; askAllError("");
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."); return; }
     if (!aiReady()) { renderAskAll(); return; }          // 준비 안내가 보인다. 적은 질문은 그대로 둔다
-    var body = { q: q, model: chosenModel() };
+    var body = { q: q, model: helperModel() };
     if (v === "none") body.scope = "none";
     else if (v) body.folder = v.slice(2);
     var after = askAll.after;
@@ -5630,7 +5692,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $("ai-error").classList.add("hidden");
     $("btn-quiz-make").disabled = true; $("btn-quiz-new").disabled = true;
     var n = $("quiz-n").value === "10" ? 10 : 5;
-    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=quiz&n=" + n + "&model=" + enc(chosenModel()) + "&type=" + ($("quiz-type").value || "choice")).then(function (res) {
+    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=quiz&n=" + n + "&model=" + enc(helperModel()) + "&type=" + ($("quiz-type").value || "choice")).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
@@ -5796,7 +5858,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $("ai-error").classList.add("hidden");
     $("btn-slides-make").disabled = true; $("btn-slides-new").disabled = true;
     var n = $("slides-n").value === "12" ? 12 : $("slides-n").value === "8" ? 8 : 5;
-    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=slides&n=" + n + "&model=" + enc(chosenModel())).then(function (res) {
+    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=slides&n=" + n + "&model=" + enc(helperModel())).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
@@ -5877,7 +5939,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $("ai-error").classList.add("hidden");
     $("btn-rewrite").disabled = true;
     flushSave().then(function () {       // 고친 요약을 먼저 저장해야 그 글로 쓴다
-      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=rewrite&of=" + of + "&to=" + to + "&model=" + enc(chosenModel()));
+      return postJSON("/api/ai/start?id=" + enc(id) + "&kinds=rewrite&of=" + of + "&to=" + to + "&model=" + enc(helperModel()));
     }).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       else rewriteScroll = true;
@@ -5971,7 +6033,7 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   function startAi(kinds) {
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
-    if (!ai || !ai.running) { renderAi(); return; }
+    if (!docsReady() || pickNeeded()) { renderAi(); return; }
     var form = kinds.indexOf("summary") >= 0 ? chosenForm() : "";
     if (form === "custom" && headsDirty) {      // 고친 소제목을 먼저 저장하고 만든다
       saveHeads().then(function (ok) { if (ok) startAi(kinds); });
@@ -6044,7 +6106,8 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   // 만든 글 아래의 한 줄: 요약 틀, 그리고 한국어가 아니면 어느 언어로 썼는지
   function docNote() {
     var d = rec && rec.docs && rec.docs[docTab], lang = d && d.text && d.lang !== "ko" && LANG_NAME[d.lang], form = summaryFormNote();
-    return form + (lang ? (form ? " " : "") + lang + (d.lang === "zh" ? "으로 씀" : "로 씀") : "");
+    var cloud = /^cloud:(.+)$/.exec((d && d.text && d.model) || "");      // 클라우드 AI로 만든 글이면 어느 모델인지 함께 알린다
+    return [form, lang ? lang + (d.lang === "zh" ? "으로 씀" : "로 씀") : "", cloud ? "클라우드 AI(" + cloud[1] + ")로 만듦" : ""].filter(Boolean).join(" ");
   }
   function renderHeadsState(msg) {
     var n = savedHeads().length;
@@ -6819,11 +6882,59 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     $("set-ai-title").checked = settings.ai_title !== false;
     $("speed-full").checked = settings.ai_speed === "full"; $("speed-fast").checked = settings.ai_speed !== "full";
     syncSeg("ai-speed");
-    renderEventNotify(); renderDoneNotify();
+    renderEventNotify(); renderDoneNotify(); renderCloud("");
     if (typeof renderNewStyle === "function") renderNewStyle();
     if (!styleDirty) { $("set-style").value = settings.minutes_style || ""; renderStyleState(""); }
     renderForm();
   }
+  // 클라우드 AI: 키는 서버에만 두고 화면에는 돌려받지 않는다 (있는지만 안다)
+  var cloudBusy = false;
+  function cloudSet() { return settings.cloud || { has_key: false, model: "auto", default_on: false, models: [] }; }
+  function renderCloud(msg) {
+    var c = cloudSet(), input = $("cloud-key"), sel = $("cloud-model"), ids = (c.models || []).slice();
+    input.placeholder = c.has_key ? "저장돼 있어요" : "만든 키를 여기에 붙여 넣으세요";
+    $("btn-cloud-save").disabled = cloudBusy || !input.value.trim();
+    $("btn-cloud-clear").disabled = cloudBusy || (!c.has_key && !input.value);
+    $("btn-cloud-test").disabled = cloudBusy || !c.has_key;
+    clear(sel);
+    if (c.model !== "auto" && ids.indexOf(c.model) < 0) ids.push(c.model);
+    var a = el("option", null, "자동" + ((c.models || [])[0] ? " (" + c.models[0] + ")" : "")); a.value = "auto"; sel.appendChild(a);
+    ids.forEach(function (id) { var o = el("option", null, id); o.value = id; sel.appendChild(o); });
+    sel.value = c.model || "auto"; sel.disabled = cloudBusy || !c.has_key;
+    $("set-cloud-default").checked = !!c.default_on; $("set-cloud-default").disabled = !c.has_key;
+    if (msg !== "") $("cloud-state").textContent = msg;
+    else if (!cloudBusy && !$("cloud-state").textContent) $("cloud-state").textContent = c.has_key ? "키가 저장돼 있어요. 기록 화면의 AI 모델에서 ‘클라우드 AI’를 고를 수 있어요." : "아직 넣은 키가 없어요.";
+  }
+  function renderPrivacy() {
+    var text = cloudKey() ? "녹음 파일은 이 컴퓨터 밖으로 나가지 않아요. 글은 클라우드 AI로 만들 때에만 구글 서버로 나가요."
+                          : "녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.";
+    eachEl(".js-privacy", function (e) { if (e.textContent !== text) e.textContent = text; });
+  }
+  function cloudPost(url, body, busyText, done) {
+    cloudBusy = true; renderCloud(busyText);
+    return postJSON(url, body).then(function (res) {
+      cloudBusy = false;
+      if (res.ok) settings.cloud = res.j.cloud || cloudSet();
+      renderCloud(res.ok ? done(res.j) : res.j.error || "저장하지 못했어요."); schedule(0);
+      return res.ok;
+    }).catch(function () { cloudBusy = false; renderCloud("소리글에 연결하지 못했어요. 다시 해 주세요."); return false; });
+  }
+  function cloudTest() {
+    return cloudPost("/api/cloud/test", {}, "구글에 연결해 보는 중…", function (j) { return "연결됐어요. " + j.model + " 모델을 써요. 기록 화면의 AI 모델에서 ‘클라우드 AI’를 고를 수 있어요."; });
+  }
+  function cloudSaveKey(key) {
+    $("cloud-key").value = "";
+    return cloudPost("/api/cloud/key", { key: key }, "저장하는 중…", function () { return key ? "키를 저장했어요." : "키를 지웠어요. 이제 기기 안의 AI만 써요."; });
+  }
+  $("cloud-key").addEventListener("input", function () { renderCloud(""); });
+  $("btn-cloud-save").addEventListener("click", function () {
+    var key = $("cloud-key").value.trim();
+    if (key) cloudSaveKey(key).then(function (ok) { if (ok) cloudTest(); });      // 저장하고 바로 쓸 수 있는지 확인한다 (글은 보내지 않는다)
+  });
+  $("btn-cloud-clear").addEventListener("click", function () { if (cloudSet().has_key) cloudSaveKey(""); else { $("cloud-key").value = ""; renderCloud(""); } });
+  $("btn-cloud-test").addEventListener("click", cloudTest);
+  $("cloud-model").addEventListener("change", function () { saveSetting({ cloud_model: $("cloud-model").value }); });
+  $("set-cloud-default").addEventListener("change", function () { saveSetting({ cloud_default: $("set-cloud-default").checked }).then(function () { schedule(0); }); });
   // 회의록 말투 따라 쓰기: 예전 회의록 하나를 넣어 둔다
   var styleDirty = false;
   function renderStyleState(msg) {
@@ -6869,12 +6980,12 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
   }
   function saveSetting(change) {
     $("set-error").classList.add("hidden");
-    postJSON("/api/settings", change).then(function (res) {
+    return postJSON("/api/settings", change).then(function (res) {
       if (!res.ok) { var e = $("set-error"); e.textContent = res.j.error || "설정을 저장하지 못했어요."; e.classList.remove("hidden"); loadSettings(); return; }
       settings = res.j; renderSettings();
     }).catch(function () { var e = $("set-error"); e.textContent = "설정을 저장하지 못했어요."; e.classList.remove("hidden"); });
   }
-  function openSettings() { styleDirty = false; renderEventNotify(""); renderDoneNotify(""); renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); loadVoices(); }
+  function openSettings() { styleDirty = false; $("cloud-key").value = ""; $("cloud-state").textContent = ""; renderEventNotify(""); renderDoneNotify(""); renderSettings(); $("set-error").classList.add("hidden"); openDialog("dlg-settings"); loadSettings(); loadVoices(); }
   // 기억한 목소리: 이름과 날짜만 받아 온다 (목소리 정보 자체는 화면에 오지 않는다)
   var voices = { voices: [], max: 50, on: true };
   function renderVoices() {
@@ -6924,8 +7035,8 @@ body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
     r.addEventListener("change", function () { syncSeg("ai-speed"); settings.ai_speed = r.value; saveSetting({ ai_speed: r.value }); });
   });
   $("btn-open-folder").addEventListener("click", openResults);
-  $("set-close").addEventListener("click", function () { closeDialog("dlg-settings"); });
-  $("set-done").addEventListener("click", function () { closeDialog("dlg-settings"); });
+  $("set-close").addEventListener("click", function () { $("cloud-key").value = ""; closeDialog("dlg-settings"); });
+  $("set-done").addEventListener("click", function () { $("cloud-key").value = ""; closeDialog("dlg-settings"); });
 
   // ---------------------------------------------------------------- 지금 녹음하기
   var recState = { active: false, paused: false, mr: null, stream: null, chunks: [], startAt: 0, acc: 0, tick: null, ctx: null, raf: null, mime: "", discard: false, blob: null };
