@@ -5,7 +5,23 @@ import { execFileSync } from "node:child_process";
 const PORT = 9222, WAIT_MS = 300000, APP = "io.github.stacks112.sorigul";
 const adb = (...args) => { try { return execFileSync("adb", args, { encoding: "utf8", timeout: 30000 }); } catch (e) { return ""; } };
 const focus = () => (adb("shell", "dumpsys", "window").match(/mCurrentFocus=.*/) || [""])[0];
-const pressBack = async () => { adb("shell", "input", "keyevent", "4"); await sleep(1500); };
+// A slow emulator sometimes puts up the system's "isn't responding" box for one of its own apps (the launcher).
+// It takes the focus, so key presses never reach the app. Press its Wait button; if the box is about this app, that is a failure.
+let waited = 0, stuck = false;
+const clearNotResponding = async () => {
+  for (let i = 0; i < 5; i++) {
+    const f = focus();
+    if (!/Application Not Responding/.test(f)) return;
+    if (f.includes(APP)) { stuck = true; return; }
+    adb("shell", "uiautomator", "dump", "/sdcard/smoke-ui.xml");
+    const m = adb("shell", "cat", "/sdcard/smoke-ui.xml").match(/text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+    if (m) adb("shell", "input", "tap", String((+m[1] + +m[3]) >> 1), String((+m[2] + +m[4]) >> 1));
+    else adb("shell", "input", "keyevent", "4");
+    waited++;
+    await sleep(1500);
+  }
+};
+const pressBack = async () => { await clearNotResponding(); adb("shell", "input", "keyevent", "4"); await sleep(1500); await clearNotResponding(); };
 const note = (kind, text) => console.log(`::${kind} title=smoke::${String(text).replace(/[\r\n]+/g, " ").slice(0, 900)}`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -93,6 +109,7 @@ if (!failed) {
   const shell = await run(`JSON.stringify({ native: !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform()), hook: !!window.sorigulNative })`);
   check("shell", /"native":true,"hook":true/.test(shell.value || ""), /"native":true,"hook":true/.test(shell.value || "") ? "" : shell.value || shell.error);
 
+  await clearNotResponding();
   // Saving: the page clicks a link with a download attribute; the app writes the file and opens the share sheet.
   await run(`(function () { var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["smoke test"], { type: "text/plain" })); a.download = "smoke-test.txt"; document.body.appendChild(a); a.click(); a.remove(); })()`);
   let size = -1;
@@ -103,6 +120,7 @@ if (!failed) {
   }
   check("save file", size === 10, `size ${size}`);
   await sleep(1500);
+  await clearNotResponding();
   const sheet = focus();
   check("share sheet", /chooser|resolver/i.test(sheet), /chooser|resolver/i.test(sheet) ? "" : sheet.replace(/[{}]/g, " ").slice(-70));
   await pressBack();
@@ -135,6 +153,8 @@ if (!failed) {
   }
   check("back on home hides the app", !where.includes(APP) && alive !== "", `alive ${alive !== ""} focus ${where.replace(/[{}]/g, " ").slice(-60)}`);
 }
+if (stuck) { failed = true; note("error", "the app itself stopped responding"); }
+if (waited) note("notice", `pressed Wait on a system not-responding box ${waited} time(s)`);
 if (passed.length) note("notice", "ok: " + passed.join("; "));
 // Closing the share sheet above makes the share call end as cancelled; that one is expected.
 const real = problems.filter((p) => !/Share canceled/i.test(p));
