@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
+import { spawn } from "node:child_process";
+import { createRequire } from "node:module";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
@@ -150,6 +152,16 @@ const bridge = {
     return JSON.stringify({ ok: true });
   },
 };
+// 클라우드 AI 의 통신은 backend.js 의 cloud 를 그대로 꺼내 쓴다. 상대는 가짜 구글 (stub/fake_gemini.py). 페이지는 http://localhost 에서 연 것으로 친다.
+const GPORT = 47791, GOOGLE = "http://127.0.0.1:" + GPORT, KEY = "test-key-0123456789";
+const cloudJs = (() => {
+  const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
+  const part = src.slice(src.indexOf("  var CLOUD_IDLE_MS"), src.indexOf("  // ------------------------------------------------------------------ 파이썬에 건네는 다리"));
+  return new Function("L", "SEARCH", "realFetch", "holdBusy", "log", "window", "var aiCall = null;\n" + part + "\nreturn { cloud: cloud, stop: function () { if (aiCall) aiCall.stop(); } };")(
+    createRequire(import.meta.url)(path.join(root, "web/lib.js")), new URLSearchParams("cloud_base=" + encodeURIComponent(GOOGLE)), fetch, () => () => {},
+    (...a) => calls.logs.push(a.join(" ")), { location: new URL("http://localhost/") });
+})();
+bridge.cloud = cloudJs.cloud;
 const version = W.install(bridge);
 ok(/^\d+\.\d+\.\d+$/.test(String(version)), "install returns the app version");
 W.configure(JSON.stringify({
@@ -1002,6 +1014,91 @@ ok(req("POST", "/api/record/delete?id=" + imp + "&forever=1").code === 200 && !J
 ok(req("GET", "/api/settings").json.keep_audio === true, "settings read");
 ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ keep_audio: false })), "application/json").code === 200 && req("GET", "/api/settings").json.keep_audio === false, "settings write to the records folder");
 ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file sits where it is saved with the records");
+
+// ---- 클라우드 AI (구글 Gemini, 본인 키)
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (u, o) => req("POST", u, J(o || {}), "application/json");
+  const google = spawn(process.env.PY || "python3", ["-I", "-B", path.join(root, "stub/fake_gemini.py"), String(GPORT)], { stdio: "ignore" });
+  process.on("exit", () => google.kill());
+  for (let i = 0; i < 100; i++) { try { if ((await fetch(GOOGLE + "/_log")).ok) break; } catch (e) { /* 아직 */ } await sleep(50); }
+  const knobs = (o) => fetch(GOOGLE + "/_set", { method: "POST", body: JSON.stringify(o || {}) }).then((r) => r.text());
+  const seen = async () => (await (await fetch(GOOGLE + "/_log")).json()).log;
+  const writes = async () => (await seen()).filter((x) => x.method === "POST");
+  const test = async () => JSON.parse(String(await W.cloud_test()));
+  py.runPython("import sorigul\nsorigul.CLOUD_WAIT_SCALE = 0.002");
+  const finish = () => until(() => { const j = req("GET", "/api/state").json.ai_job; return j && ["done", "error", "cancelled"].includes(j.status) && j; }, "cloud job");
+  const start = async (rid, kinds, more) => { const r = req("POST", "/api/ai/start?id=" + rid + "&kinds=" + kinds + "&model=cloud" + (more || "")); if (r.code !== 200) return r; const j = await finish(); req("POST", "/api/ai/reset"); return j; };
+
+  // 긴 글(30,000자 넘게)이 든 기록
+  const lines = Array.from({ length: 900 }, (_, i) => ({ start: i * 5, end: i * 5 + 4, text: "달빛보드 시안 " + i + "번을 다시 그리고 예산은 김하늘 님이 확인하기로 했습니다." }));
+  const id = String(W.import_record(JSON.stringify({ title: "지어낸 긴 회의", duration: 4500, segments: lines })));
+  const text = req("GET", "/api/record?id=" + id).json.script;
+  ok(text.length > 30000, "cloud: a long made-up script");
+
+  let ai = req("GET", "/api/state?ai=1").json.ai;
+  ok(!ai.choices.some((c) => c.tag === "cloud") && ai.cloud.has_key === false && req("GET", "/api/settings").json.cloud.has_key === false, "cloud: hidden without a key");
+  ok((await start(id, "summary")).code === 400 && (await test())[0] === 400 && (await seen()).length === 0, "cloud: nothing is sent without a key");
+  let r = post("/api/cloud/key", { key: KEY });
+  ok(r.code === 200 && r.json.cloud.has_key === true && !r.text.includes(KEY), "cloud: the key is saved and never sent back");
+  ai = req("GET", "/api/state?ai=1").json.ai;
+  ok(ai.choices.some((c) => c.tag === "cloud") && ai.chosen === "onnx-community/test-model-ONNX", "cloud: shown with a key, the browser model stays the default");
+  const t = await test();
+  ok(t[0] === 200 && t[1].model === "gemini-3.10-flash" && t[1].cloud.models.length === 5 && !JSON.stringify(t).includes(KEY), "cloud: connection test lists the models");
+
+  await knobs();
+  const chats = calls.chat.length;
+  let j = await start(id, "summary,minutes,tasks");
+  ok(j.status === "done" && calls.chat.length === chats, "cloud: documents are written without the browser model: " + j.error);
+  let w = await writes();
+  ok(w.length === 3 && w.every((x) => JSON.parse(x.body).contents[0].parts[0].text.includes(text)), "cloud: the whole script goes once per document");
+  ok((await seen()).every((x) => x.headers["x-goog-api-key"] === KEY && !x.path.includes(KEY) && !x.body.includes(KEY)), "cloud: the key is only in the header");
+  let docs = req("GET", "/api/record?id=" + id).json.docs;
+  ok(docs.summary.text.startsWith("## 한눈에 보기") && docs.summary.model === "cloud:gemini-3.10-flash" && docs.tasks.text.split("\n").length === 2 && !docs.summary.text.includes("생각하는 글"), "cloud: documents are stored as usual");
+
+  // 기본으로 쓰기를 켜지 않으면 다른 일은 브라우저 안의 AI로
+  await knobs();
+  ok(post("/api/ask", { id, q: "시안은 언제까지인가요?" }).code === 200 && (await finish()).status === "done" && calls.chat.length > chats && (await seen()).length === 0, "cloud: questions stay in the browser");
+  req("POST", "/api/ai/reset");
+  post("/api/settings", { cloud_default: true });
+  ok(req("GET", "/api/state?ai=1").json.ai.chosen === "cloud", "cloud: chosen when switched on as the default");
+  const before = calls.chat.length;
+  ok(post("/api/ask", { id, q: "시안은 언제까지인가요?" }).code === 200 && (await finish()).status === "done" && calls.chat.length === before && (await writes()).length > 0, "cloud: then questions go to the cloud too");
+  req("POST", "/api/ai/reset");
+  post("/api/settings", { cloud_default: false });
+
+  await knobs({ rate: 2, delay: "30s", gone: ["gemini-3.8-flash"] });
+  j = await start(id, "summary");
+  ok(j.status === "done" && (await writes()).length === 3, "cloud: waits for the free limit and tries again");
+  py.runPython("sorigul.CLOUD_WAIT_SCALE = 1");
+  await knobs({ rate: 9, delay: "60s" });
+  req("POST", "/api/ai/start?id=" + id + "&kinds=summary&model=cloud");
+  ok((await until(() => { const x = req("GET", "/api/state").json.ai_job; return x.note && x; }, "waiting note")).note.includes("무료 한도 때문에"), "cloud: says why it waits");
+  req("POST", "/api/ai/cancel"); cloudJs.stop();
+  ok((await finish()).status === "cancelled", "cloud: cancel works while waiting");
+  req("POST", "/api/ai/reset");
+  await knobs({ slow: 20 });
+  req("POST", "/api/ai/start?id=" + id + "&kinds=summary&model=cloud");
+  while (!(await writes()).length) await sleep(20);
+  req("POST", "/api/ai/cancel"); cloudJs.stop();
+  ok((await finish()).status === "cancelled", "cloud: cancel cuts the connection");
+  req("POST", "/api/ai/reset");
+  await knobs({ safety: "answer" });
+  ok(/안전 기준/.test((await start(id, "summary")).error), "cloud: a blocked answer is explained");
+  await knobs({ key: "other" });
+  ok(/키를 받아 주지 않았어요/.test((await start(id, "summary")).error) && (await test())[0] === 400, "cloud: a refused key is explained");
+  google.kill(); await sleep(200);
+  ok(/연결하지 못했어요/.test((await start(id, "summary")).error), "cloud: no connection is explained");
+
+  // 키는 내보내는 것에도 일지에도 없고, 브라우저 저장소의 설정 파일 한 곳에만 있다
+  const out = ["/api/state?ai=1", "/api/settings", "/api/record?id=" + id, "/api/record/export?id=" + id, "/api/record/share.html?id=" + id, "/api/record/export.md?id=" + id, "/api/records", "/api/voices"].map((u) => req("GET", u).text).join("\n");
+  ok(!out.includes(KEY) && !JSON.stringify(calls.logs).includes(KEY) && !JSON.stringify(calls.marks).includes(KEY), "cloud: the key is in no answer, export, log or mark");
+  const dir = "/sorigul/기록/", files = py.FS.readdir(dir).filter((f) => !f.startsWith(".") && py.FS.isFile(py.FS.stat(dir + f).mode) && new TextDecoder().decode(py.FS.readFile(dir + f)).includes(KEY));
+  ok(files.join() === "_settings.json", "cloud: the key is in the settings file only: " + files.join());
+  ok(post("/api/cloud/key", { key: "" }).json.cloud.has_key === false && !req("GET", "/api/state?ai=1").json.ai.choices.some((c) => c.tag === "cloud") && !new TextDecoder().decode(py.FS.readFile(dir + "_settings.json")).includes(KEY), "cloud: removing the key hides the choice");
+  const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
+  ok(/L\.cloudBase\(window\.location, SEARCH\.get\("cloud_base"\)\) \+ path/.test(src) && /redirect: "error"/.test(src) && /name === "\/api\/cloud\/test"/.test(src) && /chat: chat,\n {4}cloud: cloud/.test(src), "cloud: backend.js sends only where lib.js allows");
+}
 
 console.log(pass + " passed, " + fail + " failed");
 process.exit(fail ? 1 : 0);

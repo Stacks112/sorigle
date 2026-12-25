@@ -10,7 +10,7 @@ General
 - Unknown record id or id not matching `^\d{8}-\d{6}-[0-9a-f]{6}$` -> 404 `{"error":"기록을 찾지 못했어요."}`.
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
-- `VERSION` = `"1.6.0"` (in `/api/ping` and `/api/state`).
+- `VERSION` = `"1.7.0"` (in `/api/ping` and `/api/state`).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -286,6 +286,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
   NOT VERIFIED on Windows: the download address, the signer name and the silent flags.
 - POST `/api/ai/start?id=&kinds=summary,minutes,tasks&model=<tag>[&form=<form>]` -> `{"ok":true,"id"}`; 400/404/409.
   `form` (요약 틀) is used only for the 요약; see "Summary forms" at the end.
+- 1.7.0 `model=cloud` runs the job on Google Gemini with the user's own key; see "Cloud AI" at the end.
 - POST `/api/ai/cancel`, `/api/ai/reset`, `/api/ai/launch`, `/api/ai/open-download` -> `{"ok":true}`.
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
 
@@ -1117,3 +1118,35 @@ Shown only while the app is open. `checkEvents()` runs from the existing state p
 `button.line-btn` on every row of `#script-rows` opens a field for that line's words (`lineOpen` / `lineEnd`). It is saved as a whole `script` through `/api/record/save`, so
 `follow_script` maps it: same stamps and speakers, one changed line, so the new words go to that line's segments and `script_edited_loose` stays false. Empty text is refused. Line breaks become
 spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the start of a line without its own mark get a space. Document records: one paragraph is one row; its page's segment follows.
+
+## Cloud AI (클라우드 AI, optional) — 1.7.0
+
+The user's own free Google Gemini key. The on-device AI stays the default. A job uses the cloud only when the request says
+`model=cloud` (or `"model": "cloud"` in the ask bodies), or when `cloud_default` is on and the request names no model.
+Speech-to-text never uses it.
+
+### POST /api/cloud/key   (JSON body `{"key": "..."}`, `""` removes it)
+`{"ok": true, "cloud": <cloud>}`; 400 `"키의 모양이 올바르지 않아요. …"`. Removing the key also clears `cloud_default`, the fixed model and the
+stored model list. The key is never sent back by any endpoint.
+
+### POST /api/cloud/test
+Lists the models with the stored key; no text is sent. `{"ok": true, "model": "<id that will be used>", "cloud": <cloud>}` or 400 with a Korean error.
+In the web version `backend.js` routes it to `sorigul_web.cloud_test()` because it has to wait for the network.
+
+### `cloud` (in GET/POST /api/settings and in the `ai` status of /api/state?ai=1)
+`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "models": [ids, in the order they are tried]}`.
+POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `cloud_model` (`"auto"` or an id).
+
+### Changes in the `ai` status and the `ai_job`
+- `ai.choices` has one more entry while a key is stored: `{"tag": "cloud", "name": "클라우드 AI (구글 Gemini)", "cloud": true, "ready": true, …}`.
+- `ai.chosen` is `"cloud"` only while `default_on`; `ai.device` is always the on-device choice. `cloud` is never stored as the last picked model.
+- `ai_job.model` is `"cloud"` for a cloud job; `ai_job.note` is a sentence to show while waiting for the free quota (else `""`).
+- `docs[kind].model` (and `model` of translations, quizzes, slides, texts to send, answers) is `"cloud:<model id>"`.
+
+### How it is done (`cloud_chat`)
+- One request per document up to `CLOUD_DIRECT_MAX` characters (`prompt_doc` as for short scripts; `roomy=True` only raises the size hints of long
+  recordings), the chunked path above that. `maxOutputTokens = max(8192, 6 × max_tokens)`, capped to the model's limit.
+- Models: `cloud_rank` over the list; 404, 403 (not about the key) and 429 with `limit: 0` move to the next, three at most, and the one that worked is kept for the session.
+- 429: waits `retryDelay` (default 20 s, at most 65 s) and tries again, six times; a per-day quota stops at once. 5xx waits the same way.
+- `auto_title` after a cloud document runs on the device unless `default_on`; it is skipped when that AI is not ready.
+- Test hooks: `SORIGUL_CLOUD_URL` (accepted only for 127.0.0.1/localhost), `SORIGUL_CLOUD_WAIT` (factor for the waits); web: `?cloud_base=` (only on a page opened from http://localhost or http://127.0.0.1).

@@ -1,7 +1,7 @@
 # 소리글 (Sorigul)
 
 녹음 파일을 **PC 안에서** 글로 받아쓰고, 그 글로 요약·회의록·담당자별 할 일까지 만드는 윈도우용 무료 프로그램입니다.
-녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다. 현재 버전은 **1.6.0** 입니다.
+녹음 파일과 받아쓴 글은 컴퓨터 밖으로 나가지 않습니다(사용자가 본인의 구글 키를 넣고 ‘클라우드 AI’를 직접 고른 때에만 받아쓴 글이 구글로 나갑니다. 아래 "클라우드 AI"). 현재 버전은 **1.7.0** 입니다.
 
 쓰는 사람은 개발 지식이 없는 일반 사용자입니다. 그래서 화면 글은 모두 쉬운 한국어이고, 설치는 압축을 풀고 `소리글 시작`을 두 번 누르는 것이 전부입니다.
 
@@ -58,6 +58,7 @@
   - **끊긴 받아쓰기 이어서 하기**: 받아쓰는 중에 프로그램이나 PC 가 꺼지면 다음에 열 때 홈에서 묻습니다(`기록/_unfinished.json`, 녹음은 `runtime/work/`). 스스로 다시 시작하지 않고, 이어서 하면 같은 선택지로 처음부터 받아씁니다. 여러 파일을 넣었을 때는 받아쓰던 파일 하나만 남습니다. 웹판은 예전처럼 `web/backend.js` 가 합니다. API 는 `docs/BACKEND_CONTRACT.md` "Unfinished transcription".
   - **끝나면 알림 받기**: 설정의 스위치(기본은 꺼짐). 20초 넘게 걸린 일이 끝났을 때 다른 창을 보고 있으면 시스템 알림을 한 번 보냅니다(`doneTick`). 웹판의 알림은 그대로 `web/backend.js` 에 있습니다.
 - (1.6.0) **설치판 1.6.0**: 1.5.0 뒤에 `sorigul.py`·`index.html` 에 넣은 것(위의 `(1.6.0)` 항목 모두)을 설치판 zip 에 담고 `VERSION` 을 1.6.0 으로 올렸습니다. 모두 설치판 서버(가짜 Whisper·가짜 Ollama)와 jsdom 화면으로 시험했고, 웹판 전용 코드(`web/`)에 기대는 것은 없습니다. 화면은 `http://127.0.0.1:<포트>/` 로 열어서 복사와 브라우저 알림에 필요한 조건(보안 컨텍스트)에 맞습니다. 윈도우에는 파이썬이 쓸 시간대 자료가 없어서 일정 파일은 서울·도쿄 같은 여름 시간 없는 곳만 바르게 바꿉니다(`t/test_events.py` 가 자료가 없는 모습으로 시험). 함께 고친 것: 윈도우에서 다른 곳이 잠깐 연 파일은 바꿔 놓거나 지우지 못하므로 1초쯤 다시 해 보고(`file_retry`), 지운 기록의 녹음은 화면이 바로 놓아줍니다(`releaseAudio`; 놓지 않으면 휴지통을 비워도 녹음이 남을 수 있음). **윈도우에서 돌려 보지는 못했습니다.** 웹판에만 있는 것: 위 1.5.0 항목에 적은 것과 ‘홈 화면에 추가’.
+- (1.7.0) **클라우드 AI (선택)**: 본인의 무료 키로 요약·회의록·할 일을 구글 Gemini 로 만드는 선택지. 기본은 늘 기기 안의 AI입니다. 아래 "클라우드 AI" 참고.
 
 아직 없는 것: 유튜브 링크 받아쓰기.
 
@@ -74,6 +75,7 @@
 | `docs/BACKEND_CONTRACT.md` | 서버 API 의 정확한 모양 (화면을 고칠 때 먼저 읽기) |
 | `t/` | API 시험, 묶음(zip) 만들기, 시험용 소리 파일. `t/test_cohere.py` + `t/cohere_stub/`(가짜 torch·transformers·torchaudio) 는 Cohere 엔진 시험, `t/test_speakers.py` 는 말한 사람 나누기와 회의록 말투 시험 |
 | `stub/fake_ollama.py` | 시험용 가짜 Ollama |
+| `stub/fake_gemini.py` | 시험용 가짜 구글 Gemini (클라우드 AI) |
 | `uitest/` | 화면 시험(jsdom), 서버 없이 보는 미리보기 만들기 |
 | `web/` | 설치 없는 **웹판** (설치판 화면과 뒷부분을 브라우저 안에서 돌림). 아래 "웹판" 참고 |
 
@@ -92,7 +94,7 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 247개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 249개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 342개 중 341개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
@@ -124,6 +126,8 @@ venv/bin/python -I t/test_askall.py                   # 모든 기록에 묻기:
 venv/bin/python -I t/test_memo_title.py               # 메모 반영과 AI 제목: 부탁, 제목 규칙, API (22개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_askall.py                   # 모든 기록에 묻기: 여러 기록에서 고르기, 표시 다듬기, 목록, 기록 없이 묻기, 이어서 묻기, API (30개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_rewrite.py                  # 보낼 글: 읽힐 글, 답 다듬기, 저장, API (12개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_cloud.py                    # 클라우드 AI: 모델 고르기, 한도에 걸렸을 때, 키가 새지 않는지 (가짜 구글, 28개, api_test2.sh 안에서도 돎)
+node uitest/run_cloud.js                              # 클라우드 AI 화면: 키 넣기, 고르기, 기본으로 쓰기, 기기 안의 AI가 없는 PC (가짜 구글): 37개
 bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(출력을 읽어서 확인)
 ```
 
@@ -133,7 +137,7 @@ bash t/run_api_test.sh                                # 1.1.0 때의 API 흐름(
 ## 웹판 (`web/`)
 
 설치 없이 브라우저에서 여는 소리글입니다. 설치판의 화면(`index.html`)과 뒷부분(`sorigul.py`)을 그대로 쓰고, 뒷부분은 브라우저 안의 파이썬(Pyodide)에서 돕니다.
-받아쓰기, 말한 사람 나누기, 요약·회의록·할 일, 폴더, 단어장, 자료 낱말, 예전 회의록 말투까지 브라우저 안에서 합니다. 녹음과 글은 브라우저 밖으로 나가지 않습니다.
+받아쓰기, 말한 사람 나누기, 요약·회의록·할 일, 폴더, 단어장, 자료 낱말, 예전 회의록 말투까지 브라우저 안에서 합니다. 녹음과 글은 브라우저 밖으로 나가지 않습니다(사용자가 ‘클라우드 AI’를 고른 때만 예외).
 설치판과 다른 점, 만드는 법, 확인하지 못한 것은 `web/README.md` 에 있습니다.
 
 ```bash
@@ -159,6 +163,18 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
   낱말 시각이 안 되면(torchaudio 등) 그 작업 동안은 시각 없이(`generate` + `decode`) 하고, 문장 시각은 글자 수로 나눕니다.
 - 시험은 진짜 모델 없이 합니다: `t/test_cohere.py` 가 `t/cohere_stub/` 의 가짜 모듈로 진짜 `CohereModel` 코드를 돌립니다.
   FAKE 서버에서는 `SORIGUL_FAKE_COHERE=1` 이면 설치된 것으로 칩니다.
+
+## 클라우드 AI (1.7.0, 선택)
+
+기본은 기기 안의 AI이고, 사용자가 고른 때에만 구글 Gemini 를 씁니다. 받아쓰기는 늘 기기 안에서 합니다.
+
+- **쓰는 법**: 설정의 ‘클라우드 AI (선택)’ → `무료 키 만들기`(Google AI Studio, `https://aistudio.google.com/apikey`)에서 키를 만들어 붙여 넣고 `저장` → 기록 화면의 AI 모델에서 ‘클라우드 AI (구글 Gemini)’를 고름.
+- **조심할 것**: 고르고 만들면 받아쓴 글이 구글 서버로 나갑니다. 구글의 약관에 따르면 무료 키로 보낸 글은 서비스를 고치는 데 쓰일 수 있고 사람이 읽을 수도 있습니다. 회사 기밀이나 개인 정보가 담긴 녹음에는 쓰지 마세요. 이 말은 설정에 늘 보이고, 고른 동안 단추 아래에도 한 줄이 보입니다.
+- **언제 쓰는가**: 요청이 `model=cloud` 라고 말한 때, 또는 설정의 ‘클라우드 AI를 기본으로 쓰기’(`cloud_default`, 기본은 꺼짐)를 켠 때뿐입니다. `cloud` 는 마지막에 고른 모델(`ai_model`)로 기억하지 않습니다(`remember_ai_model`). 꺼져 있으면 질문·번역·퀴즈·보낼 글·슬라이드·제목은 예전처럼 기기 안의 AI가 하고, 클라우드로 요약을 만든 뒤 저절로 짓는 제목도 기기 안의 AI로 짓습니다(준비돼 있지 않으면 건너뜀).
+- **글 만들기**: 받아쓴 글이 `CLOUD_DIRECT_MAX`(15만 자)까지면 문서 하나에 부탁 하나로 통째로 읽힙니다. 부탁은 짧은 녹음에 쓰던 것(`prompt_doc`)이고, 긴 녹음에서만 분량 한도를 늘립니다(`roomy`). 더 길면 예전처럼 나눠 읽습니다.
+- **모델**: 목록(`/v1beta/models`)을 받아 새 flash 부터 고릅니다(`cloud_rank`). 404 나 무료로 못 쓰는 모델이면 다음 것으로(세 개까지), 잠깐의 무료 한도면 알려 준 만큼 기다렸다가 여섯 번까지 다시 합니다. 하루 한도면 바로 알립니다.
+- **키**: 설치판은 `runtime/settings.json`, 웹판은 브라우저 저장소의 `기록/_settings.json` 의 `cloud_key` 한 칸에만 있습니다. 둘 다 어떤 내보내기에도 들어가지 않는 파일입니다. 화면에는 있는지만 알리고(`cloud_view`), 일지에서는 가리며(`mask_secrets`), 주소가 아니라 머리말 `x-goog-api-key` 로만 보냅니다. 보내는 곳은 구글 주소로 정해져 있고, 시험용 주소(`SORIGUL_CLOUD_URL`, 웹판은 `?cloud_base=`)는 이 기기 안(localhost)을 가리킬 때만 받습니다.
+- 시험: `t/test_cloud.py`, `uitest/run_cloud.js`, `web/test/backend.test.mjs`(모두 `stub/fake_gemini.py` 를 상대로). **진짜 구글 서버와 진짜 키로는 한 번도 돌려 보지 못했습니다**: 글의 품질, 걸리는 시간, 실제 무료 한도의 오류 모양, 브라우저에서 바로 부를 때의 허용(CORS), 휴대폰 화면에서 설정의 모양을 확인하지 못했습니다.
 
 ## 말한 사람 나누기 (1.4.0)
 
@@ -211,7 +227,7 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 ## 지켜야 할 것
 
 - **우리 제품입니다.** 다른 서비스의 이름, 로고, 문구, 화면을 그대로 베끼지 않습니다. 이름은 소리글, 색은 잎 초록(`--leaf`)과 점토색(`--clay`).
-- **밖으로 내보내지 않습니다.** 녹음, 글, 요약은 PC 밖으로 나가지 않습니다. 통신은 첫 설치와 모델 내려받기뿐입니다. 통계 수집·외부 스크립트·외부 글꼴을 넣지 않습니다.
+- **밖으로 내보내지 않습니다.** 녹음, 글, 요약은 PC 밖으로 나가지 않습니다. 통신은 첫 설치와 모델 내려받기뿐입니다. 하나뿐인 예외는 사용자가 직접 키를 넣고 고른 클라우드 AI(1.7.0)이고, 저절로 켜지거나 기본이 되게 하지 않습니다. 통계 수집·외부 스크립트·외부 글꼴을 넣지 않습니다.
 - **쉬운 말.** 화면 글은 해요체의 쉬운 한국어. 사용자는 개발자가 아닙니다.
 - 사용자 글·AI 가 쓴 글을 `innerHTML` 로 넣지 않습니다 (DOM API / `textContent`).
 - 서버는 127.0.0.1 에서만 듣고, Host/Origin 을 확인하고, 기록 id 는 정규식으로 검사합니다. 새 주소를 만들 때도 똑같이 합니다.

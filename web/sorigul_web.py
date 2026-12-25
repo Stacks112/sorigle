@@ -6,6 +6,7 @@
 
 - 스레드가 없으므로, 오래 걸리는 일(받아쓰기, 말한 사람 나누기, AI 글 만들기)은 asyncio 작업으로 돌립니다.
 - 받아쓰기 / 말한 사람 나누기 / AI 는 브라우저 엔진(JS, backend.js 의 BRIDGE)이 합니다.
+  클라우드 AI(사용자가 고른 때에만)의 통신은 backend.js 의 cloud 가 하고, 모델 고르기·기다리기·답 읽기는 설치판 함수의 쌍둥이가 한다.
   엔진이 끝나면 마무리(기록 만들기, 글 다듬기, 참석자 붙이기)는 설치판 함수가 그대로 합니다.
 - AI 글 만들기(run_ai_job, make_notes)는 설치판 소스를 읽어 'await' 만 끼워 넣은 쌍둥이를 만들어 씁니다.
   그래서 설치판의 순서와 문구가 바뀌면 웹판도 같이 바뀝니다. (끼워 넣을 자리를 못 찾으면 바로 오류를 냅니다.)
@@ -241,7 +242,60 @@ async def web_run_spk_job(job):
 # ----------------------------------------------------------------------------
 # AI 글 만들기 (요약, 회의록, 할 일)
 # ----------------------------------------------------------------------------
+async def web_cloud_call(job, method, path, payload=None, on_line=None):
+    """설치판 cloud_call 과 같은 약속: (상태 코드, 답). 통신은 브라우저의 fetch 가 한다 (backend.js 의 cloud)."""
+    key = S.cloud_key()
+    if not key:
+        raise S.UserError(S.CLOUD_NO_KEY)
+    began = []
+
+    def on_text(line):
+        began.append(1)
+        if on_line is not None:
+            on_line(str(line))
+
+    cb = _proxy(on_text)
+    try:
+        res = await _call("cloud", method, path, key, "" if payload is None else json.dumps(payload, ensure_ascii=False),
+                          on_line is not None, cb)
+    finally:
+        _unproxy(cb)
+    if job is not None and job.cancel.is_set() or res.get("cancelled"):
+        raise S.Cancelled()
+    if not res.get("ok"):
+        raise S.UserError(S.CLOUD_CUT if began else S.CLOUD_OFFLINE)
+    try:
+        data = json.loads(res.get("body") or "{}")
+    except ValueError:
+        data = {}
+    return int(res.get("status") or 0), data if isinstance(data, dict) else {}
+
+
+async def web_cloud_wait(job, sec):
+    end = time.time() + sec * S.CLOUD_WAIT_SCALE
+    while True:
+        if job.cancel.is_set():
+            raise S.Cancelled()
+        left = end - time.time()
+        if left <= 0:
+            return
+        await asyncio.sleep(min(0.25, left))
+
+
+def _no_sockets(*_args, **_kw):
+    raise S.UserError(S.CLOUD_OFFLINE)      # 브라우저 안의 파이썬은 스스로 통신하지 못한다
+
+
+async def cloud_test():
+    """'연결 확인' (/api/cloud/test). 통신을 기다려야 해서 backend.js 가 handle 대신 이것을 부른다. [상태 코드, 답] 의 JSON."""
+    code, body = await S.web_cloud_test()
+    _persist()
+    return json.dumps([code, body], ensure_ascii=False)
+
+
 async def web_ai_chat(job, prompt, max_tokens, live=True, turns=()):
+    if S.is_cloud(job):
+        return await S.web_cloud_chat(job, prompt, max_tokens, live, turns)
     buf = []
     before = job.status
 
@@ -582,10 +636,10 @@ def install(bridge):
     BRIDGE = bridge
     _REAL.update(run_job=S.run_job, run_spk_job=S.run_spk_job)
     S.threading = _Threading()
-    S.log = lambda *parts: bridge.log(" ".join(str(p) for p in parts))
+    S.log = lambda *parts: bridge.log(S.mask_secrets(" ".join(str(p) for p in parts)))
     S.WORK_DIR = Path("/tmp/sorigul-work")
     S.RESULT_DIR = Path("/tmp/sorigul-results")
-    S.SETTINGS_PATH = S.RECORDS_DIR / "_settings.json"
+    S.SETTINGS_PATH = S.RECORDS_DIR / "_settings.json"     # 클라우드 AI의 키도 여기에만 있다. 이 파일은 어떤 내보내기에도 들어가지 않는다
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
     S.part_saved = _persist         # 글 만들기의 조각 하나를 마칠 때마다 브라우저 저장소에 옮긴다 (탭이 잠들어도 거기까지는 남게)
@@ -603,6 +657,15 @@ def install(bridge):
     S.ai_pull = lambda job: None        # 모델은 처음 글을 만들 때 엔진이 받아 온다
     S.refresh_ai_status = web_refresh_ai_status
     S.web_ai_chat = web_ai_chat
+    # 클라우드 AI: 통신과 기다리기만 바꿔 끼운다
+    S.cloud_call = _no_sockets
+    S.web_cloud_call = web_cloud_call
+    S.web_cloud_wait = web_cloud_wait
+    S.web_cloud_candidates = _async_twin(S.cloud_candidates, [("cloud_call(job, ", "await web_cloud_call(job, ")])
+    S.web_cloud_chat = _async_twin(S.cloud_chat, [
+        ("cloud_candidates(job)", "await web_cloud_candidates(job)"), ("cloud_call(job, ", "await web_cloud_call(job, "),
+        ("cloud_wait(job, ", "await web_cloud_wait(job, ")])
+    S.web_cloud_test = _async_twin(S.cloud_test, [("cloud_call(None, ", "await web_cloud_call(None, ")])
     S.web_make_notes = _async_twin(S.make_notes, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_digest = _async_twin(S.make_digest, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_todo = _async_twin(S.make_todo, [("ai_chat(job, ", "await web_ai_chat(job, ")])

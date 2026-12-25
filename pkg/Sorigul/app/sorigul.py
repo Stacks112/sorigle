@@ -4,7 +4,8 @@
 내 컴퓨터 안에서만 돌아가는 작은 웹 서버를 띄우고, 브라우저 창을 화면으로 씁니다.
 음성 인식은 공개 모델(Whisper)을 faster-whisper 로 돌립니다.
 요약·회의록·할 일은 이 컴퓨터에 설치한 무료 AI 프로그램(Ollama)에게 시킵니다.
-녹음 파일과 글은 밖으로 나가지 않습니다.
+녹음 파일은 밖으로 나가지 않습니다. 글도 나가지 않습니다. 다만 사용자가 본인의 구글 키를 넣고
+'클라우드 AI'를 직접 고른 때에는 받아쓴 글을 구글(Gemini)로 보냅니다 (1.7.0, cloud_chat).
 """
 import collections
 import datetime
@@ -26,6 +27,7 @@ import sys
 import threading
 import time
 import traceback
+import types
 import unicodedata
 import urllib.parse
 import urllib.request
@@ -37,7 +39,7 @@ from pathlib import Path
 
 APP_NAME = "소리글"
 APP_ID = "sorigul"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 
 APP_DIR = Path(__file__).resolve().parent
 BASE_DIR = APP_DIR.parent
@@ -83,8 +85,20 @@ MAX_UPLOAD = 8 * 1024 ** 3
 _log_lock = threading.Lock()
 
 
+_secrets = set()        # 일지에 적히면 안 되는 말 (클라우드 AI의 키). cloud_key 가 읽을 때 넣는다
+_SECRET_RE = re.compile(r"AIza[0-9A-Za-z_\-]{10,}")
+
+
+def mask_secrets(text):
+    """일지에 적을 글에서 키를 가린다. 오류 글에 키가 섞여 들어와도 남지 않게, log 가 모든 줄에 쓴다."""
+    text = str(text)
+    for k in list(_secrets):
+        text = text.replace(k, "(키)")
+    return _SECRET_RE.sub("(키)", text)
+
+
 def log(*parts):
-    line = time.strftime("%Y-%m-%d %H:%M:%S ") + " ".join(str(p) for p in parts)
+    line = time.strftime("%Y-%m-%d %H:%M:%S ") + mask_secrets(" ".join(str(p) for p in parts))
     with _log_lock:
         try:
             RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
@@ -3109,7 +3123,8 @@ def get_settings():
     except UserError:
         heads = []
     return {"theme": theme, "keep_audio": keep, "minutes_style": style[:MINUTES_STYLE_MAX], "ai_speed": speed,
-            "summary_heads": heads, "ai_title": d.get("ai_title") is not False, "doc_lang": doc_lang(d.get("doc_lang"))}
+            "summary_heads": heads, "ai_title": d.get("ai_title") is not False, "doc_lang": doc_lang(d.get("doc_lang")),
+            "cloud": cloud_view(d)}     # 키는 절대 넣지 않는다: 있는지만 알린다
 
 
 def update_settings(change):
@@ -3285,8 +3300,14 @@ def ai_status_view():
     chosen = settings.get("ai_model") or ""
     if not any(c["tag"] == chosen for c in choices):
         chosen = default_ai_model(have)
+    device = chosen         # 이 기기 안의 AI 가운데 고른 것
+    if cloud_key(settings):     # 클라우드 AI는 키를 넣어 둔 때에만 보인다
+        choices.append({"tag": CLOUD, "name": CLOUD_NAME, "gb": None, "ram": None, "note": CLOUD_NOTE, "ready": True,
+                        "recommended": False, "cloud": True})
+        if cloud_default(settings):
+            chosen = CLOUD
     return {"running": st["running"], "installed": st["installed"], "version": st["version"],
-            "choices": choices, "chosen": chosen, "ram_gb": _ram_gb, "known": st["checked"] > 0,
+            "choices": choices, "chosen": chosen, "device": device, "cloud": cloud_view(settings), "ram_gb": _ram_gb, "known": st["checked"] > 0,
             "install": _ai_install.snapshot() if _ai_install else None,
             "can_install": IS_WINDOWS or bool(FAKE_INSTALL)}
 
@@ -3330,6 +3351,417 @@ def start_ollama():
         if refresh_ai_status()["running"]:
             return True
     return False
+
+
+# ----------------------------------------------------------------------------
+# 클라우드 AI (1.7.0, 선택): 사용자가 직접 만든 구글 Gemini 의 무료 키로 구글의 큰 AI를 쓴다
+#   기본은 늘 이 기기 안의 AI다. 받아쓴 글이 구글 서버로 나가므로, 요청이 model=cloud 라고 분명히 말하거나
+#   사용자가 '클라우드 AI를 기본으로 쓰기'(cloud_default, 기본은 꺼짐)를 켠 때에만 쓴다. 받아쓰기는 언제나 기기 안에서 한다.
+#   키는 설정 파일의 cloud_key 한 칸에만 있다. 화면·내보내기·일지에 넣지 않고(cloud_view, mask_secrets),
+#   주소가 아니라 머리말(x-goog-api-key)로만 보낸다.
+#   웹판은 cloud_chat 등의 쌍둥이를 만들어 쓰고, 통신(cloud_call)과 기다리기(cloud_wait)만 바꿔 끼운다 (sorigul_web.py).
+# ----------------------------------------------------------------------------
+CLOUD = "cloud"             # AI 모델 고르기에서 쓰는 이름
+CLOUD_NAME = "클라우드 AI (구글 Gemini)"
+CLOUD_NOTE = "본인의 무료 키로 구글의 큰 AI를 써요. 받아쓴 글이 구글 서버로 나가요"
+CLOUD_HOST = "https://generativelanguage.googleapis.com"
+CLOUD_MODEL_FALLBACK = "gemini-3.8-flash"   # 모델 목록을 받지 못했을 때
+CLOUD_DIRECT_MAX = 150000   # 이 글자 수까지는 받아쓴 글을 통째로 읽힌다 (문서 하나에 부탁 하나)
+CLOUD_ROOMY_CHARS = 15000   # 이보다 길거나 한 시간이 넘으면 요약과 할 일의 분량 한도를 늘린다
+CLOUD_DOC_TOKENS = 5000     # 그때의 문서 길이(토큰)
+CLOUD_MIN_OUT = 8192        # 큰 AI는 생각하는 데에도 토큰을 쓰므로 답의 길이를 넉넉히 준다
+CLOUD_TRIES = 3             # 한 부탁에 써 보는 모델 수
+CLOUD_WAITS = 6             # 무료 한도 때문에 기다렸다 다시 하는 횟수
+CLOUD_WAIT_SEC = 20.0       # 얼마나 기다릴지 알려 주지 않았을 때
+CLOUD_WAIT_MAX = 65.0
+CLOUD_TIMEOUT = 300         # 답이 이만큼(초) 끊기면 그만둔다. 긴 글은 첫 글자가 나올 때까지 오래 걸린다
+CLOUD_KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{8,300}\Z")
+CLOUD_ID_RE = re.compile(r"^gemini-[a-z0-9.\-]{1,80}\Z")
+CLOUD_SKIP = ("image", "tts", "live", "transcribe", "omni", "embedding", "robotics", "preview", "audio", "banana", "exp")
+try:
+    CLOUD_WAIT_SCALE = max(0.0, float(os.environ.get("SORIGUL_CLOUD_WAIT", "1")))   # 시험용: 기다리는 시간에 곱한다
+except ValueError:
+    CLOUD_WAIT_SCALE = 1.0
+
+CLOUD_NO_KEY = "클라우드 AI를 쓰려면 설정의 ‘클라우드 AI’에서 구글의 무료 키를 먼저 넣어 주세요."
+CLOUD_KEY_ODD = "키의 모양이 올바르지 않아요. 구글에서 만든 키를 빠짐없이 그대로 붙여 넣어 주세요."
+CLOUD_BAD_KEY = "구글이 이 키를 받아 주지 않았어요. 설정의 ‘클라우드 AI’에서 키를 다시 넣어 주세요."
+CLOUD_OFFLINE = "구글 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요. 인터넷 없이 하려면 기기 안의 AI를 골라 주세요."
+CLOUD_CUT = "구글에서 답을 받는 도중에 연결이 끊겼어요. 인터넷 연결을 확인하고 다시 해 주세요."
+CLOUD_QUOTA = "오늘 쓸 수 있는 구글의 무료 한도를 다 쓴 것 같아요. 내일 다시 하거나, 기기 안의 AI를 골라서 만들어 주세요."
+CLOUD_BUSY = "지금 구글의 AI가 붐벼서 답을 받지 못했어요. 잠시 뒤에 다시 하거나, 기기 안의 AI를 골라 주세요."
+CLOUD_NO_MODEL = "이 키로 쓸 수 있는 구글 모델을 찾지 못했어요. 설정에서 모델을 ‘자동’으로 두고 다시 하거나, 기기 안의 AI를 골라 주세요."
+CLOUD_BLOCKED = "구글의 안전 기준에 걸려 답을 받지 못했어요. 이 글은 기기 안의 AI로 만들어 주세요."
+CLOUD_EMPTY = "구글의 AI가 빈 답을 돌려줬어요. 다시 해 보거나, 기기 안의 AI를 골라 주세요."
+CLOUD_FAILED = "구글의 AI로 글을 만들지 못했어요. 잠시 뒤에 다시 하거나, 기기 안의 AI를 골라 주세요."
+CLOUD_WAIT_NOTE = "구글의 무료 한도 때문에 잠깐 기다리는 중이에요."
+CLOUD_BUSY_NOTE = "구글의 AI가 붐벼서 잠깐 기다리는 중이에요."
+
+_cloud = {"models": None, "limits": {}, "good": ""}     # 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 잘 된 모델
+
+
+def cloud_base():
+    """보내는 곳은 구글로 정해져 있다. 시험용 주소(SORIGUL_CLOUD_URL)는 이 PC 안을 가리킬 때만 받는다."""
+    u = os.environ.get("SORIGUL_CLOUD_URL") or ""
+    if u:
+        try:
+            p = urllib.parse.urlsplit(u)
+            if p.scheme in ("http", "https") and p.hostname in ("127.0.0.1", "localhost") and not p.username:
+                return "%s://%s:%d" % (p.scheme, p.hostname, p.port or (443 if p.scheme == "https" else 80))
+        except ValueError:
+            pass
+    return CLOUD_HOST
+
+
+def cloud_key(d=None):
+    d = load_settings() if d is None else d
+    k = d.get("cloud_key")
+    if not isinstance(k, str) or not CLOUD_KEY_RE.match(k):
+        return ""
+    _secrets.add(k)
+    return k
+
+
+def save_cloud_key(key):
+    """키를 넣거나("") 지운다. 지우면 모델 목록과 '기본으로 쓰기'도 함께 지운다."""
+    key = key.strip() if isinstance(key, str) else None
+    if key is None or (key and not CLOUD_KEY_RE.match(key)):
+        raise UserError(CLOUD_KEY_ODD)
+    with _settings_lock:
+        d = load_settings()
+        old = cloud_key(d)
+        if key != old:
+            d.pop("cloud_models", None)
+        if key:
+            _secrets.add(key)       # 저장하다 난 오류의 글에도 남지 않게 먼저
+            d["cloud_key"] = key
+        else:
+            for k in ("cloud_key", "cloud_default", "cloud_model", "cloud_models"):
+                d.pop(k, None)
+        save_settings(d)
+    cloud_forget()
+
+
+def cloud_forget():
+    _cloud.update(models=None, limits={}, good="")
+
+
+def cloud_default(d=None):
+    """사용자가 '클라우드 AI를 기본으로 쓰기'를 켜 두었는가 (키가 있을 때만)."""
+    d = load_settings() if d is None else d
+    return d.get("cloud_default") is True and bool(cloud_key(d))
+
+
+def cloud_view(d=None):
+    """화면에 알리는 것. 키는 넣지 않는다."""
+    d = load_settings() if d is None else d
+    fixed, ids = d.get("cloud_model"), d.get("cloud_models")
+    return {"has_key": bool(cloud_key(d)), "model": fixed if isinstance(fixed, str) and CLOUD_ID_RE.match(fixed) else "auto",
+            "default_on": cloud_default(d),
+            "models": [x for x in ids if isinstance(x, str) and CLOUD_ID_RE.match(x)][:60] if isinstance(ids, list) else []}
+
+
+def is_cloud(job):
+    return getattr(job, "model", "") == CLOUD
+
+
+def made_model(job):
+    """만든 글에 적어 두는 모델 이름. 클라우드 AI면 'cloud:<구글 모델 이름>'."""
+    return "%s:%s" % (CLOUD, job.cloud_model or "gemini") if is_cloud(job) else job.model
+
+
+def remember_ai_model(model):
+    """마지막에 고른 모델을 기억한다. 클라우드 AI는 기억하지 않는다: 기본으로 쓸지는 설정의 스위치로만 정한다."""
+    if model != CLOUD:
+        update_settings({"ai_model": model})
+
+
+def bad_ai_model(model):
+    """이 모델로 시작할 수 없는 까닭 (없으면 "")."""
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model or ""):
+        return "AI 모델 이름이 올바르지 않아요."
+    return CLOUD_NO_KEY if model == CLOUD and not cloud_key() else ""
+
+
+def ready_ai(job):
+    """글을 쓰기 전의 준비. 기기 안의 AI면 켜고 모델이 없으면 내려받는다. 클라우드 AI는 키만 있으면 된다."""
+    if is_cloud(job):
+        if not cloud_key():
+            raise UserError(CLOUD_NO_KEY)
+        return
+    if not start_ollama():
+        raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
+    if not model_present(job.model, set(refresh_ai_status()["models"])):
+        ai_pull(job)
+
+
+def ready_device_model():
+    """지금 바로 쓸 수 있는 기기 안의 모델 (켜져 있고 이미 받아 둔 것). 없으면 ""."""
+    st = refresh_ai_status()
+    tag = ai_status_view()["device"]
+    return tag if st["running"] and model_present(tag, set(st["models"])) else ""
+
+
+def cloud_rank(models):
+    """모델 목록(API 의 models)에서 글을 쓸 수 있는 것만 골라 써 볼 차례대로: flash(새 판부터), flash-lite, 나머지."""
+    ids = []
+    for m in models or []:
+        if not isinstance(m, dict) or "generateContent" not in (m.get("supportedGenerationMethods") or []):
+            continue
+        mid = re.sub(r"^models/", "", str(m.get("name") or ""))
+        if CLOUD_ID_RE.match(mid) and not any(w in mid for w in CLOUD_SKIP) and mid not in ids:
+            ids.append(mid)
+
+    def rank(mid):
+        v = re.search(r"\d+(?:\.\d+)?", mid[len("gemini-"):])
+        nums = [int(x) for x in v.group(0).split(".")] if v else [0]
+        group = 2 if "flash" not in mid else 1 if "lite" in mid else 0
+        return (group, -nums[0], -(nums[1] if len(nums) > 1 else 0), len(mid), mid)
+    return sorted(ids, key=rank)
+
+
+def cloud_limits(models):
+    out = {}
+    for m in models or []:
+        n = m.get("outputTokenLimit") if isinstance(m, dict) else None
+        if isinstance(n, int) and n > 0:
+            out[re.sub(r"^models/", "", str(m.get("name") or ""))] = n
+    return out
+
+
+def cloud_line(line):
+    """흘러오는 답(SSE)의 한 줄을 읽는다. 'data: {…}' 줄이 아니면 None."""
+    line = str(line).strip()
+    if not line.startswith("data:"):
+        return None
+    try:
+        item = json.loads(line[5:])
+    except ValueError:
+        return None
+    return item if isinstance(item, dict) else None
+
+
+def cloud_error(data):
+    """오류 답 {"error": {...}} 의 (메시지, 상태 이름, 자세한 것 목록)."""
+    e = data.get("error") if isinstance(data, dict) else None
+    e = e if isinstance(e, dict) else {}
+    details = e.get("details")
+    return str(e.get("message") or ""), str(e.get("status") or ""), [x for x in details if isinstance(x, dict)] if isinstance(details, list) else []
+
+
+def cloud_why(status, data):
+    """답이 오지 않은 까닭. key: 키가 틀림, next: 이 모델은 못 씀, zero: 이 모델은 무료로 못 씀, day: 하루 한도,
+    rate: 잠깐의 한도, busy: 구글 쪽이 붐빔, other: 그 밖."""
+    msg, name, details = cloud_error(data)
+    low = msg.lower()
+    if status == 401 or (status in (400, 403) and ("api key" in low or "api_key" in json.dumps(details).lower()
+                                                   or "unregistered callers" in low)):
+        return "key"
+    if status in (403, 404):
+        return "next"
+    if status == 429:
+        if re.search(r"limit:\s*0(?![\d.])", low) or re.search(r"free[ _-]?tier[^.]{0,40}not (?:available|supported)", low):
+            return "zero"
+        quota = " ".join(str(v.get("quotaId") or "") for x in details for v in (x.get("violations") or []) if isinstance(v, dict))
+        return "day" if "PerDay" in quota else "rate"
+    return "busy" if status in (500, 502, 503, 504) else "other"
+
+
+def cloud_delay(data):
+    """얼마나 기다리라고 했는지(초). 알려 주지 않았으면 20초, 아무리 길어도 65초."""
+    for x in cloud_error(data)[2]:
+        m = re.match(r"^(\d+(?:\.\d+)?)s$", str(x.get("retryDelay") or ""))
+        if m:
+            return min(CLOUD_WAIT_MAX, max(1.0, float(m.group(1))))
+    return CLOUD_WAIT_SEC
+
+
+def cloud_contents(turns, prompt):
+    """보낼 말 (이어서 묻기면 앞의 대화까지)."""
+    msgs = ask_turn_messages(turns) + [{"role": "user", "content": prompt}]
+    return [{"role": "model" if m["role"] == "assistant" else "user", "parts": [{"text": m["content"]}]} for m in msgs]
+
+
+def cloud_wait(job, sec):
+    """기다린다. 그만하기를 누르면 바로 멈춘다."""
+    if job.cancel.wait(sec * CLOUD_WAIT_SCALE):
+        raise Cancelled()
+
+
+def cloud_call(job, method, path, payload=None, on_line=None):
+    """구글에 한 번 묻는다: (상태 코드, 답). on_line 을 주면 잘 된 답은 줄마다 넘기고 {} 를 돌려준다.
+    연결이 안 되면 UserError. job 이 있으면 그만하기로 바로 끊는다."""
+    key = cloud_key()
+    if not key:
+        raise UserError(CLOUD_NO_KEY)
+    u = urllib.parse.urlsplit(cloud_base())
+    make = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    conn = make(u.hostname, u.port, timeout=20)
+    began = False
+    try:
+        conn.connect()
+        conn.sock.settimeout(CLOUD_TIMEOUT if job is not None else 30)
+        if job is not None:
+            job.conn = types.SimpleNamespace(sock=conn.sock)    # AiJob.stop 이 이 소켓을 닫아 기다리는 읽기를 깨운다
+            if job.cancel.is_set():
+                raise Cancelled()
+        headers = {"x-goog-api-key": key}
+        body = None
+        if payload is not None:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body=body, headers=headers)
+        resp = conn.getresponse()
+        if resp.status == 200 and on_line is not None:
+            began = True
+            while True:
+                line = resp.readline()
+                if job is not None and job.cancel.is_set():
+                    raise Cancelled()
+                if not line:
+                    return 200, {}
+                on_line(line.decode("utf-8", "replace"))
+        raw = resp.read(8_000_000).decode("utf-8", "replace")
+        if job is not None and job.cancel.is_set():
+            raise Cancelled()
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = {}
+        return resp.status, data if isinstance(data, dict) else {}
+    except (OSError, http.client.HTTPException) as e:
+        if job is not None and job.cancel.is_set():
+            raise Cancelled()
+        log("cloud connection failed:", type(e).__name__, e)
+        raise UserError(CLOUD_CUT if began else CLOUD_OFFLINE)
+    finally:
+        if job is not None:
+            job.conn = None
+        conn.close()
+
+
+def cloud_listed(data):
+    """받은 모델 목록을 기억하고, 써 볼 차례대로의 이름을 돌려준다."""
+    ids = cloud_rank(data.get("models"))
+    _cloud.update(models=ids, limits=cloud_limits(data.get("models")))
+    if ids != load_settings().get("cloud_models"):
+        update_settings({"cloud_models": ids})
+    return ids
+
+
+def cloud_candidates(job):
+    """이번 부탁에 써 볼 모델들: 이미 잘 된 것, 설정에서 고른 것, 목록에서 고른 차례."""
+    if _cloud["models"] is None:
+        try:
+            status, data = cloud_call(job, "GET", "/v1beta/models?pageSize=1000")
+            if status == 200:
+                cloud_listed(data)
+            else:
+                log("cloud models failed:", status, cloud_error(data)[1])
+                if cloud_why(status, data) == "key":
+                    raise UserError(CLOUD_BAD_KEY)
+        except UserError as e:      # 목록만 못 받은 것이면 정해 둔 이름으로 해 본다
+            if str(e) in (CLOUD_BAD_KEY, CLOUD_NO_KEY):
+                raise
+    fixed = cloud_view()["model"]
+    ids = [_cloud["good"], "" if fixed == "auto" else fixed] + (_cloud["models"] or [CLOUD_MODEL_FALLBACK])
+    return list(dict.fromkeys(x for x in ids if x))[:CLOUD_TRIES]
+
+
+def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
+    """ai_chat 과 같은 일을 구글의 AI로 한다."""
+    system, prompt = ai_prompt(job, prompt)
+    contents = cloud_contents(turns, prompt)
+    models = cloud_candidates(job)
+    got = {}
+
+    def on_line(line):
+        item = cloud_line(line)
+        if item is None:
+            return
+        if item.get("error"):
+            got["error"] = item
+        if (item.get("promptFeedback") or {}).get("blockReason"):
+            got["blocked"] = True
+        cand = (item.get("candidates") or [{}])[0]
+        got["finish"] = cand.get("finishReason") or got["finish"]
+        # 생각하는 글(thought)은 답이 아니다
+        piece = "".join(p.get("text") or "" for p in (cand.get("content") or {}).get("parts") or [] if p.get("thought") is not True)
+        if piece:
+            got["text"].append(piece)
+            if live:
+                job.set(text="".join(got["text"]))
+
+    tried, waits, boost = 0, 0, 1
+    while True:
+        model = models[tried]
+        limit = _cloud["limits"].get(model)
+        cap = max(CLOUD_MIN_OUT, int(max_tokens) * 6) * boost
+        got.update(text=[], finish="", blocked=False, error=None)
+        status, data = cloud_call(job, "POST", "/v1beta/models/%s:streamGenerateContent?alt=sse" % model, {
+            "system_instruction": {"parts": [{"text": system}]}, "contents": contents,
+            "generationConfig": {"maxOutputTokens": min(cap, limit) if limit else cap}}, on_line)
+        if status == 200 and got["error"]:      # 답을 흘려보내다가 알린 오류
+            data = got["error"]
+            code = (data.get("error") or {}).get("code") if isinstance(data.get("error"), dict) else None
+            status = code if isinstance(code, int) and code != 200 else 500
+        if status != 200:
+            why = cloud_why(status, data)
+            msg, name, _details = cloud_error(data)
+            log("cloud failed:", model, status, name, why, msg[:200])
+            if why == "key":
+                raise UserError(CLOUD_BAD_KEY)
+            if why in ("next", "zero"):
+                tried += 1
+                if tried >= len(models):
+                    raise UserError(CLOUD_NO_MODEL)
+                continue
+            if why == "day":
+                raise UserError(CLOUD_QUOTA)
+            if why == "other":
+                raise UserError(CLOUD_FAILED)
+            waits += 1
+            if waits > CLOUD_WAITS:
+                raise UserError(CLOUD_QUOTA if why == "rate" else CLOUD_BUSY)
+            job.set(note=CLOUD_WAIT_NOTE if why == "rate" else CLOUD_BUSY_NOTE)
+            try:
+                cloud_wait(job, cloud_delay(data))
+            finally:
+                job.set(note="")
+            continue
+        text = clean_ai_text("".join(got["text"]))
+        if got["blocked"] or got["finish"] in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"):
+            log("cloud blocked:", model, got["finish"])
+            raise UserError(CLOUD_BLOCKED)
+        if got["finish"] == "MAX_TOKENS":
+            log("cloud answer hit the length limit:", model, cap, len(text))
+            if not text and boost == 1 and not (limit and cap >= limit):    # 생각만 하다가 끝났다: 한 번만 더 길게
+                boost = 2
+                continue
+        if not text:
+            raise UserError(CLOUD_EMPTY)
+        if not got["finish"]:       # 끝났다는 말이 없이 끊긴 답은 쓰다 만 글이다
+            raise UserError(CLOUD_CUT)
+        _cloud["good"] = model
+        job.cloud_model = model
+        return text
+
+
+def cloud_test():
+    """'연결 확인': 넣어 둔 키로 모델 목록을 받아 본다. (상태 코드, 답). 글은 보내지 않는다."""
+    try:
+        status, data = cloud_call(None, "GET", "/v1beta/models?pageSize=1000")
+        if status != 200:
+            log("cloud test failed:", status, cloud_error(data)[1])
+            why = cloud_why(status, data)
+            raise UserError(CLOUD_BAD_KEY if why == "key" else CLOUD_QUOTA if status == 429 else CLOUD_BUSY if why == "busy" else CLOUD_FAILED)
+        ids = cloud_listed(data)
+        if not ids:
+            raise UserError(CLOUD_NO_MODEL)
+        view = cloud_view()
+        return 200, {"ok": True, "model": ids[0] if view["model"] == "auto" else view["model"], "cloud": view}
+    except UserError as e:
+        return 400, {"error": str(e)}
 
 
 # ----------------------------------------------------------------------------
@@ -3599,7 +4031,9 @@ class AiJob:
         self.doc_lang = doc_lang(lang)      # 요약·회의록·할 일을 쓰는 언어 (시작할 때의 것으로 끝까지 간다)
         self.rid = rid
         self.kinds = list(kinds)
-        self.model = model
+        self.model = model        # 클라우드 AI면 "cloud"
+        self.cloud_model = ""     # 클라우드 AI: 실제로 답한 구글 모델의 이름
+        self.note = ""            # 화면에 잠깐 보일 말 (무료 한도 때문에 기다리는 중 등)
         self.form = form if form in SUMMARY_FORMS else "meeting"     # 요약 틀 (요약에만 쓴다)
         self.heads = get_settings()["summary_heads"] if self.form == "custom" else []   # 시작할 때의 '내 틀'로 끝까지 간다
         self.status = "starting"  # starting, pulling, notes, writing, done, error, cancelled
@@ -3648,6 +4082,7 @@ class AiJob:
                 "pull_done": self.pull_done, "pull_total": self.pull_total,
                 "elapsed": round((self.t_end or time.time()) - self.t_start, 1),
                 "speed": self.speed, "proc": self.proc, "form": self.form, "doc_lang": self.doc_lang,
+                "note": self.note,
                 "eta": None if (self.eta_at is None or self.t_end) else max(0, int(self.eta_at - time.time())),
             }
 
@@ -3731,6 +4166,8 @@ def clean_ai_text(text):
 
 def ai_chat(job, prompt, max_tokens, live=True, turns=()):
     """부탁 하나를 보내고 답을 돌려준다. turns 는 이어서 묻는 질문의 앞 대화 [{"q", "a"}]: 부탁 앞에 주고받은 말로 넣는다."""
+    if is_cloud(job):
+        return cloud_chat(job, prompt, max_tokens, live, turns)
     buf = []
 
     def on_item(item):
@@ -4494,7 +4931,8 @@ def form_by_parts(job, rec, form, heads, topics):
                        for (h, _g), got in zip(spec, body))
 
 
-def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None, lang="ko"):
+def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None, lang="ko", roomy=False):
+    # roomy: 클라우드의 큰 AI가 긴 녹음을 통째로 읽을 때만. 분량의 한도를 늘린다. 아니면 부탁은 예전과 글자 하나 다르지 않다.
     def w(ko):          # 글에 쓰는 정해 둔 말을 그 언어로 (한국어면 그대로)
         return lw(lang, ko)
     head = "아래는 녹음을 %s입니다.\n%s\n\n" % (
@@ -4515,7 +4953,9 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None, l
             + stamps + "\n"
             "## " + w("한눈에 보기") + "\n- (가장 중요한 내용 2~3개) [시각]\n\n"
             "## (이야기한 주제를 나타내는 짧은 소제목)\n- (그 주제의 핵심 내용) [시각]\n"
-            "(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 8개까지)\n\n"
+            + ("(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 12개까지. 소제목마다 항목은 3~8개. "
+               "녹음의 처음부터 끝까지 빠짐없이)\n\n" if roomy else
+               "(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 8개까지)\n\n") +
             "## " + w("결정된 것") + "\n- (결정 내용) [시각] (없으면 '- " + w("없음") + "')\n\n"
             "## " + w("다음에 할 일") + "\n- (누가 무엇을) (" + w("기한") + ": 글에 나온 날짜나 때. 나오지 않았으면 " + w("미정") + ") [시각] (없으면 '- " + w("없음") + "')"
         )
@@ -4548,7 +4988,7 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None, l
         else:
             lead = (
                 "이 내용에서 할 일만 찾아 담당자별로 나눠 주세요.\n" + TASK_DEF + "\n"
-                "같은 일은 한 번만 쓰고, 중요한 것부터 20개까지만 쓰세요.\n"
+                "같은 일은 한 번만 쓰고, 중요한 것부터 %d개까지만 쓰세요.\n" % (40 if roomy else 20)
             )
         ask = (
             lead +
@@ -5409,13 +5849,14 @@ def run_ai_job(job):
         if len(script) < 20:
             raise UserError("정리할 글이 너무 짧아요.")
         script_src = trans_hash(script)     # 요약이 어느 글로 만든 것인지 (슬라이드 초안이 요약을 써도 되는지 본다)
-        if not start_ollama():
-            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-        if not model_present(job.model, set(refresh_ai_status()["models"])):
-            ai_pull(job)
-        threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
+        ready_ai(job)
+        if not is_cloud(job):
+            threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
         source, label = script, "받아쓴 글"
-        if len(script) > AI_DIRECT_MAX:
+        cloud = is_cloud(job)
+        # 클라우드의 큰 AI는 글을 통째로 읽는다. 긴 녹음은 소제목과 항목을 더 많이 쓰게 하고, 답의 길이도 그만큼 넉넉히 둔다
+        roomy = cloud and (len(script) > CLOUD_ROOMY_CHARS or (rec.get("duration") or 0) > 3600)
+        if len(script) > (CLOUD_DIRECT_MAX if cloud else AI_DIRECT_MAX):
             mode = job.model if job.speed == "full" else job.model + "\nfast"
             h = script_hash(script, mode + "\nnotes" + NOTES_VER)
             h_todo = script_hash(script, mode + "\ntodo" + TODO_VER)
@@ -5505,7 +5946,7 @@ def run_ai_job(job):
                 text = form_by_parts(job, rec, job.form, job.heads, topics)
                 job.set(status="writing", kind=kind, text="", step=0, steps=0)
             elif form_doc:      # 요약 틀, 짧은 녹음: 받아쓴 글을 통째로 읽혀 틀대로 쓰게 한다
-                reply = ai_chat(job, prompt_doc(kind, rec, src, lab, form=job.form, heads=job.heads, lang=lang), max_tokens=1800)
+                reply = ai_chat(job, prompt_doc(kind, rec, src, lab, form=job.form, heads=job.heads, lang=lang), max_tokens=CLOUD_DOC_TOKENS if roomy else 1800)
                 text = form_summary(job.form, job.heads, reply, rec.get("duration"), lang=lang)
             elif by_parts and kind == "summary":
                 lead = ai_chat(job, prompt_lead(rec, digest_whole(topics, lang), lang=lang), max_tokens=AI_LEAD_TOKENS, live=False)
@@ -5516,11 +5957,14 @@ def run_ai_job(job):
                 short = digest_whole(topics, lang) + ("\n\n## %s\n" % lw(lang, "할 일") + first_lines(rows, AI_ROWS_CHARS) if rows else "")
                 text = drop_cut_tail(ai_chat(job, prompt_doc(kind, rec, short, lab, style, lang=lang), max_tokens=1800))
             else:
-                text = ai_chat(job, prompt_doc(kind, rec, src, lab, style, lang=lang), max_tokens=AI_TASK_TOKENS if kind == "tasks" else 1800)
+                text = ai_chat(job, prompt_doc(kind, rec, src, lab, style, lang=lang, roomy=roomy),
+                               max_tokens=CLOUD_DOC_TOKENS if roomy else AI_TASK_TOKENS if kind == "tasks" else 1800)
+                if cloud and not job.doc:       # 한 시간 넘는 글을 한 번에 읽히므로, 녹음보다 늦은 시각을 지어냈으면 뗀다
+                    text = drop_late_stamps(text, rec.get("duration"))
             text = clean_doc(kind, text, "ko" if kind == "summary" and job.form == "custom" else lang)    # '내 틀'의 소제목은 사용자가 적은 그대로
             if job.doc:     # 문서: 쪽 표시만 남기고 시각 표시와 없는 쪽은 뗀다
                 text = fix_page_cites(text, doc_pages(rec), lang)
-            doc = {"text": text, "made": time.time(), "model": job.model, "lang": lang}
+            doc = {"text": text, "made": time.time(), "model": made_model(job), "lang": lang}
             if kind == "summary":       # 어느 틀로 썼는지 남긴다 (예전 기록에는 없다: 회의)
                 doc["form"] = job.form
                 doc["src"] = script_src
@@ -5617,7 +6061,10 @@ def set_ai_title(rid, title, seen, force=False):
 
 
 def auto_title(job):
-    """요약이나 회의록을 처음 쓴 일의 끝에서 제목을 지어 본다. 문서는 이미 저장했으므로 어떤 실패도 밖으로 내지 않는다."""
+    """요약이나 회의록을 처음 쓴 일의 끝에서 제목을 지어 본다. 문서는 이미 저장했으므로 어떤 실패도 밖으로 내지 않는다.
+    저절로 하는 일이므로, 문서만 클라우드로 만들라고 한 때('기본으로 쓰기'가 꺼짐)에는 제목은 이 기기 안의 AI로 짓는다.
+    그 AI가 준비돼 있지 않으면 내려받거나 켜지 않고 넘어간다 (다음에 문서를 만들 때 다시 짓는다)."""
+    engine = job.model
     try:
         rec = load_record(job.rid)
         if job.cancel.is_set() or not rec.get("title_due") or not get_settings()["ai_title"] or not is_auto_title(rec):
@@ -5625,6 +6072,11 @@ def auto_title(job):
         text = title_source(rec)
         if not text:
             return
+        if is_cloud(job) and not cloud_default():
+            tag = ready_device_model()
+            if not tag:
+                return
+            job.set(model=tag)
         job.set(kind="title", text="", step=0, steps=0, eta_at=None)
         title = clean_title(ai_chat(job, prompt_title(text), max_tokens=TITLE_TOKENS, live=False))
         set_ai_title(job.rid, title, rec.get("title") or "")
@@ -5633,6 +6085,8 @@ def auto_title(job):
         log("ai title cancelled:", job.rid)
     except Exception:
         log("ai title failed:", traceback.format_exc())
+    finally:
+        job.set(model=engine)
 
 
 class TitleJob(AiJob):
@@ -5648,10 +6102,7 @@ def run_title_job(job):
         text = title_source(rec)
         if not text:
             raise UserError(TITLE_NO_SRC)
-        if not start_ollama():
-            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-        if not model_present(job.model, set(refresh_ai_status()["models"])):
-            ai_pull(job)
+        ready_ai(job)
         job.set(status="writing", kind="title", text="", step=0, steps=0)
         title = clean_title(ai_chat(job, prompt_title(text), max_tokens=TITLE_TOKENS, live=False))
         if not title:
@@ -5686,10 +6137,10 @@ def auto_ai(job, rec):
         if len((rec.get("script") or "").strip()) < 20:
             return
         st = refresh_ai_status()
-        if not st["running"]:
+        model = ai_status_view()["chosen"]      # '클라우드 AI를 기본으로 쓰기'를 켠 때에만 cloud
+        if model != CLOUD and not st["running"]:
             log("auto ai skipped: ai not running")
             return
-        model = ai_status_view()["chosen"]
         if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model or ""):
             return
         form = getattr(job, "form", "meeting")
@@ -5701,7 +6152,7 @@ def auto_ai(job, rec):
                 return
             ai = AiJob(rec["id"], kinds, model, form, doc_lang(rec.get("doc_lang")))
             _ai_job = ai
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("auto ai job start:", rec["id"], ",".join(kinds), model, form)
         threading.Thread(target=run_ai_job, args=(ai,), daemon=True).start()
         job.set(auto_started=True)
@@ -6202,10 +6653,7 @@ def run_ask_job(job):
         if not ctx["chunks"] and not ctx["summary"]:
             answer = not_found           # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
         else:
-            if not start_ollama():
-                raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-            if not model_present(job.model, set(refresh_ai_status()["models"])):
-                ai_pull(job)
+            ready_ai(job)
             job.set(status="writing", kind="ask", text="", step=0, steps=0)
             reply = ai_chat(job, prompt_ask(rec, job.question, ctx, job.turns), max_tokens=ASK_TOKENS, turns=job.turns)
             if job.doc:
@@ -6587,10 +7035,7 @@ def run_askall_job(job):
             answer = ASKALL_NOT_FOUND        # 질문과 겹치는 곳이 한 군데도 없다: AI에게 묻지 않는다
         else:
             job.set(status="starting", step=0, steps=0)
-            if not start_ollama():
-                raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-            if not model_present(job.model, set(refresh_ai_status()["models"])):
-                ai_pull(job)
+            ready_ai(job)
             job.set(status="writing", kind="askall", text="")
             reply = ai_chat(job, prompt_askfree(job.question, job.turns) if job.free else prompt_askall(job.question, picked, job.turns),
                             max_tokens=ASK_TOKENS, turns=job.turns)
@@ -6600,7 +7045,7 @@ def run_askall_job(job):
                 raise UserError(ASKALL_BLANK)
         if job.cancel.is_set():
             raise Cancelled()
-        add_askall(ask_link({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": job.model,
+        add_askall(ask_link({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": made_model(job),
                              "scope": dict(job.scope), "sources": [askall_source(x) for x in picked]},
                             {"after": job.after, "thread": job.thread}))
         job.set(answer=answer, text=answer, done_kinds=["askall"], status="done", step=0, steps=0, t_end=time.time())
@@ -6887,10 +7332,7 @@ def run_trans_job(job):
         lines, items = trans_units(job.of, src, trans_names(rec))
         pieces = trans_pieces(items)
         if pieces:
-            if not start_ollama():
-                raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-            if not model_present(job.model, set(refresh_ai_status()["models"])):
-                ai_pull(job)
+            ready_ai(job)
         job.set(status="writing", kind="translate", text="", step=0, steps=len(pieces))
         outs = {}
         t0 = time.time()
@@ -6909,7 +7351,7 @@ def run_trans_job(job):
         if job.cancel.is_set():
             raise Cancelled()
         text = trans_fill(lines, items, outs)
-        entry = {"lang": job.to, "text": text, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+        entry = {"lang": job.to, "text": text, "made": time.time(), "model": made_model(job), "src": trans_hash(src)}
 
         def change(r):
             if not isinstance(r.get("trans"), dict):
@@ -7238,10 +7680,7 @@ def run_quiz_job(job):
         if len(src) < QUIZ_MIN_CHARS:
             raise UserError(QUIZ_SHORT)
         parts = quiz_parts(quiz_units(rec), job.n)
-        if not start_ollama():
-            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-        if not model_present(job.model, set(refresh_ai_status()["models"])):
-            ai_pull(job)
+        ready_ai(job)
         job.set(status="writing", kind="quiz", text="", step=0, steps=len(parts))
         items = []
         t0 = time.time()
@@ -7266,7 +7705,7 @@ def run_quiz_job(job):
         items = quiz_spread(items)
         if len(items) < QUIZ_MIN_ITEMS:
             raise UserError(QUIZ_NONE)
-        entry = {"items": items, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+        entry = {"items": items, "made": time.time(), "model": made_model(job), "src": trans_hash(src)}
         update_record(job.rid, lambda r: r.__setitem__("quiz", entry))
         job.set(text="%d문제 만들었어요." % len(items), done_kinds=["quiz"], status="done", t_end=time.time())
         log("quiz done:", job.rid, "%d/%d items" % (len(items), len(parts)), "in %.0fs" % (job.t_end - job.t_start))
@@ -7423,10 +7862,7 @@ def run_rewrite_job(job):
         src = trans_source(rec, job.of)
         if not src:
             raise UserError(REWRITE_MISSING[job.of])
-        if not start_ollama():
-            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-        if not model_present(job.model, set(refresh_ai_status()["models"])):
-            ai_pull(job)
+        ready_ai(job)
         lang = job.doc_lang = written_lang(rec, job.of)     # 보낼 글은 바탕이 된 글의 언어로 쓴다
         prompt = prompt_rewrite(rec, rewrite_source(src), job.of, job.to, lang)
         text = ""
@@ -7440,7 +7876,7 @@ def run_rewrite_job(job):
             raise Cancelled()
         if not text:
             raise UserError(REWRITE_NONE)
-        entry = {"text": text, "of": job.of, "made": time.time(), "model": job.model, "src": trans_hash(src)}
+        entry = {"text": text, "of": job.of, "made": time.time(), "model": made_model(job), "src": trans_hash(src)}
         update_record(job.rid, lambda r: set_rewrite(r, job.to, entry))
         if job.to == "mail":        # 받는 사람은 기록에 남기지 않고 보일 때마다 붙인다 (record_rewrites)
             text = mail_to_line(rec) + text
@@ -7790,10 +8226,7 @@ def run_slides_job(job):
         if len(src) < SLIDES_MIN_CHARS:
             raise UserError(SLIDES_SHORT)
         parts = slides_parts(slides_units(src), job.n - 2)
-        if not start_ollama():
-            raise UserError("이 PC 안의 AI가 꺼져 있어요. AI 프로그램(Ollama)이 설치돼 있는지 확인해 주세요.")
-        if not model_present(job.model, set(refresh_ai_status()["models"])):
-            ai_pull(job)
+        ready_ai(job)
         job.set(status="writing", kind="slides", text="", step=0, steps=len(parts) + 1)
         items = []
         t0 = time.time()
@@ -7829,7 +8262,7 @@ def run_slides_job(job):
             end = slides_end_fallback(items)
         rec = load_record(job.rid)
         slides = [slides_title_item(rec)] + items + [{"title": SLIDES_END_TITLE, "bullets": end}]
-        entry = {"items": slides, "made": time.time(), "model": job.model, "of": of, "src": trans_hash(src)}
+        entry = {"items": slides, "made": time.time(), "model": made_model(job), "of": of, "src": trans_hash(src)}
         update_record(job.rid, lambda r: r.__setitem__("slides", entry))
         job.set(text="슬라이드 %d장을 만들었어요." % len(slides), done_kinds=["slides"], status="done", t_end=time.time())
         log("slides done:", job.rid, of, "%d/%d parts" % (len(items), len(parts)), "in %.0fs" % (job.t_end - job.t_start))
@@ -10762,6 +11195,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._save_record(q)
             if path in ("/api/folders", "/api/folders/rename", "/api/vocab", "/api/settings"):
                 return self._meta_post(path)
+            if path == "/api/cloud/key":
+                return self._cloud_key()
+            if path == "/api/cloud/test":
+                self._drain()
+                code, body = cloud_test()
+                return self._send(code, body)
             if path == "/api/doc/text":
                 return self._doc_text(q)
             if path == "/api/doc/start":
@@ -10990,6 +11429,18 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return data
 
+    def _cloud_key(self):
+        """클라우드 AI의 키 넣기 ({"key": "..."}), 지우기 ({"key": ""}). 답에는 키를 넣지 않는다."""
+        data = self._read_json(4096, CLOUD_KEY_ODD)
+        if data is None:
+            return None
+        try:
+            save_cloud_key(data.get("key"))
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        log("cloud key", "saved" if cloud_key() else "removed")
+        return self._send(200, {"ok": True, "cloud": cloud_view()})
+
     def _meta_post(self, path):
         if path == "/api/settings":
             data = self._read_json(64 * 1024, "설정이 올바르지 않아요.")
@@ -11029,8 +11480,21 @@ class Handler(BaseHTTPRequestHandler):
                 if doc_lang(data["doc_lang"]) != data["doc_lang"]:
                     return self._send(400, {"error": "설정이 올바르지 않아요."})
                 change["doc_lang"] = data["doc_lang"]
+            if "cloud_default" in data:
+                if not isinstance(data["cloud_default"], bool):
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                if data["cloud_default"] and not cloud_key():
+                    return self._send(400, {"error": CLOUD_NO_KEY})
+                change["cloud_default"] = data["cloud_default"]
+            if "cloud_model" in data:
+                mid = data["cloud_model"]
+                if mid != "auto" and not (isinstance(mid, str) and CLOUD_ID_RE.match(mid)):
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                change["cloud_model"] = mid
             if change:
                 update_settings(change)
+            if "cloud_model" in change:
+                cloud_forget()
             return self._send(200, get_settings())
         if path == "/api/vocab":
             data = self._read_json(64 * 1024, "단어 목록이 올바르지 않아요.")
@@ -11365,8 +11829,9 @@ class Handler(BaseHTTPRequestHandler):
         """질문에 쓸 AI 모델. 비었으면 지금 고른 것. 이름이 이상하면 400을 보내고 None."""
         model = data.get("model") if isinstance(data.get("model"), str) else ""
         model = model.strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            self._send(400, {"error": bad})
             return None
         return model
 
@@ -11405,7 +11870,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": busy})
             job = AskAllJob(question, model, scope, rids, prev, items)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("askall start:", scope["kind"], "%d records" % len(rids), model)
         threading.Thread(target=run_askall_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11465,7 +11930,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": busy})
             job = AskJob(rid, question, model, prev, items)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("ask start:", rid, model)
         threading.Thread(target=run_ask_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11494,8 +11959,9 @@ class Handler(BaseHTTPRequestHandler):
         if is_doc(rec) and any(k != "summary" for k in kinds):
             return self._send(400, {"error": DOCREC_NO_KINDS})
         model = (q.get("model") or "").strip()
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            return self._send(400, {"error": bad})
         form = q.get("form") or "meeting"       # 요약 틀. 없으면 회의 (예전과 같다)
         if form not in SUMMARY_FORMS:
             return self._send(400, {"error": "요약 틀이 올바르지 않아요."})
@@ -11513,7 +11979,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = AiJob(rid, kinds, model, form, lang)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("ai job start:", rid, ",".join(kinds), model, form)
         threading.Thread(target=run_ai_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11532,8 +11998,9 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            return self._send(400, {"error": bad})
         if not trans_source(rec, of):
             return self._send(409, {"error": TRANS_MISSING[of]})
         if of != "script" and ((rec.get("docs") or {}).get(of) or {}).get("lang") == to:       # 이미 그 언어로 쓴 글 (언어가 적히지 않은 예전 글은 모르므로 그대로 옮긴다)
@@ -11547,7 +12014,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = TransJob(rid, of, to, model)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("trans start:", rid, of, to, model)
         threading.Thread(target=run_trans_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11570,8 +12037,9 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            return self._send(400, {"error": bad})
         if len(quiz_source(rec)) < QUIZ_MIN_CHARS:
             return self._send(409, {"error": QUIZ_SHORT})
         with _state_lock:
@@ -11583,7 +12051,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = QuizJob(rid, n, model, qtype)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("quiz start:", rid, n, qtype, model)
         threading.Thread(target=run_quiz_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11600,8 +12068,9 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            return self._send(400, {"error": bad})
         if not trans_source(rec, of):
             return self._send(409, {"error": REWRITE_MISSING[of]})
         with _state_lock:
@@ -11613,7 +12082,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = RewriteJob(rid, of, to, model)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("rewrite start:", rid, of, to, model)
         threading.Thread(target=run_rewrite_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11649,8 +12118,9 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            return self._send(400, {"error": bad})
         if len(slides_source(rec, n)[1]) < SLIDES_MIN_CHARS:
             return self._send(409, {"error": SLIDES_SHORT})
         with _state_lock:
@@ -11662,7 +12132,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = SlidesJob(rid, n, model)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("slides start:", rid, n, model)
         threading.Thread(target=run_slides_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
@@ -11676,8 +12146,9 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         model = (q.get("model") or "").strip() or ai_status_view()["chosen"] or ""
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model):
-            return self._send(400, {"error": "AI 모델 이름이 올바르지 않아요."})
+        bad = bad_ai_model(model)
+        if bad:
+            return self._send(400, {"error": bad})
         if not title_source(rec):
             return self._send(409, {"error": TITLE_NO_SRC})
         with _state_lock:
@@ -11689,7 +12160,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(409, {"error": "말한 사람을 나누는 중이에요. 끝난 뒤에 다시 눌러 주세요."})
             job = TitleJob(rid, model)
             _ai_job = job
-        update_settings({"ai_model": model})
+        remember_ai_model(model)
         log("title start:", rid, model)
         threading.Thread(target=run_title_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})

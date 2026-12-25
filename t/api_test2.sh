@@ -46,20 +46,20 @@ trap cleanup EXIT
 for i in $(seq 1 50); do C "$B/api/ping" >/dev/null && break; sleep 0.2; done
 
 echo "== basics"
-check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.6.0"
-check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.6.0"
+check "ping version" "$(C "$B/api/ping" | J 'd["version"]')" "1.7.0"
+check "state version" "$(C "$B/api/state" | J 'd["version"]')" "1.7.0"
 check "host check on new endpoint" "$(code -H 'Host: evil.example' "$B/api/folders")" "403"
 check "origin check on new POST" "$(C -o /dev/null -w '%{http_code}' -X POST -H 'Origin: http://evil.example' -H 'Content-Type: application/json' --data '{"folders":[]}' "$B/api/folders")" "403"
 
 echo "== settings"
-check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": [], "ai_title": true, "doc_lang": "ko"}'
-check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": [], "ai_title": true, "doc_lang": "ko"}'
+check "settings default" "$(C "$B/api/settings" | J 'd')" '{"theme": "light", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": [], "ai_title": true, "doc_lang": "ko", "cloud": {"has_key": false, "model": "auto", "default_on": false, "models": []}}'
+check "settings partial theme" "$(post_json /api/settings '{"theme":"dark"}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": [], "ai_title": true, "doc_lang": "ko", "cloud": {"has_key": false, "model": "auto", "default_on": false, "models": []}}'
 check "settings bad theme 400" "$(post_code /api/settings '{"theme":"blue"}')" "400"
 check "settings bad theme text" "$(body | J 'd["error"]')" "설정이 올바르지 않아요."
 check "settings bad keep_audio 400" "$(post_code /api/settings '{"keep_audio":"yes"}')" "400"
 check "settings not json 400" "$(post_code /api/settings 'xx')" "400"
 check "settings bad ai_speed 400" "$(post_code /api/settings '{"ai_speed":"turbo"}')" "400"
-check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": [], "ai_title": true, "doc_lang": "ko"}'
+check "settings unknown key ignored" "$(post_json /api/settings '{"foo":1}' | J 'd')" '{"theme": "dark", "keep_audio": true, "minutes_style": "", "ai_speed": "fast", "summary_heads": [], "ai_title": true, "doc_lang": "ko", "cloud": {"has_key": false, "model": "auto", "default_on": false, "models": []}}'
 
 echo "== folders"
 check "folders empty" "$(C "$B/api/folders" | J 'd')" '{"folders": []}'
@@ -429,6 +429,11 @@ echo "== quiz (t/test_quiz.py, fake AI)"
 TZ=$($PY -I -B "$ROOT/t/test_quiz.py" 2>&1)
 echo "$TZ" | grep -E '(FAIL|ERROR)' | head -5
 check "test_quiz.py all passed" "$(echo "$TZ" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== cloud AI (t/test_cloud.py, fake Google)"
+TCL=$($PY -I -B "$ROOT/t/test_cloud.py" 2>&1)
+echo "$TCL" | grep -E '(FAIL|ERROR)' | head -5
+check "test_cloud.py all passed" "$(echo "$TCL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== text to send (t/test_rewrite.py, fake AI)"
 TRW=$($PY -I -B "$ROOT/t/test_rewrite.py" 2>&1)

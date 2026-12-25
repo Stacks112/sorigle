@@ -615,7 +615,7 @@ class Api(unittest.TestCase):
 
     def test_1_setting(self):
         srv = self.srv
-        self.assertEqual(srv.get("/api/state")["version"], "1.6.0")
+        self.assertEqual(srv.get("/api/state")["version"], "1.7.0")
         self.assertEqual(srv.get("/api/settings")["ai_speed"], "fast")
         code, j = srv.post("/api/settings", {"ai_speed": "full"})
         self.assertEqual((code, j["ai_speed"]), (200, "full"))

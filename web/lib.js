@@ -1365,7 +1365,39 @@
       .map(function (c) { return { word: c.word, count: c.count }; });
   }
 
+  // ------------------------------------------------------------------ 클라우드 AI (사용자가 고른 때에만)
+  var CLOUD_HOST = "https://generativelanguage.googleapis.com";
+  function isLoopback(host) { return host === "localhost" || host === "127.0.0.1"; }
+  // 키와 받아쓴 글을 보내는 곳은 구글로 정해져 있습니다. 시험용 주소(?cloud_base=)는 이 페이지가 http://localhost 나 http://127.0.0.1 에서
+  // 열렸고, 그 주소도 같은 기기 안(localhost, 127.0.0.1)일 때만 받습니다. 누가 만든 링크로도 키가 다른 곳으로 갈 수 없게 하려는 것입니다.
+  // (휴대폰 앱의 페이지는 https://localhost 라서 여기에 들지 않습니다.)
+  function cloudBase(page, wanted) {
+    if (!wanted || !page || page.protocol !== "http:" || !isLoopback(page.hostname)) return CLOUD_HOST;
+    try {
+      var u = new URL(String(wanted));
+      if (u.protocol === "http:" && isLoopback(u.hostname) && !u.username && !u.password) return u.origin;
+    } catch (e) { /* 주소가 아니면 무시 */ }
+    return CLOUD_HOST;
+  }
+  // 부르는 주소는 모델 목록과 글 만들기 두 가지뿐입니다
+  function cloudPathOk(path) {
+    return path === "/v1beta/models?pageSize=1000" || /^\/v1beta\/models\/gemini-[a-z0-9.\-]{1,80}:streamGenerateContent\?alt=sse$/.test(String(path));
+  }
+  // 흘러오는 글을 줄로 나눕니다. 한 줄이 두 덩어리로 잘려 와도 다 온 뒤에 넘깁니다.
+  function lineFeed(onLine) {
+    var rest = "";
+    return {
+      push: function (text) {
+        var parts = (rest + text).split("\n");
+        rest = parts.pop();
+        parts.forEach(function (l) { l = l.replace(/\r$/, ""); if (l) onLine(l); });
+      },
+      end: function () { var l = rest.replace(/\r$/, ""); rest = ""; if (l) onLine(l); }
+    };
+  }
+
   return {
+    CLOUD_HOST: CLOUD_HOST, cloudBase: cloudBase, cloudPathOk: cloudPathOk, lineFeed: lineFeed,
     TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS, LEVEL_KEYS: LEVEL_KEYS,
     levelPlan: levelPlan, sizeText: sizeText, QUALITY_SET: QUALITY_SET, defaultQuality: defaultQuality, pickQuality: pickQuality,
     wordsToChunks: wordsToChunks, splitSentences: splitSentences, isUnsupportedModelError: isUnsupportedModelError,
