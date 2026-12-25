@@ -608,6 +608,7 @@ def install(bridge):
     S.web_make_todo = _async_twin(S.make_todo, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_tasks_by_parts = _async_twin(S.tasks_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_follow_tasks = _async_twin(S.make_follow_tasks, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_make_direct_tasks = _async_twin(S.make_direct_tasks, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_form_by_parts = _async_twin(S.form_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_auto_title = _async_twin(S.auto_title, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_title_job = _async_twin(S.run_title_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
@@ -616,6 +617,7 @@ def install(bridge):
         ("make_todo(job, rec, script, ", "await web_make_todo(job, rec, script, "),
         ("tasks_by_parts(job, rec, topics)", "await web_tasks_by_parts(job, rec, topics)"),
         ("make_follow_tasks(job, rec, follow)", "await web_make_follow_tasks(job, rec, follow)"),
+        ("make_direct_tasks(job, rec, direct)", "await web_make_direct_tasks(job, rec, direct)"),
         ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
         ("make_digest(job, rec, source, ", "await web_make_digest(job, rec, source, "),
         ("auto_title(job)", "await web_auto_title(job)"),

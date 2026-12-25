@@ -117,13 +117,14 @@ class Prompts(unittest.TestCase):
         self.assertIn("중요한 것을 10줄 안쪽으로", memo)
         self.assertNotIn("10줄 안쪽", s.prompt_notes(self.REC, "글", 1, 2))
         plain = s.prompt_todo(self.REC, "글", 1, 2)
-        self.assertIn("'- 할 일: '로 시작", plain)
-        self.assertIn("많아도 %d줄까지" % s.AI_TODO_LINES, plain)
+        self.assertIn("줄마다 '- '로 시작", plain)
+        self.assertIn("가장 중요한 것부터 최대 %d가지만" % s.AI_TODO_LINES, plain)
         self.assertIn("'없음'이라고만", plain)
-        self.assertTrue(plain.endswith("[받아쓴 글]\n글"))
-        self.assertNotIn("참석자 2' 같은 표시", plain)                # 말한 사람을 나누지 않은 기록
+        self.assertIn("\n\n[받아쓴 글]\n글\n[받아쓴 글 끝]\n\n", plain)      # 글이 먼저, 부탁은 그 뒤에
+        self.assertLess(plain.index("[받아쓴 글 끝]"), plain.index("최대 %d가지만" % s.AI_TODO_LINES))
+        self.assertNotIn("말한 사람이 붙어", plain)                    # 말한 사람을 나누지 않은 기록
         with_spk = {"title": "회의", "segments": [{"start": 0, "end": 1, "text": "가", "spk": 1}]}
-        self.assertIn("참석자 2' 같은 표시", s.prompt_todo(with_spk, "글", 1, 2))
+        self.assertIn("시각과 말한 사람이 붙어", s.prompt_todo(with_spk, "글", 1, 2))
         self.assertIn("참석자 2' 같은 표시", s.prompt_doc("tasks", with_spk, "글", "받아쓴 글"))
 
     def test_task_lines_are_picked_out_of_the_notes(self):
@@ -460,11 +461,12 @@ class TasksFromFollowUps(unittest.TestCase):
         self.assertEqual(len(asked), 4)                                    # 견본 [03:05]에는 보여 줄 말이 없어 묻지 않는다. 넷째는 plain
         self.assertTrue(plain.startswith("미정 | 인쇄소 수량 확인"))          # 말한 사람을 나누지 않은 기록은 맡은 사람을 묻지 않는다
 
-    def test_job_skips_the_extra_reading_when_the_notes_hold_follow_ups(self):
+    def test_job_reads_the_talk_again_even_when_the_notes_hold_follow_ups(self):
+        # 메모에 챙길 일이 있어도 받아쓴 글을 한 번 더 읽힌다. 메모의 줄은 바로 찾은 할 일이 셋이 안 될 때만 쓴다 (흐름은 t/test_direct_tasks.py)
         import inspect
         src = inspect.getsource(s.run_ai_job)
-        self.assertIn("elif len(follow_lines(notes)) >= AI_FOLLOW_MIN:", src)
-        self.assertIn("rows = make_follow_tasks(job, rec, follow)", src)
+        self.assertNotIn("follow_lines(notes)", src)
+        self.assertLess(src.index("rows = make_direct_tasks(job, rec, direct)"), src.index("rows = make_follow_tasks(job, rec, follow)"))
         self.assertIn("not (use_follow or task_lines(source))", src)
 
 
@@ -640,27 +642,29 @@ class Api(unittest.TestCase):
         short = s.condense_script(script)
         self.assertEqual(len(notes), len(s.split_chunks(short, s.AI_FAST_CHUNK)))
         # 긴 녹음의 요약과 회의록은 한 번에 길게 쓰게 하지 않는다 (1.4.1 뒤, 2026-12-16):
-        # 메모를 부분마다 정리(한 번만, 두 문서가 함께 씀) + 할 일 줄 정리 + '한눈에 보기' 세 줄. 프로그램이 문서로 엮는다.
+        # 메모를 부분마다 정리(한 번만, 두 문서가 함께 씀) + '한눈에 보기' 세 줄. 할 일은 받아쓴 글에서 바로 찾은 줄을 그대로 쓴다 (2026-12-25).
+        # 프로그램이 문서로 엮는다.
         self.assertFalse([x for x in log if x["options"]["num_predict"] == 1800])
         parts = [x for x in log if x["options"]["num_predict"] == s.AI_PART_TOKENS]
         self.assertGreaterEqual(len(parts), 1)
         self.assertTrue(all(x["chars"] < s.AI_PART_CHARS + 1200 for x in parts))
-        self.assertEqual(len([x for x in log if x["options"]["num_predict"] == s.AI_TASK_TOKENS]), 1)
+        self.assertFalse([x for x in log if x["options"]["num_predict"] in (s.AI_TASK_TOKENS, s.AI_FOLLOW_TOKENS, s.AI_KEY_TOKENS, s.AI_OWNER_TOKENS)])
         self.assertEqual(len([x for x in log if x["options"]["num_predict"] == s.AI_LEAD_TOKENS]), 1)
         todo = [x for x in log if x["options"]["num_predict"] == s.AI_TODO_TOKENS]
         self.assertEqual(len(todo), len(notes))                       # 할 일은 조각마다 따로 한 번 더 읽혀서 찾는다
-        self.assertEqual(len(log), len(notes) + len(todo) + len(parts) + 2)
+        self.assertEqual(len(log), len(notes) + len(todo) + len(parts) + 1)
         steps = [(x["step"], x["steps"]) for x in seen if x["status"] == "notes" and x["steps"]]
         self.assertTrue(steps and all(b == 2 * len(notes) and 0 <= a <= b for a, b in steps), steps[:5])   # 두 단계를 한 줄로 센다
         docs = srv.get("/api/record?id=" + rid)["docs"]
         summary, minutes = docs["summary"]["text"], docs["minutes"]["text"]
         self.assertTrue(summary.startswith("## 한눈에 보기\n- 견적서를 다시 보내기로 했다.\n- 다음 회의는 다음 주 월요일이다.\n\n## 견적과 일정\n"), summary)
-        self.assertIn("\n## 결정된 것\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n\n## 다음에 할 일\n- 김민지: 견적서 다시 보내기 (기한: 금요일)", summary)
+        self.assertIn("\n## 결정된 것\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n\n## 다음에 할 일\n- 김민지: 김민지가 금요일까지 견적서 다시 보내기 (기한: 금요일) [00:10]\n- 박준호: 회의실 예약하기 (기한: 미정)", summary)
+        # 가짜 AI는 메모에도 '할 일' 줄을 하나 섞는다: 먼저 나온 그 줄이 남고, 맡은 사람은 거의 같은 뒤의 줄에서 옮겨 온다
         self.assertNotIn("쓰다 만 줄", summary)                       # 글 길이 한도에 걸려 쓰다 만 마지막 줄은 버린다
         self.assertNotIn("9:59:59", summary)                          # 메모에 없는 시각 표시는 뗀다
         self.assertTrue(minutes.startswith("# 회의록\n- 회의명: "), minutes)
         for head in ("\n## 안건\n1. 견적과 일정 [00:12]\n", "\n## 논의 내용\n### 1. 견적과 일정\n- 회의실 예약은 박준호가 맡음 [00:22]\n",
-                     "\n## 결정 사항\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n", "\n## 할 일\n- 김민지 / 견적서 다시 보내기 / 금요일",
+                     "\n## 결정 사항\n- 견적서를 다시 보내기로 함 [00:12]\n- 금요일까지 견적서 발송 [00:12]\n", "\n## 할 일\n- 김민지 / 김민지가 금요일까지 견적서 다시 보내기 / 금요일 [00:10]\n- 박준호 / 회의실 예약하기 / 미정\n- 미정 / 발표 자료를 함께 검토하기 / 미정 [00:00]\n",
                      "\n## 다음 일정과 기타\n- 다음 회의는 다음 주 월요일"):
             self.assertIn(head, minutes)
 
@@ -675,13 +679,11 @@ class Api(unittest.TestCase):
 
         # 같은 글, 같은 방식이면 메모를 다시 만들지 않는다
         seen, log = srv.run_ai(rid, "tasks")
-        self.assertEqual((seen[-1]["status"], len(log)), ("done", 1))
-        # 할 일은 메모의 '할 일' 줄만 읽혀서 만든다 (1.4.1 뒤, 2026-12-15). 같은 일은 한 번만 남는다.
-        self.assertEqual(log[0]["options"]["num_predict"], s.AI_TASK_TOKENS)
-        self.assertLess(log[0]["chars"], 2500)
+        # 할 일은 받아쓴 글에서 찾아 둔 줄로 만든다. AI에게 다시 묻지 않고(말한 사람을 나누지 않은 기록), 같은 일은 한 번만 남는다.
+        self.assertEqual((seen[-1]["status"], len(log)), ("done", 0))
         tasks = srv.get("/api/record?id=" + rid)["docs"]["tasks"]["text"]
-        self.assertEqual(tasks.split("\n")[0], "김민지 | 견적서 다시 보내기 | 금요일 | 민지 씨가 금요일까지 보내기로 함")
-        self.assertTrue(tasks.split("\n")[-1].startswith("미정 | "))
+        self.assertEqual(tasks.split("\n"), ["김민지 | 김민지가 금요일까지 견적서 다시 보내기 | 금요일 | [00:10]", "박준호 | 회의실 예약하기 | -",
+                                             "미정 | 발표 자료를 함께 검토하기 | - | [00:00]"])
 
         # 꼼꼼하게: 메모를 새로 만들고, 글을 다 읽힌다
         srv.post("/api/settings", {"ai_speed": "full"})

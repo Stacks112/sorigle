@@ -74,8 +74,9 @@ def fit(lines, tokens):
 class FakeAI:
     """단계마다 진짜와 비슷한 길이의 답을 한다. 같은 부탁에는 늘 같은 답."""
 
-    def __init__(self, follow=True):
-        self.follow = follow    # 메모에 챙길 일('확인 필요')이 섞이는가. 아니면 받아쓴 글을 한 번 더 읽혀 할 일을 찾는다
+    def __init__(self, follow=True, todo=3):
+        self.follow = follow    # 메모에 챙길 일('확인 필요')이 섞이는가
+        self.todo = todo        # 받아쓴 글 조각마다 찾는 할 일의 수. 0: 늘 '없음', "few": 첫 조각에서만 두 가지
         self.names = {}         # 부탁 -> 단계
         self.calls = []         # (단계, 부탁)
 
@@ -93,16 +94,17 @@ class FakeAI:
         self.calls.append((name, prompt))
         h = int(hashlib.sha1(prompt.encode("utf-8")).hexdigest()[:8], 16)
         n = h % 90000 + 10000
-        body = prompt.rsplit("[받아쓴 글]", 1)[-1] if name in ("notes", "todo") else prompt
+        body = prompt.rsplit("[받아쓴 글]", 1)[-1].split("\n[받아쓴 글 끝]")[0] if name in ("notes", "todo") else prompt
         stamps = s.TIME_STAMP_RE.findall(body) and [m.group(0) for m in s.TIME_STAMP_RE.finditer(body)] or ["[00:00]"]
         at = lambda i: stamps[i * len(stamps) // 40 % len(stamps)]
         if name == "notes":
             return fit(["- %s %d번 화단의 그늘 때문에 %s 자라지 못해 해가 드는 자리로 바꾸자고 함 %s" % (THINGS[i % 10], n + i, THINGS[(i + 3) % 10], at(i * 2))
                         if not self.follow or i % 4 else "- %s %d개 값은 확인 필요 %s" % (THINGS[i % 10], n + i, at(i * 2)) for i in range(40)], max_tokens)
-        if name == "todo" and self.follow is None:
-            return "없음"
-        if name == "todo":
-            return "\n".join("- 할 일: %s이 %s %d개를 가게에서 사 오기 %s" % (s.spk_name(i), THINGS[(n + i) % 10], n + i, at(i * 9)) for i in range(3))
+        if name == "todo":      # 셋째 일은 맡은 사람을 모른다고 한다
+            many = self.todo if self.todo != "few" else 2 * ("[00:00]" in stamps)
+            whats = ("%s %d개를 가게에서 사 오기", "%s 심을 %d번 자리에 물길 내기", "%s 값 %d원이 맞는지 알아보기")
+            return "\n".join("- %s (%s) %s" % (whats[i] % (THINGS[(n + i) % 10], n + i), s.spk_name(i) if i < 2 else "미정", at(i * 9))
+                             for i in range(many)) or "없음"
         if name == "part":
             out = []
             for t in range(2 + h % 2):
@@ -141,7 +143,7 @@ class FakeAI:
 
 
 class Base(unittest.TestCase):
-    follow = True
+    follow, todo = True, 0
 
     def setUp(self):
         shutil.rmtree(s.RECORDS_DIR, ignore_errors=True)
@@ -151,7 +153,7 @@ class Base(unittest.TestCase):
         self.real.update({k: getattr(s, k) for k in ("ai_chat", "start_ollama", "model_present", "refresh_ai_status", "watch_ai_proc", "log")})
         for k in [k for k in self.real if k.startswith("prompt_")]:
             setattr(s, k, self.spy(k[7:], self.real[k]))
-        s.ai_chat = self.ai = FakeAI(self.follow)
+        s.ai_chat = self.ai = FakeAI(self.follow, self.todo)
         s.start_ollama = lambda: True
         s.model_present = lambda *a: True
         s.refresh_ai_status = lambda *a, **k: {"models": ["m"]}
@@ -173,9 +175,9 @@ class Base(unittest.TestCase):
             return p
         return make
 
-    def make(self, rid, kinds=("summary", "minutes", "tasks"), form="meeting", heads=None, style=""):
+    def make(self, rid, kinds=("summary", "minutes", "tasks"), form="meeting", heads=None, style="", lang="ko"):
         s.update_settings({"minutes_style": style})
-        job = s.AiJob(rid, list(kinds), "m", form, "ko")
+        job = s.AiJob(rid, list(kinds), "m", form, lang)
         if heads:
             job.heads = list(heads)
         s.run_ai_job(job)
@@ -215,9 +217,9 @@ R1, R4 = "20261223-101010-aaaaaa", "20261223-111111-bbbbbb"
 
 
 class Follow(Base):
-    """메모에 챙길 일이 적혀 있는 보통의 길."""
+    """받아쓴 글에서 바로 찾은 할 일은 없고, 메모에 챙길 일이 적혀 있는 길."""
     tasks = "follow"
-    unused = ("todo",)
+    unused = ()
 
     def test_no_prompt_grows_without_limit(self):
         style = "\n".join("%d. 화단 %d번 자리 이야기를 나눔" % (i, i) for i in range(200))
@@ -270,6 +272,31 @@ class Follow(Base):
         self.assertEqual(re.findall(r"(?m)^## (.+)$", rec["docs"]["summary"]["text"]), [h for h, _g in s.FORM_SPECS["lecture"][2]])
 
 
+class Direct(Follow):
+    """보통의 길: 받아쓴 글에서 바로 찾은 할 일을 그대로 쓴다. 메모에 챙길 일이 적혀 있어도 그 줄은 읽히지 않는다."""
+    todo = 3
+    tasks = "owner"
+    unused = ("follow", "key")
+
+    def test_direct_rows_reach_the_end_of_a_long_meeting(self):
+        rec = self.make(make_record(R4, NORMAL * 4))
+        n = len(self.ai.prompts("todo"))
+        self.assertEqual((n, self.ai.prompts("follow"), self.ai.prompts("key")), (len(self.ai.prompts("notes")), [], []))
+        self.assertFalse([name for name in self.ai.longest() if name.startswith("doc tasks")])
+        rows = s.task_rows(rec["docs"]["tasks"]["text"])
+        found = s.todo_rows(s.task_lines(rec["todo_notes"]["text"]))
+        want = s.drop_like_rows(found)
+        self.assertEqual(len(found), 3 * n)
+        self.assertGreater(len(want), 2 * n)
+        self.assertEqual(sorted(s.unkey(r[1]) for r in rows), sorted(s.unkey(r[1]) for r in want))     # 거의 같은 일을 합친 것 말고는 빠지지 않는다
+        self.assertEqual(len(self.ai.prompts("owner")), len([r for r in want if r[0] == "미정"]))         # 맡은 사람을 모르는 일만 묻는다
+        self.assertNotIn("미정", [r[0] for r in rows])
+        key = [s.stamp_seconds(at) for _w, what, _d, at in rows if s.is_key(what)]
+        self.assertEqual(len(key), s.AI_KEY_CAP)
+        self.assertLess(min(key), rec["duration"] * 0.1)                # 꼭 챙길 일은 처음부터 끝까지 고르게
+        self.assertGreater(max(key), rec["duration"] * 0.8)
+
+
 class LateTasks(Base):
     """두세 시간 회의: 뒤쪽 이야기의 챙길 일도 할 일이 된다."""
 
@@ -302,23 +329,35 @@ class LateTasks(Base):
 
 
 class Todo(Follow):
-    """메모에 챙길 일이 없어 받아쓴 글을 한 번 더 읽혀 찾는 길: '할 일' 줄이 녹음 길이만큼 늘어난다."""
-    follow = False
+    """메모에 챙길 일이 없고 받아쓴 글에서도 한두 가지만 찾은 길: 그 '할 일' 줄을 AI가 정리한다.
+    다른 언어로 쓰는 문서는 할 일을 많이 찾았어도 이 길로 가므로, '할 일' 줄이 녹음 길이만큼 늘어난다."""
+    follow, todo = False, "few"
     tasks = "doc tasks (할 일 메모)"
     unused = ("follow", "owner", "key")
 
     def test_short_todo_list_is_asked_at_once(self):
         rec = self.make(make_record(R1, NORMAL))
         src, lab = s.doc_source("tasks", rec["notes"]["text"] + "\n\n" + rec["todo_notes"]["text"], "메모")
+        self.assertEqual(len(s.task_lines(src.replace("- ", "- 할 일: "))), 2)
         self.assertEqual(self.ai.prompts("doc tasks (할 일 메모)"), [self.real["prompt_doc"]("tasks", rec, src, lab)])
+
+    def test_other_language_reads_every_line_inside_the_limit(self):
+        self.ai.todo = 3
+        self.make(make_record(R4, NORMAL * 4, memo="꽃씨 값이 중요함. " * 200), lang="en")
+        got = self.ai.longest()
+        self.assertIn("doc tasks (할 일 메모)", got)
+        self.assertNotIn("owner", got)
+        for name, size in got.items():
+            with self.subTest(stage=name):
+                self.assertLessEqual(size, STAGE_BOUND[name])
 
     def test_long_todo_list_is_asked_in_parts(self):
         rid = make_record(R1, NORMAL)
-        rec = self.make(rid, ("summary",))
+        rec = self.make(rid, ("summary",), lang="en")
         todo = "\n".join("- 할 일: 참석자 1이 %s %d개를 가게에서 사 오기 [%02d:00]" % (THINGS[i % 10], i, i % 50) for i in range(400))
         s.update_record(rid, lambda r: r["todo_notes"].__setitem__("text", todo))
         self.ai.calls = []
-        self.make(rid, ("tasks",))
+        self.make(rid, ("tasks",), lang="en")
         asked = self.ai.prompts("doc tasks (할 일 메모)")
         self.assertGreater(len(asked), 1)
         self.assertLessEqual(max(map(len, asked)), s.AI_TASK_PART_CHARS + 1500)
@@ -328,16 +367,16 @@ class Todo(Follow):
         # 부분마다 할 일이 없다고 하면 '없음'은 한 번만
         real, s.ai_chat = s.ai_chat, lambda job, prompt, max_tokens, live=True, turns=(): "없음"
         try:
-            self.make(rid, ("tasks",))
+            self.make(rid, ("tasks",), lang="en")
         finally:
             s.ai_chat = real
-        self.assertEqual(s.load_record(rid)["docs"]["tasks"]["text"], "없음")
+        self.assertEqual(s.load_record(rid)["docs"]["tasks"]["text"], s.lw("en", "없음"))
         self.assertTrue(rec["digest"])
 
 
 class NoTodo(Follow):
     """받아쓴 글에서도 할 일을 한 줄도 찾지 못해, 정리한 것을 나눠 읽혀 찾는 길."""
-    follow = None
+    follow, todo = False, 0
     tasks = "doc tasks (메모)"
     unused = ("follow", "owner", "key")
 
@@ -376,22 +415,22 @@ class Limits(unittest.TestCase):
 def sizes():
     """단계마다 가장 긴 부탁의 글자 수와 부른 횟수, 걸린 시간 (보통 길이 / 네 배)."""
     table = {}
-    for follow in (True, False, None):
+    for path, follow, todo in (("direct", True, 3), ("follow", True, 0), ("todo", False, "few"), ("none", False, 0)):
         for k, times in enumerate((1, 4)):
             t = Follow("test_no_prompt_grows_without_limit")
-            t.follow = follow
+            t.follow, t.todo = follow, todo
             t.setUp()
             t0 = time.time()
             rec = t.everything(make_record(R1, NORMAL * times))
             took = time.time() - t0
             for name, size in t.ai.longest().items():
-                table.setdefault((follow, name), [None, None])[k] = (size, len(t.ai.prompts(name)))
-            print("follow=%s x%d: script %d, notes %d, digest %d chars %d topics, tasks %d rows, %.1fs" % (
-                follow, times, len(rec["script"]), len(rec["notes"]["text"]), len(s.digest_text(rec["digest"]["topics"])),
+                table.setdefault((path, name), [None, None])[k] = (size, len(t.ai.prompts(name)))
+            print("%s x%d: script %d, notes %d, digest %d chars %d topics, tasks %d rows, %.1fs" % (
+                path, times, len(rec["script"]), len(rec["notes"]["text"]), len(s.digest_text(rec["digest"]["topics"])),
                 len(rec["digest"]["topics"]), len(s.task_rows(rec["docs"]["tasks"]["text"])), took))
             t.tearDown()
-    for (follow, name), (a, b) in table.items():
-        print("%-6s %-24s %s -> %s" % ({True: "follow", False: "todo", None: "none"}[follow], name, a, b))
+    for (path, name), (a, b) in table.items():
+        print("%-6s %-24s %s -> %s" % (path, name, a, b))
 
 
 if __name__ == "__main__":
