@@ -1,5 +1,5 @@
 // 화면 시험에 함께 쓰는 것들: 진짜 서버(SORIGUL_FAKE=1)와 가짜 Ollama 를 띄우고 jsdom 으로 화면을 연다.
-// run_again.js, run_languages.js, run_templates.js 가 쓴다. 이 파일만 돌리면 아무 일도 하지 않는다.
+// run_again.js, run_languages.js, run_templates.js 가 쓴다 (answerSure 는 거의 모든 시험이). 이 파일만 돌리면 아무 일도 하지 않는다.
 const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs");
 const net = require("net");
@@ -18,6 +18,22 @@ function wav(sec) {
   b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
   for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 6) * 9000), 44 + i * 2);
   return b;
+}
+
+// 소리글의 '정말 할까요?' 창(#dlg-sure)이 열리면 거기 적힌 말(제목과 글)을 fn 에 넘기고, 돌려받은 답(true/false)대로 단추를 누른다.
+// beforeParse 에서 부른다. 브라우저의 confirm 창은 이제 아무 데서도 쓰지 않으므로, 부르면 오류가 되어 시험이 실패한다.
+function answerSure(w, fn) {
+  w.confirm = m => { throw new Error("window.confirm was called: " + m); };
+  w.document.addEventListener("DOMContentLoaded", () => {
+    const box = w.document.getElementById("dlg-sure"), of = id => w.document.getElementById(id);
+    let shown = false;
+    new w.MutationObserver(() => {
+      const now = !box.classList.contains("hidden");
+      if (now === shown) return;
+      shown = now;
+      if (now) of(fn(of("sure-title").textContent + " " + of("sure-text").textContent) ? "sure-yes" : "sure-no").click();
+    }).observe(box, { attributes: true, attributeFilter: ["class"] });
+  });
 }
 
 let pass = 0, fail = 0;
@@ -56,7 +72,7 @@ async function start(name, env, ai) {
     await S.post("/api/reset");
     return j.record_id;
   };
-  // 화면 하나. sound(이름): /api/start 의 몸통으로 보낼 소리 (jsdom 의 File 은 진짜 fetch 로 보내지 못한다)
+  // 화면 하나. yes: '정말 할까요?' 창에 줄 답(기본은 예). sound(이름): /api/start 의 몸통으로 보낼 소리 (jsdom 의 File 은 진짜 fetch 로 보내지 못한다)
   S.open = async (o) => {
     const st = Object.assign({ starts: [], posts: [], confirms: [], keep: {}, sound: () => wav(8) }, o || {}), vc = new VirtualConsole();
     vc.on("jsdomError", e => errors.push(String(e.stack || e))); vc.on("error", e => errors.push(String(e)));
@@ -70,7 +86,7 @@ async function start(name, env, ai) {
           if (url.pathname === "/api/start") { st.starts.push(url.searchParams); if (p.body) opts.body = st.sound(url.searchParams.get("name")); }
           return fetch(url, opts);
         };
-        w.confirm = t => { st.confirms.push(t); return true; };
+        if (!st.byHand) answerSure(w, t => { st.confirms.push(t); return st.yes !== false; });      // st.byHand: 시험이 직접 단추를 누른다
         w.HTMLMediaElement.prototype.play = () => Promise.resolve();
         w.HTMLMediaElement.prototype.pause = () => {};
       } });
@@ -98,4 +114,4 @@ async function start(name, env, ai) {
   return S;
 }
 
-module.exports = { ROOT, sleep, until, wav, check, start };
+module.exports = { ROOT, sleep, until, wav, check, start, answerSure };

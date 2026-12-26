@@ -2,6 +2,7 @@
 // 고르지 않으면 보내지 않는지, 고른 것을 기본으로 기억하지 않는지, 기기 안의 AI가 없는 PC. 시험에 쓰는 글과 키는 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_cloud.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cloud*)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -46,7 +47,7 @@ async function open(name, ollama) {
     beforeParse(w) {
       w.fetch = (u, o = {}) => { if (o.method === "POST") posts.push(String(u) + " " + (o.body || "")); return fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined }); };
       w.TextDecoder = TextDecoder;
-      w.confirm = m => { dialogs.push(m); return true; };
+      answerSure(w, m => { dialogs.push(m); return true; });
       w.alert = m => { dialogs.push(m); };
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w.HTMLMediaElement.prototype.pause = function () {};

@@ -3,6 +3,7 @@
 // 마이크와 MediaRecorder 는 흉내 낸 것이고, 보내는 소리는 시험용 파일로 바꾼다. 시험에 쓰는 이름은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_recorder.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-recorder*)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -61,7 +62,7 @@ async function open(srv, keep) {
         }
         return fetch(url, opts);
       };
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => {};
       const md = {
         getUserMedia(c) {
@@ -217,7 +218,7 @@ const sent = q => { const o = {}; Array.from(q.entries()).sort().forEach(([k, v]
   check("gone microphone: the default one is used, said in one line", st.gum.length === 2 && st.gum[0].deviceId.exact === "m-head" && !st.gum[1].deviceId && vis("rec-set-note") && $("rec-set-note").textContent === "‘이어폰 마이크’ 마이크를 찾지 못해서 기본 마이크로 녹음해요." && /^마이크 · /.test($("rec-set-text").textContent), [st.gum, $("rec-set-note").textContent]);
   $("btn-rec-opts").click(); await sleep(60);
   check("gone microphone: still remembered, marked as not connected", $("ro-mic").value === "m-head" && P.options("ro-mic").join() === "기본 마이크,책상 마이크,이어폰 마이크 (지금 연결돼 있지 않아요)", P.options("ro-mic"));
-  $("ro-done").click(); w.sorigul.home(); st.deny = true; const g = st.gum.length;
+  $("ro-done").click(); w.sorigul.home(); await until(() => vis("view-home"), 2000); st.deny = true; const g = st.gum.length;
   $("card-rec").click();
   check("refused: the usual note, not another microphone", await until(() => vis("rec-msg"), 2000) && $("rec-msg").textContent.includes("허용") && st.gum.length === g + 1 && !$("btn-rec-start").disabled && vis("btn-rec-start") && /시작을 누르면/.test($("rec-lead").textContent));
   st.deny = false;

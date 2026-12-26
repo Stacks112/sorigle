@@ -36,6 +36,13 @@ Record fields on disk (new, defaults applied when an old record is read):
  "filename": "<original upload name>"}
 ```
 Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.json`, audio files) are ignored.
+- The briefs (and those of the trash) are kept in memory and only files whose time, size or number changed are read again (`refresh_index`, the
+  same check as finding; `find_forget` after every write of our own). `has_audio` is looked up each time, because it depends on the audio file.
+
+### How files are written
+Records, trashed records, the `_*.json` notes and `runtime/settings.json` all go through `write_json`: a `.tmp` file next to the target, flush, fsync
+(skipped where the file system does not know it, e.g. in the browser), then `file_retry(os.replace)`. A program killed at any point leaves the old file or
+the new one, never a cut one. A `.tmp` left behind is not a record, is overwritten by the next save and goes away with a destroyed record.
 
 ### GET /api/record?id=
 ```
@@ -81,6 +88,8 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
 - `t` not a number, outside 0..360000 (NaN/inf too), or `on` not `0`/`1` -> 400 `{"error":"책갈피 설정이 올바르지 않아요."}`.
   Unknown/bad id -> 404. Host/Origin checked as everywhere.
 - 200 `{"ok": true, "marks": [...]}` (the full list after the change).
+- Splitting speakers again (`run_spk_job`) moves bookmarks by time first, like transcribing again (`again_marks`): the paragraph that starts at that time, else the
+  one being spoken then. Only then does the pruning below apply.
 - Pruning: every time a record is written (`save_record`: script save, speaker rename/merge, speaker split, fix-apply/undo)
   bookmarks that no longer match a line start of the current `script` are dropped; `GET /api/record` filters the same way.
   Renaming a speaker or editing a line's text keeps its bookmark; removing or changing the line's stamp drops it (switching
@@ -126,7 +135,11 @@ Setting off -> nothing kept, `has_audio` false.
   - `"같은 이름의 폴더가 이미 있어요."`
   - `"폴더는 30개까지 만들 수 있어요."`
 ### POST /api/folders/rename  body `{"from": "회사", "to": "회사 일"}`
-- Renames in place (keeps position) and moves records of `from` to `to`.
+- Renames in place (keeps position) and moves records of `from` to `to` (trashed ones too). Whatever else names the folder follows: the recording being
+  transcribed, unfinished transcriptions, and the scopes of conversations and of single questions in `_askall.json`.
+- The page follows by itself (`followFolder`): `folder`/`docFolder` in `sorigul.newOptions`, `own.folder` in `sorigul.recOptions`, the picked list, waiting
+  files and the scope of a question. A remembered folder that no longer exists becomes "폴더 없음" with a line saying so (`#new-folder-note`,
+  `#doc-folder-note`, `#rec-set-note`, the queue's notes).
 - 200 `{"folders": [...]}`. `from == to` -> 200 no change.
 - 400 `"그런 폴더가 없어요."` (from unknown), plus the name errors above for `to`
   (duplicate of another folder -> `"같은 이름의 폴더가 이미 있어요."`), `"폴더 목록이 올바르지 않아요."` for a bad body.
@@ -1067,6 +1080,17 @@ or `id`; 409 (only for `{}`) while such a question is being answered.
   matching chunks are kept in memory.
 - `askall_pick`: best first, at most `ASKALL_PER_REC` = 3 chunks per record and `ASKALL_RECS` = 6 records, within `ASK_BUDGET` = 3000 chars
   including the heading lines and record numbers. Summaries are not read. Nothing matches -> `ASKALL_NOT_FOUND` without asking the AI.
+- Overlapping letters alone miss records, so `askall_scan` also looks at the record as a whole (`askall_aim`; plain code, no AI, nothing is translated):
+  - words of the question in the title, the attendees or the speaker names; a day in the question (`ask_days`: `어제`, `지난주`, `12월 18일`, `최근`) that is the
+    record's date; numbers as a whole (`2,500` = `2500`, `ask_numbers`). Each adds to the score of the record's chunks, a word found in more than half of
+    the titles does not. A record that matches only this way is read at evenly spread places.
+  - a record in another language than the question (`other_script`) cannot overlap. Its own summary, minutes, to-dos and translated copies, if any, are
+    matched instead and point at the place by their time marks (`askall_echo`); without them it gets a small base score (`ASKALL_BASE`, newer first). With good
+    matches elsewhere at most `ASKALL_BLIND` = 2 such records are added; with none, up to six.
+  - a narrow scope (`ids`, `folder`, `person`) of up to `ASKALL_SEATS` = 12 records: every record that has text gets at least one place, matching or not
+    (short for those that do not match, `ASKALL_SEAT`), and the best ones share the rest; chunks are cut smaller from 7 records on. Above 12: matches first, then
+    the newest, six records. A single record: up to 6 places.
+  - a record in the language of the question that shares nothing with it is still left out when all records are asked.
 - Prompt (`prompt_askall`): each record under `■ 기록 N: title (date) · times or pages`, line stamps rewritten to `[기록 N 12:40]`.
   `num_predict` = `ASK_TOKENS` = 400.
 - Cleanup (`clean_askall_answer`): cites are put in one shape (several places in one bracket are split, a range keeps its start, a mark
@@ -1253,6 +1277,9 @@ every record route answers 404. Renaming a folder renames it in trashed records 
 - `GET /api/trash` -> `{"records": [<brief> + {"trashed", "days_left"}], "days": 30}`, last deleted first.
 - `POST /api/trash/restore?id=` -> `{"ok": true, "brief"}`; the folder is kept when it still exists, else "". 404 when not in the trash.
 - `POST /api/trash/empty` -> `{"ok": true, "deleted": <count>}`.
+- The page moves a record to the trash and deletes a folder without asking and offers 되살리기/되돌리기 in the notice (a folder comes back through
+  `POST /api/folders` and `/api/records/batch`). What cannot be undone is asked in the page's own dialog (`sure()`, `#dlg-sure`: `#sure-yes`, `#sure-no`,
+  `#sure-close`; Esc and × mean no); the browser's `confirm()` is not used anywhere.
 - Records older than `TRASH_DAYS` = 30 days are destroyed when `GET /api/trash` or `GET /api/records` is answered (no timer).
 - Web: the empty placeholder audio file stays with a trashed record, so `audio_ids()` still names it and the sound in IndexedDB is kept.
   `backend.js` frees sounds without a placeholder after `/api/record/delete` and `/api/trash/empty`, and after a purge (`bridge.trashPurged`).

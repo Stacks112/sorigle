@@ -72,6 +72,14 @@
 - (1.7.0 뒤, 버전은 그대로) **어느 화면에서나 묻기**: 왼쪽 메뉴(휴대폰은 아래쪽 막대)의 `묻기`가 묻는 판을 열고, 화면을 옮겨도 열려 있습니다. 넓은 창에서는 오른쪽에 붙고 휴대폰에서는 탭 막대 위로 올라옵니다. 물어볼 곳은 이 기록(연 기록을 따라감), 고른 기록들, 폴더, 사람(그 사람이 참석했거나 말한 기록), 모든 기록, 기록 없이 가운데서 고르고 늘 보입니다. 질문과 답은 이름을 붙일 수 있는 대화로 묶이며 예전에 물은 것도 그대로 대화로 나옵니다(저장하는 자리는 예전 그대로). 답의 시각을 누르면 판을 닫지 않고 그 자리로 갑니다. API 는 `docs/BACKEND_CONTRACT.md` "Conversations of the ask panel". 시험: `t/test_chats.py`, `uitest/run_askpanel.js`, `web/test/backend.test.mjs`. **실제 브라우저와 휴대폰에서 판의 크기와 자리는 확인하지 못했습니다.**
 - (1.7.0 뒤, 버전은 그대로) **새로 만들기**: 홈의 단추와 휴대폰 막대의 `만들기`가 시작할 수 있는 일을 한 메뉴로 보입니다: 파일 받아쓰기, 녹음, 문서 올리기, 그리고 기록을 골라 퀴즈·슬라이드 초안·번역(기록 하나), 여러 기록에 묻기. 시험: `uitest/run_menus.js`.
 - (1.7.0 뒤, 버전은 그대로) **간단해진 창과 메뉴**: 새 받아쓰기 창과 녹음 설정은 파일·언어·말한 사람·폴더·받아쓴 뒤 만들 글만 보이고 나머지는 `자세한 설정`에 접혀 있으며, 기본과 다른 것을 한 줄로 알려 줍니다. 내보내기는 자주 쓰는 셋과 네 묶음(글 받기, 문서로 받기, 자막·기타, 공유), 설정은 일곱 묶음입니다. 받아쓰는 화면에는 `내 기록 보기`가 있습니다. 없앤 기능은 없습니다. 시험: `uitest/run_menus.js`.
+- (2026-12-26, 버전은 그대로) **글을 잃지 않게**:
+  - **웹판에서 탭을 여러 개 열어도 서로의 글을 덮거나 지우지 않습니다.** 예전에는 나중에 가려진 탭이 메모리에 든 폴더를 통째로 적어서, 다른 탭이 고친 글이 옛 글로 돌아가고 다른 탭이 만든 기록이 사라졌습니다. 이제 파일마다 판 번호를 두고 바뀐 파일만 저장하며, 다른 탭이 바꾼 것은 바로 읽어 옵니다. 하던 받아쓰기의 표시와 맡아 둔 녹음도 탭마다 따로 둡니다. 저장하는 모양, 예전 모양에서 옮기기, 아직 못 하는 것은 `web/README.md` "기록을 저장하는 곳과 탭이 여럿일 때". 시험: `web/test/lib.test.js`, `web/test/backend.test.mjs`. **진짜 브라우저에서는 확인하지 못했습니다.**
+  - 기록·휴지통·메모·설정 파일은 모두 임시 파일에 다 쓰고 디스크까지 내린 다음 이름을 바꿉니다(`write_json`). 시험: `t/test_safe_write.py`(쓰는 도중에 프로그램을 끝내 봄). **윈도우에서 정전이 났을 때는 확인하지 못했습니다.**
+  - 참석자를 잇달아 넣을 때 앞 이름의 답이 늦게 와서 뒤 이름이 사라지던 것, 말한 사람을 다시 나눌 때 문단의 시작이 달라져 책갈피가 사라지던 것, 줄바꿈이 `\r\n` 인 글 파일을 올리면 줄마다 문단이 갈라지던 것을 고쳤습니다. 시험: `uitest/run_people.js`, `t/test_marks.py`, `uitest/run_docs.js`.
+- (2026-12-26, 버전은 그대로) **묻는 창 줄이기**: 되돌릴 수 있는 일(기록 지우기, 폴더 지우기)은 묻지 않고 하고 알림의 `되살리기`·`되돌리기`로 되돌립니다. 되돌릴 수 없는 일만 소리글의 창(`sure`)으로 무엇이 없어지는지 적고 묻습니다. 브라우저의 `confirm` 창은 쓰지 않습니다. 시험: `uitest/run_confirm.js`(다른 화면 시험은 `uitest/kit.js` 의 `answerSure` 로 그 창에 답함).
+- (2026-12-26, 버전은 그대로) **폴더 이름을 바꾸면 모두 따라갑니다**: 받아쓰기·문서·녹음 창이 기억하는 폴더, 받아쓰는 중이거나 기다리는 파일, 끝내지 못한 받아쓰기, 묻는 범위. 기억하던 폴더가 없어졌으면 `폴더 없음`으로 두고 한 줄로 알립니다. 시험: `t/test_folder_rename.py`, `uitest/run_folders.js`.
+- (2026-12-26, 버전은 그대로) **모든 기록에 묻기가 읽을 기록 고르기**: 겹치는 글자뿐 아니라 제목, 사람, 날짜(`어제`, `지난주`, `12월 18일`), 수로도 찾습니다. 다른 언어로 된 기록은 그 기록에 이미 있는 요약과 번역본의 말로 찾고, 없으면 새것부터 조금씩 읽힙니다. 폴더·사람·고른 기록에 물으면 열두 개까지는 모두 읽힙니다. 이 고르기에 AI나 번역은 쓰지 않습니다(`askall_aim`, `askall_scan`, `askall_pick`). 시험: `t/test_askall_pick.py`. **요약도 번역본도 없는 다른 언어의 기록이 많을 때는 맞는 것을 가려내지 못하고 새것 몇 개만 봅니다. 진짜 모델이 다른 언어의 글을 읽고 한국어로 얼마나 잘 답하는지는 확인하지 못했습니다.**
+- (2026-12-26, 버전은 그대로) **기록이 많을 때의 목록**: 목록과 휴지통은 바뀐 기록만 다시 읽습니다(`refresh_index`, 찾기와 같은 방법). 시험: `t/test_list_cache.py`.
 
 아직 없는 것: 유튜브 링크 받아쓰기.
 
@@ -107,11 +115,11 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 256개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_find.py, test_batch.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 261개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_safe_write.py, test_folder_rename.py, test_list_cache.py, test_askall_pick.py, test_find.py, test_batch.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 341개 중 340개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
-venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (25개)
+venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (36개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 13개
 venv/bin/python -I t/test_again.py                    # 다시 받아쓰기: 글만 바뀌는지, 되돌리기, 책갈피, 멈춤·오류·강제로 끔, 녹음이 없을 때 (13개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_languages.py                # 녹음에 나오는 말: 엔진마다의 목록(node 필요), 엔진 바꾸기, 한국어가 아닌 글 (19개, api_test2.sh 안에서도 돎)
@@ -119,7 +127,7 @@ venv/bin/python -I t/test_templates.py                # 만든 요약 틀: 만�
 node uitest/run_again.js                              # 다시 받아쓰기 창, 멈추기, 되돌리기와 치우기, 끊긴 뒤의 홈 카드(서버를 껐다 켬, 가짜 AI): 37개
 node uitest/run_languages.js                          # 녹음에 나오는 말 고르기, 엔진 바꾸기 알림, 녹음 설정, 다른 언어의 기록: 25개
 node uitest/run_templates.js                          # 틀 관리 창, 틀을 고르는 칸 넷, 표로 쓴 요약(가짜 AI): 42개
-node uitest/run_ask.js                                # 질문 탭 화면(기록 파일을 직접 만들어 엶, 가짜 AI)
+node uitest/run_ask.js                                # 질문 탭 화면(기록 파일을 직접 만들어 엶, 가짜 AI): 68개
 node uitest/run_askall.js                             # 모든 기록에 묻기(내 기록 화면, 가짜 AI): 50개
 node uitest/run_rewrite.js                            # 보낼 글 만들기(요약·회의록 아래, 가짜 AI): 28개
 node uitest/run_share.js                              # 공유용 파일, 기록 파일 내보내기·가져오기(기록 파일을 직접 만들어 엶): 25개
@@ -129,7 +137,7 @@ node uitest/run_multi.js                              # 여러 파일 차례로 
 node uitest/run_title.js                              # 메모 안내, AI가 지은 제목과 되돌리기, 'AI로 제목 짓기'(가짜 AI): 28개
 node uitest/run_capture.js                            # 기록 달력과 화면 소리 녹음(demo 를 새로 만들어 날짜를 2026-12-12 로 고정, 마이크·화면 공유는 흉내): 56개
 node uitest/run_events.js                             # 일정 파일 가져오기, 일정으로 녹음·받아쓰기, 할 일을 캘린더 파일로(화면 날짜를 2026-12-12 로 고정, 마이크는 흉내): 41개
-node uitest/run_people.js                             # 사람 목록, 참석자 고르기, 휴지통, 자주 나온 낱말(기록 파일을 직접 만들어 엶, 마이크는 흉내): 52개
+node uitest/run_people.js                             # 사람 목록, 참석자 고르기(답이 오기 전에 다음 이름 넣기), 휴지통, 자주 나온 낱말(기록 파일을 직접 만들어 엶, 마이크는 흉내): 60개
 venv/bin/python -I t/test_people_trash.py             # 사람 목록과 참석자 글, 휴지통, API (16개, api_test2.sh 안에서도 돎)
 node uitest/run_inline.js                             # 스크립트 한 줄 고치기와 자막 파일, 요약 언어, 일정 알림(화면의 시각을 옮겨 가며, 마이크와 알림은 흉내, 가짜 AI): 67개
 node uitest/run_recorder.js                           # 눌러서 바로 녹음, 녹음 설정, 마이크 고르기, 녹음하면서 책갈피, 파일 받아쓰기와 같은 값을 보내는지(마이크·화면 공유는 흉내): 75개
@@ -138,7 +146,7 @@ venv/bin/python -I t/test_line_speaker.py             # 한 줄만 말한 사람
 node uitest/run_unfinished.js                         # 작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드(서버를 껐다 켬), 끝나면 알림(알림과 시각은 흉내): 31개
 venv/bin/python -I t/test_level.py                    # 작은 소리 키우기: 웹판과 같은 결과인지(node 필요), 언제 키우는지, 엔진이 받는 소리(가짜 엔진) (17개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_notes_resume.py             # 긴 녹음의 글 만들기가 끊겼을 때 다 읽은 조각 다음부터 이어서 하는지, 결과가 끊기지 않은 것과 같은지 (19개, api_test2.sh 안에서도 돎)
-venv/bin/python -I t/test_long_meeting.py             # 회의가 몇 시간이어도 AI에게 보내는 부탁의 길이가 한도 안인지, 보통 길이에서는 예전과 같은지 (17개, api_test2.sh 안에서도 돎. --sizes 를 붙이면 단계마다 가장 긴 부탁을 표로)
+venv/bin/python -I t/test_long_meeting.py             # 회의가 몇 시간이어도 AI에게 보내는 부탁의 길이가 한도 안인지, 보통 길이에서는 예전과 같은지 (22개, api_test2.sh 안에서도 돎. --sizes 를 붙이면 단계마다 가장 긴 부탁을 표로)
 venv/bin/python -I t/test_unfinished.py               # 끝내지 못한 받아쓰기: 서버를 강제로 끄고 다시 켬, 녹음하면서 꽂은 책갈피, API (9개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_ai_unfinished.py            # 끝내지 못한 글(요약·회의록·할 일): 서버를 강제로 끄고 다시 켬, 해 둔 단계 다음부터 하는지, 클라우드, API (18개, api_test2.sh 안에서도 돎)
 node uitest/run_resume_offer.js                       # 끊긴 글을 이어서 만들지 묻는 화면: 홈과 기록, 두 단추, 클라우드 글귀(서버를 껐다 켬, 가짜 AI·가짜 구글): 31개
@@ -146,12 +154,17 @@ node uitest/run_phone.js                              # 휴대폰 너비 화면:
 venv/bin/python -I t/test_doc_lang.py                 # 글을 쓰는 언어: 한국어 부탁이 예전과 같은지, 언어마다의 소제목·할 일 줄, 긴 녹음, API (22개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_events.py                   # 일정 파일 읽기, 할 일의 기한 읽기, 내보내기, API (27개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_ask.py                      # 질문 탭: 조각 고르기, 프롬프트, 시각 다듬기, 저장, 이어서 묻기, API (45개, api_test2.sh 안에서도 돎)
-venv/bin/python -I t/test_askall.py                   # 모든 기록에 묻기: 여러 기록에서 고르기, 표시 다듬기, 목록, API (21개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_askall_pick.py              # 모든 기록에 묻기가 읽을 기록 고르기: 다른 언어의 기록, 제목·사람·날짜·수, 좁은 범위는 모두 (20개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_safe_write.py               # 파일을 안전하게 쓰는지: 쓰는 도중에 프로그램을 끝내 봄, 디스크까지 내리기, 잠긴 파일, 꽉 찬 디스크 (10개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_folder_rename.py            # 폴더 이름 바꾸기: 기록, 휴지통, 받아쓰는 중인 일, 끝내지 못한 일, 물었던 범위 (5개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_list_cache.py               # 기록 목록: 바뀐 것만 다시 읽는지, 고치고 지우고 되살린 뒤, 녹음이 없어졌을 때, 잠긴 파일 (9개, api_test2.sh 안에서도 돎)
+node uitest/run_confirm.js                            # 묻는 창: 되돌릴 수 있는 일은 묻지 않음(되살리기·되돌리기), 창의 글과 글자판, 녹음 중에 나가기(마이크는 흉내, 가짜 AI): 31개
+node uitest/run_folders.js                            # 폴더 이름을 바꾸거나 지웠을 때 화면이 기억하던 폴더, 다른 탭에서 바뀐 기록 받기(가짜 AI): 27개
 venv/bin/python -I t/test_memo_title.py               # 메모 반영과 AI 제목: 부탁, 제목 규칙, API (22개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_askall.py                   # 모든 기록에 묻기: 여러 기록에서 고르기, 표시 다듬기, 목록, 기록 없이 묻기, 이어서 묻기, API (30개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_chats.py                    # 묻기 판의 대화: 예전에 물은 것이 모두 나오는지, 이름·범위, 지우기와 되돌리기, 사람 범위, 클라우드는 기본으로 켰을 때만, API (15개, api_test2.sh 안에서도 돎)
 node uitest/run_askpanel.js                           # 묻기 판: 어느 화면에서나, 범위, 여러 대화, 표시로 가기, 키보드, 휴대폰 너비와 뒤로 단추(가짜 AI): 92개
-node uitest/run_menus.js                              # 새로 만들기 메뉴와 기록 고르기, 자세한 설정 접기, 묶은 내보내기와 설정, 받아쓰는 화면(마이크는 흉내, 가짜 AI): 80개
+node uitest/run_menus.js                              # 새로 만들기 메뉴와 기록 고르기, 자세한 설정 접기, 묶은 내보내기와 설정, 받아쓰는 화면(마이크는 흉내, 가짜 AI): 80개 중 79개 통과 ("dialog: so does a missing form" 하나는 요약 틀을 여러 개로 바꾼 뒤부터 실패)
 venv/bin/python -I t/test_find.py                     # 내 기록에서 찾기: 띄어쓰기, 여러 낱말, 어느 칸의 몇 분인지, 고치고 지운 뒤, 기록 300개의 빠르기, API (22개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_batch.py                    # 여러 기록을 한꺼번에: 옮기기·중요 표시·휴지통, 도중에 안 될 때, zip 의 내용과 이름, API (15개, api_test2.sh 안에서도 돎)
 node uitest/run_find_select.js                        # 기록 안의 글까지 찾기, 골라 보기, 여러 기록 고르기와 zip(기록 파일을 직접 만들어 열고, 화면 날짜를 2026-12-16 으로 고정): 84개

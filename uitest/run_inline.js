@@ -4,6 +4,7 @@
 // 쓰는 법: node uitest/run_inline.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-inline)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -77,7 +78,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
         w.HTMLMediaElement.prototype.play = function () { this._p = false; return Promise.resolve(); }; w.HTMLMediaElement.prototype.pause = function () { this._p = true; };
         Object.defineProperty(w.HTMLMediaElement.prototype, "paused", { configurable: true, get() { return this._p !== false; } });
         Object.defineProperty(w.HTMLMediaElement.prototype, "currentTime", { configurable: true, get() { return this._t || 0; }, set(v) { this._t = v; } });
-        w.confirm = () => true;
+        answerSure(w, () => true);
         w.navigator.sendBeacon = (u, b) => { st.beacons.push([u, b]); return true; };
         if (st.perm) {
           w.Notification = class { constructor(t, n) { st.notes.push([t, n.body]); } static get permission() { return st.perm; } static requestPermission() { st.asked++; st.perm = st.answer; return Promise.resolve(st.perm); } };

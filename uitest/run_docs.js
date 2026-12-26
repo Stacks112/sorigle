@@ -3,6 +3,7 @@
 // 글 파일(.txt)은 화면의 진짜 읽기 코드로 읽는다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_docs.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-docs)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -69,7 +70,7 @@ const FAKE_PAGES = [
         return fetch(new URL(u, base), opts);
       };
       w.TextDecoder = TextDecoder;
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.URL.createObjectURL = b => { lastBlob = b; return "blob:x"; }; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { if (this.download) saved.push({ name: this.download, blob: lastBlob }); };
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
@@ -249,6 +250,22 @@ const FAKE_PAGES = [
   $("btn-doc-start").click();
   check("empty text file -> message", await until(() => vis("doc-error"), 3000) && $("doc-error").textContent === "파일에 글이 없어요. 글이 들어 있는 파일인지 확인해 주세요.");
   $("doc-cancel").click();
+
+  // 메모장에서 저장한 글 파일: 줄바꿈이 \r\n 이거나, UTF-8 이 아니거나(EUC-KR), 앞에 표시(BOM)가 붙어 있어도 같은 글이 된다
+  const readText = async (bytes, name) => { try { const r = await w.sorigul.readDocFile(new w.File([bytes], name || "글.txt")); return r.pages.map(p => p.text).join("|"); } catch (e) { return "오류: " + e.message; } };
+  const TWO = "첫 문단의 첫 줄\n첫 문단의 둘째 줄\n\n둘째 문단\n둘째 문단의 둘째 줄", CRLF = TWO.replace(/\n/g, "\r\n");
+  // "가나\r\n다라\r\n\r\n마바" 를 EUC-KR 로 적은 바이트
+  const EUC = new Uint8Array([0xb0, 0xa1, 0xb3, 0xaa, 13, 10, 0xb4, 0xd9, 0xb6, 0xf3, 13, 10, 13, 10, 0xb8, 0xb6, 0xb9, 0xd9]);
+  check("decodeText: Windows line ends keep the paragraphs, no stray \\r", await readText(CRLF) === TWO, await readText(CRLF));
+  check("decodeText: old line ends (\\r) too", await readText(TWO.replace(/\n/g, "\r")) === TWO);
+  check("decodeText: EUC-KR text", await readText(EUC) === "가나\n다라\n\n마바", await readText(EUC));
+  check("decodeText: the mark in front is not part of the text", await readText("\uFEFF" + CRLF) === TWO);
+  check("decodeText: only one definition in the page", html.split("function decodeText(").length === 2);
+  // 설정의 '글 파일에서 불러오기'도 같은 것을 쓴다
+  const giveStyle = f => { Object.defineProperty($("style-file"), "files", { value: [f], configurable: true }); $("style-file").dispatchEvent(new w.Event("change")); };
+  giveStyle(new w.File([EUC], "회의록.txt"));
+  check("decodeText: the style file is read the same way", await until(() => $("set-style").value === "가나\n다라\n\n마바", 3000), $("set-style").value);
+  $("btn-style-clear").click();
 
   // 나눠 읽기만 따로
   const pages = w.sorigul.splitTextPages("가".repeat(7000));

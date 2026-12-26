@@ -4,6 +4,7 @@
 // 쓰는 법: node uitest/run_capture.js   (demo/index.html 을 먼저 새로 만든다)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs"), path = require("path");
 const { execFileSync } = require("child_process");
 
@@ -88,7 +89,7 @@ async function open(hash, setup) {
       w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.play = () => Promise.resolve();
       w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { w.__dl = this.download; };
-      w.confirm = () => true;
+      answerSure(w, () => true);
       if (setup) setup(w);
     } });
   dom.window.dispatchEvent(new dom.window.Event("load"));

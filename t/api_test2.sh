@@ -430,6 +430,11 @@ TQA=$($PY -I -B "$ROOT/t/test_askall.py" 2>&1)
 echo "$TQA" | grep -E '(FAIL|ERROR)' | head -5
 check "test_askall.py all passed" "$(echo "$TQA" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== which records a question is read from (t/test_askall_pick.py, no AI)"
+TQP=$($PY -I -B "$ROOT/t/test_askall_pick.py" 2>&1)
+echo "$TQP" | grep -E '(FAIL|ERROR)' | head -5
+check "test_askall_pick.py all passed" "$(echo "$TQP" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== conversations of the ask panel (t/test_chats.py, fake AI, fake cloud)"
 TCH=$($PY -I -B "$ROOT/t/test_chats.py" 2>&1)
 echo "$TCH" | grep -E '(FAIL|ERROR)' | head -5
@@ -439,6 +444,21 @@ echo "== bookmarks on script lines (t/test_marks.py)"
 TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
 check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== files are written whole or not at all (t/test_safe_write.py, killed in the middle of a write)"
+TSW=$($PY -I -B "$ROOT/t/test_safe_write.py" 2>&1)
+echo "$TSW" | grep -E '(FAIL|ERROR)' | head -5
+check "test_safe_write.py all passed" "$(echo "$TSW" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== renaming a folder is followed everywhere (t/test_folder_rename.py)"
+TFR=$($PY -I -B "$ROOT/t/test_folder_rename.py" 2>&1)
+echo "$TFR" | grep -E '(FAIL|ERROR)' | head -5
+check "test_folder_rename.py all passed" "$(echo "$TFR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== the list reads only what changed (t/test_list_cache.py)"
+TLC=$($PY -I -B "$ROOT/t/test_list_cache.py" 2>&1)
+echo "$TLC" | grep -E '(FAIL|ERROR)' | head -5
+check "test_list_cache.py all passed" "$(echo "$TLC" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== changing the speaker of one line (t/test_line_speaker.py)"
 TLS=$($PY -I -B "$ROOT/t/test_line_speaker.py" 2>&1)

@@ -3,6 +3,7 @@
 //   예전에 있던 것이 하나도 빠지지 않았는지도 id 로 센다. 마이크는 흉내, 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_menus.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-menus)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -68,7 +69,7 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
         if (o.empty && url.pathname === "/api/records") return Promise.resolve(new Response(JSON.stringify({ records: [] })));
         return fetch(url, opts);
       };
-      w.confirm = m => { confirms.push(m); return true; };
+      answerSure(w, m => { confirms.push(m); return true; });
       w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
       w.print = () => {};
       w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => {};
@@ -168,7 +169,7 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   // ================================================================ 받아쓰는 화면
   posts.length = 0; $("btn-start").click();
   check("waiting screen opens", await until(() => vis("view-run"), 6000));
-  check("one calm line about what can be done meanwhile", $("run-note").textContent === "받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요. 끝나면 글이 자동으로 저장돼요.", $("run-note").textContent);
+  check("one calm line about what can be done meanwhile", $("run-stay").textContent === "받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요. 끝나면 글이 자동으로 저장돼요.", $("run-note").textContent);
   await until(async () => (await server("/api/state")).job, 4000);
   $("btn-run-records").click();
   check("내 기록 보기: the list, and it goes on", vis("view-records") && !!(await server("/api/state")).job && confirms.length === 0 && await until(() => vis("nav-run"), 3000));

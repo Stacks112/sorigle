@@ -2,6 +2,7 @@
 // 이 사람의 모든 줄(이름 바꾸기)은 예전 그대로인지, 책갈피와 고친 글이 남는지. 이름과 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_line_speaker.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-line-speaker)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -35,7 +36,7 @@ process.on("exit", () => { try { process.kill(server.pid); } catch (e) {} });
   vc.on("jsdomError", e => errors.push(String(e.stack || e))); vc.on("error", e => errors.push(String(e)));
   const w = new JSDOM(await (await fetch(base + "/")).text(), { url: base + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, beforeParse(w) {
     w.fetch = (u, o = {}) => { if (o.method === "POST") posts.push([String(u), o.body]); return fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined }); };
-    w.confirm = () => true;
+    answerSure(w, () => true);
     w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => {};
   } }).window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };

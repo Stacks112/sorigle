@@ -123,7 +123,8 @@ class Store(unittest.TestCase):
         s.save_chat({"id": "m1", "scope": {"kind": "folder", "folder": FOLDER}, "pin": True})
         s.rename_folder(FOLDER, "가게 일")
         self.assertEqual(by_id()["m1"]["scope"], {"kind": "folder", "folder": "가게 일", "exists": True})
-        self.assertFalse(by_id()["m3"]["scope"]["exists"])            # 범위를 따로 적어 두지 않은 예전 것은 물을 때의 이름 그대로
+        self.assertEqual(by_id()["m3"]["scope"]["folder"], "가게 일")      # 범위를 따로 적어 두지 않은 예전 것도 따라간다: 이어서 물으면 이 범위를 쓴다
+        self.assertTrue(by_id()["m3"]["scope"]["exists"])
         s.save_chat({"id": "m1", "scope": {"kind": "person", "person": "p-sky", "name": "이하늘"}})
         s.delete_person("p-sky")
         self.assertEqual(by_id()["m1"]["scope"], {"kind": "person", "person": "p-sky", "name": "이하늘", "exists": False})

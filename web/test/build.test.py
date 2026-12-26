@@ -86,7 +86,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # 묻기 판과 묶은 메뉴·창
     check(html.count('id="ask-panel"') == html.count('id="nav-ask"') == html.count('id="btn-make-new"') == html.count('id="nav-make"') == 1, "묻기 판과 새로 만들기 메뉴가 그대로 실림")
-    note = html.split('id="run-note">')[1].split("</span>")[0]
+    note = html.split('id="run-stay">')[1].split("</span>")[0]
     check("이 탭은 화면에 열어 두세요" in note and "창을 내려 두어도" not in html, "받아쓰는 화면: 웹에서는 탭을 열어 두어야 한다고 적음")
     check('usual = window.SORIGUL_WEB.pickQuality({});' in html and 'usual = "accurate";' not in html, "‘기본과 다른 설정’은 웹의 기본 엔진과 견줌")
     etc = html[html.index('{ text: "자막·기타"'):html.index('{ text: "공유", icon: "users"')]

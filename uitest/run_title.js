@@ -2,6 +2,7 @@
 // 직접 고친 제목, ⋯ 메뉴의 'AI로 제목 짓기'. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_title.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-title)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -61,7 +62,7 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
         return fetch(new URL(u, base), opts);
       };
       w.TextDecoder = TextDecoder;
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w.HTMLMediaElement.prototype.pause = function () {};
     }

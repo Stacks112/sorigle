@@ -3,6 +3,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글과 이름은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askpanel.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askpanel)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -66,7 +67,7 @@ function makeRecord(rid, title, script, duration, extra) {
         if (o.method === "POST" && /^\/api\/ask\/chats\//.test(String(u))) saved.push([String(u), JSON.parse(o.body)]);
         return fetch(new URL(u, base), opts);
       };
-      w.confirm = m => { confirms.push(m); return true; };
+      answerSure(w, m => { confirms.push(m); return true; });
       w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => {};
     } }).window;
     const d = w.document, $ = id => d.getElementById(id);

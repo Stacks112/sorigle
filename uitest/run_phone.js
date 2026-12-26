@@ -4,6 +4,7 @@
 // 브라우저를 찾지 못하면 2부는 건너뛰지 않고 실패로 센다. 다른 자리에 있는 브라우저는 PHONE_BROWSER=<크로미움 실행 파일> 로 알려 준다.
 // 시험에 쓰는 글은 모두 지어낸 것이다.  쓰는 법: node uitest/run_phone.js   (시험용 복사본: tmp-ui/run-phone)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -118,7 +119,7 @@ async function partOne(base) {
   const w = new JSDOM(html, { url: base + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc, beforeParse(w) {
     w.fetch = (u, o = {}) => fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined });
     w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => {};
-    w.confirm = () => true;
+    answerSure(w, () => true);
   } }).window;
   const d = w.document, $ = id => d.getElementById(id), at = (width, sel, prop) => styleAt(w, width, typeof sel === "string" ? d.querySelector(sel) : sel, prop);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };

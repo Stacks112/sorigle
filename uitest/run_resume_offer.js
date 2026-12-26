@@ -2,6 +2,7 @@
 // 글을 만드는 중에 서버를 강제로 껐다 켜서, 홈과 그 기록의 탭에 물음이 나오는지, 두 단추, 해 둔 단계, 클라우드 AI로 만들던 것의 글귀. 시험에 쓰는 글과 키는 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_resume_offer.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-resume-offer)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -63,7 +64,7 @@ function fill() {
     const dom = new JSDOM(await (await fetch(base + "/")).text(), { url: base + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
       beforeParse(w) {
         w.fetch = (u, o = {}) => { if (o.method === "POST") posts.push(String(u)); return fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined }); };
-        w.confirm = t => { dialogs.push(t); return true; };
+        answerSure(w, t => { dialogs.push(t); return true; });
         w.alert = t => { dialogs.push(t); };
         w.HTMLMediaElement.prototype.play = () => Promise.resolve();
         w.HTMLMediaElement.prototype.pause = () => {};

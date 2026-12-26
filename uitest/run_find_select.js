@@ -2,6 +2,7 @@
 // (jsdom + 진짜 서버 SORIGUL_FAKE=1). 기록 파일은 직접 만들어 두고 화면의 날짜는 2026-12-16(수) 로 고정한다. 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_find_select.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-find-select)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs"), net = require("net"), zlib = require("zlib");
 const { spawn } = require("child_process");
 
@@ -81,7 +82,7 @@ function unzip(b) {
         return { ok: r.ok, status: r.status, headers: r.headers, json: () => r.json(), text: () => r.text(),
           arrayBuffer: async () => { const b = new Uint8Array(await r.arrayBuffer()), out = new w.Uint8Array(b.length); out.set(b); return out.buffer; } };
       };
-      w.confirm = m => { dialogs.push(m); return true; }; w.alert = m => { dialogs.push(m); };
+      answerSure(w, m => { dialogs.push(m); return true; }); w.alert = m => { dialogs.push(m); };
       w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => {};
       w.URL.createObjectURL = b => { blobs.push(b); return "blob:x"; }; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { clicks.push({ name: this.download, href: this.href }); };

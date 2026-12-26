@@ -2,6 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_export.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-export)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -69,7 +70,7 @@ const TASKS = "담당자 | 할 일 | 기한 | 시각\n미정 | 창고 치우기 
       w.URL.createObjectURL = b => { lastBlob = b; return "blob:x"; }; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { if (this.download) saved.push({ name: this.download, blob: lastBlob }); };
       w.navigator.clipboard = { writeText: t => { copied = t; return Promise.resolve(); } };
-      w.confirm = m => { confirms.push(m); return confirmAnswer; };
+      answerSure(w, m => { confirms.push(m); return confirmAnswer; });
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w.HTMLMediaElement.prototype.pause = function () {};
     }

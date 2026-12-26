@@ -4,6 +4,7 @@
 // 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732, 설치 단추 시험 서버 47733 과 그 가짜 Ollama 11482, 말한 사람 나누기 시험 서버 47734.
 // 시험용 복사본: tmp-ui/run3, tmp-ui/run3c, tmp-ui/run3i, tmp-ui/run3s
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
@@ -57,7 +58,7 @@ process.on("exit", stopAll);
         if (String(u).startsWith("/api/ai/start")) aiStarts.push(String(u));
         return fetch(new URL(u, base), opts);
       };
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { w.__dl = this.download; };
       w.__played = 0;
@@ -617,7 +618,7 @@ process.on("exit", stopAll);
         if (String(u).startsWith("/api/start")) starts2.push(String(u));
         return fetch(new URL(u, base2), opts);
       };
-      w2.confirm = () => true;
+      answerSure(w2, () => true);
       w2.URL.createObjectURL = () => "blob:x"; w2.URL.revokeObjectURL = () => {};
       w2.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w2.HTMLMediaElement.prototype.pause = function () {};
@@ -664,7 +665,7 @@ process.on("exit", stopAll);
     url: base3 + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc3,
     beforeParse(w3) {
       w3.fetch = (u, o = {}) => fetch(new URL(u, base3), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined });
-      w3.confirm = () => true;
+      answerSure(w3, () => true);
     }
   });
   const w3 = dom3.window, d3 = w3.document, $3 = id => d3.getElementById(id);
@@ -725,7 +726,7 @@ process.on("exit", stopAll);
         if (opts.method === "POST") posts4.push(String(u));
         return fetch(new URL(u, base4), opts);
       };
-      w4.confirm = m => { w4.__confirmMsg = m; return w4.__confirm !== false; };
+      answerSure(w4, m => { w4.__confirmMsg = m; return w4.__confirm !== false; });
       w4.URL.createObjectURL = () => "blob:x"; w4.URL.revokeObjectURL = () => {};
       w4.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w4.HTMLMediaElement.prototype.pause = function () {};
@@ -864,7 +865,7 @@ process.on("exit", stopAll);
   $4("set-voice-match").checked = true; $4("set-voice-match").dispatchEvent(new w4.Event("change", { bubbles: true }));
   await until(async () => (await server4("/api/voices")).on === true, 3000);
   w4.__confirm = false; w4.__confirmMsg = "";
-  vitems4()[0].querySelector("button").click();
+  vitems4()[0].querySelector("button").click(); await sleep(100);
   check("voice: delete asks first; 'no' keeps it", /목소리를 지울까요/.test(w4.__confirmMsg) && /그대로 남아요/.test(w4.__confirmMsg) && (await server4("/api/voices")).voices.length === 1, w4.__confirmMsg);
   w4.__confirm = true;
   vitems4()[0].querySelector("button").click();

@@ -2,6 +2,7 @@
 // 작은 소리 키우기(시험) 선택지, 끝내지 못한 받아쓰기 카드(서버를 강제로 껐다 켬), 끝나면 알림 받기(알림과 시각은 흉내).
 // 쓰는 법: node uitest/run_unfinished.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-unfinished)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -70,7 +71,7 @@ process.on("exit", () => { try { process.kill(server.pid, "SIGKILL"); } catch (e
         Object.defineProperty(w.document, "hidden", { configurable: true, get: () => st.hidden });
         w.document.hasFocus = () => st.focus;
         if (st.perm) w.Notification = class { constructor(t, n) { st.notes.push([t, n.body]); } close() {} static get permission() { return st.perm; } static requestPermission() { st.asked++; st.perm = st.answer; return Promise.resolve(st.perm); } };
-        w.confirm = t => { st.confirms.push(t); return st.yes; };
+        answerSure(w, t => { st.confirms.push(t); return st.yes; });
         w.HTMLMediaElement.prototype.play = () => Promise.resolve();
         w.HTMLMediaElement.prototype.pause = () => {};
       } });

@@ -54,6 +54,52 @@ def new_record(script=SCRIPT):
     return rid
 
 
+class SplitAgain(unittest.TestCase):
+    """말한 사람을 다시 나누면 문단이 새로 나뉜다. 시작 시각이 없어진 문단의 책갈피는 그때 말하고 있던 문단으로 옮겨 간다."""
+    def split(self, segs, marks, turns):
+        rid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
+        s.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
+        (s.RECORDS_DIR / (rid + ".wav")).write_bytes(b"0")
+        s.save_record({"id": rid, "title": "t", "filename": "a.wav", "created": time.time(), "duration": segs[-1]["end"], "audio": rid + ".wav",
+                       "segments": segs, "script": s.to_text(segs, timestamps=True), "docs": {}, "marks": marks})
+        self.assertEqual(s.record_marks(s.load_record(rid)), marks)          # 나누기 전에는 모두 문단의 시작이다
+        keep, s.diarize = s.diarize, lambda audio, speakers, cancel, on_progress=None: turns
+        try:
+            job = s.SpkJob(rid, "auto")
+            s.run_spk_job(job)
+        finally:
+            s.diarize = keep
+        self.assertEqual((job.status, job.error), ("done", ""))
+        rec = s.load_record(rid)
+        starts = s.script_starts(rec["script"])
+        self.assertTrue(set(rec.get("marks") or []) <= set(starts))
+        return rec, starts
+
+    def segs(self, who, step=6.0):
+        return [{"start": i * step, "end": (i + 1) * step - 0.5, "text": "화분 이야기를 %d번째로 합니다." % i, "spk": w} for i, w in enumerate(who)]
+
+    def test_a_paragraph_that_disappears(self):
+        segs = self.segs([1, 2, 1, 2, 1, 2])         # 문단 여섯: 0, 6, 12, 18, 24, 30
+        rec, starts = self.split(segs, [6, 18, 30], [(0.0, 18.0, 0), (18.0, 36.0, 1)])
+        self.assertEqual(starts, [0, 18])
+        self.assertEqual(rec["marks"], [0, 18])       # 6초의 것은 0초 문단으로, 30초의 것은 18초 문단으로 (겹치면 하나)
+
+    def test_a_paragraph_that_moves_a_little(self):
+        segs = self.segs([1, 2, 1])
+        segs[1]["start"] = 6.9
+        rec, starts = self.split(segs, [6], [(0.0, 6.5, 0), (6.5, 12.0, 1), (12.0, 18.0, 0)])
+        self.assertEqual((starts, rec["marks"]), ([0, 6, 12], [6]))
+
+    def test_new_paragraphs_in_between(self):
+        segs = self.segs([1, 1, 1, 1])
+        rec, starts = self.split(segs, [0], [(0.0, 6.0, 0), (6.0, 12.0, 1), (12.0, 18.0, 0), (18.0, 24.0, 1)])
+        self.assertEqual((starts, rec["marks"]), ([0, 6, 12, 18], [0]))
+
+    def test_without_bookmarks(self):
+        rec, _ = self.split(self.segs([1, 2, 1]), [], [(0.0, 18.0, 0)])
+        self.assertFalse(rec.get("marks"))
+
+
 class Unit(unittest.TestCase):
     def test_starts_read_both_stamp_forms(self):
         self.assertEqual(s.script_starts(SCRIPT), [0, 12, 65, 3723])

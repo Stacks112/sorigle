@@ -1272,7 +1272,7 @@
           <div class="bar busy" id="bar"><div id="bar-fill"></div></div>
           <div class="live" id="live" aria-live="off"></div>
           <div class="run-foot">
-            <span class="note" id="run-note">받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요. 끝나면 글이 자동으로 저장돼요.</span>
+            <span class="note" id="run-stay">받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요. 끝나면 글이 자동으로 저장돼요.</span>
             <button type="button" id="btn-run-records">내 기록 보기</button>
             <button type="button" id="btn-cancel">그만하기</button>
           </div>
@@ -1718,7 +1718,7 @@
               </div>
             </div>
           </div>
-          <label class="field">폴더<select id="new-folder"></select></label>
+          <label class="field">폴더<select id="new-folder"></select><span class="optnote hidden" id="new-folder-note" role="status"></span></label>
           <label class="field">받아쓴 뒤 자동으로
             <select id="auto">
               <option value="none">만들지 않기</option><option value="summary">요약만 만들기</option><option value="all">요약·회의록·할 일 만들기</option>
@@ -1863,7 +1863,7 @@
       <input id="doc-file" type="file" class="hidden" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown">
       <div class="docopts">
         <label class="field">이름<input id="doc-name" maxlength="120" placeholder="비워 두면 파일 이름을 써요"></label>
-        <label class="field">폴더<select id="doc-folder"></select></label>
+        <label class="field">폴더<select id="doc-folder"></select><span class="optnote hidden" id="doc-folder-note" role="status"></span></label>
         <div class="field">
           <label class="check"><input type="checkbox" id="doc-auto"> 요약도 바로 만들기</label>
           <span class="optnote" id="doc-auto-note"></span>
@@ -2354,6 +2354,15 @@
   </div>
 </div>
 
+<!-- 되돌릴 수 없는 일을 하기 전에 묻는 창 (sure). 다른 창 위에 뜨도록 창 가운데 맨 뒤에 둔다 -->
+<div id="dlg-sure" class="modal hidden" role="alertdialog" aria-modal="true" aria-labelledby="sure-title" aria-describedby="sure-text">
+  <div class="dialog sm">
+    <div class="dlg-head"><h2 id="sure-title"></h2><button type="button" class="icon-btn ghost" id="sure-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body"><p id="sure-text"></p></div>
+    <div class="dlg-foot"><button type="button" id="sure-no" data-autofocus>취소</button><button type="button" class="primary" id="sure-yes"></button></div>
+  </div>
+</div>
+
 <div id="menu" class="menu hidden" role="menu"></div>
 <div id="print-view" aria-hidden="true"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"><span id="toast-text"></span><button type="button" id="toast-btn" class="hidden"></button></div>
@@ -2545,10 +2554,14 @@
   // ---------------------------------------------------------------- 화면 바꾸기
   var views = { home: $("view-home"), records: $("view-records"), run: $("view-run"), rec: $("view-rec"), vocab: $("view-vocab"), recorder: $("view-recorder") };
   var NAV_OF = { home: "nav-home", records: "nav-records", rec: "nav-records", vocab: "nav-vocab", recorder: "nav-home", run: "nav-run" };
-  function show(name) {
+  // 옮겼으면 true. 녹음하는 중이면 먼저 묻느라 false 를 주고, 그만두겠다고 하면 retry(없으면 그 화면으로 가기만)를 부른다
+  function show(name, retry) {
     if (view === "recorder" && name !== "recorder" && recState.active) {
-      if (!confirm("녹음하는 중이에요. 녹음을 그만두고 다른 화면으로 갈까요? 지금까지 녹음한 내용은 사라져요.")) return false;
-      discardRecording();
+      sure({ title: "녹음을 그만둘까요?", text: "지금 녹음하는 중이에요. 다른 화면으로 가면 지금까지 녹음한 내용은 사라져요.", yes: "녹음 그만두기", no: "계속 녹음하기" }, function () {
+        if (recState.active) discardRecording();
+        if (retry) retry(); else show(name);
+      });
+      return false;
     }
     if (view === "rec" && name !== "rec") { flushSave(); stopAudio(); closeMenu(); }
     view = name;
@@ -2563,13 +2576,13 @@
     return true;
   }
   function goHome(err) {
-    if (!show("home")) return;
+    if (!show("home", function () { goHome(err); })) return;
     $("home-error").classList.toggle("hidden", !err);
     if (err) $("home-error").textContent = err;
     loadRecords(); loadUnfinished(); schedule(400);
   }
-  function goRecords() { if (!show("records")) return; selStop(); renderAskAll(); loadRecords(); loadAskAll(); schedule(0); }
-  function goVocab() { if (!show("vocab")) return; $("vocab-error").classList.add("hidden"); loadVocab(); }
+  function goRecords() { if (!show("records", goRecords)) return; selStop(); renderAskAll(); loadRecords(); loadAskAll(); schedule(0); }
+  function goVocab() { if (!show("vocab", goVocab)) return; $("vocab-error").classList.add("hidden"); loadVocab(); }
   $("nav-home").addEventListener("click", function () { goHome(); });
   $("nav-new").addEventListener("click", function () { openNew(null); });
   $("nav-records").addEventListener("click", goRecords);
@@ -2608,6 +2621,23 @@
     var r = dlgReturn[id];
     if (r && r.focus && document.body.contains(r)) { try { r.focus(); } catch (e) {} }
   }
+  // 되돌릴 수 없는 일을 하기 전에 묻는다. o: { title: 물음, text: 어떻게 되는지, yes: 하겠다는 단추, no: 그만두는 단추(없으면 ‘취소’) }.
+  // 하겠다면 yes 를, 그만두거나 창을 닫으면 no 를 부른다. 되돌릴 수 있는 일은 묻지 않고 하고, 알림의 ‘되돌리기’를 준다 (toast)
+  var sureNow = null;
+  function sure(o, yes, no) {
+    if (sureNow) closeDialog("dlg-sure");
+    $("sure-title").textContent = o.title; $("sure-text").textContent = o.text || "";
+    $("sure-yes").textContent = o.yes; $("sure-no").textContent = o.no || "취소";
+    sureNow = { yes: yes, no: no, rid: view === "rec" && rec ? rec.id : "" };
+    openDialog("dlg-sure");
+  }
+  dlgOnClose["dlg-sure"] = function () { var a = sureNow; sureNow = null; if (a && a.no) a.no(); };
+  ["sure-no", "sure-close"].forEach(function (id) { $(id).addEventListener("click", function () { closeDialog("dlg-sure"); }); });
+  $("sure-yes").addEventListener("click", function () {
+    var a = sureNow; sureNow = null; closeDialog("dlg-sure");
+    if (a && a.rid && !(view === "rec" && rec && rec.id === a.rid)) { if (a.no) a.no(); return; }      // 묻는 사이에 다른 기록이 열렸다: 그 기록에 하지 않는다
+    if (a) a.yes();
+  });
   var menuEl = $("menu"), menuAnchor = null;
   // it.items 가 있으면 묶음: 누르거나 → 로 들어가고, 맨 위의 이름을 누르거나 ← 로 나온다. it.now 는 지금 고른 것
   function openMenu(anchor, items) {
@@ -2792,8 +2822,11 @@
       jobId = seenJob = j.id; poll();
     });
   }
-  function dropUnfinished(x, btns) {
-    if (!x.again && !confirm("‘" + x.name + "’ 받아쓰기를 그만둘까요? 소리글이 맡아 둔 녹음도 지워요. ‘지금 녹음하기’로 녹음한 것이면 다시 찾을 수 없어요.")) return;
+  function dropUnfinished(x, btns, yes) {
+    if (!x.again && !yes) {
+      sure({ title: "받아쓰기를 그만둘까요?", text: "‘" + x.name + "’을(를) 받아쓰지 않고, 소리글이 맡아 둔 녹음도 지워요. ‘지금 녹음하기’로 녹음한 것이면 다시 찾을 수 없어요.", yes: "그만두고 지우기" }, function () { dropUnfinished(x, btns, true); });
+      return;
+    }
     postUnfinished("drop", x, btns, "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요.").then(function (j) {
       if (j) { renderUnfinished(j.jobs || []); toast("끝내지 못한 받아쓰기를 치웠어요."); }
     });
@@ -2887,6 +2920,33 @@
       renderHome(); renderRecords(); renderFolderSelects(); loadTodayEvents();
       if (view === "records" && $("rec-q").value.trim()) runFind();      // 기록이 바뀌었으면 찾은 자리도 달라진다
     });
+  }
+  // 웹판에서 다른 탭이 기록을 바꿨을 때 (backend.js 가 이 탭의 파일을 새것으로 바꾼 뒤에 알린다. 설치판에서는 오지 않는다):
+  // 목록을 다시 읽고, 연 기록이 바뀌었으면 그것도 새로 읽는다. 고치거나 듣는 중이면 건드리지 않고 알리기만 한다
+  var tabNews = {}, tabTimer = null;
+  window.addEventListener("sorigul-files", function (e) {
+    (e.detail || []).forEach(function (n) { tabNews[n] = true; });
+    clearTimeout(tabTimer); tabTimer = setTimeout(takeTabNews, 150);
+  });
+  function takeTabNews() {
+    var news = tabNews, id = view === "rec" && rec ? rec.id : "";
+    tabNews = {};
+    if (news["_settings.json"]) loadSettings();
+    if (news["_vocab.json"]) loadVocab();
+    if (news["_people.json"]) loadPeople(dlgStack.indexOf("dlg-people") >= 0);
+    loadRecords();
+    if (!id || !news[id + ".json"]) return;
+    getJSON("/api/record?id=" + enc(id)).then(function () {
+      if (view !== "rec" || !rec || rec.id !== id) return;
+      if (Object.keys(dirty).length || scriptEditing || docEditing || lineNow || slideEditing >= 0 || attendAdding || audio.currentTime > 0) toast("다른 탭에서 이 기록이 바뀌었어요.", "새로 보기", function () { if (rec && rec.id === id) refreshRecord(); });
+      else refreshRecord();
+    }, function () {
+      if (view === "rec" && rec && rec.id === id) { dirty = {}; toast("다른 탭에서 이 기록을 지웠어요."); goRecords(); }
+    });
+  }
+  function refreshRecord() {      // 보던 탭과 자리 그대로 다시 연다
+    var top = $("script-body").scrollTop, page = $("view-rec").scrollTop;
+    return openRecord(rec.id, { tab: docTab, pane: recPane, asking: true }).then(function () { $("script-body").scrollTop = top; $("view-rec").scrollTop = page; });
   }
   function folderCount(name) { return records.filter(function (r) { return (r.folder || "") === name; }).length; }
   function filtered() {
@@ -3330,10 +3390,9 @@
     }).catch(function () { toast("저장하지 못했어요."); });
   }
   function deleteRecord(r) {
-    if (!confirm("‘" + (r.title || "녹음") + "’ 기록을 지울까요? 녹음과 글을 그대로 휴지통에 30일 동안 두었다가 완전히 지워요. 그 전에는 내 기록의 휴지통에서 되살릴 수 있어요.")) return;
     postJSON("/api/record/delete?id=" + enc(r.id)).then(function (res) {
       if (!res.ok) toast(res.j.error || "지우지 못했어요.");
-      else { releaseAudio(r.id); toast("기록을 휴지통으로 옮겼어요.", "되살리기", function () { restoreRecord(r); }); }
+      else { releaseAudio(r.id); toast("‘" + (r.title || "녹음") + "’ 기록을 휴지통으로 옮겼어요. 30일 동안 되살릴 수 있어요.", "되살리기", function () { restoreRecord(r); }); }
       loadRecords();
     }).catch(function () { toast("지우지 못했어요."); });
   }
@@ -3360,8 +3419,9 @@
       back.setAttribute("aria-label", "‘" + name + "’ 되살리기"); gone.setAttribute("aria-label", "‘" + name + "’ 완전히 지우기");
       back.addEventListener("click", function () { restoreRecord(r); });
       gone.addEventListener("click", function () {
-        if (!confirm("‘" + name + "’ 기록을 완전히 지울까요? 글과 보관한 녹음 파일이 함께 지워지고, 되살릴 수 없어요.")) return;
-        trashPost("/api/record/delete?id=" + enc(r.id) + "&forever=1", "완전히 지웠어요.", "지우지 못했어요.");
+        sure({ title: "완전히 지울까요?", text: "‘" + name + "’ 기록의 글과 보관한 녹음 파일이 함께 지워지고, 되살릴 수 없어요.", yes: "완전히 지우기" }, function () {
+          trashPost("/api/record/delete?id=" + enc(r.id) + "&forever=1", "완전히 지웠어요.", "지우지 못했어요.");
+        });
       });
       acts.appendChild(back); acts.appendChild(gone); row.appendChild(acts); box.appendChild(row);
     });
@@ -3374,8 +3434,9 @@
   }
   function restoreRecord(r) { return trashPost("/api/trash/restore?id=" + enc(r.id), "‘" + (r.title || "녹음") + "’ 기록을 되살렸어요.", "되살리지 못했어요."); }
   $("btn-trash-empty").addEventListener("click", function () {
-    if (!confirm("휴지통을 비울까요? 기록 " + trash.length + "개의 글과 녹음 파일이 완전히 지워지고, 되살릴 수 없어요.")) return;
-    trashPost("/api/trash/empty", "휴지통을 비웠어요.", "비우지 못했어요.");
+    sure({ title: "휴지통을 비울까요?", text: "기록 " + trash.length + "개의 글과 녹음 파일이 완전히 지워지고, 되살릴 수 없어요.", yes: "휴지통 비우기" }, function () {
+      trashPost("/api/trash/empty", "휴지통을 비웠어요.", "비우지 못했어요.");
+    });
   });
   $("rec-q").addEventListener("input", searchChanged);
   $("rec-q").addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing && findPending()) { e.preventDefault(); runFind(); } });
@@ -3713,11 +3774,12 @@
     if (f) importEvents(f);
   });
   $("btn-events-clear").addEventListener("click", function () {
-    if (!confirm("가져온 일정을 모두 지울까요? 일정으로 만든 기록은 그대로 남아요. 일정은 파일을 다시 가져오면 돌아와요.")) return;
-    postJSON("/api/events/clear", {}).then(function (res) {
-      $("events-msg").textContent = res.ok ? "가져온 일정을 모두 지웠어요." : res.j.error || "지우지 못했어요.";
-      eventsChanged();
-    }).catch(function () { $("events-msg").textContent = "지우지 못했어요."; });
+    sure({ title: "가져온 일정을 모두 지울까요?", text: "일정으로 만든 기록은 그대로 남아요. 일정은 파일을 다시 가져오면 돌아와요.", yes: "모두 지우기" }, function () {
+      postJSON("/api/events/clear", {}).then(function (res) {
+        $("events-msg").textContent = res.ok ? "가져온 일정을 모두 지웠어요." : res.j.error || "지우지 못했어요.";
+        eventsChanged();
+      }).catch(function () { $("events-msg").textContent = "지우지 못했어요."; });
+    });
   });
 
   // ---------------------------------------------------------------- 폴더
@@ -3775,20 +3837,50 @@
     askName("폴더 이름 바꾸기", name, function (to) {
       return postJSON("/api/folders/rename", { from: name, to: to }).then(function (res) {
         if (!res.ok) return res.j.error || "이름을 바꾸지 못했어요.";
-        if (listFilter.kind === "folder" && listFilter.folder === name) listFilter.folder = to;
-        if (rec && rec.folder === name) rec.folder = to;
+        followFolder(name, to);
         return loadRecords().then(function () { toast("이름을 바꿨어요."); return null; });
       }).catch(function () { return "이름을 바꾸지 못했어요."; });
     });
   }
+  // 이름이 바뀐 폴더를 기억해 둔 곳을 모두 새 이름으로: 고르던 목록과 연 기록, 창마다 마지막에 고른 폴더(받아쓰기·문서·녹음), 대기 중인 파일, 묻는 범위
+  function followFolder(from, to) {
+    var o = loadOpts(), moved = false;
+    folders = folders.map(function (f) { return f === from ? to : f; });      // 목록을 다시 읽기 전이라도 새 이름이 '없는 폴더'로 보이지 않게
+    if (listFilter.kind === "folder" && listFilter.folder === from) listFilter.folder = to;
+    if (rec && rec.folder === from) rec.folder = to;
+    ["folder", "docFolder"].forEach(function (k) { if (o[k] === from) { o[k] = to; moved = true; } });
+    if (moved) saveOpts(o);
+    if (recPref.own && recPref.own.folder === from) { recPref.own.folder = to; saveRecPref(); }
+    qu.waiting.concat(qu.cur || []).forEach(function (x) { if (x.o && x.o.folder === from) x.o = Object.assign({}, x.o, { folder: to }); });
+    Array.prototype.forEach.call($("askall-scope").options, function (x) { if (x.value === "f:" + from) { x.value = "f:" + to; x.textContent = to; } });
+    if (askP.scope.kind === "folder" && askP.scope.folder === from) askP.scope = Object.assign({}, askP.scope, { folder: to });
+    if (askP.open) askpRefresh();
+  }
+  // 폴더 지우기는 되돌릴 수 있으므로 묻지 않는다. 안에 있던 기록은 폴더 없이 남고, 되돌리면 그 기록들을 다시 넣는다
   function deleteFolder(name) {
-    var n = folderCount(name);
-    if (!confirm("‘" + name + "’ 폴더를 지울까요?" + (n ? " 안에 있던 기록 " + n + "개는 지워지지 않고 폴더 없이 남아요." : ""))) return;
+    var at = folders.indexOf(name), ids = records.filter(function (r) { return (r.folder || "") === name; }).map(function (r) { return r.id; });
     saveFolders(folders.filter(function (f) { return f !== name; })).then(function (err) {
       if (err) { toast(err); return; }
       if (rec && rec.folder === name) { rec.folder = ""; renderRecMeta(); }
-      toast("폴더를 지웠어요.");
+      toast("‘" + name + "’ 폴더를 지웠어요." + (ids.length ? " 안에 있던 기록 " + ids.length + "개는 폴더 없이 남아 있어요." : ""), "되돌리기", function () { restoreFolder(name, at, ids); });
     });
+  }
+  function restoreFolder(name, at, ids) {
+    var list = folders.slice();
+    if (list.indexOf(name) < 0) list.splice(Math.min(at, list.length), 0, name);
+    saveFolders(list).then(function (err) {
+      if (err) { toast(err); return; }
+      ids = ids.filter(function (id) { return records.some(function (r) { return r.id === id && !r.folder; }); });      // 그사이 다른 폴더로 옮긴 기록은 그대로 둔다
+      var all = Promise.resolve(true);
+      for (var i = 0; i < ids.length; i += 1000) (function (some) {
+        all = all.then(function (ok) { return postJSON("/api/records/batch", { action: "folder", folder: name, ids: some }).then(function (res) { return ok && res.ok && res.j.ok; }); });
+      })(ids.slice(i, i + 1000));
+      return all.then(function (ok) {
+        if (rec && !rec.folder && ids.indexOf(rec.id) >= 0) { rec.folder = name; renderRecMeta(); }
+        toast(ok ? "‘" + name + "’ 폴더를 되돌렸어요." : "폴더는 되돌렸지만 넣지 못한 기록이 있어요.");
+        return loadRecords();
+      });
+    }).catch(function () { toast("폴더를 되돌리지 못했어요."); });
   }
   function fillFolderSelect(sel, value) {
     clear(sel);
@@ -3796,6 +3888,14 @@
     folders.forEach(function (f) { var x = el("option", null, f); x.value = f; sel.appendChild(x); });
     sel.value = folders.indexOf(value) >= 0 ? value : "";
   }
+  // 창을 열 때: 마지막에 고른 폴더. 그 폴더가 없어졌으면 말없이 ‘폴더 없음’으로 두지 않고 알린다 (다시 고르면 알림은 사라진다)
+  function fillLastFolder(id, value) {
+    fillFolderSelect($(id), value);
+    var gone = recordsLoaded && !!value && folders.indexOf(value) < 0;
+    $(id + "-note").textContent = gone ? "마지막에 고른 ‘" + value + "’ 폴더가 없어져서 ‘폴더 없음’으로 두었어요." : "";
+    $(id + "-note").classList.toggle("hidden", !gone);
+  }
+  ["new-folder", "doc-folder"].forEach(function (id) { $(id).addEventListener("change", function () { $(id + "-note").classList.add("hidden"); }); });
   function renderFolderSelects() {
     if (rec) fillFolderSelect($("rec-folder"), rec.folder || "");
     if (dlgStack.indexOf("dlg-new") < 0) fillFolderSelect($("new-folder"), loadOpts().folder || "");
@@ -3940,7 +4040,7 @@
     $("auto").value = o.auto || (aiReady() ? "summary" : "none"); if (!$("auto").value) $("auto").value = "none";
     pickForm("auto-form", autoFormOf(o.autoForm));
     if (!keepTerms) $("auto-lang").value = settings.doc_lang || "ko";
-    fillFolderSelect($("new-folder"), o.folder || "");
+    fillLastFolder("new-folder", o.folder || "");
     $("use-vocab").checked = !!o.vocab;
     $("use-level").checked = o.level === true;
     wantSpk = !!o.speakers; $("spk-count").value = parseSpk(o.speakers) || "auto";
@@ -4075,7 +4175,8 @@
       r.readAsArrayBuffer(f);
     });
   }
-  // 글 파일: UTF-8. UTF-8로 읽을 수 없는 파일(윈도우 메모장의 예전 한글 파일)은 EUC-KR 로 한 번 더 읽어 본다
+  // 글 파일: UTF-8. UTF-8로 읽을 수 없는 파일(윈도우 메모장의 예전 한글 파일)은 EUC-KR 로 한 번 더 읽어 본다. 줄바꿈은 \n 하나로 맞춘다
+  // (문단 사이의 빈 줄을 찾으려면). 문서 올리기와 설정의 예전 회의록이 함께 쓴다
   function decodeText(bytes) {
     var text;
     try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
@@ -4237,7 +4338,7 @@
     if (docBusy) { openDialog("dlg-doc"); return; }
     var o = loadOpts();
     $("doc-name").value = "";
-    fillFolderSelect($("doc-folder"), o.docFolder != null ? o.docFolder : o.folder || "");
+    fillLastFolder("doc-folder", o.docFolder != null ? o.docFolder : o.folder || "");
     $("doc-auto").checked = typeof o.docAuto === "boolean" ? o.docAuto : aiReady();
     pickForm("doc-form", formKnown(o.docSumForm) ? o.docSumForm : "lecture");
     docFile = null; showDocError(""); docProgress("");
@@ -4346,6 +4447,10 @@
   function startNext() {
     var item = qu.cur = qu.waiting.shift();
     item.phase = "up"; item.missed = 0;
+    if (item.o.folder && recordsLoaded && folders.indexOf(item.o.folder) < 0) {      // 기다리는 사이에 폴더를 지웠다: 받아쓰기는 그대로 하고, 알린다
+      qu.notes.push({ name: item.name, why: "‘" + item.o.folder + "’ 폴더가 없어져서 폴더 없이 넣어요." });
+      item.o = Object.assign({}, item.o, { folder: "" });
+    }
     startUpload(item.blob, item.name, item.o, function (msg, status) {
       if (status === 409) { queuePutBack(item); return; }       // 그 사이에 다른 일이 시작됐다: 끝나면 다시
       if (status) { queueFail(msg); return; }
@@ -4595,7 +4700,7 @@
     opts = opts || {};
     lineEnd(true); flushSave();
     return getJSON("/api/record?id=" + enc(id)).then(function (j) {
-      if (!show("rec")) return;
+      if (!show("rec", function () { openRecord(id, opts); })) return;
       rec = j; rec.docs = rec.docs || {}; dirty = {}; scriptEdited = false; aiSelectSig = ""; cloudPick = ""; docSig = "";
       rec.trans = rec.trans || {}; transOn = {}; transRowsSig = ""; transNoteSrc();
       $("rec-title").value = rec.title || ""; renderTitleNote();
@@ -4932,10 +5037,11 @@
       return flushSave().then(function () { return send(name, false); }).then(function (res) {
         // 다른 참석자가 쓰는 이름: 같은 사람의 목소리가 둘로 갈린 것이면 한 사람으로 합친다
         if (res.status === 409 && res.j.same_name) {
-          if (!confirm("‘" + name + "’은(는) 이미 다른 참석자의 이름이에요.\n\n‘" + who.name + "’이(가) 한 말을 모두 ‘" + name + "’이(가) 한 말로 합칠까요?\n같은 사람의 목소리가 둘로 나뉘었을 때 쓰는 기능이에요. 합친 뒤에는 되돌릴 수 없어요.")) {
-            return "합치지 않았어요. 다른 이름을 적어 주세요.";
-          }
-          return send(name, true).then(function (res2) { return done(res2, name, true); });
+          return new Promise(function (answer) {
+            sure({ title: "두 참석자를 합칠까요?", text: "‘" + name + "’은(는) 이미 다른 참석자의 이름이에요. ‘" + who.name + "’이(가) 한 말을 모두 ‘" + name + "’이(가) 한 말로 합칠까요? 같은 사람의 목소리가 둘로 나뉘었을 때 쓰는 기능이에요. 합친 뒤에는 되돌릴 수 없어요.", yes: "합치기" },
+              function () { answer(send(name, true).then(function (res2) { return done(res2, name, true); })); },
+              function () { answer("합치지 않았어요. 다른 이름을 적어 주세요."); });
+          });
         }
         return done(res, name, false);
       }).catch(function () { return "이름을 바꾸지 못했어요."; });
@@ -5231,14 +5337,18 @@
     if (scriptEditing) { flushSave(); setScriptEditing(false); } else setScriptEditing(true);
   });
   $("ts").addEventListener("change", function () {
-    if (scriptEdited && !confirm("시간 표시를 바꾸면 문단을 다시 만들어요. 시각과 맞지 않는 고친 줄은 처음 받아쓴 글로 돌아가요. 계속할까요?")) { $("ts").checked = !$("ts").checked; return; }
+    if (!scriptEdited) { switchStamps(); return; }
+    var id = rec.id;
+    sure({ title: "시간 표시를 바꿀까요?", text: "시간 표시를 바꾸면 문단을 다시 만들어요. 시각과 맞지 않는 고친 줄은 처음 받아쓴 글로 돌아가요.", yes: "바꾸기" }, switchStamps, function () { if (rec && rec.id === id) $("ts").checked = !$("ts").checked; });
+  });
+  function switchStamps() {
     flushSave().then(function () { return api("GET", "/api/record/text?id=" + enc(rec.id) + "&ts=" + ($("ts").checked ? "1" : "0")); }).then(function (r) {
       if (!r.ok) throw 0; return r.text();
     }).then(function (t) {
       $("text").value = t; rec.script = t; scriptEdited = false; markDirty("script", t);
       if (!scriptEditing) renderRows();
     }).catch(function () { toast("글을 불러오지 못했어요."); });
-  });
+  }
   $("btn-copy").addEventListener("click", function () { copyText(scriptShownText(), scriptEditing ? $("text") : null); });
 
   // 책갈피: 줄의 시작 시각(초)으로 저장한다
@@ -6070,12 +6180,12 @@
     if (of === "script" && !on) renderRows();
     renderAi(); renderTrans();
   }
-  function transMake(of) {
+  function transMake(of, yes) {
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요. 끝난 뒤에 번역해 주세요."); return; }
     if (!aiReady()) { renderAi(); return; }
     var p = transPre(of), to = $(p + "-lang").value, t = transOf(of);
-    if (t && !confirm("이미 만든 " + TRANS_NAME[of] + " 번역본(" + transLangName(of) + ")을 새 번역본(" + TRANS_LANG[to] + ")으로 바꿔요. 계속할까요?")) return;
+    if (t && !yes) { sure({ title: "번역본을 새로 만들까요?", text: "이미 만든 " + TRANS_NAME[of] + " 번역본(" + transLangName(of) + ")을 새 번역본(" + TRANS_LANG[to] + ")으로 바꿔요.", yes: "새로 만들기" }, function () { transMake(of, true); }); return; }
     $("ai-error").classList.add("hidden");
     $("btn-" + p).disabled = true;
     var id = rec.id;
@@ -6086,9 +6196,9 @@
       schedule(0);
     }).catch(function () { toast("번역을 시작하지 못했어요."); schedule(0); });
   }
-  function transClear(of) {
+  function transClear(of, yes) {
     if (!rec || !transOf(of)) return;
-    if (!confirm(TRANS_NAME[of] + " 번역본(" + transLangName(of) + ")을 지울까요? 원문은 그대로예요.")) return;
+    if (!yes) { sure({ title: "번역본을 지울까요?", text: TRANS_NAME[of] + " 번역본(" + transLangName(of) + ")을 지워요. 원문은 그대로 남고, 번역본은 다시 만들어야 돌아와요.", yes: "지우기" }, function () { transClear(of, true); }); return; }
     var id = rec.id;
     postJSON("/api/record/trans/clear?id=" + enc(id) + "&of=" + enc(of)).then(function (res) {
       if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
@@ -6227,14 +6337,15 @@
   $("btn-ask-fresh").addEventListener("click", function () { askAfter = null; renderAsk(); $("ask-input").focus(); });
   $("btn-ask-clear").addEventListener("click", function () {
     if (!rec || !(rec.asks || []).length) return;
-    if (!confirm((isDocRec() ? "이 문서에" : "이 녹음에") + " 물어본 질문과 답을 모두 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
     var id = rec.id;
-    postJSON("/api/ask/clear", { id: id }).then(function (res) {
-      if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
-      if (rec && rec.id === id) { rec.asks = []; renderDots(); renderAi(); }
-      askpRefresh();
-      toast("질문과 답을 지웠어요.");
-    }).catch(function () { toast("지우지 못했어요."); });
+    sure({ title: "질문과 답을 모두 지울까요?", text: (isDocRec() ? "이 문서에" : "이 녹음에") + " 물어본 질문과 답을 모두 지워요. 지운 것은 되돌릴 수 없어요.", yes: "모두 지우기" }, function () {
+      postJSON("/api/ask/clear", { id: id }).then(function (res) {
+        if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
+        if (rec && rec.id === id) { rec.asks = []; renderDots(); renderAi(); }
+        askpRefresh();
+        toast("질문과 답을 지웠어요.");
+      }).catch(function () { toast("지우지 못했어요."); });
+    });
   });
   // ---------------------------------------------------------------- 모든 기록에 묻기 (내 기록): 질문 하나를 여러 기록에 한꺼번에
   var askAll = { items: [], open: false, sig: "", scopeSig: "", filterSig: "", sending: false, after: null };
@@ -6435,7 +6546,7 @@
   });
   $("btn-askall-clear").addEventListener("click", function () {
     if (!askAll.items.length) return;
-    if (confirm("모든 기록에 물어본 질문과 답을 모두 지울까요? 지운 것은 되돌릴 수 없어요.")) askAllClear("");
+    sure({ title: "질문과 답을 모두 지울까요?", text: "모든 기록에 물어본 질문과 답을 모두 지워요. 지운 것은 되돌릴 수 없어요.", yes: "모두 지우기" }, function () { askAllClear(""); });
   });
   // ---------------------------------------------------------------- 묻기 판: 어느 화면에서나 열고, 화면을 옮겨도 열려 있다
   // 질문과 답은 예전 자리에 그대로 있다(기록 하나에 물은 것은 그 기록에, 나머지는 모든 기록에 묻기의 목록에). 판은 그것을 대화로 묶어 보인다.
@@ -7036,11 +7147,11 @@
   }
   function quizSetType(v) { Array.prototype.forEach.call(document.querySelectorAll(".js-quiz-type"), function (s) { s.value = v; }); }
   Array.prototype.forEach.call(document.querySelectorAll(".js-quiz-type"), function (s) { s.addEventListener("change", function () { quizSetType(s.value); }); });
-  function quizMake(again) {
+  function quizMake(again, yes) {
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!aiReady()) { renderAi(); return; }
-    if (again && quizItems().length && !confirm("지금 있는 퀴즈를 새로 만든 퀴즈로 바꿔요. 계속할까요?")) return;
+    if (again && quizItems().length && !yes) { sure({ title: "퀴즈를 새로 만들까요?", text: "지금 있는 퀴즈를 새로 만든 퀴즈로 바꿔요.", yes: "새로 만들기" }, function () { quizMake(again, true); }); return; }
     flushSave();
     $("ai-error").classList.add("hidden");
     $("btn-quiz-make").disabled = true; $("btn-quiz-new").disabled = true;
@@ -7054,16 +7165,15 @@
   $("btn-quiz-new").addEventListener("click", function () { quizMake(true); });
   $("btn-quiz-reset").addEventListener("click", function () { quizReset(); renderQuiz(); $("doc-panel").scrollTop = 0; });
   $("btn-quiz-copy").addEventListener("click", function () { if (quizItems().length) copyText(quizText()); });
-  $("btn-quiz-clear").addEventListener("click", function () {
-    if (!rec || !quizItems().length) return;
-    if (!confirm("이 녹음의 퀴즈를 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+  $("btn-quiz-clear").addEventListener("click", function () { if (rec && quizItems().length) sure({ title: "퀴즈를 지울까요?", text: "이 녹음의 퀴즈를 지워요. 지운 것은 되돌릴 수 없어요.", yes: "지우기" }, quizDrop); });
+  function quizDrop() {
     var id = rec.id;
     postJSON("/api/record/quiz/clear?id=" + enc(id)).then(function (res) {
       if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
       if (rec && rec.id === id) { rec.quiz = null; quizReset(); renderDots(); renderAi(); }
       toast("퀴즈를 지웠어요.");
     }).catch(function () { toast("지우지 못했어요."); });
-  });
+  }
   // ---------------------------------------------------------------- 슬라이드 초안: 보기, 고치기, 내보내기
   var slidesKey = "", slidesSig = "", slideEditing = -1;
   function slideItems() { return rec && rec.slides && Array.isArray(rec.slides.items) ? rec.slides.items : []; }
@@ -7201,12 +7311,12 @@
     items.forEach(function (it, i) { list.appendChild(slideCard(it, i)); });
     renderDots();
   }
-  function slidesMake(again) {
+  function slidesMake(again, yes) {
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!aiReady()) { renderAi(); return; }
     if (!slidesEditingCheck()) return;
-    if (again && slideItems().length && !confirm("지금 있는 슬라이드 초안을 새로 만든 초안으로 바꿔요. 고친 내용도 없어져요. 계속할까요?")) return;
+    if (again && slideItems().length && !yes) { sure({ title: "슬라이드 초안을 새로 만들까요?", text: "지금 있는 슬라이드 초안을 새로 만든 초안으로 바꿔요. 고친 내용도 없어져요.", yes: "새로 만들기" }, function () { slidesMake(again, true); }); return; }
     flushSave();
     $("ai-error").classList.add("hidden");
     $("btn-slides-make").disabled = true; $("btn-slides-new").disabled = true;
@@ -7219,16 +7329,15 @@
   $("btn-slides-make").addEventListener("click", function () { slidesMake(false); });
   $("btn-slides-new").addEventListener("click", function () { slidesMake(true); });
   $("btn-slides-copy").addEventListener("click", function () { if (slideItems().length) copyText(slidesText()); });
-  $("btn-slides-clear").addEventListener("click", function () {
-    if (!rec || !slideItems().length) return;
-    if (!confirm("이 기록의 슬라이드 초안을 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+  $("btn-slides-clear").addEventListener("click", function () { if (rec && slideItems().length) sure({ title: "슬라이드 초안을 지울까요?", text: "이 기록의 슬라이드 초안을 지워요. 지운 것은 되돌릴 수 없어요.", yes: "지우기" }, slidesDrop); });
+  function slidesDrop() {
     var id = rec.id;
     postJSON("/api/record/slides/clear?id=" + enc(id)).then(function (res) {
       if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
       if (rec && rec.id === id) { rec.slides = null; slidesReset(); renderDots(); renderAi(); }
       toast("슬라이드 초안을 지웠어요.");
     }).catch(function () { toast("지우지 못했어요."); });
-  });
+  }
   // 요약을 쓴 일이 제목을 짓는 동안에도 다 쓴 글이 바로 보이게, 이때 기록을 한 번 받아 온다
   var titlePhase = "";
   function showWritten() {
@@ -7283,12 +7392,12 @@
     card.appendChild(row);
     return card;
   }
-  function rewriteMake(to) {
+  function rewriteMake(to, yes) {
     if (!rec || !rewriteTab()) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!rewriteCan()) { renderAi(); return; }
     var old = rewriteOf(to), of = docTab, id = rec.id;
-    if (old && !confirm((old.of !== of ? KIND_NAME[old.of] + "으로 만든 " : "지금 있는 ") + REWRITE_NAME[to] + "을 새로 만든 글로 바꿔요. 계속할까요?")) return;
+    if (old && !yes) { sure({ title: "보낼 글을 새로 만들까요?", text: (old.of !== of ? KIND_NAME[old.of] + "으로 만든 " : "지금 있는 ") + REWRITE_NAME[to] + "을 새로 만든 글로 바꿔요.", yes: "새로 만들기" }, function () { rewriteMake(to, true); }); return; }
     $("ai-error").classList.add("hidden");
     $("btn-rewrite").disabled = true;
     flushSave().then(function () {       // 고친 요약을 먼저 저장해야 그 글로 쓴다
@@ -7299,9 +7408,9 @@
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
   }
-  function rewriteClear(to) {
+  function rewriteClear(to, yes) {
     if (!rec || !rewriteOf(to)) return;
-    if (!confirm(REWRITE_NAME[to] + "을 지울까요? 지운 것은 되돌릴 수 없어요.")) return;
+    if (!yes) { sure({ title: "보낼 글을 지울까요?", text: REWRITE_NAME[to] + "을 지워요. 지운 것은 되돌릴 수 없어요.", yes: "지우기" }, function () { rewriteClear(to, true); }); return; }
     var id = rec.id;
     postJSON("/api/record/rewrite/clear?id=" + enc(id) + "&to=" + to).then(function (res) {
       if (!res.ok) { toast(res.j.error || "지우지 못했어요."); return; }
@@ -7386,15 +7495,16 @@
     renderAskAll();
     renderAskp();
   }
-  function startAi(kinds) {
+  function startAi(kinds, yes) {
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!docsReady() || pickNeeded()) { renderAi(); return; }
     var form = kinds.indexOf("summary") >= 0 ? chosenForm() : "";
     var existing = kinds.filter(function (k) { return !!docText(k); });
-    if (existing.length) {
+    if (existing.length && yes !== true) {
       var names = existing.map(function (k) { return KIND_NAME[k]; }).join(", ");
-      if (!confirm("이미 만들어 둔 " + names + "을(를) 새로 만든 글로 바꿔요. 계속할까요?")) return;
+      sure({ title: "글을 새로 만들까요?", text: "이미 만들어 둔 " + names + "을(를) 새로 만든 글로 바꿔요.", yes: "새로 만들기" }, function () { startAi(kinds, true); });
+      return;
     }
     if (docEditing) { docEditing = false; docSig = ""; }
     var saved = flushSave();        // 방금 고친 메모까지 저장한 뒤에 시작한다
@@ -7779,10 +7889,11 @@
         (names || []).forEach(function (x) { var p = findPerson(x) || { name: x }; n += personLabel(p).length + 2; if (n > 450) more++; else add(p); });
         left = more; draw();
       },
-      refresh: function () {      // 목록을 새로 불러온 뒤: 이미 있는 이름이면 그 사람으로
-        sel.forEach(function (x) { var p = x.id ? null : findPerson(x.name); if (p) { x.id = p.id; x.name = p.name; x.org = p.org; } });
+      refresh: function (more) {      // 목록을 새로 불러온 뒤: 이미 있는 이름이면 그 사람으로. more: 목록에는 아직 없어도 방금 id 를 안 사람들
+        sel.forEach(function (x) { var p = x.id ? null : findPerson(x.name) || (more || []).filter(function (y) { return y.id && sameName(y.name, x.name); })[0]; if (p) { x.id = p.id; x.name = p.name; x.org = p.org || ""; } });
         draw();
       },
+      drop: function (names) { sel = sel.filter(function (x) { return x.id || !names.some(function (n) { return sameName(n, x.name); }); }); draw(); },
       // 시작하기 직전: 새 이름을 목록에 넣고 o.attend(id), o.people(넣지 못한 이름)을 채운 뒤 go 를 부른다
       settle: function (o, btn, go) {
         commit(); draw();
@@ -7800,20 +7911,36 @@
     return me;
   }
   var newPicker = peoplePicker("new-attend", "new-attend-note", renderNewSum), recorderPicker = peoplePicker("recorder-attend", "recorder-attend-note", null);
-  var recPicker = peoplePicker("rec-attend", "", function () {
+  var recPicker = peoplePicker("rec-attend", "", attendChanged);
+  // 새 이름을 목록에 넣는 일은 한 번에 하나씩 한다. 넣는 사이에 또 적은 이름은 그다음 차례에 넣고, 답은 이름으로 짝지어 돌려준다
+  // (그사이 칸의 사람들이 바뀌었을 수 있다). attendWas: 마지막으로 고친 때의 참석자. 넣는 사이에 다른 기록으로 옮겨 가도 그 기록에 저장한다
+  var attendAdding = false, attendWas = null;
+  function attendChanged() {
     if (!rec) return;
-    var id = rec.id, items = recPicker.items();
-    if (items.every(function (x) { return x.id; })) { peopleEdited(); return; }
-    createPeople(items).then(function (failed) {
-      if (!rec || rec.id !== id) return;
-      if (failed.length) {      // 목록에 넣지 못한 이름은 '그 밖의 참석자'로
-        recPicker.set(recPicker.items().filter(function (x) { return failed.indexOf(x) < 0; }));
-        $("rec-people").value = [$("rec-people").value.trim()].concat(failed.map(function (x) { return x.name; })).filter(Boolean).join(", ");
+    attendWas = { id: rec.id, items: recPicker.items().slice(), extra: $("rec-people").value };
+    if (attendAdding) return;
+    var was = attendWas, fresh = was.items.filter(function (x) { return !x.id; }).map(function (x) { return { id: "", name: x.name }; });
+    if (!fresh.length) { peopleEdited(); return; }
+    attendAdding = true;
+    createPeople(fresh).then(function (failed) {
+      attendAdding = false;
+      var lost = failed.map(function (x) { return x.name; });
+      if (!rec || rec.id !== was.id) {      // 그사이 다른 기록을 열었다
+        was = attendWas && attendWas.id === was.id ? attendWas : was;
+        var ids = was.items.map(function (x) { return (x.id ? x : fresh.filter(function (y) { return sameName(y.name, x.name); })[0] || x).id; }).filter(Boolean);
+        attendSaving = saveAttendees(was.id, { ids: ids, extra: [was.extra.trim()].concat(lost).filter(Boolean).join(", ") });
+        if (rec && attendWas && attendWas.id === rec.id) attendChanged();
+        return;
+      }
+      if (lost.length) {      // 목록에 넣지 못한 이름은 '그 밖의 참석자'로
+        recPicker.drop(lost);
+        $("rec-people").value = [$("rec-people").value.trim()].concat(lost).filter(Boolean).join(", ");
         toast("사람 목록에 넣지 못한 이름은 ‘그 밖의 참석자’에 적었어요.");
       }
-      recPicker.set(recPicker.items()); peopleEdited();
+      recPicker.refresh(fresh); peopleEdited();
+      if (recPicker.items().some(function (x) { return !x.id; })) attendChanged();
     });
-  });
+  }
   var attendSaving = Promise.resolve();
   function showAttendees() {
     recPicker.reset(rec.attendees || []);
@@ -7837,7 +7964,7 @@
       if (!res.ok) { toast(res.j.error || "참석자를 저장하지 못했어요."); return; }
       if (!rec || rec.id !== id) return;
       rec.rewrites = res.j.rewrites || {};
-      if (!dirty.attendees) { rec.people = res.j.people; rec.people_ids = res.j.people_ids; rec.people_extra = res.j.people_extra; rec.attendees = res.j.attendees; recPicker.set(rec.attendees); if (!scriptEditing) renderKeywords(); }
+      if (!dirty.attendees) { rec.people = res.j.people; rec.people_ids = res.j.people_ids; rec.people_extra = res.j.people_extra; rec.attendees = res.j.attendees; if (!attendAdding) recPicker.set(rec.attendees); if (!scriptEditing) renderKeywords(); }
       renderAi();
     }).catch(function () { $("save-state").textContent = "저장하지 못했어요"; });
   }
@@ -7862,12 +7989,13 @@
       ed.setAttribute("aria-label", "‘" + p.name + "’ 고치기"); del.setAttribute("aria-label", "‘" + p.name + "’ 지우기");
       ed.addEventListener("click", function () { editPerson(p); $("person-name").focus(); });
       del.addEventListener("click", function () {
-        if (!confirm("‘" + p.name + "’을(를) 사람 목록에서 지울까요? 이미 기록에 적힌 이름은 그대로 남아요.")) return;
-        postJSON("/api/people/delete", { id: p.id }).then(function (res) {
-          if (!res.ok) { peopleError(res.j.error || "지우지 못했어요."); return; }
-          if (personEdit === p.id) editPerson(null);
-          return loadPeople(true);
-        }).catch(function () { peopleError("지우지 못했어요."); });
+        sure({ title: "사람 목록에서 지울까요?", text: "‘" + p.name + "’을(를) 사람 목록에서 지워요. 이미 기록에 적힌 이름은 그대로 남아요.", yes: "지우기" }, function () {
+          postJSON("/api/people/delete", { id: p.id }).then(function (res) {
+            if (!res.ok) { peopleError(res.j.error || "지우지 못했어요."); return; }
+            if (personEdit === p.id) editPerson(null);
+            return loadPeople(true);
+          }).catch(function () { peopleError("지우지 못했어요."); });
+        });
       });
       li.appendChild(who); li.appendChild(ed); li.appendChild(del); box.appendChild(li);
     });
@@ -8540,18 +8668,13 @@
   $("btn-style-save").addEventListener("click", function () { saveStyle($("set-style").value); });
   $("btn-style-clear").addEventListener("click", function () { $("set-style").value = ""; saveStyle(""); });
   $("btn-style-file").addEventListener("click", function () { $("style-file").click(); });
-  // 메모장으로 저장한 글 파일은 UTF-8 이 아닐 수 있어서(예전 한글 윈도우 방식), 깨지면 그 방식으로 다시 읽는다
-  function decodeText(buf) {
-    try { return new TextDecoder("utf-8", { fatal: true }).decode(buf); }
-    catch (e) { try { return new TextDecoder("euc-kr").decode(buf); } catch (e2) { return new TextDecoder("utf-8").decode(buf); } }
-  }
   $("style-file").addEventListener("change", function () {
     var f = this.files && this.files[0]; this.value = "";
     if (!f) return;
     if (f.size > 200000) { renderStyleState("파일이 너무 커요. 회의록 하나만 든 글 파일(.txt)을 골라 주세요."); return; }
     var fr = new FileReader();
     fr.onload = function () {
-      var t = decodeText(fr.result).replace(/^\uFEFF/, "").trim();
+      var t = decodeText(fr.result).trim();
       if (t.length > 6000) t = t.slice(0, 6000);
       $("set-style").value = t; styleDirty = true;
       renderStyleState("불러왔어요. [저장]을 누르면 넣어 둬요.");
@@ -8610,8 +8733,7 @@
       var b = el("button", null, "지우기"); b.type = "button";
       b.setAttribute("aria-label", "‘" + v.name + "’ 목소리 지우기");
       b.addEventListener("click", function () {
-        if (!confirm("‘" + v.name + "’의 목소리를 지울까요? 이미 기록에 적힌 이름은 그대로 남아요.")) return;
-        voicePost("/api/voices/delete?name=" + enc(v.name));
+        sure({ title: "기억한 목소리를 지울까요?", text: "‘" + v.name + "’의 목소리를 지워요. 이미 기록에 적힌 이름은 그대로 남아요. 지운 것은 되돌릴 수 없어요.", yes: "지우기" }, function () { voicePost("/api/voices/delete?name=" + enc(v.name)); });
       });
       li.appendChild(b); list.appendChild(li);
     });
@@ -8629,8 +8751,7 @@
     }).catch(function () { voicesErr("저장하지 못했어요."); });
   }
   $("btn-voices-clear").addEventListener("click", function () {
-    if (!confirm("기억한 목소리를 모두 지울까요? 이미 기록에 적힌 이름은 그대로 남아요. 지운 것은 되돌릴 수 없어요.")) return;
-    voicePost("/api/voices/clear");
+    sure({ title: "기억한 목소리를 모두 지울까요?", text: "이미 기록에 적힌 이름은 그대로 남아요. 지운 것은 되돌릴 수 없어요.", yes: "모두 지우기" }, function () { voicePost("/api/voices/clear"); });
   });
   $("set-voice-match").addEventListener("change", function () { voicePost("/api/voices/switch?on=" + ($("set-voice-match").checked ? "1" : "0")); });
   Array.prototype.forEach.call(document.querySelectorAll('input[name="theme"]'), function (r) {
@@ -8652,6 +8773,9 @@
   var recPref = (function () { try { return JSON.parse(localStorage.getItem(LS_REC) || "{}") || {}; } catch (e) { return {}; } })();
   var mics = [], micsKnown = false;      // 이 기기의 마이크들. 이름(label)은 마이크를 한 번 허용한 뒤에만 온다
   function saveRecPref() { try { localStorage.setItem(LS_REC, JSON.stringify(recPref)); } catch (e) {} }
+  window.addEventListener("storage", function (e) {      // 다른 창에서 바꾼 것(폴더 이름 바꾸기도)을 따라간다
+    if (e.key === LS_REC) { try { recPref = JSON.parse(e.newValue || "{}") || {}; } catch (x) {} renderRecSet(); }
+  });
   function recChoice() { return recPref.own || loadOpts(); }
   // 녹음을 받아쓸 때 보낼 선택지와, 기억해 둔 것을 그대로 쓸 수 없는 까닭들
   function recPlan() {

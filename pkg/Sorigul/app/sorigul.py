@@ -1263,13 +1263,7 @@ def _save_unfinished(items, path=UNFINISHED_PATH):
         except FileNotFoundError:
             pass
         return
-    RECORDS_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"jobs": items}, f, ensure_ascii=False)
-        f.flush()
-        os.fsync(f.fileno())        # PC 가 갑자기 꺼져도 남아 있게
-    file_retry(os.replace, tmp, path)
+    write_json(path, {"jobs": items})
 
 
 def note_unfinished(job, q):
@@ -1311,6 +1305,17 @@ def forget_unfinished(jid, audio=False):
     except Exception:
         log("unfinished note not removed:", traceback.format_exc())
         return False
+
+
+def unfinished_rename_folder(old, new):
+    """폴더 이름이 바뀌면 끝내지 못한 받아쓰기에 적어 둔 폴더도 따라간다."""
+    with _unfinished_lock:
+        items = _read_unfinished()
+        mine = [x for x in items if isinstance(x.get("q"), dict) and x["q"].get("folder") == old]
+        for x in mine:
+            x["q"]["folder"] = new
+        if mine:
+            _save_unfinished(items)
 
 
 def drop_work_file(name):
@@ -1578,6 +1583,28 @@ def file_retry(do, *args):
             time.sleep(0.1)
 
 
+def write_json(path, data):
+    """JSON 파일 하나를 통째로 바꿔 놓는다: 옆에 임시 파일로 다 쓰고, 디스크까지 내린(fsync) 다음 이름을 바꾼다.
+    쓰는 도중에 프로그램이나 PC 가 꺼져도 예전 파일이나 새 파일 가운데 하나가 온전히 남는다. 사용자의 자료는 모두 이것으로 쓴다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:         # 내려 쓰기를 모르는 디스크나 브라우저 안의 파일(웹판): 그래도 이름 바꾸기로 반쪽 파일은 막는다
+                pass
+        file_retry(os.replace, tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)          # 자리가 모자라서 쓰다 만 것을 남겨 두지 않는다
+        except OSError:
+            pass
+        raise
+
+
 def rec_path(rid):
     if not REC_ID_RE.match(rid or ""):
         raise KeyError(rid)
@@ -1617,11 +1644,7 @@ def save_record(rec):
     if "marks" in rec:
         rec["marks"] = record_marks(rec)   # 글이 바뀌어 맞는 줄이 없어진 책갈피는 버린다
     with _rec_lock:
-        RECORDS_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = p.with_name(p.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(rec, f, ensure_ascii=False)
-        file_retry(os.replace, tmp, p)
+        write_json(p, rec)
         find_forget(rec["id"])
 
 
@@ -1867,18 +1890,23 @@ def record_files():
         return []
 
 
+# 목록을 열 때마다 기록 파일을 모두 다시 읽지 않게, 목록에 보일 것만 추려 메모리에 둔다 (찾기와 같은 refresh_index: 바뀐 파일만 다시 읽는다).
+_brief_index = {}           # 기록 id -> (파일의 표시, brief_entry 의 결과)
+_trash_index = {}           # 휴지통의 기록도 같다
+
+
+def brief_entry(rec):
+    """목록에 보일 것, 딸린 녹음의 자리, 휴지통에 넣은 때."""
+    return record_brief(rec), audio_path(rec), rec.get("trashed")
+
+
+def brief_view(b, p):
+    """추려 둔 것의 사본. 녹음이 아직 있는지는 기록 파일이 아니라 녹음 파일에 달린 일이라 그때그때 본다."""
+    return dict(b, has=dict(b["has"]), has_audio=bool(p and p.is_file()))
+
+
 def list_records():
-    out = []
-    with _rec_lock:
-        for p in record_files():
-            try:
-                with open(p, "r", encoding="utf-8") as f:
-                    rec = json.load(f)
-                if not isinstance(rec, dict) or rec.get("id") != p.stem:
-                    raise ValueError("bad record")
-                out.append(record_brief(rec))
-            except Exception:
-                log("record unreadable:", p.name)
+    out = [brief_view(b, p) for _rid, (b, p, _at) in refresh_index(_brief_index, brief_entry)]
     out.sort(key=lambda r: r["created"], reverse=True)
     return out
 
@@ -2647,11 +2675,7 @@ def _read_list(path, key):
 
 
 def _write_meta(path, data):
-    RECORDS_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False)
-    file_retry(os.replace, tmp, path)
+    write_json(path, data)
 
 
 def _write_list(path, key, items):
@@ -2743,8 +2767,12 @@ def rename_folder(old, new):
             raise UserError("같은 이름의 폴더가 이미 있어요.")
         names = [new if n == old else n for n in names]
         _write_list(FOLDERS_PATH, "folders", names)
+        job = _current
+        if job is not None and job.folder == old:       # 지금 받아쓰는 녹음도 새 이름의 폴더에 넣는다
+            job.folder = new
         _move_records({old: new})
         chats_rename_folder(old, new)
+        unfinished_rename_folder(old, new)
         return names
 
 
@@ -3461,11 +3489,7 @@ def load_settings():
 
 def save_settings(d):
     try:
-        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS_PATH.with_name(SETTINGS_PATH.name + ".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False)
-        os.replace(tmp, SETTINGS_PATH)
+        write_json(SETTINGS_PATH, d)
     except Exception:
         log("settings save failed:", traceback.format_exc())
 
@@ -7474,7 +7498,11 @@ def run_ask_job(job):
 # 모든 기록에 묻기 (내 기록 화면): 질문 하나를 여러 기록에 한꺼번에 묻는다.
 # 기록마다 조각을 나누고 점수를 매기는 것은 질문 탭과 같다. 다만 조각의 드문 정도를 모든 기록의 조각에 대어 재고, 한 기록에서
 # 몇 조각까지만, 많아야 몇 기록에서만 고른다. 긴 기록 하나가 다른 기록을 밀어내지 않게, 그리고 부탁의 길이가 늘 한 기록에
-# 물을 때를 넘지 않게. 답의 근거 표시는 [기록 2 12:40] / [기록 3 p.4] 이고, 읽히지 않은 기록이나 시각을 가리키면 뗀다.
+# 물을 때를 넘지 않게.
+# 겹치는 글자만 보면 놓치는 기록이 있다. 그래서 기록마다 제목·사람·날짜도 견주고(askall_aim), 질문과 다른 언어로 적혀 겹칠 수가 없는
+# 기록은 그 기록에 이미 있는 요약과 번역본의 말로 견주며, 그래도 알 수 없으면 새 기록부터 조금씩 읽힌다. 고른 기록·폴더·사람처럼
+# 좁은 범위에 물으면 그 범위의 기록은 겹치는 말이 없어도 모두 읽힌다. 이 고르기에는 AI를 쓰지 않는다.
+# 답의 근거 표시는 [기록 2 12:40] / [기록 3 p.4] 이고, 읽히지 않은 기록이나 시각을 가리키면 뗀다.
 # 질문과 답은 기록이 아니라 기록/_askall.json 에 남는다 (기록 하나에 딸린 것이 아니므로).
 # ----------------------------------------------------------------------------
 ASKALL_PATH = RECORDS_DIR / "_askall.json"
@@ -7485,6 +7513,11 @@ ASKALL_CHUNK = 400          # 조각 하나의 글자 수: 질문 탭(600)보다
 ASKALL_PER_REC = 3          # 한 기록에서 고르는 조각의 수
 ASKALL_RECS = 6             # 고르는 기록의 수
 ASKALL_KEEP_RECS = 3        # 이어서 물을 때 먼저 담는, 앞의 답이 읽은 기록의 수
+ASKALL_SEATS = 12           # 좁은 범위(고른 기록·폴더·사람)의 기록이 이만큼까지면 모두 한 조각씩은 읽힌다
+ASKALL_SEAT = 240           # 그 가운데 겹치는 것이 없는 기록에 주는 자리(글자 수): 맞는 곳을 더 읽힐 자리를 남긴다
+ASKALL_BLIND = 2            # 모든 기록에 물었는데 맞는 곳이 따로 있을 때, 다른 언어라 견주지 못한 기록을 몇 개까지 함께 읽힐지
+ASKALL_BASE = 0.3           # 견줄 말이 없는 기록의 밑점수: 가장 잘 맞는 조각의 이만큼 (새 기록일수록 조금 높다)
+ASKALL_DAY = 3.0            # 질문에 적힌 날의 기록에 주는 무게 (제목·사람은 글자 묶음마다 1)
 ASKALL_TITLE = 60           # AI에게 보여 주는 기록 제목의 글자 수
 ASKALL_NOT_FOUND = "고른 기록들에서는 그 질문에 대한 내용을 찾지 못했어요. 다른 말로 물어봐 주세요."
 ASKALL_BAD = "요청이 올바르지 않아요."
@@ -7551,25 +7584,168 @@ def askall_scope(data):
     return scope, rids
 
 
+# 기록의 제목과 견줄 때 빼는 말: 어느 질문에나 나와서 기록을 가려내지 못한다
+_ASKALL_PLAIN = frozenset((
+    "이야", "야기", "기를", "내용", "용을", "기록", "록에", "녹음", "음에", "문서", "파일", "정리", "리해", "요약", "약해", "알려", "려줘", "려주", "해줘", "해주", "주세", "세요",
+    "에서", "서는", "으로", "하고", "대해", "대한", "관한", "관련", "있어", "있나", "있는", "했던", "했지", "하는", "무슨", "슨이", "모두", "전체",
+))
+# 조각과 견줄 때 빼는 말끝: '했어요?' 로 물으면 말로 한 한국어 기록은 모두 겹쳐서, 정작 맞는 기록이 밀려난다
+_ASKALL_ENDS = _ASK_POINTERS | frozenset(("했던", "했지", "했을", "됐어", "됐나", "거예", "거에", "에요", "이에", "네요", "세요", "주세", "해줘", "려줘", "려주", "알려"))
+_ASK_NUM_RE = re.compile(r"\d(?:[\d,]*\d)?(?:\.\d+)?")
+_ASK_LATEST = re.compile(r"최근|요즘|요새|마지막|방금|아까")
+_ASK_DAY_RE = re.compile(
+    r"(?<!\d)(?P<y>\d{4})\s*(?:년|[-./])\s*(?P<ym>\d{1,2})(?:\s*(?:월|[-./])\s*(?P<yd>\d{1,2})(?!\d)|\s*월)"
+    r"|(?<!\d)(?P<m>\d{1,2})\s*(?:월\s*(?P<d>\d{1,2})\s*일|/(?P<sd>\d{1,2})(?![\d/])|월)"
+    r"|(?P<ago>\d{1,3})\s*(?P<unit>일|주일?|달|개월)\s*전|(?P<yest>그저께|엊그제|그제|어제|오늘)"
+    r"|(?:(?P<wk>지지난|저저번|지난|저번|이번)\s?주(?!년)\s*)?(?P<wd>[월화수목금토일])요일|(?P<week>지지난|저저번|지난|저번|이번)\s?주(?!년)"
+    r"|(?P<mon>지지난|저저번|지난|저번|이번)\s?달|(?P<year>작년|지난해|올해)")
+_ASK_AGO = {"이번": 0, "지난": 1, "저번": 1, "지지난": 2, "저저번": 2}
+
+
+def ask_days(question, today=None):
+    """질문에 적힌 지나간 날 [(첫날, 끝날)]: '어제', '지난주', '12월 18일'. 기록은 지나간 일이라, 해가 없으면 오늘까지의 가장 가까운 그날로 본다."""
+    today, day, out = today or datetime.date.today(), datetime.timedelta(days=1), []
+
+    def month(y, m):
+        first = datetime.date(y, m, 1)
+        return first, (first + 31 * day).replace(day=1) - day
+    for x in _ASK_DAY_RE.finditer(question or ""):
+        g = x.groupdict()
+        try:
+            if g["y"]:
+                out.append(month(int(g["y"]), int(g["ym"])) if not g["yd"] else (datetime.date(int(g["y"]), int(g["ym"]), int(g["yd"])),) * 2)
+            elif g["m"]:
+                m, d = int(g["m"]), int(g["d"] or g["sd"] or 1)
+                y = today.year - (datetime.date(today.year, m, d) > today)
+                out.append((datetime.date(y, m, d),) * 2 if g["d"] or g["sd"] else month(y, m))
+            elif g["ago"]:
+                n = int(g["ago"])
+                if g["unit"] == "일":
+                    out.append((today - n * day,) * 2)
+                elif g["unit"][0] == "주":
+                    out.append((today - (7 * n + 3) * day, today - (7 * n - 3) * day))
+                else:
+                    y, m = divmod(today.year * 12 + today.month - 1 - n, 12)
+                    out.append(month(y, m + 1))
+            elif g["yest"]:
+                n = {"오늘": 0, "어제": 1}.get(g["yest"], 2)
+                out.append((today - n * day, today - (1 if g["yest"] == "엊그제" else n) * day))
+            elif g["wd"]:
+                n = (today.weekday() - "월화수목금토일".index(g["wd"])) % 7
+                out.append((today - (n if not g["wk"] else today.weekday() - "월화수목금토일".index(g["wd"]) + 7 * _ASK_AGO[g["wk"]]) * day,) * 2)
+            elif g["week"]:
+                first = today - (today.weekday() + 7 * _ASK_AGO[g["week"]]) * day
+                out.append((first, first + 6 * day))
+            elif g["mon"]:
+                y, m = divmod(today.year * 12 + today.month - 1 - _ASK_AGO[g["mon"]], 12)
+                out.append(month(y, m + 1))
+            else:
+                y = today.year - (g["year"] != "올해")
+                out.append((datetime.date(y, 1, 1), datetime.date(y, 12, 31)))
+        except (ValueError, OverflowError):     # 2월 30일 같은 날
+            pass
+    return out
+
+
+def ask_numbers(text):
+    """글에 적힌 수 {"#2500"}: 쉼표를 떼고 통째로 견준다 (어느 언어로 적어도 숫자는 같다)."""
+    return {"#" + x.replace(",", "") for x in _ASK_NUM_RE.findall(text or "")}
+
+
+def askall_words(question, turns=()):
+    """여러 기록에 물을 때의 견줄 말: ask_query 에서 흔한 말끝을 빼고 (남는 것이 없으면 그대로), 수를 더한 것."""
+    every = ask_query(question, turns)
+    words = {g: w for g, w in every.items() if w < 1 or g not in _ASKALL_ENDS}
+    return dict(words or every, **{x: 1.0 if len(x) > 2 else 0.5 for x in ask_numbers(question)})
+
+
+def askall_aim(question, scope, rids):
+    """기록을 통째로 견줄 때 쓰는 것: 질문의 말, 날짜, 언어, 그리고 좁은 범위인가."""
+    narrow = scope["kind"] in ("ids", "folder", "person")
+    seats = len(rids) if narrow and len(rids) <= ASKALL_SEATS else 0
+    return {"words": ask_grams(question) - _ASK_STOP - _ASK_POINTERS - _ASKALL_PLAIN, "days": ask_days(question),
+            "latest": set(sorted(rids, reverse=True)[:ASKALL_KEEP_RECS]) if _ASK_LATEST.search(question) else (),
+            "hangul": bool(_HANGUL_RE.search(question)), "foreign": other_script(question), "narrow": narrow, "seats": seats,
+            "size": min(ASKALL_CHUNK, max(120, ASK_BUDGET // seats - 90)) if seats else ASKALL_CHUNK,   # 기록이 많으면 조각을 잘게
+            "per": ASKALL_RECS if narrow and len(rids) == 1 else ASKALL_PER_REC}     # 기록 하나면 밀려날 다른 기록이 없다
+
+
+def askall_echo(rec, chunks):
+    """질문과 다른 언어로 적힌 기록에 이미 있는 다른 글(요약, 회의록, 할 일, 번역본)의 글자 묶음을 그 줄이 가리키는 조각에 붙인다.
+    ({조각 차례: 글자 묶음}, 시각이 없는 줄의 글자 묶음). 새로 옮기지는 않는다."""
+    docs, trans = _in_dict(rec.get("docs")), _in_dict(rec.get("trans"))
+    texts = [_in_dict(docs.get(k)).get("text") for k in DOC_KINDS] + [_in_dict(trans.get(k)).get("text") for k in TRANS_KINDS]
+    starts = [c["start"] for c in chunks]
+    by, loose = {}, set()
+    for line in "\n".join(t for t in texts if isinstance(t, str)).split("\n"):
+        marks, grams = STAMP_RE.findall(line), ask_grams(STAMP_RE.sub(" ", line))
+        if not marks:
+            loose |= grams
+        for m in marks:
+            t = int(m[3:-1]) if m.startswith("[p.") else _clock(m[1:-1])
+            at = max((x for x in starts if x is not None and x <= t), default=None)
+            for i, x in enumerate(starts):
+                if x is not None and x == at:
+                    by.setdefault(i, set()).update(grams)
+    return by, loose
+
+
+def askall_day_of(rec):
+    """기록의 날짜. 적힌 날짜가 이상하면 만든 때."""
+    try:
+        return datetime.date.fromisoformat(rec.get("date") or "")
+    except (TypeError, ValueError):
+        return datetime.date.fromtimestamp(_in_num(rec.get("created")))
+
+
 def askall_scan(pool, rid, weights, keep=None):
     """기록 하나를 조각내어 질문과 겹치는 조각만 pool 에 담는다. pool["n"] 은 겹치지 않은 것까지 센 조각의 수.
     기록이 많아도 메모리를 적게 쓰도록 겹치지 않는 조각과 기록은 바로 버린다. 그 사이에 지워졌거나 깨진 기록은 건너뛴다.
-    keep 은 이어서 묻는 질문의 앞 답이 읽은 곳(askall_source 의 모양): 그곳의 조각은 겹치는 말이 없어도 담는다."""
+    keep 은 이어서 묻는 질문의 앞 답이 읽은 곳(askall_source 의 모양): 그곳의 조각은 겹치는 말이 없어도 담는다.
+    pool["aim"](askall_aim)이 있으면 제목·사람·날짜가 맞는지도 pool["recs"] 에 적고, 겹치는 말이 없어도 읽힐 수 있는 기록은 고르게 벌려
+    뽑은 조각 몇 개를 pool["rest"] 에 담는다 (기록, 조각의 차례, 조각, 몇째로 뽑은 것인지, 언어가 다른지)."""
+    aim, near, foreign, echo = pool.get("aim"), set(), False, {}
     try:
         rec = load_record(rid)
-        chunks = ask_rec_chunks(rec, ASKALL_CHUNK)
+        chunks = ask_rec_chunks(rec, aim["size"] if aim else ASKALL_CHUNK)
         src = {"rid": rid, "title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "date": rec.get("date") or "",
                "doc": is_doc(rec), "duration": rec.get("duration"), "speakers": bool(speaker_count(rec.get("segments")))}
+        if aim:
+            other = other_script("\n".join(c["text"] for c in chunks[:8]))
+            foreign = other if aim["hangul"] else aim["foreign"] and not other      # 겹칠 글자가 없는 언어끼리인가
+            names = " ".join([rec["people"] if isinstance(rec.get("people"), str) else ""]
+                             + [x for x in _in_dict(rec.get("spk_names")).values() if isinstance(x, str)])
+            loose = set()
+            if foreign:
+                echo, loose = askall_echo(rec, chunks)
+            near = (ask_grams("%s %s" % (src["title"], names)) | loose) & aim["words"]
+            if rid in aim["latest"] or (aim["days"] and any(a <= askall_day_of(rec) <= b for a, b in aim["days"])):
+                near.add("@day")
     except KeyError:
         return
     except Exception:
         log("record unreadable:", rid)
         return
     pool["n"] += len(chunks)
+    hit, held, numbers = set(), set(), {g for g in weights if g[0] == "#"}
     for i, c in enumerate(chunks):
         hits = ask_grams(c["text"]) & weights.keys()
+        if i in echo:
+            hits |= echo[i] & weights.keys()
+        if numbers:
+            hits |= numbers & ask_numbers(STAMP_RE.sub(" ", c["text"]))
+        if hits:
+            hit.add(i)
         if hits or (keep and askall_read(keep, c)):
+            held.add(i)
             pool["found"].append((src, i, c, hits))
+    if aim and chunks:
+        pool["recs"][rid] = near
+        if foreign or not hit and (near or aim["narrow"]):
+            k = min(len(chunks), aim["per"])
+            for j, i in enumerate(int(j * len(chunks) / k) for j in range(k)):
+                if i not in held:
+                    pool["rest"].append((src, i, chunks[i], j, foreign))
 
 
 def askall_read(source, chunk):
@@ -7600,29 +7776,76 @@ def askall_where(src):
     return " · " + ", ".join(parts) if parts else ""
 
 
+def askall_near(recs):
+    """기록마다 제목·사람·날짜가 질문과 맞는 정도 {id: 점수}. 드문 말일수록 크고, 절반이 넘는 기록의 제목에 있는 말은 치지 않는다."""
+    df = {}
+    for near in recs.values():
+        for g in near:
+            df[g] = df.get(g, 0) + 1
+    n = len(recs)
+    idf = {g: (ASKALL_DAY if g == "@day" else 1.0) * math.log(1.0 + n / c) for g, c in df.items() if g == "@day" or c * 2 <= n + 1}
+    return {rid: sum(idf.get(g, 0) for g in near) for rid, near in recs.items()}
+
+
+def askall_clip(chunk, room, n):
+    """조각을 room 글자 안쪽으로 줄인다 (줄마다 붙을 기록 번호까지 쳐서)."""
+    text = chunk["text"]
+    while len(askall_tagged(text, n)) > room:
+        text = text[:max(0, len(text) - max(2, len(askall_tagged(text, n)) - room))].rstrip()
+        if text:
+            text += "…"
+    return dict(chunk, text=text)
+
+
 def askall_pick(pool, weights, budget=ASK_BUDGET, keep=()):
     """모든 기록의 조각 가운데 점수가 높은 것부터 고른다: 한 기록에서 ASKALL_PER_REC 조각, ASKALL_RECS 기록, 글자 수는
     제목 줄과 기록 번호까지 쳐서 budget 안쪽. 가장 잘 맞는 기록이 '기록 1'. 기록마다 조각은 앞에서부터.
     keep(앞의 답이 읽은 기록 id)이 있으면 그 가운데 잘 맞는 ASKALL_KEEP_RECS 기록의 가장 좋은 조각을 먼저 담아, 새 질문의 말만으로는
     밀려날 기록도 남긴다.
+    pool["aim"] 이 있으면(askall_scan) 제목·사람·날짜가 맞는 만큼 점수를 더하고, 좁은 범위의 기록에는 먼저 한 자리씩 준다.
     [{"n", "rid", "title", "date", "doc", "duration", "speakers", "chunks"}]"""
-    found = pool["found"]
-    scores = ask_hit_scores([f[3] for f in found], weights, pool["n"])
+    aim = pool.get("aim") or {}
+    items = list(pool["found"])
+    near = askall_near(pool["recs"]) if aim else {}
+    scores = [sc + near.get(f[0]["rid"], 0) if sc > 0 else 0 for f, sc in zip(items, ask_hit_scores([f[3] for f in items], weights, pool["n"]))]
+    sure = {f[0]["rid"] for f, sc in zip(items, scores) if sc > 0} | {rid for rid, x in near.items() if x > 0}      # 맞는 것이 있는 기록
+    if aim:
+        top = max(scores + list(near.values()), default=0) or 1.0
+        age = {rid: i for i, rid in enumerate(sorted({x[0]["rid"] for x in pool["rest"]}, reverse=True))}           # 새 기록부터
+        blind = sorted({x[0]["rid"] for x in pool["rest"] if x[4]} - sure, reverse=True)[:ASKALL_BLIND]
+        for x in pool["rest"]:
+            rid, nth, foreign = x[0]["rid"], x[3], x[4]
+            if not aim["narrow"] and rid not in sure and (not foreign or sure and (nth or rid not in blind)):
+                continue
+            items.append(x)
+            scores.append((near.get(rid, 0) + ASKALL_BASE * top * (1 - age[rid] / (2.0 * len(age)))) / (nth + 1))
     order = sorted((i for i, sc in enumerate(scores) if sc > 0), key=lambda i: (-scores[i], i))
+    first = {}
     if keep:
-        first = {}
-        for i in sorted((i for i in range(len(found)) if found[i][0]["rid"] in keep), key=lambda i: (-scores[i], i)):
-            first.setdefault(found[i][0]["rid"], i)
-        first = list(first.values())[:ASKALL_KEEP_RECS]
-        order = first + [i for i in order if i not in first]
+        for i in sorted((i for i in range(len(pool["found"])) if items[i][0]["rid"] in keep), key=lambda i: (-scores[i], i)):
+            first.setdefault(items[i][0]["rid"], i)
+        first = dict(list(first.items())[:ASKALL_KEEP_RECS])
+    seats = aim.get("seats") or 0
+    if seats:           # 좁은 범위: 기록마다 가장 좋은 조각 하나씩 먼저
+        for i in order:
+            first.setdefault(items[i][0]["rid"], i)
+    lead = list(first.values())
     out, used = {}, 0
-    for i in order:
-        src, at, chunk, _hits = found[i]
+    most, per, tag = max(seats, ASKALL_RECS), aim.get("per") or ASKALL_PER_REC, 10 if seats > 9 else 1
+    share = budget // seats if seats else 0
+    for i in lead + [i for i in order if i not in lead]:
+        src, at, chunk = items[i][:3]
         got = out.get(src["rid"])
-        if (len(got["at"]) >= ASKALL_PER_REC) if got else (len(out) >= ASKALL_RECS):
+        if (len(got["at"]) >= per) if got else (len(out) >= most):
             continue
         # 조각 하나가 차지하는 자리: 글, 사이의 '…', 제목 줄에 적을 시각(많아야 20자). 새 기록이면 제목 줄까지
-        size = len(askall_tagged(chunk["text"], 1)) + 23 + (0 if got else len(askall_head(src, 1)) + 4)
+        more = 23 + (0 if got else len(askall_head(src, tag)) + 4)
+        size = len(askall_tagged(chunk["text"], tag)) + more
+        if share and not got:
+            room = min(share, ASKALL_SEAT + more) if sure and src["rid"] not in sure else share
+            if size > room:
+                chunk = askall_clip(chunk, room - more, tag)
+                size = len(askall_tagged(chunk["text"], tag)) + more
         if used + size > budget:
             continue
         used += size
@@ -7634,7 +7857,7 @@ def askall_pick(pool, weights, budget=ASK_BUDGET, keep=()):
         src["chunks"] = [at[i] for i in sorted(at)]
     if keep:            # 먼저 담은 기록이 있으면 번호를 잘 맞는 차례로 다시 매긴다
         best = {}
-        for i, f in enumerate(found):
+        for i, f in enumerate(items):
             best[f[0]["rid"]] = max(best.get(f[0]["rid"], 0), scores[i])
         for n, src in enumerate(sorted(out.values(), key=lambda x: (-best[x["rid"]], x["n"])), 1):
             src["n"] = n
@@ -8005,11 +8228,13 @@ def restore_chat(cid):
 
 
 def chats_rename_folder(old, new):
-    """폴더 이름이 바뀌면 그 폴더에 묻던 대화의 범위도 따라간다."""
+    """폴더 이름이 바뀌면 그 폴더에 묻던 대화의 범위도, 그 폴더에 물었던 질문의 범위도 따라간다 (이어서 물을 때 그 범위를 쓴다)."""
+    def follow(items):
+        return [dict(x, scope=dict(x["scope"], folder=new)) if (x["scope"] or {}).get("folder") == old else x for x in items]
     with _askall_lock:
-        chats = load_chats()
-        if any((c["scope"] or {}).get("folder") == old for c in chats):
-            _askall_write(chats=[dict(c, scope=dict(c["scope"], folder=new)) if (c["scope"] or {}).get("folder") == old else c for c in chats])
+        chats, items = load_chats(), load_askall()
+        if any((x["scope"] or {}).get("folder") == old for x in chats + items):
+            _askall_write(chats=follow(chats), items=follow(items))
 
 
 class AskAllJob(AiJob):
@@ -8039,8 +8264,8 @@ class AskAllJob(AiJob):
 
 def run_askall_job(job):
     try:
-        weights = ask_query(job.question, job.turns)
-        pool = {"n": 0, "found": []}
+        weights = askall_words(job.question, job.turns)
+        pool = {"n": 0, "found": [], "rest": [], "recs": {}, "aim": askall_aim(job.question, job.scope, job.rids)}
         if not job.free:
             job.set(status="notes", kind="askall", steps=len(job.rids))  # 기록을 하나씩 훑는다 (step/steps = 몇째 기록인지)
         for i, rid in enumerate(job.rids):
@@ -10284,10 +10509,7 @@ def load_trashed(rid):
 
 
 def _write_record(path, rec):
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(rec, f, ensure_ascii=False)
-    file_retry(os.replace, tmp, path)
+    write_json(path, rec)
     find_forget(rec.get("id"))
 
 
@@ -10339,6 +10561,10 @@ def destroy_record(rid):
                 file_retry(os.remove, p)
             except FileNotFoundError:
                 pass
+            try:                    # 쓰다가 꺼져서 남은 임시 파일에도 글이 들어 있다
+                os.remove(p.with_name(p.name + ".tmp"))
+            except OSError:
+                pass
 
 
 def trash_purged():
@@ -10349,15 +10575,10 @@ def list_trash():
     """휴지통 목록 (늦게 지운 것부터). 기한이 지난 것은 여기서 아주 지운다."""
     now, out, gone = time.time(), [], 0
     with _rec_lock:
+        seen = dict(refresh_index(_trash_index, brief_entry, TRASH_SUFFIX))
         for p in trash_files():
-            rid, at, brief = p.name[:-len(TRASH_SUFFIX)], None, None
-            try:
-                rec = load_trashed(rid)
-                if rec.get("id") != rid:
-                    raise ValueError("bad record")
-                at, brief = rec.get("trashed"), record_brief(rec)
-            except Exception:
-                log("trashed record unreadable:", p.name)
+            rid = p.name[:-len(TRASH_SUFFIX)]
+            brief, sound, at = seen.get(rid) or (None, None, None)       # 읽지 못하는 것도 기한은 센다
             try:
                 if isinstance(at, bool) or not isinstance(at, (int, float)):
                     at = p.stat().st_mtime
@@ -10366,7 +10587,7 @@ def list_trash():
                     destroy_record(rid)
                     gone += 1
                 elif brief:
-                    out.append(dict(brief, trashed=at, days_left=min(TRASH_DAYS, int(left // 86400) + 1)))
+                    out.append(dict(brief_view(brief, sound), trashed=at, days_left=min(TRASH_DAYS, int(left // 86400) + 1)))
             except OSError:
                 log("trash purge failed:", traceback.format_exc())
     if gone:
@@ -10488,20 +10709,22 @@ def find_entry(rec):
 
 def find_forget(rid):
     """기록 파일을 새로 썼다: 다음에 찾을 때 다시 읽는다. (파일의 표시로도 알지만, 시계가 거친 곳에서도 놓치지 않게)"""
-    _find_index.pop(rid, None)
-    _ask_index.pop(rid, None)
+    for index in (_find_index, _ask_index, _brief_index, _trash_index):
+        index.pop(rid, None)
 
 
-def refresh_index(index, make):
-    """기록마다 추려 둔 것(index: id -> (파일의 표시, make(기록)))에서 바뀐 기록만 다시 읽고 [(id, 추린 것)] 을 돌려준다."""
+def refresh_index(index, make, suffix=".json"):
+    """기록마다 추려 둔 것(index: id -> (파일의 표시, make(기록)))에서 바뀐 기록만 다시 읽고 [(id, 추린 것)] 을 돌려준다.
+    suffix 가 TRASH_SUFFIX 면 휴지통의 기록을 본다. 읽지 못한 기록은 빠진다."""
     with _rec_lock:
         seen = {}
         try:
             with os.scandir(RECORDS_DIR) as files:
                 for f in files:
-                    if f.name.endswith(".json") and REC_ID_RE.match(f.name[:-5]):
+                    rid = f.name[:-len(suffix)]
+                    if f.name.endswith(suffix) and REC_ID_RE.match(rid):
                         st = f.stat()
-                        seen[f.name[:-5]] = (st.st_mtime_ns, st.st_size, st.st_ino)
+                        seen[rid] = (st.st_mtime_ns, st.st_size, st.st_ino)
         except OSError:
             pass
         for rid in [x for x in index if x not in seen]:
@@ -10510,11 +10733,14 @@ def refresh_index(index, make):
             if rid in index and index[rid][0] == mark:
                 continue
             try:
-                with open(RECORDS_DIR / (rid + ".json"), "r", encoding="utf-8") as f:
+                with open(RECORDS_DIR / (rid + suffix), "r", encoding="utf-8") as f:
                     rec = json.load(f)
                 if not isinstance(rec, dict) or rec.get("id") != rid:
                     raise ValueError("bad record")
                 entry = make(rec)
+            except OSError:         # 백신 등이 잠깐 붙잡고 있는 파일: 추려 둔 것이 있으면 그대로 쓰고, 다음에 다시 읽는다
+                log("record not readable now:", rid)
+                continue
             except Exception:
                 log("record unreadable:", rid)
                 entry = None
@@ -12531,7 +12757,10 @@ def run_spk_job(job):
                 else:
                     rec.pop("spk_voices", None)   # 예전 번호의 목소리는 새 번호와 맞지 않는다
                 apply_voice_names(rec)
+                marks = again_marks(rec, segs)      # 문단이 새로 나뉜다: 책갈피는 그때 말하고 있던 문단으로 옮긴다
                 rec["script"] = to_text(segs, timestamps=True, names=rec["spk_names"])
+                if marks:
+                    rec["marks"] = marks
                 rec["script_edited_loose"] = False
                 rec.pop("fix_undo", None)
                 rec.pop("spk_undo", None)
