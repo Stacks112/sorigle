@@ -66,6 +66,9 @@
 - (1.7.0 뒤, 버전은 그대로) **기록 안의 글까지 찾기**: 내 기록의 찾기 칸이 제목뿐 아니라 받아쓴 글 전체·요약·회의록·할 일·메모·참석자·파일 이름을 찾고, 어느 칸의 몇 분에 나왔는지 앞뒤 글과 함께 보여 줍니다. 누르면 그 자리로 열립니다. 한글은 띄어쓰기를 가리지 않고(`회의 록` = `회의록`), 낱말이 여럿이면 모두 나온 기록만 찾습니다. 찾을 글은 메모리에 두고 바뀐 기록만 다시 읽습니다(`find_records`, 한 시간 남짓 되는 지어낸 기록 300개에서 처음 1초, 그다음은 0.1초 안쪽). API 는 `docs/BACKEND_CONTRACT.md` "Finding and picking records". 시험: `t/test_find.py`, `uitest/run_find_select.js`, `web/test/backend.test.mjs`. **실제 브라우저에서 한글을 치는 동안의 느낌과, 웹판에서 기록이 많을 때 처음 찾는 데 걸리는 시간은 확인하지 못했습니다.**
 - (1.7.0 뒤, 버전은 그대로) **골라 보기**: 내 기록에서 만든 날(오늘·이번 주·이번 달·직접 고르기), 종류(녹음 파일·바로 녹음·문서), 요약이 있는지로 골라 봅니다. 찾기·폴더·중요 표시와 함께 쓰이고, 켜 둔 조건은 하나씩 빼거나 `모두 지우기`로 지웁니다. 창을 닫으면 잊습니다. 바로 녹음한 것은 파일 이름이 `.webm` 으로 끝나는지로 가리므로, 밖에서 가져온 `.webm` 파일도 바로 녹음으로 나옵니다. 시험: `uitest/run_find_select.js`. **실제 휴대폰의 날짜 고르는 창은 확인하지 못했습니다.**
 - (1.7.0 뒤, 버전은 그대로) **여러 기록을 한꺼번에**: 내 기록의 `선택`을 누르고 여러 기록을 골라 폴더로 옮기기, 중요 표시, 휴지통으로 옮기기(바로 되살리기), `글 한꺼번에 받기`(기록마다 스크립트·요약·회의록·할 일을 글 파일로 담은 zip, 200개까지)를 합니다. Shift 를 누르고 고르면 그 사이가 모두 골라지고 Esc 로 끝냅니다. 도중에 안 된 기록이 있으면 까닭과 함께 알립니다. API 는 `docs/BACKEND_CONTRACT.md` "Finding and picking records". 시험: `t/test_batch.py`, `uitest/run_find_select.js`, `web/test/backend.test.mjs`. **윈도우 탐색기에서 zip 의 한글 이름이 보이는 모양, 실제 브라우저의 내려받기, 휴대폰 앱의 공유 창, 360px 화면에서 아래 막대의 모양은 확인하지 못했습니다.**
+- (1.7.0 뒤, 버전은 그대로) **다시 받아쓰기**: 녹음을 보관한 기록은 스크립트 아래의 `다시 받아쓰기`로 말, 정확도, 말한 사람 나누기, 단어장, 작은 소리 키우기를 바꿔 처음부터 다시 받아씁니다(`/api/start` 의 `again`, 새 받아쓰기와 같은 `startOpts`·`startUpload`). 다 받아쓴 뒤에만 그 기록의 글을 바꾸므로 멈추거나 꺼져도 기록은 그대로이고, 제목·폴더·메모·참석자·만들어 둔 글은 남습니다. 바로 앞의 글 하나는 `이전 받아쓴 글로 되돌리기`로 되돌립니다. 예전 글로 만든 요약·회의록·할 일은 지우지 않고 그렇다고 알립니다. 시험: `t/test_again.py`, `uitest/run_again.js`, `web/test/backend.test.mjs`.
+- (1.7.0 뒤, 버전은 그대로) **녹음에 나오는 말 35가지**: 스페인어·프랑스어·독일어·베트남어·태국어·인도네시아어·러시아어·아랍어 등을 고를 수 있습니다(`LANG_NAMES`). 고른 방식이 그 말을 모르면 받아쓸 수 있는 방식으로 바꾸고 한 줄로 알립니다(`fit_engine`). 함께 고친 것: 한글·영문이 없는 글(일본어, 러시아어 …)은 ‘빠르게’ 요약할 때 문장이 통째로 빠지던 것. 시험: `t/test_languages.py`, `uitest/run_languages.js`. **한국어가 아닌 말은 진짜 모델로 받아써 보지 못했습니다.**
+- (1.7.0 뒤, 버전은 그대로) **요약 틀 만들기**: 요약 틀을 고르는 곳마다 있는 `틀 관리`에서 이름, 소제목, 모양에 대한 부탁(예: "결정 사항은 표로")을 적은 틀을 10개까지 만들고, 기본 틀을 복사해 고칩니다(`/api/forms`). 예전의 `내 틀`은 첫 번째 틀로 남습니다. 부탁은 글의 모양에만 쓰고 녹음에 없는 내용은 쓰지 않게 합니다(`form_wish`). 기본 틀도 열 가지(주간 회의, 1:1 면담, 고객 미팅 …)를 더했습니다. 시험: `t/test_templates.py`, `uitest/run_templates.js`. **진짜 AI가 부탁을 얼마나 잘 따르는지는 확인하지 못했습니다.**
 
 아직 없는 것: 유튜브 링크 받아쓰기.
 
@@ -101,12 +104,18 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 252개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_find.py, test_batch.py 도 안에서 돌림)
-node uitest/run3.js                                   # 화면 흐름: 342개 중 341개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
+bash t/api_test2.sh                                   # 서버 API: 256개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_find.py, test_batch.py 도 안에서 돌림)
+node uitest/run3.js                                   # 화면 흐름: 341개 중 340개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
 venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (25개)
-node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 11개
+node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 13개
+venv/bin/python -I t/test_again.py                    # 다시 받아쓰기: 글만 바뀌는지, 되돌리기, 책갈피, 멈춤·오류·강제로 끔, 녹음이 없을 때 (13개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_languages.py                # 녹음에 나오는 말: 엔진마다의 목록(node 필요), 엔진 바꾸기, 한국어가 아닌 글 (19개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_templates.py                # 만든 요약 틀: 만들기·지우기·한도, 예전 '내 틀', 부탁 칸과 예전과 같은 부탁, 긴 녹음, API (20개, api_test2.sh 안에서도 돎)
+node uitest/run_again.js                              # 다시 받아쓰기 창, 멈추기, 되돌리기와 치우기, 끊긴 뒤의 홈 카드(서버를 껐다 켬, 가짜 AI): 37개
+node uitest/run_languages.js                          # 녹음에 나오는 말 고르기, 엔진 바꾸기 알림, 녹음 설정, 다른 언어의 기록: 25개
+node uitest/run_templates.js                          # 틀 관리 창, 틀을 고르는 칸 넷, 표로 쓴 요약(가짜 AI): 42개
 node uitest/run_ask.js                                # 질문 탭 화면(기록 파일을 직접 만들어 엶, 가짜 AI)
 node uitest/run_askall.js                             # 모든 기록에 묻기(내 기록 화면, 가짜 AI): 50개
 node uitest/run_rewrite.js                            # 보낼 글 만들기(요약·회의록 아래, 가짜 AI): 28개

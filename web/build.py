@@ -48,8 +48,6 @@ PATCHES = [
     ('" · 자료 낱말 " + job.terms + "개를 썼어요"', '" · 자료 낱말 " + job.terms + "개로 받아쓴 글을 바로잡을 수 있어요"', 1),
     ('"단어장에 적어 둔 말 " + n + "개를 더 잘 알아듣게 해요."',
      '"웹판에서는 단어장의 말 " + n + "개를 받아쓴 뒤 ‘낱말 바로잡기’에서 써요."', 1),
-    # 웹의 받아쓰기 모델은 언어를 스스로 알아내지 못한다
-    ('<option value="zh">중국어</option><option value="auto">자동으로 알아내기</option>', '<option value="zh">중국어</option>', 1),
     # AI 모델 크기를 모를 때
     ('(c.ready ? "" : " · 처음에 약 " + c.gb + "GB 내려받기")',
      '(c.ready ? "" : c.gb ? " · 처음에 약 " + c.gb + "GB 내려받기" : " · 처음에 한 번 내려받기")', 1),
@@ -104,14 +102,14 @@ INSTALL = """      <div class="set-sec" id="set-install">
 """
 
 # 설치판에만 있는 단추와 알림은 감춘다.
-# #level-field, #ro-level-field(녹음 설정): 웹판은 작은 소리 키우기를 늘 켜 둔다 (worker.js). #unfinished: 끊긴 일은 backend.js 가 알아서 다시 시작한다.
+# #level-field, #ro-level-field(녹음 설정), #again-level-field(다시 받아쓰기): 웹판은 작은 소리 키우기를 늘 켜 둔다 (worker.js). #unfinished: 끊긴 일은 backend.js 가 알아서 다시 시작한다.
 # #set-done-sec: 웹판의 '끝나면 알림 받기'는 일하는 동안의 안내 막대에 있다 (backend.js).
 # 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
 # 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
 #level-field, #unfinished, #set-done-sec { display: none !important; }
-#ro-level-field { display: none !important; }
+#ro-level-field, #again-level-field { display: none !important; }
 @media not all and (max-width: 640px) {
 .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }

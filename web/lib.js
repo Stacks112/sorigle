@@ -1030,7 +1030,17 @@
 
   // ---------------------------------------------------------------- 탭이 잠들어 끊긴 일을 다시 시작하기
   var RESUME = { maxAgeMs: 6 * 3600 * 1000, maxRecent: 3, recentMs: 3600 * 1000 };
-  var SUMMARY_FORMS = ["meeting", "lecture", "interview", "call", "custom"];
+  // 기본 요약 틀의 id 들 (sorigul.py 의 SUMMARY_FORM_NAMES 와 같습니다). 사용자가 만든 틀은 custom(예전의 '내 틀')이거나 t 와 여덟 글자입니다.
+  var SUMMARY_FORMS = ["meeting", "lecture", "interview", "call", "weekly", "one_on_one", "client", "talk", "class",
+    "brainstorm", "project", "phone", "seminar", "training"];
+  function knownForm(id) { return typeof id === "string" && (SUMMARY_FORMS.indexOf(id) >= 0 || /^(?:custom|t[0-9a-f]{8})$/.test(id)); }
+  /** 받아쓰기 시작 요청의 주소(또는 물음표 뒤의 글)에서 다시 받아쓸 기록의 id. 새 녹음이면 "". */
+  function againOf(q) {
+    q = String(q || "");
+    var m = /(?:^|&)again=([^&]*)/.exec(q.indexOf("?") >= 0 ? q.slice(q.indexOf("?") + 1) : q), id = "";
+    try { id = m ? decodeURIComponent(m[1]) : ""; } catch (e) { return ""; }
+    return /^[A-Za-z0-9-]{1,80}$/.test(id) ? id : "";
+  }
   /**
    * 브라우저가 메모리를 아끼려고 탭을 재웠다가 다시 열었을 때, 하던 일을 어디서부터 다시 할지 정합니다.
    * job: 받아쓰기를 시작할 때 적어 둔 표시 { q, name, t }, ai: 글 만들기를 시작할 때 적어 둔 표시 { rid, kinds, model, form, lang, t },
@@ -1047,7 +1057,7 @@
     var ai = o.ai, job = o.job;
     if (fresh(ai) && typeof ai.rid === "string" && /^[A-Za-z0-9-]{1,80}$/.test(ai.rid) && Array.isArray(ai.kinds)) {
       var kinds = ai.kinds.filter(function (k) { return k === "summary" || k === "minutes" || k === "tasks"; });
-      var form = SUMMARY_FORMS.indexOf(ai.form) >= 0 ? ai.form : "meeting";     // 요약 틀: 끊긴 요약을 같은 틀로 다시 쓴다
+      var form = knownForm(ai.form) ? ai.form : "meeting";     // 요약 틀: 끊긴 요약을 같은 틀로 다시 쓴다
       if (kinds.length) return { do: "docs", rid: ai.rid, kinds: kinds, model: typeof ai.model === "string" ? ai.model : "", form: form,
         lang: ["en", "ja", "zh"].indexOf(ai.lang) >= 0 ? ai.lang : "ko", since: Number(ai.t) };      // 쓰는 언어: 끊긴 글을 같은 언어로 다시 쓴다
     }
@@ -1363,7 +1373,7 @@
     "the and that this with for you are was not but have from they will what there about just like okay yeah").split(" ");
   function topWords(text, limit) {
     var counts = {}, order = [];
-    String(text || "").split(/[^가-힣A-Za-z0-9]+/).forEach(function (tok) {
+    String(text || "").split(/[^가-힣A-Za-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]+/).forEach(function (tok) {
       if (!tok || /^\d+$/.test(tok)) return;
       var word = tok;
       if (/[가-힣]/.test(tok)) {
@@ -1443,7 +1453,7 @@
     fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
     RESCUE: RESCUE, liftQuiet: liftQuiet,
-    RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs,
+    RESUME: RESUME, SUMMARY_FORMS: SUMMARY_FORMS, knownForm: knownForm, againOf: againOf, resumePlan: resumePlan, missingDocs: missingDocs,
     DOCS_JOB: DOCS_JOB, docsHeldIn: docsHeldIn, docsOffer: docsOffer,
     WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };

@@ -406,9 +406,6 @@
   .aibar .formrow { margin-top: 8px; }
   .aibar .formrow label { font-size: 13.5px; color: var(--soft); }
   .aibar .formrow .note { flex: 1 1 200px; min-width: 0; }
-  .headsbox { margin-top: 8px; }
-  .headsbox textarea { width: 100%; min-height: 96px; font-size: 13.5px; line-height: 1.5; }
-  .headsbox .row { margin-top: 6px; }
   #ai-error { margin-bottom: 14px; }
   .docview { font-size: 15px; line-height: 1.7; }
   .docview h3 { font-size: 17px; margin: 22px 0 8px; letter-spacing: -.2px; }
@@ -419,6 +416,12 @@
   .docview ul, .docview ol { margin: 0 0 12px; padding-left: 22px; }
   .docview li { margin: 3px 0; }
   .docview li::marker { color: var(--muted); }
+  .docview .tbl { overflow-x: auto; margin: 0 0 12px; }
+  .docview table { border-collapse: collapse; font-size: 14px; }
+  .docview th, .docview td { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }
+  .docview th { background: var(--leaf-pale); font-weight: 600; }
+  /* 오른쪽에서 왼쪽으로 쓰는 말(아랍어, 히브리어, 페르시아어)은 그 줄만 글의 방향을 따라간다 */
+  .srow .stext, #text, .live { unicode-bidi: plaintext; }
   .docview .stamp { min-height: 22px; height: 22px; font-size: 12px; padding: 0 7px; margin: 0 2px; vertical-align: 1px; }
   .people { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin-bottom: 14px; }
   .person { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); }
@@ -553,6 +556,12 @@
   .people-rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
   .people-rows .who { flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
   .people-rows .who .optnote { display: block; }
+  .forms-head { font-size: 14px; margin: 18px 0 0; }
+  .forms-head + .people-rows { margin-top: 8px; }
+  .again-what { margin: 0; padding-left: 20px; }
+  .again-what li { margin: 3px 0; }
+  #doc-stale { margin-bottom: 12px; }
+  #again-none { white-space: normal; }      /* 끝의 단추가 잘려 나가지 않게 */
   .rmain.trash .askall, .rmain.trash .searchbox, .rmain.trash .viewsw, .rmain.trash #btn-import-rec { display: none; }
   #trash-list .rrow { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   #trash-list .rrow b { white-space: normal; overflow-wrap: anywhere; }
@@ -1146,6 +1155,7 @@
         <div class="card run-card">
           <p class="status" id="run-status">준비하는 중…</p>
           <p class="sub" id="run-sub"></p>
+          <p class="optnote hidden" id="run-note" role="status" style="margin-bottom:8px"></p>
           <div class="bar busy" id="bar"><div id="bar-fill"></div></div>
           <div class="live" id="live" aria-live="off"></div>
           <div class="run-foot">
@@ -1179,7 +1189,9 @@
           <label class="mfield fold">폴더<select id="rec-folder"></select></label>
         </div>
         <p class="voice-note hidden" id="voice-note" aria-live="polite"></p>
+        <p class="voice-note hidden" id="prev-note" aria-live="polite"></p>
         <p class="rec-sub" id="rec-sub"></p>
+        <p class="rec-sub hidden" id="again-none"><span></span> <button type="button" class="link hidden" id="btn-again-keep">설정 열기</button></p>
       </div>
       <div class="pane-sw phone-only" id="pane-sw" role="group" aria-label="볼 곳 고르기">
         <button type="button" id="pane-script" aria-pressed="true">본문</button>
@@ -1231,6 +1243,7 @@
             <span class="spacer"></span>
             <button type="button" id="btn-fix" class="hidden"><i data-icon="pencil"></i><span>낱말 바로잡기</span></button>
             <button type="button" id="btn-spk" class="hidden"><i data-icon="users"></i><span>말한 사람 나누기</span></button>
+            <button type="button" id="btn-again" class="hidden"><i data-icon="wave"></i><span>다시 받아쓰기</span></button>
             <button type="button" id="btn-copy"><i data-icon="copy"></i>전체 복사</button>
           </div>
         </section>
@@ -1296,27 +1309,14 @@
               </div>
               <div class="row formrow hidden" id="form-row">
                 <label for="sum-form">요약 틀</label>
-                <select id="sum-form" title="요약 틀">
-                  <option value="meeting">회의</option>
-                  <option value="lecture">강의·세미나</option>
-                  <option value="interview">면담·인터뷰</option>
-                  <option value="call">통화·상담</option>
-                  <option value="custom">내 틀</option>
-                </select>
+                <select id="sum-form" title="요약 틀"></select>
+                <button type="button" class="link js-forms">틀 관리</button>
                 <span class="note" id="sum-form-note"></span>
               </div>
               <div class="row formrow hidden" id="lang-row">
                 <label for="doc-lang" id="doc-lang-label">요약 언어</label>
                 <select id="doc-lang" title="글을 쓰는 언어"><option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option></select>
                 <span class="note" id="doc-lang-note"></span>
-              </div>
-              <div class="headsbox hidden" id="heads-box">
-                <label class="note" for="sum-heads">요약에 쓸 소제목을 한 줄에 하나씩 적어 주세요. 8줄까지, 줄마다 40자까지 쓸 수 있어요.</label>
-                <textarea id="sum-heads" rows="4" spellcheck="false" placeholder="예:&#10;오늘 배운 것&#10;헷갈렸던 점&#10;다음 시간까지 할 것"></textarea>
-                <div class="row">
-                  <button type="button" id="btn-heads-save">내 틀 저장</button>
-                  <span class="note" id="heads-state"></span>
-                </div>
               </div>
               <p class="hint" id="ai-hint"></p>
               <p class="hint hidden" id="cloud-remind" role="status"><b>이 기록의 받아쓴 글이 구글 서버로 나가요.</b></p>
@@ -1330,6 +1330,7 @@
             <button type="button" class="link hidden" id="btn-trans-doc-clear">지우기</button>
             <span class="note" id="trans-doc-note" aria-live="polite"></span>
           </div>
+            <div id="doc-stale" class="notice hidden">지금 스크립트와 다른 받아쓴 글로 만들었어요. <button type="button" class="link" id="btn-doc-stale">새로 만들기</button></div>
             <div id="people" class="people hidden"></div>
             <div id="tasks-ics" class="row hidden" role="group" aria-label="할 일을 캘린더로">
               <button type="button" id="btn-tasks-ics"><i data-icon="download"></i>캘린더 파일로 저장 (.ics)</button>
@@ -1538,6 +1539,7 @@
               <option value="ko" selected>한국어</option><option value="en">영어</option><option value="ja">일본어</option>
               <option value="zh">중국어</option><option value="auto">자동으로 알아내기</option>
             </select>
+            <span class="optnote hidden" id="lang-note" role="status"></span>
           </label>
           <div class="field" role="group" aria-labelledby="q-label">
             <span id="q-label">정확도</span>
@@ -1554,16 +1556,11 @@
             </select>
             <span class="optnote" id="auto-note"></span>
           </label>
-          <label class="field hidden" id="auto-form-field">자동으로 만드는 요약의 틀
-            <select id="auto-form">
-              <option value="meeting">회의</option>
-              <option value="lecture">강의·세미나</option>
-              <option value="interview">면담·인터뷰</option>
-              <option value="call">통화·상담</option>
-              <option value="custom">내 틀</option>
-            </select>
-            <span class="optnote" id="auto-form-note"></span>
-          </label>
+          <div class="field hidden" id="auto-form-field">
+            <label for="auto-form">자동으로 만드는 요약의 틀</label>
+            <select id="auto-form"></select>
+            <span class="optnote"><span id="auto-form-note"></span> <button type="button" class="link js-forms">틀 관리</button></span>
+          </div>
           <label class="field hidden" id="auto-lang-field">자동으로 만드는 글의 언어
             <select id="auto-lang"><option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option></select>
             <span class="optnote">요약·회의록·할 일을 이 언어로 써요. 받아쓴 글은 말한 그대로예요.</span>
@@ -1660,7 +1657,7 @@
         </div>
         <label class="field">폴더<select id="ro-folder"></select></label>
         <label class="field">받아쓴 뒤 자동으로<select id="ro-auto"></select><span class="optnote" id="ro-auto-note"></span></label>
-        <label class="field" id="ro-form-field">자동으로 만드는 요약의 틀<select id="ro-form"></select><span class="optnote" id="ro-form-note"></span></label>
+        <div class="field" id="ro-form-field"><label for="ro-form">자동으로 만드는 요약의 틀</label><select id="ro-form"></select><span class="optnote"><span id="ro-form-note"></span> <button type="button" class="link js-forms">틀 관리</button></span></div>
         <label class="field" id="ro-doc-lang-field">자동으로 만드는 글의 언어<select id="ro-doc-lang"></select></label>
         <div class="field">
           <div class="toggle-row">
@@ -1709,15 +1706,11 @@
           <label class="check"><input type="checkbox" id="doc-auto"> 요약도 바로 만들기</label>
           <span class="optnote" id="doc-auto-note"></span>
         </div>
-        <label class="field hidden" id="doc-form-field">요약 틀
-          <select id="doc-form">
-            <option value="meeting">회의</option>
-            <option value="lecture">강의·세미나</option>
-            <option value="interview">면담·인터뷰</option>
-            <option value="call">통화·상담</option>
-            <option value="custom">내 틀</option>
-          </select>
-        </label>
+        <div class="field hidden" id="doc-form-field">
+          <label for="doc-form">요약 틀</label>
+          <select id="doc-form"></select>
+          <span class="optnote"><span id="doc-form-note"></span> <button type="button" class="link js-forms">틀 관리</button></span>
+        </div>
       </div>
       <p class="docprog hidden" id="doc-progress" role="status" aria-live="polite"></p>
     </div>
@@ -1970,6 +1963,81 @@
   </div>
 </div>
 
+<!-- 다시 받아쓰기: 녹음을 보관한 기록을 다른 말이나 방식으로 한 번 더 받아쓴다. 고르는 목록은 새 받아쓰기 창의 것을 스크립트가 옮겨 온다 -->
+<div id="dlg-again" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="again-title">
+  <div class="dialog md">
+    <div class="dlg-head"><h2 id="again-title">다시 받아쓰기</h2><button type="button" class="icon-btn ghost" id="again-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body">
+      <p class="optnote" style="font-size:14px; margin-bottom:14px">보관해 둔 녹음을 처음부터 다시 받아써요. 말이나 정확도를 잘못 골랐을 때 써 보세요.</p>
+      <div class="opts">
+        <label class="field">녹음에 나오는 말<select id="again-lang" data-autofocus></select><span class="optnote hidden" id="again-lang-note" role="status"></span></label>
+        <label class="field">정확도<select id="again-quality"></select><span class="optnote" id="again-quality-note"></span></label>
+        <div class="field" id="again-spk-field">
+          <div class="toggle-row">
+            <label for="again-spk">말한 사람 나누기</label>
+            <span class="switch"><input type="checkbox" id="again-spk" role="switch"><span></span></span>
+          </div>
+          <label class="inline-field hidden" id="again-spk-count-row">사람 수<select id="again-spk-count"></select></label>
+        </div>
+        <div class="field">
+          <div class="toggle-row">
+            <label for="again-vocab">단어장 쓰기</label>
+            <span class="switch"><input type="checkbox" id="again-vocab" role="switch"><span></span></span>
+          </div>
+          <span class="optnote" id="again-vocab-note"></span>
+        </div>
+        <div class="field" id="again-level-field">
+          <div class="toggle-row">
+            <label for="again-level">작은 소리 키우기 (시험)</label>
+            <span class="switch"><input type="checkbox" id="again-level" role="switch"><span></span></span>
+          </div>
+        </div>
+        <div class="field" role="group" aria-labelledby="again-what-title">
+          <span id="again-what-title">다 받아쓰면 이렇게 바뀌어요</span>
+          <ul class="again-what optnote" id="again-what"></ul>
+        </div>
+      </div>
+      <p class="notice hidden" id="again-error" role="alert" style="margin-top:12px"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="again-cancel">취소</button>
+      <button type="button" class="primary" id="again-go">다시 받아쓰기</button>
+    </div>
+  </div>
+</div>
+
+<!-- 틀 관리: 요약 틀을 만들고 고치고 지운다. 요약 틀을 고르는 곳마다 있는 ‘틀 관리’에서 연다 -->
+<div id="dlg-forms" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="forms-title">
+  <div class="dialog md">
+    <div class="dlg-head"><h2 id="forms-title">틀 관리</h2><button type="button" class="icon-btn ghost" id="forms-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-body">
+      <div id="forms-main">
+        <p class="optnote" style="font-size:14px">자주 쓰는 소제목과 모양을 틀로 만들어 두면 요약을 만들 때마다 골라 쓸 수 있어요.</p>
+        <h3 class="forms-head"><span id="forms-mine-title">내가 만든 틀</span> <span class="optnote" id="forms-count"></span></h3>
+        <ul class="people-rows" id="forms-mine" aria-labelledby="forms-mine-title"></ul>
+        <p class="empty hidden" id="forms-empty">아직 만든 틀이 없어요. 새로 만들거나, 아래의 기본 틀을 복사해서 고쳐 보세요.</p>
+        <div class="row" style="margin-top:10px">
+          <button type="button" id="btn-form-new"><i data-icon="plus"></i>새 틀 만들기</button>
+          <span class="note hidden" id="forms-full"></span>
+        </div>
+        <h3 class="forms-head" id="forms-built-title">기본 틀</h3>
+        <ul class="people-rows" id="forms-built" aria-labelledby="forms-built-title"></ul>
+      </div>
+      <div id="forms-edit" class="opts hidden">
+        <label class="field">이름<input id="form-name" maxlength="30" autocomplete="off"></label>
+        <label class="field">소제목 <span class="optnote">(선택) 한 줄에 하나씩 8줄까지, 줄마다 40자까지 쓸 수 있어요. 적은 차례대로 써요. 비워 두면 회의 틀의 소제목을 써요.</span><textarea id="form-heads" rows="5" spellcheck="false" placeholder="예:&#10;오늘 배운 것&#10;헷갈렸던 점&#10;다음 시간까지 할 것"></textarea></label>
+        <label class="field">모양에 대한 부탁 <span class="optnote">(선택) 글의 모양만 바꿔요. 녹음에 없는 내용은 적어 두어도 쓰지 않아요.</span><textarea id="form-ask" rows="4" maxlength="600" placeholder="예: 결정 사항은 표로, 숫자는 빠짐없이" aria-describedby="form-ask-count"></textarea><span class="optnote" id="form-ask-count"></span></label>
+      </div>
+      <p class="notice hidden" id="forms-error" role="alert" style="margin-top:12px"></p>
+    </div>
+    <div class="dlg-foot">
+      <button type="button" id="form-back" class="hidden">취소</button>
+      <button type="button" class="primary hidden" id="form-save">저장</button>
+      <button type="button" class="primary" id="forms-done">다 했어요</button>
+    </div>
+  </div>
+</div>
+
 <!-- 이름 적기 (폴더) -->
 <div id="dlg-name" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="name-title">
   <div class="dialog sm">
@@ -2120,6 +2188,7 @@
   });
   // 말한 사람 나누기 준비 묶음은 새 받아쓰기 창의 것과 똑같은 것을 녹음 설정에도 하나 둔다
   $("ro-spk-field").appendChild(document.querySelector("#spk-field .js-spk-setup").cloneNode(true));
+  $("again-spk-field").appendChild(document.querySelector("#spk-field .js-spk-setup").cloneNode(true));
 
   // ---------------------------------------------------------------- 상태
   var view = "home", version = "";
@@ -2434,7 +2503,7 @@
       go.setAttribute("aria-label", "‘" + x.name + "’ 이어서 받아쓰기"); no.setAttribute("aria-label", "‘" + x.name + "’ 받아쓰기 그만두기");
       go.addEventListener("click", function () { resumeUnfinished(x, [go, no]); });
       no.addEventListener("click", function () { dropUnfinished(x, [go, no]); });
-      row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created)));
+      row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + (x.again ? " · 다시 받아쓰던 기록이에요. 원래 글은 그대로 있어요." : "")));
       var acts = el("div", "row"); acts.appendChild(go); acts.appendChild(no); row.appendChild(acts);
       box.appendChild(row);
     });
@@ -2460,7 +2529,7 @@
     });
   }
   function dropUnfinished(x, btns) {
-    if (!confirm("‘" + x.name + "’ 받아쓰기를 그만둘까요? 소리글이 맡아 둔 녹음도 지워요. ‘지금 녹음하기’로 녹음한 것이면 다시 찾을 수 없어요.")) return;
+    if (!x.again && !confirm("‘" + x.name + "’ 받아쓰기를 그만둘까요? 소리글이 맡아 둔 녹음도 지워요. ‘지금 녹음하기’로 녹음한 것이면 다시 찾을 수 없어요.")) return;
     postUnfinished("drop", x, btns, "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요.").then(function (j) {
       if (j) { renderUnfinished(j.jobs || []); toast("끝내지 못한 받아쓰기를 치웠어요."); }
     });
@@ -3520,6 +3589,31 @@
     return q === "cohere" ? "시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요." : "";
   }
   function updateHint() { $("model-hint").textContent = qualityHint(quality()); }
+  // 녹음에 나오는 말. 많이 쓰는 것부터, 나머지는 가나다 차례 (서버의 LANG_NAMES 와 같다). 방식마다 알아듣는 말(langs)은 서버가 알려 준다
+  var LANG_LIST = [["ko", "한국어"], ["en", "영어"], ["ja", "일본어"], ["zh", "중국어"], ["auto", "자동으로 알아내기"],
+    ["el", "그리스어"], ["nl", "네덜란드어"], ["no", "노르웨이어"], ["da", "덴마크어"], ["de", "독일어"], ["ru", "러시아어"], ["ro", "루마니아어"],
+    ["ms", "말레이어"], ["vi", "베트남어"], ["bg", "불가리아어"], ["sv", "스웨덴어"], ["es", "스페인어"], ["sk", "슬로바키아어"], ["ar", "아랍어"],
+    ["uk", "우크라이나어"], ["it", "이탈리아어"], ["id", "인도네시아어"], ["cs", "체코어"], ["ca", "카탈루냐어"], ["hr", "크로아티아어"],
+    ["tl", "타갈로그어"], ["th", "태국어"], ["tr", "튀르키예어"], ["fa", "페르시아어"], ["pt", "포르투갈어"], ["pl", "폴란드어"], ["fr", "프랑스어"],
+    ["fi", "핀란드어"], ["hu", "헝가리어"], ["he", "히브리어"], ["hi", "힌디어"]];
+  var langs = null, ENGINE_NAME = { accurate: "‘정확하게’", fast: "‘빠르게’", cohere: "Cohere" };
+  function langName(v) { var x = LANG_LIST.filter(function (k) { return k[0] === v; })[0]; return x ? x[1] : ""; }
+  // 고른 방식이 그 말을 받아쓰지 못하면 받아쓸 수 있는 방식으로 바꾼다. note: 바꾼 까닭 한 줄 (서버의 fit_engine 과 같은 규칙과 말)
+  function fitEngine(lang, q) {
+    var can = function (k) { return !langs || !langs[k] || langs[k].indexOf(lang) >= 0; };
+    if (can(q)) return { quality: q, note: "" };
+    var to = ["accurate", "cohere", "fast"].filter(can)[0];
+    if (!to) return { quality: q, note: "" };
+    return { quality: to, note: ENGINE_NAME[q] + "는 " + (lang === "auto" ? "말하는 언어를 스스로 알아내지 못해서" : langName(lang) + "를 알아듣지 못해서") + " " + ENGINE_NAME[to] + "로 받아써요." };
+  }
+  // 새 받아쓰기 창: 사람이 고른 방식(wantQuality)은 그대로 기억하고, 그 방식으로 받아쓸 수 있는 말을 다시 고르면 되돌아간다
+  var wantQuality = "";
+  function fitNewLang() {
+    var fit = fitEngine($("lang").value, wantQuality || quality());
+    if (fit.quality !== quality()) setQuality(fit.quality);
+    $("lang-note").textContent = fit.note; $("lang-note").classList.toggle("hidden", !fit.note);
+  }
+  $("lang").addEventListener("change", function () { fitNewLang(); renderTermsOption(); });
   function qualityOf(v) { return v === "fast" || v === "cohere" ? v : "accurate"; }
   function renderVocabOption() {
     var n = vocab.words.length, box = $("use-vocab");
@@ -3532,18 +3626,12 @@
       "이 PC 안의 AI가 아직 준비되지 않았어요. 준비되지 않았으면 받아쓰기만 하고, 요약은 나중에 기록 화면에서 만들 수 있어요.";
   }
   // 받아쓴 뒤 자동으로 만드는 요약의 틀: '요약만' 또는 '세 가지'를 고를 때만 보인다. 기록 화면의 요약 틀과 같은 값을 쓴다
-  function autoFormOf(v) { return typeof FORM_NAME !== "undefined" && FORM_NAME[v] ? v : "meeting"; }
-  function autoFormMissingHeads() { return $("auto-form").value === "custom" && !savedHeads().length; }
-  function autoFormNote(f) {
-    return f === "custom" && !savedHeads().length
-      ? "‘내 틀’에 저장한 소제목이 아직 없어요. 기록 화면의 요약 탭에서 소제목을 적고 저장한 뒤에 골라 주세요."
-      : f === "custom" ? "저장해 둔 소제목 " + savedHeads().length + "개(" + savedHeads().join(", ") + ") 아래에 정리해요." : FORM_HINT[f];
-  }
+  function autoFormOf(v) { return typeof FORM_NAME !== "undefined" && formKnown(v) ? v : "meeting"; }
   function renderAutoForm() {
     var on = $("auto").value === "summary" || $("auto").value === "all";
     $("auto-form-field").classList.toggle("hidden", !on);
     $("auto-lang-field").classList.toggle("hidden", !on);
-    $("auto-form-note").textContent = autoFormNote(autoFormOf($("auto-form").value));
+    $("auto-form-note").textContent = formNote(pickedForm("auto-form"));
   }
   $("auto").addEventListener("change", renderAutoForm);
   $("auto-form").addEventListener("change", renderAutoForm);
@@ -3554,8 +3642,9 @@
     var o = loadOpts();
     $("lang").value = o.lang || "ko"; if (!$("lang").value) $("lang").value = "ko";
     setQuality(qualityOf(o.quality));
+    wantQuality = quality(); fitNewLang();
     $("auto").value = o.auto || (aiReady() ? "summary" : "none"); if (!$("auto").value) $("auto").value = "none";
-    $("auto-form").value = autoFormOf(o.autoForm);
+    pickForm("auto-form", autoFormOf(o.autoForm));
     if (!keepTerms) $("auto-lang").value = settings.doc_lang || "ko";
     fillFolderSelect($("new-folder"), o.folder || "");
     $("use-vocab").checked = !!o.vocab;
@@ -3571,18 +3660,22 @@
     loadVocab(); schedule(0);
   }
   function currentOpts() {
-    return { lang: $("lang").value, quality: quality(), auto: $("auto").value, autoForm: autoFormOf($("auto-form").value), folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled,
+    return { lang: $("lang").value, quality: quality(), auto: $("auto").value, autoForm: pickedForm("auto-form"), folder: $("new-folder").value, vocab: $("use-vocab").checked && !$("use-vocab").disabled,
              level: $("use-level").checked,
              speakers: $("use-spk").checked && !$("use-spk").disabled ? (parseSpk($("spk-count").value) || "auto") : "" };
   }
   // 받아쓰기를 시작할 때 보내는 선택지. 새 받아쓰기 창과 녹음이 모두 이 함수로 만든다: 한쪽만 고쳐서 둘이 달라지지 않게.
   // o: 창에서 고른 값이나 기억해 둔 값. 비어 있는 것은 기본값으로 채우고, 지금 쓸 수 없는 것(지운 폴더, 빈 단어장, 준비하지 않은 말한 사람 나누기)은 뺀다.
   function startOpts(o) {
-    return {
+    var s = {
       lang: o.lang || "ko", quality: qualityOf(o.quality), auto: o.auto || (aiReady() ? "summary" : "none"), autoForm: autoFormOf(o.autoForm),
       docLang: o.docLang || settings.doc_lang || "ko", folder: !recordsLoaded || folders.indexOf(o.folder) >= 0 ? o.folder || "" : "",
       vocab: !!o.vocab && vocab.words.length > 0, level: o.level === true, speakers: spkReady() ? parseSpk(o.speakers) : ""
     };
+    if (!langName(s.lang)) s.lang = "ko";
+    var fit = fitEngine(s.lang, s.quality);      // 고른 말을 알아듣지 못하는 방식이면 바꾼다
+    s.wantQuality = s.quality; s.quality = fit.quality; s.engineNote = fit.note;
+    return s;
   }
   // 말한 사람 나누기 선택지: 부품이 준비돼 있어야 켤 수 있다. 준비가 끝나면 켜려던 스위치를 켜 준다.
   var spk = null, wantSpk = false;
@@ -3625,7 +3718,7 @@
     if (sounds.length < fs.length) toast("문서 파일은 빼고 녹음 파일만 골랐어요. 문서는 ‘문서 올리기’에서 올려 주세요.");
   });
   Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
-    r.addEventListener("change", function () { syncSeg("quality"); updateHint(); renderTermsOption(); });
+    r.addEventListener("change", function () { wantQuality = quality(); syncSeg("quality"); fitNewLang(); updateHint(); renderTermsOption(); });
   });
   $("new-close").addEventListener("click", function () { closeDialog("dlg-new"); });
   $("new-cancel").addEventListener("click", function () { closeDialog("dlg-new"); });
@@ -3637,13 +3730,9 @@
       showNewError("Cohere(시험용) 엔진이 아직 설치되지 않아서 시작하지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 실행한 뒤 다시 열어 주세요. 지금은 ‘정확하게’나 ‘빠르게’를 골라 주세요.");
       return;
     }
-    if (o.auto !== "none" && autoFormMissingHeads()) {      // 기록 화면처럼, 소제목 없이 '내 틀'로는 만들지 않는다
-      showNewError("‘내 틀’에 저장한 소제목이 없어요. 다른 틀을 고르거나, 기록 화면의 요약 탭에서 소제목을 적고 저장해 주세요.");
-      $("auto-form").focus();
-      return;
-    }
     var kept = loadOpts();      // 기록 화면에서 고른 요약 틀(sumForm)처럼 이 창에 없는 값은 그대로 둔다
     Object.keys(o).forEach(function (k) { kept[k] = o[k]; });
+    kept.quality = wantQuality || o.quality;      // 언어 때문에 잠깐 바뀐 방식은 기억하지 않는다
     saveOpts(kept);
     o = startOpts(Object.assign({ docLang: $("auto-lang").value }, o));
     o.memo = $("new-memo").value.trim();
@@ -3839,8 +3928,8 @@
     var auto = $("doc-auto").checked;
     $("doc-form-field").classList.toggle("hidden", !auto);
     $("doc-auto-note").textContent = !aiReady() ? "AI가 아직 준비되지 않았으면 요약은 건너뛰어요. 기록 화면에서 나중에 만들 수 있어요."
-      : auto && $("doc-form").value === "custom" && !savedHeads().length ? "‘내 틀’에 저장한 소제목이 없어요. 다른 틀을 골라 주세요."
       : "다 읽으면 바로 요약을 만들어요.";
+    $("doc-form-note").textContent = formNote(pickedForm("doc-form"));
     $("btn-doc-start").disabled = !docFile || docBusy;
     ["doc-name", "doc-folder", "doc-auto", "doc-form"].forEach(function (id) { $(id).disabled = docBusy; });
     $("doc-drop").setAttribute("aria-disabled", docBusy ? "true" : "false");
@@ -3853,16 +3942,15 @@
     $("doc-name").value = "";
     fillFolderSelect($("doc-folder"), o.docFolder != null ? o.docFolder : o.folder || "");
     $("doc-auto").checked = typeof o.docAuto === "boolean" ? o.docAuto : aiReady();
-    $("doc-form").value = FORM_NAME[o.docSumForm] ? o.docSumForm : "lecture";
+    pickForm("doc-form", formKnown(o.docSumForm) ? o.docSumForm : "lecture");
     docFile = null; showDocError(""); docProgress("");
     setDocFile(f || null);
     openDialog("dlg-doc");
   }
   function startDoc() {
     if (!docFile || docBusy) return;
-    var f = docFile, auto = $("doc-auto").checked, form = $("doc-form").value;
-    if (auto && form === "custom" && !savedHeads().length) { showDocError("‘내 틀’에 저장한 소제목이 없어요. 다른 틀을 고르거나, 기록 화면의 요약 탭에서 소제목을 적고 저장해 주세요."); return; }
-    var o = loadOpts(); o.docAuto = auto; o.docFolder = $("doc-folder").value; if (FORM_NAME[form]) o.docSumForm = form; saveOpts(o);
+    var f = docFile, auto = $("doc-auto").checked, form = pickedForm("doc-form");
+    var o = loadOpts(); o.docAuto = auto; o.docFolder = $("doc-folder").value; if (formKnown(form)) o.docSumForm = form; saveOpts(o);
     docBusy = true; showDocError(""); renderDocOpts();
     var isPdf = docExt(f.name) === "pdf";
     docProgress(isPdf ? "PDF를 읽는 중…" : "글을 읽는 중…");
@@ -3900,14 +3988,14 @@
     if (uploading) return;
     uploading = true; nSeg = 0; $("live").textContent = ""; $("btn-cancel").disabled = false;
     if (!item) { closeDialog("dlg-new"); show("run"); }
-    renderRun({ status: "opening", filename: name });
+    renderRun({ status: o.again ? "preparing" : "opening", filename: name, again: o.again, engine_note: o.engineNote });
     var url = "/api/start?name=" + enc(name) + "&lang=" + enc(o.lang || "ko") + "&quality=" + enc(o.quality || "accurate") +
               "&folder=" + enc(o.folder || "") + "&vocab=" + (o.vocab ? "1" : "0") + "&auto=" + enc(o.auto || "none") +
               (o.auto && o.auto !== "none" && o.autoForm && o.autoForm !== "meeting" ? "&form=" + enc(o.autoForm) : "") +
               (o.auto && o.auto !== "none" && o.docLang && o.docLang !== (settings.doc_lang || "ko") ? "&doc_lang=" + enc(o.docLang) : "") +
               (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.level === true ? "&level=1" : "") + (o.titled ? "&titled=1" : "") + (o.title ? "&title=" + enc(o.title) : "") + (o.event ? "&event=" + enc(o.event) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
               (o.attend && o.attend.length ? "&attend=" + enc(o.attend.join(",")) : "") + (o.people ? "&people=" + enc(o.people) : "") +
-              (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "") + (o.marks && o.marks.length ? "&marks=" + enc(o.marks.join(",")) : "");
+              (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "") + (o.marks && o.marks.length ? "&marks=" + enc(o.marks.join(",")) : "") + (o.again ? "&again=" + enc(o.again) : "");
     api("POST", url, blob).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
     }).then(function (res) {
@@ -4090,6 +4178,8 @@
     }
     if ($("btn-cancel").disabled && job.status !== "opening") s = "멈추는 중…";
     $("run-status").textContent = s; $("run-sub").textContent = d;
+    var side = [job.engine_note, job.again ? "기록의 글은 다 받아쓴 뒤에 바뀌어요. 그만하면 지금 기록이 그대로 남아요." : ""].filter(Boolean).join(" ");
+    $("run-note").textContent = side; $("run-note").classList.toggle("hidden", !side);
     bar.classList.toggle("busy", busy); fill.style.width = busy ? "" : pct.toFixed(1) + "%";
     var showPct = (job.status === "transcribing" || job.status === "speakers") && !busy;
     if (view === "run") document.title = showPct ? Math.floor(pct) + "% · 소리글" : "소리글";
@@ -4113,7 +4203,9 @@
     api("GET", "/api/state?since=" + nSeg + (wantAi() ? "&ai=1" : "")).then(function (r) { return r.json(); }).then(function (st) {
       fails = 0; $("gone").classList.add("hidden");
       if (st.version) { version = st.version; $("ver").textContent = "소리글 " + version; }
-      models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) engines = st.engines; updateHint();
+      models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) engines = st.engines;
+      if (st.langs) { var knew = !!langs; langs = st.langs; if (!knew && dlgStack.indexOf("dlg-new") >= 0) fitNewLang(); }
+      updateHint();
       if (st.ai) { var was = aiReady() + "|" + cloudOn(); ai = st.ai; if (was !== aiReady() + "|" + cloudOn()) renderAutoNote(); renderPrivacy(); renderHomeAi(); renderInstall(); }
       aiJob = st.ai_job || null;
       if (st.speakers) { spk = st.speakers; renderSpk(); }
@@ -4151,7 +4243,7 @@
         jobId = null; nSeg = 0;
         if (dlgStack.indexOf("dlg-new") < 0) setFiles([]);      // 다음 녹음을 고르는 중이면 그대로 둔다
         if (mine) { qu.cur.phase = "after"; qu.cur.rid = job.record_id; if (job.spk_error) qu.notes.push({ name: qu.cur.name, why: job.spk_error }); }
-        var note = "다 받아썼어요 · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "") +
+        var note = (job.again ? "다시 받아썼어요" : "다 받아썼어요") + " · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "") +
                    (job.spk_count ? " · 참석자 " + job.spk_count + "명으로 나눴어요" : "") + (job.spk_error ? " · " + job.spk_error : "") +
                    (job.terms && job.quality !== "cohere" ? " · 자료 낱말 " + job.terms + "개를 썼어요" : "");
         if (many) {      // 여러 파일: 진행 화면에 머물거나 홈으로. 기록은 최근 기록과 알림에서 연다
@@ -4178,6 +4270,7 @@
           qu.cur = null;
         }
         if (many && job.status === "error") { queueSettle(); toast("‘" + (job.filename || "녹음") + "’ 은(는) 받아쓰지 못했어요."); }
+        else if (job.again) againEnded(job);
         else if (job.status === "error") { if (view === "run") goHome(job.error || "문제가 생겼어요."); else toast(job.error || "받아쓰는 중에 문제가 생겼어요."); }
         else { if (view === "run") goHome(null); toast("받아쓰기를 멈췄어요."); }
       }
@@ -4217,6 +4310,7 @@
       if (isDocRec()) { sub.push("문서 · " + (rec.pages || 0) + "쪽"); sub.push("만든 때 " + fmtDate(rec.created || 0)); }
       else { sub.push("녹음 길이 " + fmtDur(rec.duration || 0)); sub.push("만든 때 " + fmtDate(rec.created || 0)); }
       var eng = engineLabel(rec); if (eng) sub.push("받아쓰기 엔진: " + eng);
+      if (rec.lang && rec.lang !== "ko" && langName(rec.lang)) sub.push("녹음에 나오는 말: " + (rec.lang === "auto" ? "자동" : langName(rec.lang)));
       if (rec.level) sub.push("작은 소리 키우기(시험)" + (rec.level_n ? "" : ": 키울 곳이 없었어요"));
       $("rec-sub").textContent = sub.join(" · ");
       $("text").value = rec.script || "";
@@ -4228,7 +4322,7 @@
       $("ai-error").classList.add("hidden");
       $("script-q").value = "";
       rec.marks = Array.isArray(rec.marks) ? rec.marks : []; marksOnly = false;
-      renderSpkButton(); renderFixButton(); renderVoiceNote(); applyDocMode();
+      renderSpkButton(); renderFixButton(); renderVoiceNote(); applyDocMode(); renderAgain();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
       setupAudio();
@@ -4425,7 +4519,7 @@
     var docStarts = ["핵심 내용은 무엇인가요?", "중요한 날짜나 숫자는 무엇인가요?", "해야 할 일이 적혀 있나요?"];
     Array.prototype.forEach.call(document.querySelectorAll(".js-ask-start"), function (b, i) { b.textContent = doc ? docStarts[i] || b.textContent : ASK_REC.starts[i]; });
     var o = loadOpts(), f = doc ? o.docSumForm : o.sumForm;
-    $("sum-form").value = FORM_NAME[f] ? f : doc ? "lecture" : "meeting";
+    pickForm("sum-form", formKnown(f) ? f : doc ? "lecture" : "meeting");
   }
   // 쪽 표시 [p.N]: 누르면 본문의 그 쪽으로 간다
   function makePage(n) {
@@ -4759,7 +4853,7 @@
     "the and that this with for you are was not but have from they will what there about just like okay yeah").split(" ");
   function topWords(text, limit) {
     var counts = {}, order = [];
-    String(text || "").split(/[^가-힣A-Za-z0-9]+/).forEach(function (tok) {
+    String(text || "").split(/[^가-힣A-Za-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]+/).forEach(function (tok) {
       if (!tok || /^\d+$/.test(tok)) return;
       var word = tok;
       if (/[가-힣]/.test(tok)) {
@@ -4785,7 +4879,7 @@
   }
   // 기록 하나의 자주 나온 낱말. 사람 이름은 뺀다: 문단 앞의 말한 사람, '참석자 2' 같은 표시, 목록에서 고른 참석자
   function scriptWords(r, limit) {
-    if (!r) return [];
+    if (!r || (r.lang && ["ko", "en", "auto"].indexOf(r.lang) < 0)) return [];      // 다른 언어는 흔한 말(그리고, 에서 …)을 걸러 낼 목록이 없어서 쓸모없는 말만 나온다
     var text = r.script || "", skip = {};
     var bare = function (w) { return w.toLowerCase(); };
     (r.speaker_names || []).concat(r.attendees || []).map(function (x) { return String(x && x.name || "").trim(); })
@@ -5217,12 +5311,32 @@
       if (last < part.length) target.appendChild(document.createTextNode(part.slice(last)));
     });
   }
+  // i 번째 줄에서 시작하는 표: '| 칸 | 칸 |' 줄 아래에 '|---|---|' 줄. 줄마다의 칸을 돌려주고(가름줄은 뺀다), 표가 아니면 null (서버의 table_rows 와 같은 규칙)
+  function tableRows(lines, i) {
+    var row = /^\s*\|(.*)\|\s*$/;
+    if (!row.test(lines[i]) || !row.test(lines[i + 1] || "") || !/^[\s|:\-]*-[\s|:\-]*$/.test(lines[i + 1])) return null;
+    var out = [];
+    for (var j = i; j < lines.length && row.test(lines[j]); j++) if (j !== i + 1) out.push(row.exec(lines[j])[1].split("|").map(function (c) { return c.trim(); }));
+    return out;
+  }
   function renderMarkdown(box, text) {
     clear(box);
-    var list = null, listType = "", para = null;
-    text.split(/\r?\n/).forEach(function (raw) {
+    var list = null, listType = "", para = null, lines = text.split(/\r?\n/), skip = 0;
+    lines.forEach(function (raw, i) {
+      if (i < skip) return;
       var line = raw.replace(/\s+$/, ""), m;
       if (!line.trim()) { list = null; para = null; return; }
+      var rows_ = tableRows(lines, i);
+      if (rows_) {
+        list = null; para = null; skip = i + rows_.length + 1;
+        var wrap = el("div", "tbl"), tb = el("table"), n = Math.max.apply(null, rows_.map(function (r) { return r.length; }));
+        rows_.forEach(function (cells, k) {
+          var tr = el("tr");
+          for (var c = 0; c < n; c++) { var td = el(k ? "td" : "th"); inline(td, cells[c] || ""); tr.appendChild(td); }
+          tb.appendChild(tr);
+        });
+        wrap.appendChild(tb); box.appendChild(wrap); return;
+      }
       if ((m = /^\s*(#{1,6})\s+(.*)$/.exec(line))) {
         list = null; para = null;
         var h = el(m[1].length === 1 ? "h3" : m[1].length === 2 ? "h4" : "h5"); inline(h, m[2]); box.appendChild(h); return;
@@ -5562,6 +5676,8 @@
     eb.classList.toggle("primary", docEditing);
     $("btn-doc-copy").disabled = $("btn-doc-copy-more").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : shownDocText(docTab));
     $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : docNote();
+    $("doc-stale").classList.toggle("hidden", writingThis || docEditing || KINDS.indexOf(docTab) < 0 || !docText(docTab) || !rec.docs[docTab].stale);
+    $("btn-doc-stale").classList.toggle("hidden", !showing.ready || active);
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
     renderAsk();
     renderQuiz();
@@ -5773,7 +5889,9 @@
       askThreads(job && !stored ? asks.concat([{ id: job.id, thread: job.thread, job: true }]) : asks).forEach(function (g) {
         box.appendChild(askThreadBox(g, function (x) {
           if (x.job) return choosing ? askItem(job.question, job.answer, false, [], true) : askItem(job.question, job.status === "writing" ? job.text : "", true);
-          return askItem(x.q, x.a, false, x.next, stored && x === last, x);
+          var item = askItem(x.q, x.a, false, x.next, stored && x === last, x);
+          if (x.stale) item.appendChild(el("p", "note", "다시 받아쓰기 전의 글을 읽고 쓴 답이에요."));
+          return item;
         }));
       });
       if (job) { var p = $("doc-panel"); p.scrollTop = p.scrollHeight; }
@@ -6554,15 +6672,6 @@
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!docsReady() || pickNeeded()) { renderAi(); return; }
     var form = kinds.indexOf("summary") >= 0 ? chosenForm() : "";
-    if (form === "custom" && headsDirty) {      // 고친 소제목을 먼저 저장하고 만든다
-      saveHeads().then(function (ok) { if (ok) startAi(kinds); });
-      return;
-    }
-    if (form === "custom" && !savedHeads().length) {
-      if (docTab !== "summary") setDocTab("summary");
-      renderForm(); renderHeadsState("소제목을 적고 ‘내 틀 저장’을 누른 뒤에 만들어 주세요."); $("sum-heads").focus();
-      return;
-    }
     var existing = kinds.filter(function (k) { return !!docText(k); });
     if (existing.length) {
       var names = existing.map(function (k) { return KIND_NAME[k]; }).join(", ");
@@ -6580,30 +6689,74 @@
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
   }
   // ---------------------------------------------------------------- 요약 틀: 회의가 아닌 녹음도 그에 맞게 요약한다
-  var FORM_NAME = { meeting: "회의", lecture: "강의·세미나", interview: "면담·인터뷰", call: "통화·상담", custom: "내 틀" };
+  // 기본 틀의 이름과 소개. id 와 이름은 서버의 SUMMARY_FORM_NAMES 와 같다. 사용자가 만든 틀(forms)은 서버의 설정에 있다
+  var FORM_NAME = { meeting: "회의", lecture: "강의·세미나", interview: "면담·인터뷰", call: "통화·상담",
+    weekly: "주간 회의", one_on_one: "1:1 면담", client: "고객 미팅", talk: "인터뷰", "class": "강의·수업", brainstorm: "브레인스토밍",
+    project: "프로젝트 점검", phone: "전화 통화", seminar: "세미나·발표", training: "교육·온보딩" };
   var FORM_HINT = {
     meeting: "이야기한 주제, 결정된 것, 다음에 할 일로 정리해요.",
     lecture: "배운 내용을 차례대로, 설명과 예시, 나온 용어, 기억할 것으로 정리해요.",
     interview: "물은 것과 답의 요지, 눈여겨볼 말, 더 알아볼 것으로 정리해요.",
     call: "연락한 까닭, 서로 바란 것, 정한 것, 다음에 할 일로 정리해요.",
-    custom: "적어 둔 소제목 아래에 녹음에서 찾은 내용을 써요. 맞는 내용이 없으면 ‘녹음에 없음’이라고 적어요."
+    weekly: "지난주에 한 일, 이번 주에 할 일, 막힌 점, 정한 것으로 정리해요.",
+    one_on_one: "나눈 이야기, 잘된 점과 어려운 점, 바라는 것, 서로 하기로 한 것으로 정리해요.",
+    client: "고객이 바라는 것, 우리가 설명한 것, 걱정한 점, 정한 것, 다음에 할 일로 정리해요.",
+    talk: "어떤 사람인지, 묻고 답한 것, 인상 깊은 말, 새로 알게 된 것으로 정리해요.",
+    "class": "배운 내용, 보기와 문제 풀이, 중요하다고 한 것, 과제로 정리해요.",
+    brainstorm: "나온 생각, 반응이 좋았던 것, 걸리는 점, 더 알아볼 것으로 정리해요.",
+    project: "지금까지 된 것, 늦어지거나 걸리는 것, 일정과 바뀐 것, 다음에 할 일로 정리해요.",
+    phone: "무슨 전화인지, 들은 내용, 전한 내용, 약속한 것, 다시 연락할 일로 정리해요.",
+    seminar: "발표한 내용, 근거와 숫자, 오간 질문, 더 찾아볼 것으로 정리해요.",
+    training: "배운 내용, 하는 방법과 순서, 조심할 점, 물어볼 곳으로 정리해요."
   };
-  var headsDirty = false;
-  function chosenForm() { var v = $("sum-form").value; return FORM_NAME[v] ? v : "meeting"; }
-  function savedHeads() { return settings && Array.isArray(settings.summary_heads) ? settings.summary_heads : []; }
+  var forms = [], formsBuilt = [], formsMax = 10, formsLoaded = false, FORM_PICKERS = ["sum-form", "auto-form", "ro-form", "doc-form"];
+  function ownForm(id) { return forms.filter(function (x) { return x.id === id; })[0] || null; }
+  // 고를 수 있는 틀인가. 목록을 아직 받지 못했으면 만든 틀의 모양만 보고 믿는다 (없는 틀이면 서버가 알려 준다)
+  function formKnown(id) { return !!id && (Object.prototype.hasOwnProperty.call(FORM_NAME, id) || !!ownForm(id) || (!formsLoaded && /^(?:custom|t[0-9a-f]{8})$/.test(id))); }
+  function formName(id) { var x = ownForm(id); return x ? x.name : FORM_NAME[id] || (id === "custom" ? "내 틀" : ""); }
+  function formNote(id) {
+    var x = ownForm(id);
+    if (!x) return FORM_HINT[id] || "";
+    return (x.heads.length ? "저장해 둔 소제목 " + x.heads.length + "개(" + x.heads.join(", ") + ") 아래에 정리해요." : "회의 틀의 소제목으로 정리해요.") + (x.ask ? " 적어 둔 부탁에 맞춰 모양을 다듬어요." : "");
+  }
+  // 틀을 고르는 칸마다 기본 틀, 만든 틀의 차례로 채운다. 고른 틀이 없어졌으면 기본(회의, 문서는 강의·세미나)으로
+  function fillForms() {
+    FORM_PICKERS.forEach(function (id) {
+      var sel = $(id), had = sel.formWant || sel.value;
+      clear(sel);
+      Object.keys(FORM_NAME).forEach(function (k) { var o = el("option", null, FORM_NAME[k]); o.value = k; sel.appendChild(o); });
+      if (forms.length) {
+        var g = document.createElement("optgroup"); g.label = "내가 만든 틀";
+        forms.forEach(function (x) { var o = el("option", null, x.name); o.value = x.id; g.appendChild(o); });
+        sel.appendChild(g);
+      }
+      sel.value = formKnown(had) ? had : id === "doc-form" || (id === "sum-form" && isDocRec()) ? "lecture" : "meeting";
+      sel.formWant = !formsLoaded && had && !sel.value ? had : "";      // 목록을 받기 전에 고른 틀은 받은 뒤에 다시 고른다
+      if (!sel.value) sel.value = "meeting";
+    });
+  }
+  function pickedForm(id) { return autoFormOf($(id).formWant || $(id).value); }
+  function pickForm(id, v) { var sel = $(id); sel.value = v; sel.formWant = !sel.value ? v : ""; if (!sel.value) sel.value = "meeting"; }
+  function takeForms(j) {
+    if (!j || !Array.isArray(j.forms)) return;
+    forms = j.forms; formsBuilt = j.built || formsBuilt; formsMax = j.max || formsMax; formsLoaded = true;
+    fillForms(); renderAutoForm(); renderDocOpts();
+    if (dlgStack.indexOf("dlg-rec-opts") >= 0) renderRecOpts();
+    renderRecSet(); renderAi(); renderForms();
+  }
+  function loadForms() { return getJSON("/api/forms").then(takeForms).catch(function () { /* 틀 관리를 열 때 다시 */ }); }
+  function chosenForm() { return pickedForm("sum-form"); }
   function summaryFormNote() {
     if (typeof FORM_NAME === "undefined" || docTab !== "summary" || !rec || !docText("summary")) return "";
-    var f = (rec.docs.summary && rec.docs.summary.form) || "meeting";
-    return f === "custom" ? "‘내 틀’로 만든 요약이에요." : "‘" + (FORM_NAME[f] || FORM_NAME.meeting) + "’ 틀로 만든 요약이에요.";
+    var d = rec.docs.summary, f = d.form || "meeting";
+    if (FORM_NAME[f]) return "‘" + FORM_NAME[f] + "’ 틀로 만든 요약이에요.";
+    var name = d.form_name || formName(f) || "내 틀";      // 만든 틀: 요약에 적힌 이름 (그 뒤에 이름을 바꾸거나 지웠어도 만들 때의 이름)
+    return name === "내 틀" ? "‘내 틀’로 만든 요약이에요." : "‘" + name + "’ 틀로 만든 요약이에요.";
   }
   function renderForm() {
     if (typeof FORM_NAME === "undefined") return;
-    var f = chosenForm(), on = docTab === "summary";
-    $("form-row").classList.toggle("hidden", !on);
-    $("heads-box").classList.toggle("hidden", !on || f !== "custom");
-    $("sum-form-note").textContent = FORM_HINT[f];
-    if (!headsDirty && $("sum-heads").value !== savedHeads().join("\n")) $("sum-heads").value = savedHeads().join("\n");
-    if (!$("heads-state").getAttribute("data-msg")) renderHeadsState("");
+    $("form-row").classList.toggle("hidden", docTab !== "summary");
+    $("sum-form-note").textContent = formNote(chosenForm());
     renderDocLang();
   }
   // ---------------------------------------------------------------- 요약·회의록·할 일을 쓰는 언어. 기록마다 남고, 마지막에 고른 것이 새 기록의 기본이 된다
@@ -6614,7 +6767,7 @@
     if (!on) return;
     $("doc-lang-label").textContent = KIND_NAME[docTab] + " 언어";
     $("doc-lang").value = v;
-    $("doc-lang-note").textContent = v === "ko" ? "" : "소제목까지 이 언어로 써요." + (docTab === "summary" && chosenForm() === "custom" ? " ‘내 틀’의 소제목은 적은 그대로 써요." : "") +
+    $("doc-lang-note").textContent = v === "ko" ? "" : "소제목까지 이 언어로 써요." + (docTab === "summary" && (ownForm(chosenForm()) || { heads: [] }).heads.length ? " 만든 틀의 소제목은 적은 그대로 써요." : "") +
       " 작은 AI라서 한국어로 쓸 때보다 서투를 수 있어요.";
   }
   $("doc-lang").addEventListener("change", function () {
@@ -6628,32 +6781,103 @@
     var cloud = /^cloud:(.+)$/.exec((d && d.text && d.model) || "");      // 클라우드 AI로 만든 글이면 어느 모델인지 함께 알린다
     return [form, lang ? lang + (d.lang === "zh" ? "으로 씀" : "로 씀") : "", cloud ? "클라우드 AI(" + cloud[1] + ")로 만듦" : ""].filter(Boolean).join(" ");
   }
-  function renderHeadsState(msg) {
-    var n = savedHeads().length;
-    $("heads-state").setAttribute("data-msg", msg ? "1" : "");
-    $("heads-state").textContent = msg || (headsDirty ? "아직 저장하지 않았어요." :
-      n ? "소제목 " + n + "개를 저장해 두었어요. 요약을 만들 때 이 차례대로 써요." : "아직 저장한 소제목이 없어요.");
-    $("btn-heads-save").disabled = !headsDirty;
-  }
-  function saveHeads() {
-    var lines = $("sum-heads").value.split("\n").map(function (x) { return x.trim(); }).filter(Boolean);
-    if (lines.length > 8) { renderHeadsState("소제목은 8개까지 넣을 수 있어요."); return Promise.resolve(false); }
-    if (lines.some(function (x) { return x.length > 40; })) { renderHeadsState("소제목은 줄마다 40자까지 쓸 수 있어요."); return Promise.resolve(false); }
-    $("btn-heads-save").disabled = true;
-    return postJSON("/api/settings", { summary_heads: lines }).then(function (res) {
-      if (!res.ok) { renderHeadsState(res.j.error || "저장하지 못했어요."); $("btn-heads-save").disabled = false; return false; }
-      settings = res.j; headsDirty = false; $("sum-heads").value = savedHeads().join("\n");
-      renderHeadsState(savedHeads().length ? "저장했어요. 다음에 만드는 요약부터 이 소제목으로 써요." : "소제목을 모두 지웠어요.");
-      return true;
-    }).catch(function () { renderHeadsState("저장하지 못했어요."); $("btn-heads-save").disabled = false; return false; });
-  }
-  (function () { var f = loadOpts().sumForm; if (FORM_NAME[f]) $("sum-form").value = f; })();
+  pickForm("sum-form", loadOpts().sumForm || "meeting"); fillForms();
+  FORM_PICKERS.forEach(function (id) { $(id).addEventListener("change", function () { $(id).formWant = ""; }, true); });      // 직접 고르면 기다리던 값은 버린다
   $("sum-form").addEventListener("change", function () {
     var o = loadOpts(); if (isDocRec()) o.docSumForm = chosenForm(); else o.sumForm = chosenForm(); saveOpts(o);
-    $("heads-state").setAttribute("data-msg", ""); renderForm();
+    renderForm();
   });
-  $("sum-heads").addEventListener("input", function () { headsDirty = true; renderHeadsState(""); });
-  $("btn-heads-save").addEventListener("click", function () { saveHeads(); });
+  $("btn-doc-stale").addEventListener("click", function () { startAi([docTab]); });
+
+  // ---------------------------------------------------------------- 틀 관리: 요약 틀을 만들고, 고치고, 복사하고, 지운다
+  var formEdit = null;      // 고치는 중인 틀 { id(새 틀이면 "") }
+  function formsError(m) { var e = $("forms-error"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
+  function openForms() {
+    formEdit = null; formsError(""); openDialog("dlg-forms"); renderForms();
+    loadForms().then(function () { if (!formsLoaded) formsError("틀을 불러오지 못했어요. 창을 닫았다가 다시 열어 주세요."); });      // 다른 창에서 바꾼 것까지
+  }
+  function formRow(x, own) {
+    var li = el("li"), who = el("div", "who"), full = forms.length >= formsMax;
+    who.appendChild(el("b", null, x.name));
+    who.appendChild(el("span", "optnote", x.heads.length ? x.heads.join(" · ") : "회의 틀의 소제목"));
+    if (x.ask) who.appendChild(el("span", "optnote", "부탁: " + (x.ask.length > 60 ? x.ask.slice(0, 60) + "…" : x.ask)));
+    li.appendChild(who); li.setAttribute("data-form", x.id);
+    var btn = function (cls, text, run) {
+      var b = el("button", cls, text); b.type = "button"; b.setAttribute("aria-label", "‘" + x.name + "’ 틀 " + text);
+      b.addEventListener("click", run); li.appendChild(b); return b;
+    };
+    if (own) btn("js-form-edit", "고치기", function () { editForm(x.id, x); });
+    btn("js-form-copy", "복사해서 만들기", function () { editForm("", { name: copyName(x.name), heads: x.heads, ask: x.ask || "" }); }).disabled = full;
+    if (own) btn("js-form-del", "지우기", function () { removeForm(x); });
+    return li;
+  }
+  function copyName(name) {
+    var used = Object.keys(FORM_NAME).map(function (k) { return FORM_NAME[k]; }).concat(forms.map(function (x) { return x.name; })), n = 1, tail;
+    do { tail = n > 1 ? " (내 것 " + n + ")" : " (내 것)"; n++; } while (used.indexOf(name.slice(0, 30 - tail.length) + tail) >= 0);
+    return name.slice(0, 30 - tail.length) + tail;
+  }
+  function renderForms() {
+    if (dlgStack.indexOf("dlg-forms") < 0) return;
+    var editing = !!formEdit, full = forms.length >= formsMax;
+    $("forms-title").textContent = !editing ? "틀 관리" : formEdit.id ? "틀 고치기" : "새 틀 만들기";
+    $("forms-main").classList.toggle("hidden", editing); $("forms-edit").classList.toggle("hidden", !editing);
+    $("form-back").classList.toggle("hidden", !editing); $("form-save").classList.toggle("hidden", !editing); $("forms-done").classList.toggle("hidden", editing);
+    $("forms-count").textContent = forms.length + " / " + formsMax;
+    $("btn-form-new").disabled = full;
+    $("forms-full").textContent = "틀은 " + formsMax + "개까지 만들 수 있어요."; $("forms-full").classList.toggle("hidden", !full);
+    var mine = $("forms-mine"), built = $("forms-built"); clear(mine); clear(built);
+    forms.forEach(function (x) { mine.appendChild(formRow(x, true)); });
+    $("forms-empty").classList.toggle("hidden", !!forms.length || !formsLoaded);
+    formsBuilt.forEach(function (x) { built.appendChild(formRow(x, false)); });
+  }
+  function editForm(id, x) {
+    formEdit = { id: id }; formsError("");
+    $("form-name").value = x.name || ""; $("form-heads").value = (x.heads || []).join("\n"); $("form-ask").value = x.ask || "";
+    countFormAsk(); renderForms();
+    $("dlg-forms").querySelector(".dlg-body").scrollTop = 0; $("form-name").focus();
+  }
+  function countFormAsk() { $("form-ask-count").textContent = $("form-ask").value.length + " / 600자"; }
+  function formBack(focus) { formEdit = null; formsError(""); renderForms(); (focus && $("dlg-forms").querySelector(focus) || $("btn-form-new")).focus(); }
+  function saveForm() {
+    if (!formEdit) return;
+    var heads = $("form-heads").value.split("\n").map(function (h) { return h.trim(); }).filter(Boolean), body = { name: $("form-name").value.trim(), heads: heads, ask: $("form-ask").value };
+    var fail = function (m, at) { formsError(m); if (at) $(at).focus(); };
+    if (!body.name) return fail("틀의 이름을 적어 주세요.", "form-name");
+    if (heads.length > 8) return fail("소제목은 8개까지 넣을 수 있어요.", "form-heads");
+    if (heads.some(function (h) { return h.length > 40; })) return fail("소제목은 줄마다 40자까지 쓸 수 있어요.", "form-heads");
+    if (formEdit.id) body.id = formEdit.id;
+    var isNew = !formEdit.id;
+    $("form-save").disabled = true;
+    return postJSON("/api/forms/save", body).then(function (res) {
+      $("form-save").disabled = false;
+      if (!res.ok) return fail(res.j.error || "저장하지 못했어요.");
+      takeForms(res.j); formBack('[data-form="' + res.j.form.id + '"] .js-form-edit');
+      toast(isNew ? "틀을 만들었어요. 요약 틀을 고를 때 맨 아래에 있어요." : "틀을 고쳤어요. 다음에 만드는 요약부터 써요.");
+    }).catch(function () { $("form-save").disabled = false; fail("저장하지 못했어요."); });
+  }
+  // 지우기: 바로 지우고, 알림의 ‘되돌리기’로 제자리에 되돌린다. 이 틀을 고른 칸은 회의 틀로 바뀌었다가 되돌리면 함께 돌아온다
+  function removeForm(x) {
+    var picked = FORM_PICKERS.filter(function (id) { return $(id).value === x.id; });
+    formsError("");
+    postJSON("/api/forms/delete", { id: x.id }).then(function (res) {
+      if (!res.ok) { formsError(res.j.error || "지우지 못했어요."); if (res.status === 404) loadForms(); return; }
+      takeForms(res.j); $("btn-form-new").focus();
+      toast("‘" + x.name + "’ 틀을 지웠어요. 이미 만든 요약은 그대로예요.", "되돌리기", function () {
+        postJSON("/api/forms/restore", res.j.removed).then(function (back) {
+          if (!back.ok) { toast(back.j.error || "되돌리지 못했어요."); return; }
+          picked.forEach(function (id) { $(id).formWant = x.id; });
+          takeForms(back.j); toast("틀을 되돌렸어요.");
+        }).catch(function () { toast("되돌리지 못했어요."); });
+      });
+    }).catch(function () { formsError("지우지 못했어요."); });
+  }
+  eachEl(".js-forms", function (b) { b.addEventListener("click", openForms); });
+  $("btn-form-new").addEventListener("click", function () { editForm("", {}); });
+  $("form-ask").addEventListener("input", countFormAsk);
+  $("form-back").addEventListener("click", function () { formBack(); });
+  $("form-save").addEventListener("click", saveForm);
+  dlgOnClose["dlg-forms"] = function () { formEdit = null; };
+  ["forms-close", "forms-done"].forEach(function (id) { $(id).addEventListener("click", function () { closeDialog("dlg-forms"); }); });
   $("btn-make").addEventListener("click", function () { startAi([docTab]); });
   $("btn-make-all").addEventListener("click", function () { startAi(KINDS); });
   $("btn-ai-cancel").addEventListener("click", function () {
@@ -7317,6 +7541,127 @@
     });
   });
   // 기록 화면의 단추와 창
+  // ---------------------------------------------------------------- 다시 받아쓰기: 보관한 녹음을 다른 말이나 방식으로 한 번 더 받아쓴다
+  // 고르는 값은 새 받아쓰기 창과 똑같이 startOpts 로 만들고 startUpload 로 시작한다. 다 받아쓸 때까지 기록은 그대로이고,
+  // 바뀐 뒤에는 이전에 받아쓴 글 하나가 기록에 남아(rec.prev) 되돌릴 수 있다.
+  function renderAgain() {
+    var sound = !!rec && !isDocRec(), none = $("again-none"), keep = sound && !rec.has_audio && settings.keep_audio === false;
+    $("btn-again").classList.toggle("hidden", !sound || !rec.has_audio);
+    none.classList.toggle("hidden", !sound || !!rec.has_audio);
+    none.firstChild.textContent = "녹음 파일을 보관하지 않은 기록이라 다시 받아쓸 수 없어요." + (keep ? " 다음 녹음부터는 설정에서 ‘녹음 파일도 함께 보관하기’를 켜 두면 돼요." : "");
+    $("btn-again-keep").classList.toggle("hidden", !keep);
+    renderPrev(false);
+  }
+  $("btn-again-keep").addEventListener("click", function () { openSettings(); });
+  // 남겨 둔 이전 글을 알리는 줄. ask: 지우기를 눌러 한 번 더 묻는 중
+  function renderPrev(ask) {
+    var box = $("prev-note"), p = rec && rec.prev; clear(box);
+    box.classList.toggle("hidden", !p);
+    if (!p) return;
+    var btn = function (id, text, run) { var b = el("button", null, text); b.type = "button"; b.id = id; b.addEventListener("click", run); box.appendChild(b); return b; };
+    if (ask) {
+      box.appendChild(el("span", null, "남겨 둔 글을 지우면 다시 찾을 수 없어요."));
+      btn("btn-prev-drop-ok", "지우기", dropPrev);
+      btn("btn-prev-drop-no", "그대로 두기", function () { renderPrev(false); $("btn-prev-drop").focus(); }).focus();
+      return;
+    }
+    var was = [engineLabel(p), p.lang && p.lang !== "ko" && p.lang !== "auto" ? langName(p.lang) : ""].filter(Boolean).join(", ");
+    box.appendChild(el("span", null, (p.undone ? "이전에 받아쓴 글로 되돌렸어요. 다시 받아쓴 글" : "다시 받아쓴 글이에요. 이전에 받아쓴 글") + (was ? "(" + was + ")" : "") + "도 남겨 두었어요."));
+    btn("btn-prev-undo", p.undone ? "다시 받아쓴 글로 바꾸기" : "이전 받아쓴 글로 되돌리기", undoPrev);
+    btn("btn-prev-drop", "남겨 둔 글 지우기", function () { renderPrev(true); });
+  }
+  function prevPost(what, fail) {
+    var id = rec.id; eachEl("#prev-note button", function (b) { b.disabled = true; });
+    return postJSON("/api/record/again/" + what + "?id=" + enc(id)).then(function (res) {
+      if (!res.ok) { toast(res.j.error || fail); if (rec && rec.id === id) renderPrev(false); return null; }
+      return rec && rec.id === id ? res.j : null;
+    }).catch(function () { toast(fail); if (rec && rec.id === id) renderPrev(false); return null; });
+  }
+  function undoPrev() {
+    if (!rec) return;
+    if (scriptEditing) setScriptEditing(false);
+    lineEnd(true);
+    var back = !!(rec.prev && rec.prev.undone);
+    flushSave().then(function () { return prevPost("undo", "되돌리지 못했어요."); }).then(function (j) {
+      if (!j) return;
+      loadRecords();
+      return openRecord(j.id, { tab: docTab, pane: recPane }).then(function () { toast(back ? "다시 받아쓴 글로 바꿨어요." : "이전 받아쓴 글로 되돌렸어요."); });
+    });
+  }
+  function dropPrev() { prevPost("drop", "지우지 못했어요.").then(function (j) { if (j) { rec.prev = null; renderPrev(false); toast("남겨 둔 글을 지웠어요."); } }); }
+  // 창에서 고른 값. 새 받아쓰기 창에서 기억한 값(loadOpts)과 같은 모양이다
+  var againWant = "";      // 사람이 고른 방식 (언어 때문에 잠깐 바뀐 방식이 아니라)
+  function againChoice() {
+    return { lang: $("again-lang").value, quality: againWant || $("again-quality").value, qset: window.SORIGUL_WEB ? window.SORIGUL_WEB.qualitySet : undefined, auto: "none",
+      vocab: $("again-vocab").checked, level: $("again-level").checked, speakers: $("again-spk").checked ? parseSpk($("again-spk-count").value) || "auto" : "" };
+  }
+  function renderAgainDialog() {
+    if (dlgStack.indexOf("dlg-again") < 0) return;
+    var o = startOpts(againChoice()), ready = spkReady();
+    $("again-quality").value = o.quality; $("again-quality-note").textContent = qualityHint(o.quality);
+    $("again-lang-note").textContent = o.engineNote; $("again-lang-note").classList.toggle("hidden", !o.engineNote);
+    $("again-spk").disabled = !ready; if (!ready) $("again-spk").checked = false;
+    $("again-spk-count-row").classList.toggle("hidden", !$("again-spk").checked);
+    $("again-vocab").disabled = !vocab.words.length; if (!vocab.words.length) $("again-vocab").checked = false;
+    $("again-vocab-note").textContent = $("vocab-note").textContent;
+  }
+  function openAgain(o) {      // o: 시작하지 못해 다시 여는 때 고른 값
+    if (!rec || !rec.has_audio || isDocRec()) return;
+    var last = loadOpts(), had = rec.speakers > 0;
+    o = o || { lang: langName(rec.lang) ? rec.lang : last.lang, quality: ["accurate", "fast", "cohere"].indexOf(rec.quality) >= 0 ? rec.quality : last.quality,
+      vocab: !!last.vocab, level: !!rec.level, speakers: had ? "auto" : "" };
+    $("again-lang").value = o.lang || "ko"; if (!$("again-lang").value) $("again-lang").value = "ko";
+    againWant = qualityOf(o.quality); $("again-quality").value = againWant;
+    $("again-spk").checked = !!o.speakers && spkReady(); $("again-spk-count").value = parseSpk(o.speakers) || "auto";
+    $("again-vocab").checked = !!o.vocab; $("again-level").checked = o.level === true;
+    var ul = $("again-what"); clear(ul);
+    ["받아쓴 글과 말한 사람 표시를 새것으로 바꿔요. 직접 고친 곳과 바꿔 둔 이름도 새로 받아쓴 것으로 바뀌어요.",
+     "제목, 날짜, 폴더, 중요 표시, 참석자, 메모는 그대로예요. 책갈피는 가장 가까운 문단으로 옮겨요.",
+     "요약·회의록·할 일은 지우지 않아요. 이전 글로 만든 것이라고 알려 드리고, 원할 때 새로 만들 수 있어요.",
+     rec.prev ? "지금 글은 되돌릴 수 있게 남겨 둬요. 그 전에 남겨 둔 글은 이때 지워져요." : "지금 글은 되돌릴 수 있게 남겨 둬요."
+    ].forEach(function (t) { ul.appendChild(el("li", null, t)); });
+    againError(""); $("again-go").disabled = false;
+    openDialog("dlg-again"); renderAgainDialog(); loadVocab().then(renderAgainDialog, function () {}); schedule(0);
+  }
+  function againError(m) { var e = $("again-error"); e.textContent = m || ""; e.classList.toggle("hidden", !m); }
+  function startAgain() {
+    if (!rec) return;
+    if (queueBusy()) { againError("지금 받아쓰는 녹음이 끝난 뒤에 눌러 주세요."); return; }
+    if (aiActive()) { againError("AI가 글을 만드는 중이에요. 끝난 뒤에 눌러 주세요."); return; }
+    if (spkJobActive()) { againError("말한 사람을 나누는 중이에요. 끝난 뒤에 눌러 주세요."); return; }
+    var c = againChoice(), o = startOpts(c), id = rec.id, title = rec.title || rec.filename || "녹음";
+    if (o.quality === "cohere" && cohereMissing()) { againError(qualityHint("cohere")); return; }
+    o.again = id; $("again-go").disabled = true;
+    lineEnd(true); if (scriptEditing) setScriptEditing(false);
+    try { audio.pause(); } catch (e) { /* 듣던 중이 아니면 그만 */ }
+    flushSave().then(function () {       // 고치던 글을 먼저 저장해야 '이전 받아쓴 글'에 남는다
+      closeDialog("dlg-again");
+      startUpload(null, title, o, function (msg) {
+        openRecord(id).then(function () {
+          if (rec && rec.id === id) openAgain(c);
+          if (dlgStack.indexOf("dlg-again") >= 0) againError(msg); else toast(msg);      // 그사이 녹음이 없어졌으면 창을 열 수 없다
+        });
+      });
+    });
+  }
+  // 다시 받아쓰기를 멈췄거나 잘못됐을 때: 기록은 예전 그대로이므로 그 기록으로 돌아간다
+  function againEnded(job) {
+    var msg = job.status === "error" ? (job.error || "받아쓰는 중에 문제가 생겼어요.") + " 기록은 그대로예요." : "다시 받아쓰기를 멈췄어요. 기록은 그대로예요.";
+    var tell = function () { if (job.status === "error") toast(msg, "알겠어요", function () {}); else toast(msg); };
+    if (view === "run") openRecord(job.again).then(tell); else tell();
+  }
+  (function () {
+    LANG_LIST.forEach(function (x) { var o = el("option", null, x[1]); o.value = x[0]; $("again-lang").appendChild(o); });
+    Array.prototype.forEach.call($("spk-count").options, function (o) { $("again-spk-count").appendChild(o.cloneNode(true)); });
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
+      var o = el("option", null, r.parentNode.querySelector("b").textContent); o.value = r.value; $("again-quality").appendChild(o);
+    });
+    $("again-quality").addEventListener("change", function () { againWant = $("again-quality").value; renderAgainDialog(); });
+    ["again-lang", "again-spk"].forEach(function (id) { $(id).addEventListener("change", renderAgainDialog); });
+    $("btn-again").addEventListener("click", function () { openAgain(); });
+    $("again-go").addEventListener("click", startAgain);
+    ["again-close", "again-cancel"].forEach(function (id) { $(id).addEventListener("click", function () { closeDialog("dlg-again"); }); });
+  })();
   function renderSpkButton() {
     var b = $("btn-spk"), on = !!(rec && rec.has_segments) && !isDocRec();
     b.classList.toggle("hidden", !on);
@@ -7568,13 +7913,11 @@
   // 녹음을 받아쓸 때 보낼 선택지와, 기억해 둔 것을 그대로 쓸 수 없는 까닭들
   function recPlan() {
     var c = recChoice(), o = startOpts(c), notes = [];
+    if (o.engineNote) notes.push(o.engineNote);
     if (o.quality === "cohere" && cohereMissing()) { o.quality = "accurate"; notes.push("Cohere 엔진이 설치돼 있지 않아서 ‘정확하게’로 받아써요."); }
     if (c.folder && !o.folder) notes.push("‘" + c.folder + "’ 폴더가 없어서 폴더 없이 넣어요.");
     if (c.speakers && !o.speakers && spk) notes.push("말한 사람 나누기가 준비되지 않아서 나누지 않고 받아써요.");
-    if (o.autoForm === "custom" && !savedHeads().length && o.auto !== "none") {      // 그 사이에 '내 틀' 소제목을 모두 지웠으면 회의 틀로 (녹음은 그대로 받아쓴다)
-      o.autoForm = "meeting";
-      if (c.auto) notes.push("‘내 틀’에 저장한 소제목이 없어서 요약은 회의 틀로 만들어요.");
-    }
+    if (c.auto && o.auto !== "none" && c.autoForm && o.autoForm !== c.autoForm) notes.push((c.autoForm === "custom" ? "‘내 틀’에 저장한 소제목이 없어서" : "골라 둔 요약 틀이 없어져서") + " 요약은 회의 틀로 만들어요.");      // startOpts 가 바꿨다 (녹음은 그대로 받아쓴다)
     return { o: o, notes: notes };
   }
   function optText(id, value) {
@@ -7590,7 +7933,7 @@
     t.push(optText("ro-lang", o.lang)); t.push(optText("ro-quality", o.quality));
     if (o.speakers) t.push("말한 사람 나누기(" + (o.speakers === "auto" ? "자동" : o.speakers + "명") + ")");
     t.push(o.auto === "none" ? "받아쓰기만" : (o.auto === "all" ? "요약·회의록·할 일 만들기" : "요약 만들기") +
-      (o.autoForm !== "meeting" ? "(" + FORM_NAME[o.autoForm] + ")" : "") + (o.docLang !== "ko" ? "(" + optText("ro-doc-lang", o.docLang) + ")" : ""));
+      (o.autoForm !== "meeting" ? "(" + (formName(o.autoForm) || "만든 틀") + ")" : "") + (o.docLang !== "ko" ? "(" + optText("ro-doc-lang", o.docLang) + ")" : ""));
     t.push(o.folder ? "‘" + o.folder + "’ 폴더" : "폴더 없음");
     var text = t.filter(Boolean).join(" · "), note = (recState.micNote ? [recState.micNote] : []).concat(plan.notes).join(" ");
     if ($("rec-set-text").textContent !== text) $("rec-set-text").textContent = text;
@@ -7632,11 +7975,11 @@
   function renderRecOpts() {
     var c = recChoice(), o = startOpts(c), f = o.autoForm, made = o.auto !== "none";
     $("ro-lang").value = o.lang; if (!$("ro-lang").value) $("ro-lang").value = "ko";
-    $("ro-quality").value = o.quality; $("ro-quality-note").textContent = qualityHint(o.quality);
+    $("ro-quality").value = o.quality; $("ro-quality-note").textContent = [o.engineNote, qualityHint(o.quality)].filter(Boolean).join(" ");
     $("ro-spk").disabled = !spkReady(); $("ro-spk").checked = !!o.speakers;
     $("ro-spk-count-row").classList.toggle("hidden", !o.speakers); $("ro-spk-count").value = o.speakers || "auto";
     setOptions($("ro-folder"), [["", "폴더 없음"]].concat(folders.map(function (x) { return [x, x]; })), o.folder); if ($("ro-folder").selectedIndex < 0) $("ro-folder").value = "";
-    $("ro-auto").value = o.auto; $("ro-form").value = f; $("ro-form-note").textContent = autoFormNote(f); $("ro-doc-lang").value = o.docLang;
+    $("ro-auto").value = o.auto; pickForm("ro-form", f); $("ro-form-note").textContent = formNote(f); $("ro-doc-lang").value = o.docLang;
     $("ro-form-field").classList.toggle("hidden", !made); $("ro-doc-lang-field").classList.toggle("hidden", !made);
     $("ro-vocab").checked = o.vocab; $("ro-vocab").disabled = !vocab.words.length;
     $("ro-level").checked = o.level;
@@ -7644,10 +7987,11 @@
     $("ro-follow").classList.toggle("hidden", !recPref.own);
     renderMics();
   }
-  function readRecOpts() {
-    var c = recChoice();
-    return { lang: $("ro-lang").value, quality: $("ro-quality").value, qset: window.SORIGUL_WEB ? window.SORIGUL_WEB.qualitySet : undefined,
-      auto: $("ro-auto").value, autoForm: $("ro-form").value, docLang: c.docLang, folder: $("ro-folder").value, level: $("ro-level").checked,
+  function readRecOpts(changed) {
+    var c = recChoice(), was = startOpts(c);
+    // 언어 때문에 잠깐 바뀐 방식은 기억하지 않는다: 방식을 직접 고른 때가 아니면 바라던 방식을 그대로 둔다
+    return { lang: $("ro-lang").value, quality: changed !== "ro-quality" && was.engineNote ? was.wantQuality : $("ro-quality").value, qset: window.SORIGUL_WEB ? window.SORIGUL_WEB.qualitySet : undefined,
+      auto: $("ro-auto").value, autoForm: pickedForm("ro-form"), docLang: c.docLang, folder: $("ro-folder").value, level: $("ro-level").checked,
       vocab: $("ro-vocab").disabled ? !!c.vocab : $("ro-vocab").checked,      // 지금 쓸 수 없는 스위치는 바라던 값을 그대로 둔다
       speakers: $("ro-spk").disabled ? c.speakers || "" : $("ro-spk").checked ? parseSpk($("ro-spk-count").value) || "auto" : "" };
   }
@@ -7659,7 +8003,8 @@
   dlgOnClose["dlg-rec-opts"] = function () { $("rec-src-home").appendChild($("rec-src-wrap")); renderRecSet(); };
   // 고르는 말들은 새 받아쓰기 창의 것을 그대로 옮겨 온다 (웹판은 그 창만 바꿔 끼운다)
   (function () {
-    [["lang", "ro-lang"], ["auto", "ro-auto"], ["auto-form", "ro-form"], ["auto-lang", "ro-doc-lang"], ["spk-count", "ro-spk-count"]].forEach(function (x) {
+    clear($("lang")); LANG_LIST.forEach(function (x) { var o = el("option", null, x[1]); o.value = x[0]; $("lang").appendChild(o); });
+    [["lang", "ro-lang"], ["auto", "ro-auto"], ["auto-lang", "ro-doc-lang"], ["spk-count", "ro-spk-count"]].forEach(function (x) {
       Array.prototype.forEach.call($(x[0]).options, function (o) { $(x[1]).appendChild(o.cloneNode(true)); });
     });
     Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
@@ -7669,7 +8014,7 @@
     src.checked = true;
     ["ro-lang", "ro-quality", "ro-auto", "ro-form", "ro-doc-lang", "ro-folder", "ro-spk", "ro-spk-count", "ro-vocab", "ro-level"].forEach(function (id) {
       $(id).addEventListener("change", function () {
-        recPref.own = readRecOpts();
+        recPref.own = readRecOpts(id);
         if (id === "ro-doc-lang") recPref.own.docLang = $(id).value;
         saveRecPref(); renderRecOpts(); renderRecSet();
       });
@@ -7981,7 +8326,7 @@
     }
   };
   show("home"); renderHome();
-  loadSettings(); loadRecords(); loadUnfinished(); loadVocab(); loadPeople(false);
+  loadSettings(); loadRecords(); loadUnfinished(); loadVocab(); loadPeople(false); loadForms();
   poll();
 })();
 </script>

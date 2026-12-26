@@ -660,6 +660,8 @@
   }
   function stashStart(path, staged) {
     var q = path.indexOf("?") >= 0 ? path.slice(path.indexOf("?") + 1) : "";
+    // 다시 받아쓰기: 소리는 이미 기록과 함께 있으므로 또 맡기지 않고 표시만 적어 둡니다
+    if (L.againOf(q)) { lsSet("job_inflight", { q: q, name: staged.name || "", t: Date.now() }); return; }
     audioPut(STASH, { blob: staged.blob, name: staged.name || "" }).then(function () {
       if (pending === staged) lsSet("job_inflight", { q: q, name: staged.name || "", t: Date.now() });
       else audioDelete(STASH).catch(function () { /* 무시 */ });      // 맡기는 사이에 일이 벌써 끝났으면 바로 치움
@@ -687,6 +689,11 @@
         return window.fetch("/api/ai/start?id=" + encodeURIComponent(plan.rid) + "&kinds=" + encodeURIComponent(kinds.join(",")) +
           (plan.model ? "&model=" + encodeURIComponent(plan.model) : "") + (plan.form ? "&form=" + encodeURIComponent(plan.form) : "") + (plan.lang ? "&doc_lang=" + encodeURIComponent(plan.lang) : ""), { method: "POST" }).then(function (r) { if (r.ok) noted(); return plan; });
       }).catch(function (e) { log("resume (documents) failed:", e); return null; });
+    }
+    if (L.againOf(plan.q)) {        // 다시 받아쓰다 끊김: 기록은 예전 그대로이고, 소리는 route 가 기록에서 꺼냅니다
+      log("resume after sleep: transcribe again");
+      return window.fetch("/api/start?" + plan.q, { method: "POST" }).then(function (r) { if (r.ok) noted(); else clearStash(); return plan; })
+        .catch(function (e) { log("resume (again) failed:", e); return null; });
     }
     return audioGet(STASH).then(function (item) {
       if (!item || !item.blob) return null;
@@ -730,8 +737,13 @@
     return res;
   }
   function route(method, path, body, ctype) {
-    var name = path.split("?")[0], staged = null, bytes;
-    if (name === "/api/start" && body instanceof Blob) {
+    var name = path.split("?")[0], staged = null, bytes, again = method === "POST" && name === "/api/start" ? L.againOf(path) : "";
+    if (again) {        // 이미 받아쓴 기록을 다시 받아쓰기: 기록에 딸린 소리를 여기서 꺼내 엔진에 넘깁니다
+      bytes = audioGet(again).catch(function (e) { log("kept audio read failed:", e); return null; }).then(function (it) {
+        if (it && it.blob) staged = { blob: it.blob, name: it.name || "" };
+        return EMPTY;
+      });
+    } else if (name === "/api/start" && body instanceof Blob) {
       var nameParam = "";
       try { nameParam = new URLSearchParams(path.split("?")[1] || "").get("name") || ""; } catch (e) { /* 무시 */ }
       staged = { blob: body, name: nameParam };
@@ -756,6 +768,11 @@
       });
     }
     return bytes.then(function (b) {
+      if (again && !staged) {     // 기록은 있는데 브라우저가 소리를 지웠을 때. 없는 기록이면 파이썬의 답(404)을 그대로 돌려줍니다
+        var rec = call("GET", "/api/record?id=" + encodeURIComponent(again));
+        if (rec.code !== 200) return new Response(rec.data, { status: rec.code, headers: { "Content-Type": rec.ct } });
+        return jsonResponse(400, { error: "보관한 녹음을 이 브라우저에서 찾지 못해서 다시 받아쓸 수 없어요. 기록은 그대로예요." });
+      }
       var res = routeSync(method, path, b, ctype);
       if (staged && res.code === 200) { pending = staged; stashStart(path, staged); workStart(); }
       return new Response(res.data, { status: res.code, headers: { "Content-Type": res.ct } });

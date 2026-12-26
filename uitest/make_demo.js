@@ -125,6 +125,16 @@ const DATA = {
   ]
 };
 
+// 기본 요약 틀의 이름과 소제목은 sorigul.py 에 적힌 것을 그대로 읽는다 (틀 관리 창)
+const FORMS = (() => {
+  const py = fs.readFileSync(path.join(ROOT, "pkg/Sorigul/app/sorigul.py"), "utf8");
+  const names = py.slice(py.indexOf("SUMMARY_FORM_NAMES = {")), specs = py.slice(py.indexOf("FORM_SPECS = {"), py.indexOf("\n}\n", py.indexOf("FORM_SPECS = {")));
+  return Array.from(names.slice(0, names.indexOf("\n}\n")).matchAll(/"(\w+)": "([^"]+)"/g)).map(m => {
+    const at = specs.indexOf('    "' + m[1] + '": ('), body = at < 0 ? "" : specs.slice(at, specs.indexOf("\n    ],", at));
+    return { id: m[1], name: m[2], heads: at < 0 ? ["한눈에 보기", "이야기한 내용", "결정된 것", "다음에 할 일"] : Array.from(body.matchAll(/\n        \("([^"]+)",/g)).map(x => x[1]) };
+  });
+})();
+
 const MOCK = `
 (function () {
   "use strict";
@@ -137,6 +147,7 @@ const MOCK = `
   var now = Date.now() / 1000;
   var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast", summary_heads: [] };
   var vocab = D.words.slice(), folders = D.folders.slice();
+  var forms = [{ id: "t00000001", name: "주간 보고", heads: ["이번 주에 한 일", "다음 주에 할 일"], ask: "결정 사항은 표로, 숫자는 빠짐없이" }], builtForms = ${JSON.stringify(FORMS)};
   var KINDS = ["summary", "minutes", "tasks"];
   var recs = D.records.map(function (r) {
     var c = new Date(); c.setDate(c.getDate() - r.ago); c.setHours(r.hour, 12, 0, 0);
@@ -147,7 +158,7 @@ const MOCK = `
     if (!main && r.has[2]) docs.tasks = { text: "김민지 | 데모 할 일 | - | [00:00]" };
     return { id: r.id, title: r.title, filename: r.filename, created: c.getTime() / 1000, date: c.toISOString().slice(0, 10),
              people: r.people || "", duration: r.duration, script: script, docs: docs, has_segments: true,
-             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio,
+             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio, lang: "ko", quality: "accurate", prev: null,
              speakers: main ? D.speakers.length : 0, speaker_names: main ? D.speakers.map(function (s) { return { n: s.n, name: s.name }; }) : [],
              marks: main ? (D.script.match(/^\\[[0-9:]+\\]/mg) || []).slice(1, 3).map(function (x) { return x.slice(1, -1).split(":").reduce(function (a, b) { return a * 60 + Number(b); }, 0); }) : [] };
   });
@@ -204,6 +215,17 @@ const MOCK = `
       if (bad !== undefined) return json({ error: "'" + bad + "' — 단어는 2자에서 24자 사이로 적어 주세요." }, 400);
       vocab = body.words; return json({ words: vocab, max: 50 }); }
     if (p === "/api/settings") { if (m === "POST") Object.keys(body).forEach(function (k) { settings[k] = body[k]; }); return json(settings); }
+    if (p === "/api/forms/save") {
+      var fo = forms.filter(function (x) { return x.id === body.id; })[0], isNew = !fo;
+      if (forms.concat(builtForms).some(function (x) { return x !== fo && x.name === body.name; })) return json({ error: "같은 이름의 틀이 이미 있어요." }, 400);
+      if (!body.heads.length && !body.ask.trim()) return json({ error: "소제목이나 모양에 대한 부탁 가운데 하나는 적어 주세요." }, 400);
+      if (isNew) { fo = { id: "t" + ("0000000" + forms.length + Date.now().toString(16)).slice(-8) }; forms.push(fo); }
+      fo.name = body.name; fo.heads = body.heads; fo.ask = body.ask;
+      return json({ ok: true, form: fo, built: builtForms, forms: forms, max: 10 });
+    }
+    if (p === "/api/forms/delete") { var fx = forms.filter(function (x) { return x.id === body.id; })[0], fi = forms.indexOf(fx); forms.splice(fi, 1); return json({ ok: true, removed: Object.assign({ at: fi }, fx), built: builtForms, forms: forms, max: 10 }); }
+    if (p === "/api/forms/restore") { forms.splice(body.at, 0, { id: body.id, name: body.name, heads: body.heads, ask: body.ask }); return json({ ok: true, built: builtForms, forms: forms, max: 10 }); }
+    if (p === "/api/forms") return json({ built: builtForms, forms: forms, max: 10 });
     var r = find(q.get("id") || (p.indexOf("/api/record/line-speaker") === 0 && body.id) || "");
     if (p === "/api/record") return r ? json(r) : json({ error: "기록을 찾지 못했어요." }, 404);
     if (p === "/api/record/save" && r) {

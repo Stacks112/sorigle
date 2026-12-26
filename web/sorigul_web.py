@@ -179,8 +179,8 @@ async def web_run_job(job):
             _CTX.clear()
         job.set(t_start=t_start)
         if job.record_id:
-            try:
-                keep = bool(S.load_record(job.record_id).get("audio"))
+            try:        # 다시 받아쓰기는 이미 보관한 소리를 읽은 것이므로 새로 넣지 않는다
+                keep = not job.again and bool(S.load_record(job.record_id).get("audio"))
             except Exception:
                 keep = False
             try:
@@ -193,10 +193,11 @@ async def web_run_job(job):
             job.set(status="error", t_end=time.time(), error="받아쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
         _unproxy(cb)
-        try:
-            os.remove(job.path)
-        except OSError:
-            pass
+        if not job.again:       # 다시 받아쓰는 기록의 path 는 기록/ 에 있는 자리표시 파일이다: 지우지 않는다
+            try:
+                os.remove(job.path)
+            except OSError:
+                pass
         try:
             BRIDGE.jobEnded()      # 탭이 잠들었다 깼을 때 다시 시작하려고 맡아 둔 녹음을 치운다
         except Exception:
@@ -665,6 +666,7 @@ def install(bridge):
     S.whisper_takes_hotwords = lambda: False
     S.model_ready = lambda key: bool(FLAGS["models"].get(key))
     S.cohere_installed = lambda: True
+    S.WHISPER_AUTO = False          # 브라우저의 Whisper 는 말하는 언어를 스스로 알아내지 못한다: '자동으로 알아내기'는 Cohere 로 받아쓴다
     S.speakers_ready = lambda: True
     # AI: Ollama 대신 브라우저 안의 모델
     S.start_ollama = lambda: True
@@ -689,6 +691,7 @@ def install(bridge):
     S.web_form_by_parts = _async_twin(S.form_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_auto_title = _async_twin(S.auto_title, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_title_job = _async_twin(S.run_title_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_shape_summary = _async_twin(S.shape_summary, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_ai_job = _async_twin(S.run_ai_job, [
         ("make_notes(job, rec, script, ", "await web_make_notes(job, rec, script, "),
         ("make_todo(job, rec, script, ", "await web_make_todo(job, rec, script, "),
@@ -696,6 +699,7 @@ def install(bridge):
         ("make_follow_tasks(job, rec, follow)", "await web_make_follow_tasks(job, rec, follow)"),
         ("make_direct_tasks(job, rec, direct)", "await web_make_direct_tasks(job, rec, direct)"),
         ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
+        ("shape_summary(job, rec, ", "await web_shape_summary(job, rec, "),
         ("make_digest(job, rec, source, ", "await web_make_digest(job, rec, source, "),
         ("auto_title(job)", "await web_auto_title(job)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),

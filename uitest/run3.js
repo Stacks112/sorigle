@@ -182,17 +182,18 @@ process.on("exit", stopAll);
   const cres = await fetch(base + "/api/start?name=a.m4a&quality=cohere", { method: "POST", body: AUDIO });
   check("API refuses cohere when not installed", cres.status === 400 && (await cres.json()).error.includes("Cohere 엔진 설치"));
   const fast = d.querySelector('input[name="quality"][value="fast"]'); fast.checked = true; fast.dispatchEvent(new w.Event("change", { bubbles: true }));
-  // 자동으로 만드는 요약의 틀: '요약만'이나 '세 가지'를 고를 때만 보인다. 소제목 없이 '내 틀'로는 시작하지 않는다
+  // 자동으로 만드는 요약의 틀: '요약만'이나 '세 가지'를 고를 때만 보인다. 만든 틀이 없으면 기본 틀만 고를 수 있다
   check("auto form: hidden while nothing is made automatically", !vis("auto-form-field") && $("auto-form").value === "meeting");
   $("auto").value = "summary"; $("auto").dispatchEvent(new w.Event("change"));
   check("auto form: shown for an automatic summary, meeting by default, same choices as the record view",
-    vis("auto-form-field") && $("auto-form").value === "meeting" && Array.from($("auto-form").options).map(o => o.value + ":" + o.textContent).join() === "meeting:회의,lecture:강의·세미나,interview:면담·인터뷰,call:통화·상담,custom:내 틀" &&
+    vis("auto-form-field") && $("auto-form").value === "meeting" && Array.from($("auto-form").options).map(o => o.value + ":" + o.textContent).join() === "meeting:회의,lecture:강의·세미나,interview:면담·인터뷰,call:통화·상담,weekly:주간 회의,one_on_one:1:1 면담,client:고객 미팅,talk:인터뷰,class:강의·수업,brainstorm:브레인스토밍,project:프로젝트 점검,phone:전화 통화,seminar:세미나·발표,training:교육·온보딩" &&
     /결정된 것/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
-  $("auto-form").value = "custom"; $("auto-form").dispatchEvent(new w.Event("change"));
-  check("auto form: 내 틀 without saved headings is explained", /저장한 소제목이 아직 없어요/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
+  check("auto form: 내 틀 is not offered before one is made", !$("auto-form").querySelector("optgroup") && !Array.from($("auto-form").options).some(o => o.value === "custom"));
   const nStartsC = starts.length;
-  $("btn-start").click(); await sleep(200);
-  check("auto form: 내 틀 without saved headings does not start", starts.length === nStartsC && vis("dlg-new") && vis("new-error") && /소제목/.test($("new-error").textContent) && (await server("/api/state")).job === null, $("new-error").textContent);
+  $("auto-form-field").querySelector(".js-forms").click();
+  check("auto form: 틀 관리 opens over the dialog and starts nothing", await until(() => vis("dlg-forms") && $("forms-built").children.length === 14, 3000) && vis("dlg-new") && starts.length === nStartsC, $("forms-built").children.length);
+  $("forms-done").click();
+  check("auto form: the dialog is still there afterwards", !vis("dlg-forms") && vis("dlg-new"));
   $("auto").value = "none"; $("auto").dispatchEvent(new w.Event("change"));
   check("auto form: hidden again when nothing is made automatically", !vis("auto-form-field"));
   $("auto-form").value = "meeting"; $("auto-form").dispatchEvent(new w.Event("change"));
@@ -1019,33 +1020,37 @@ process.on("exit", stopAll);
   await w.sorigul.openRecord(rid);
   w.sorigul.setDocTab("summary");
   check("form: chooser shown under the make button on the summary tab", await until(() => vis("ai-ready") && vis("form-row") && !$("btn-make").disabled, 15000) &&
-    Array.from($("sum-form").options).map(o => o.value).join() === "meeting,lecture,interview,call,custom" && $("sum-form").value === "meeting" &&
-    !vis("heads-box") && /결정된 것/.test($("sum-form-note").textContent));
+    Array.from($("sum-form").options).map(o => o.value).join() === "meeting,lecture,interview,call,weekly,one_on_one,client,talk,class,brainstorm,project,phone,seminar,training" && $("sum-form").value === "meeting" &&
+    /결정된 것/.test($("sum-form-note").textContent));
   check("form: existing summary says it was written as a meeting", $("doc-note").textContent === "‘회의’ 틀로 만든 요약이에요.", $("doc-note").textContent);
   w.sorigul.setDocTab("minutes");
-  check("form: chooser hidden on other tabs", !vis("form-row") && !vis("heads-box") && $("doc-note").textContent === "");
+  check("form: chooser hidden on other tabs", !vis("form-row") && $("doc-note").textContent === "");
   w.sorigul.setDocTab("summary");
-  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
-  check("form: own headings editor shows for 내 틀", vis("heads-box") && $("heads-state").textContent === "아직 저장한 소제목이 없어요." && $("btn-heads-save").disabled);
   const nStart = aiStarts.length;
-  $("btn-make").click(); await sleep(300);
-  check("form: 내 틀 without saved headings does not start", aiStarts.length === nStart && /내 틀 저장/.test($("heads-state").textContent) && (await server("/api/state")).ai_job === null, $("heads-state").textContent);
-  type("sum-heads", "오늘 배운 것\n\n궁금한 점\n");
-  check("form: unsaved headings noted", $("heads-state").textContent === "아직 저장하지 않았어요." && !$("btn-heads-save").disabled);
-  $("btn-heads-save").click();
-  check("form: headings saved in settings", await until(async () => JSON.stringify((await server("/api/settings")).summary_heads) === JSON.stringify(["오늘 배운 것", "궁금한 점"]), 4000) &&
-    await until(() => /저장했어요/.test($("heads-state").textContent), 2000) && $("sum-heads").value === "오늘 배운 것\n궁금한 점", $("heads-state").textContent);
+  // 예전에 하나뿐이던 '내 틀'(설정의 summary_heads): 틀 관리에 첫 번째 틀로 들어 있고, 고르는 칸에도 나온다
+  await fetch(base + "/api/settings", { method: "POST", body: JSON.stringify({ summary_heads: ["오늘 배운 것", "궁금한 점"] }) });
+  $("form-row").querySelector(".js-forms").click();
+  const mine = () => Array.from($("forms-mine").children).map(li => li.getAttribute("data-form") + ":" + li.querySelector("b").textContent + ":" + li.querySelector(".optnote").textContent).join("|");
+  check("form: the old own form is in the list", await until(() => mine() === "custom:내 틀:오늘 배운 것 · 궁금한 점", 4000) && $("forms-count").textContent === "1 / 10", mine());
+  $("forms-done").click();
+  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
+  check("form: 내 틀 can be chosen and says its headings", $("sum-form").value === "custom" && /소제목 2개\(오늘 배운 것, 궁금한 점\)/.test($("sum-form-note").textContent), $("sum-form-note").textContent);
   $("sum-form").value = "lecture"; $("sum-form").dispatchEvent(new w.Event("change"));
-  check("form: editor hides again for a fixed form, choice remembered", !vis("heads-box") && /용어/.test($("sum-form-note").textContent) && JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}").sumForm === "lecture", w.localStorage.getItem("sorigul.newOptions"));
+  check("form: the note follows a fixed form, choice remembered", /용어/.test($("sum-form-note").textContent) && JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}").sumForm === "lecture", w.localStorage.getItem("sorigul.newOptions"));
   $("btn-make").click();
   check("form: start call carries the form", await until(() => aiStarts.length === nStart + 1, 3000) && /&kinds=summary&.*&form=lecture$/.test(aiStarts[nStart]), aiStarts.slice(nStart));
   check("form: lecture summary written and labelled", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "lecture"), 60000) &&
     await until(() => $("doc-note").textContent === "‘강의·세미나’ 틀로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "한눈에 보기|핵심 내용|설명과 예시|나온 용어|기억하거나 찾아볼 것", 4000),
     [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
   $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
-  type("sum-heads", "오늘 배운 것\n궁금한 점\n다음 준비");
+  $("form-row").querySelector(".js-forms").click();
+  await until(() => $("forms-mine").querySelector(".js-form-edit"), 3000);
+  $("forms-mine").querySelector(".js-form-edit").click();
+  type("form-heads", "오늘 배운 것\n\n궁금한 점\n다음 준비\n");
+  $("form-save").click();
+  await until(() => !vis("forms-edit"), 3000); $("forms-done").click();
   $("btn-make").click();
-  check("form: unsaved 내 틀 headings are saved first, then the summary starts", await until(() => aiStarts.length === nStart + 2, 4000) && /&form=custom$/.test(aiStarts[nStart + 1]) &&
+  check("form: headings changed in 틀 관리 are used for the next summary", await until(() => aiStarts.length === nStart + 2, 4000) && /&form=custom$/.test(aiStarts[nStart + 1]) &&
     JSON.stringify((await server("/api/settings")).summary_heads) === JSON.stringify(["오늘 배운 것", "궁금한 점", "다음 준비"]), aiStarts.slice(nStart));
   check("form: 내 틀 summary under exactly those headings", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "custom"), 60000) &&
     await until(() => $("doc-note").textContent === "‘내 틀’로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "오늘 배운 것|궁금한 점|다음 준비", 4000),

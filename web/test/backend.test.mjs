@@ -378,6 +378,31 @@ longScript = false;
   req("POST", "/api/ai/reset");
 }
 
+// ---- 틀 관리: 설치판의 함수를 그대로 쓴다. 긴 글의 요약을 부탁한 모양으로 다듬는 일(shape_summary)은 쌍둥이가 한다
+{
+  const post = (url, o) => req("POST", url, o === undefined ? undefined : new TextEncoder().encode(JSON.stringify(o)), "application/json");
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  ok(req("GET", "/api/forms").json.built.length === 14 && req("GET", "/api/forms").json.forms.length === 0, "forms: built-in ones only at first");
+  let v = post("/api/forms/save", { name: "표로 정리", heads: ["정리", "남은 것"], ask: "결정 사항은 표로" }).json;
+  const fid = v.form.id;
+  ok(/^t[0-9a-f]{8}$/.test(fid) && createRequire(import.meta.url)(path.join(root, "web/lib.js")).knownForm(fid), "forms: saved with an id that lib.js knows");
+  post("/api/ai/reset");
+  let n0 = calls.chat.length;
+  ok(post("/api/ai/start?id=" + rid + "&kinds=summary&form=" + fid + M).code === 200, "forms: a short summary in the own form");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "forms: short");
+  let d = req("GET", "/api/record?id=" + rid).json.docs.summary;
+  ok(calls.chat.length === n0 + 1 && calls.chat[n0].prompt.includes("\n[모양에 대한 부탁]\n결정 사항은 표로\n[모양에 대한 부탁 끝]\n") && d.form === fid && d.form_name === "표로 정리" && d.text.startsWith("## 정리\n- 시안은"), "forms: the wish goes with the request and the name stays: " + d.text);
+  post("/api/ai/reset"); n0 = calls.chat.length;
+  ok(post("/api/ai/start?id=" + done2.job.record_id + "&kinds=summary&form=" + fid + M).code === 200, "forms: the long script in the own form");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "forms: long", 15000);
+  const shaped = calls.chat.slice(n0).filter((c) => c.prompt.includes("바람에 맞는 모양으로"));
+  d = req("GET", "/api/record?id=" + done2.job.record_id).json.docs.summary;
+  ok(shaped.length === 1 && shaped[0].prompt.includes("결정 사항은 표로") && d.form_name === "표로 정리" && d.heads.join() === "정리,남은 것", "forms: a long summary is shaped through the awaited twin: " + shaped.length);
+  const gone = post("/api/forms/delete", { id: fid }).json;
+  ok(gone.forms.length === 0 && post("/api/ai/start?id=" + rid + "&kinds=summary&form=" + fid + M).code === 400 && post("/api/forms/restore", gone.removed).json.forms[0].id === fid, "forms: delete and restore");
+  post("/api/forms/delete", { id: fid }); post("/api/ai/reset");
+}
+
 // ---- 받아쓰기 창에서 고른 요약 틀: /api/start 의 form 으로 받아 자동 요약에 쓰고, 다시 시작하는 표시에도 적는다
 {
   req("POST", "/api/reset"); req("POST", "/api/ai/reset");
@@ -1191,6 +1216,65 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   ok(/L\.cloudBase\(window\.location, SEARCH\.get\("cloud_base"\)\) \+ path/.test(src) && /redirect: "error"/.test(src) && /name === "\/api\/cloud\/test"/.test(src) && /chat: chat,\n {4}cloud: cloud/.test(src), "cloud: backend.js sends only where lib.js allows");
 }
 
+// ---- 다시 받아쓰기: 새 소리를 받지 않고 기록에 딸린 녹음으로, 다 받아쓴 뒤에만 기록을 바꾼다
+{
+  const post = (url, o) => req("POST", url, o === undefined ? undefined : new TextEncoder().encode(JSON.stringify(o)), "application/json");
+  const jobEnd = () => until(() => { const j = req("GET", "/api/state").json.job; return j && ["done", "error", "cancelled"].includes(j.status) ? j : null; }, "again: job end");
+  const file = (id) => new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + id + ".json"));
+  const kept0 = req("GET", "/api/settings").json.keep_audio;
+  post("/api/reset"); post("/api/ai/reset"); post("/api/settings", { keep_audio: true });
+  ok(req("POST", "/api/start?name=" + encodeURIComponent("화분 회의.m4a") + "&lang=ko&quality=fast&auto=none&marks=5", new Uint8Array([120])).code === 200, "again: first transcription");
+  const id = (await jobEnd()).record_id, had = blobs.has(id);
+  let rv = req("GET", "/api/record?id=" + id).json;
+  const mine = rv.script.replace("알겠습니다.", "분갈이는 봄에 합니다.");
+  post("/api/record/save?id=" + id, { title: "화분 고르기", memo: "흙은 따로", script: mine });
+  ok(post("/api/ai/start?id=" + id + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX")).code === 200, "again: a summary is made first");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "again: summary");
+  post("/api/ai/reset"); post("/api/reset");
+  const sum = req("GET", "/api/record?id=" + id).json.docs.summary, name = String(W.audio_name(id)), k0 = calls.keep.length, e0 = calls.ended;
+  ok(had && name.endsWith(".m4a") && !("stale" in sum) && sum.form_name === "회의", "again: the sound is kept and the summary is fresh");
+  const url = "/api/start?again=" + id + "&lang=ja&quality=cohere&speakers=2&vocab=1&auto=summary&title=x";
+  let a = post(url);
+  ok(a.code === 200, "again: starts without a body: " + a.text);
+  let jb = await jobEnd();
+  const t = calls.transcribe.at(-1);
+  ok(jb.status === "done" && jb.record_id === id && jb.again === id && jb.filename === "화분 고르기" && t.quality === "cohere" && t.lang === "ja" && calls.diarize.at(-1).rid === "", "again: the choices reach the engine: " + JSON.stringify(t));
+  rv = req("GET", "/api/record?id=" + id).json;
+  ok(rv.title === "화분 고르기" && rv.memo === "흙은 따로" && rv.lang === "ja" && rv.quality === "cohere" && rv.speakers === 2 && /참석자 1/.test(rv.script) && !/분갈이/.test(rv.script), "again: only the script is replaced");
+  ok(rv.docs.summary.text === sum.text && rv.docs.summary.stale === true && rv.prev && rv.prev.lang === "ko" && rv.prev.undone === false && rv.marks.length === 1, "again: the summary is kept and marked, the old script can come back");
+  ok(rv.has_audio && String(W.audio_name(id)) === name && calls.keep.slice(k0).every((k) => k[1] === false) && blobs.has(id) && calls.ended === e0 + 1, "again: the kept sound is neither moved nor stored twice");
+  ok(!req("GET", "/api/state").json.ai_job, "again: no document is made by itself");
+  a = post("/api/record/again/undo?id=" + id);
+  ok(a.code === 200 && a.json.script === mine && a.json.prev.undone === true && !("stale" in a.json.docs.summary), "again: the old script comes back exactly");
+  ok(post("/api/record/again/drop?id=" + id).json.prev === null && post("/api/record/again/undo?id=" + id).code === 400, "again: dropped");
+  // 멈추면 기록은 글자 하나 바뀌지 않는다
+  post("/api/reset");
+  const before = file(id);
+  let go; hold = new Promise((res) => { go = res; });
+  ok(post(url).code === 200 && post("/api/record/again/undo?id=" + id).code === 409, "again: running");
+  post("/api/cancel"); go(); hold = null;
+  ok((await jobEnd()).status === "cancelled" && file(id) === before && String(W.audio_name(id)) === name, "again: a cancelled run leaves the record as it was");
+  post("/api/reset");
+  // 녹음을 보관하지 않은 기록
+  post("/api/settings", { keep_audio: false });
+  req("POST", "/api/start?name=b.m4a&lang=ko&quality=fast&auto=none", new Uint8Array([120]));
+  const bare = (await jobEnd()).record_id;
+  post("/api/settings", { keep_audio: true }); post("/api/reset");
+  a = post("/api/start?again=" + bare + "&lang=ko&quality=fast");
+  ok(a.code === 400 && /보관한 녹음 파일이 없어서/.test(a.json.error) && post("/api/start?again=20260101-000000-aaaaaa").code === 404, "again: refused without a kept sound");
+  // 웹의 Whisper 는 말하는 언어를 스스로 알아내지 못한다: Cohere 로 바꾸고 알린다. Cohere 가 모르는 말이면 반대로
+  const langs = req("GET", "/api/state").json.langs;
+  ok(!langs.accurate.includes("auto") && !langs.fast.includes("auto") && langs.cohere.includes("auto") && langs.fast.includes("th") && !langs.cohere.includes("th"), "languages: the web engines' lists");
+  for (const [lang, q0, q1, note] of [["auto", "fast", "cohere", "‘빠르게’는 말하는 언어를 스스로 알아내지 못해서 Cohere로 받아써요."], ["th", "cohere", "accurate", "Cohere는 태국어를 알아듣지 못해서 ‘정확하게’로 받아써요."], ["vi", "cohere", "cohere", ""]]) {
+    ok(req("POST", "/api/start?name=c.m4a&lang=" + lang + "&quality=" + q0 + "&auto=none", new Uint8Array([120])).code === 200, "languages: start " + lang);
+    jb = await jobEnd();
+    ok(jb.quality === q1 && jb.engine_note === note && calls.transcribe.at(-1).lang === lang && calls.transcribe.at(-1).quality === q1, "languages: " + lang + " goes to " + q1 + ": " + jb.engine_note);
+    post("/api/record/delete?id=" + jb.record_id + "&forever=1"); post("/api/reset");
+  }
+  for (const x of [id, bare]) post("/api/record/delete?id=" + x + "&forever=1");
+  post("/api/settings", { keep_audio: kept0 });
+}
+
 // ---- 끝내지 못한 글 만들기: 쌍둥이도 시작할 때 적고 끝나면 지우며, 그때마다 브라우저 저장소에 옮긴다
 const LONG = Array.from({ length: 140 }, (_, i) => "[" + String(Math.floor(i / 3)).padStart(2, "0") + ":" + String(i % 3 * 20).padStart(2, "0") + "] 참석자 " + (i % 2 + 1) + ": 달빛보드 시안 " + i + "번을 다시 그리고 예산을 확인하기로 했습니다.").join("\n\n");
 const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
@@ -1234,8 +1318,19 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
   const RID = "20261226-101010-cccccc";
   const record = JSON.stringify({ id: RID, title: "긴 시안 회의", filename: "가.m4a", created: Date.now() / 1000, date: "2026-12-26", people: "", duration: 2800, script: LONG, segments: [{ start: 0, end: 1, text: "가" }], docs: {} });
   const browser = (locks = true) => ({ ls: new Map([["sorigul.web.migrated", "true"]]), disk: new Map([[RID + ".json", new TextEncoder().encode(record)]]), held: new Map(), locks });
+  // 녹음 저장소(IndexedDB) 흉내: Map 하나에 담고, 답은 조금 뒤에 온다
+  const soundStore = (map, alive) => ({ open() {
+    const rq = {};
+    rq.result = { transaction() {
+      const tx = {}, done = (f) => { const out = { result: undefined }; setTimeout(alive(() => { out.result = f(); tx.oncomplete(); }), 1); return out; };
+      tx.objectStore = () => ({ get: (id) => done(() => map.get(id)), put: (v, id) => done(() => { map.set(id, v); }), delete: (id) => done(() => { map.delete(id); }), getAllKeys: () => done(() => [...map.keys()]) });
+      return tx;
+    } };
+    setTimeout(() => rq.onsuccess(), 1);
+    return rq;
+  } });
   async function open(br, o = {}) {
-    const tab = { dead: false, skew: 0, left: Infinity, chats: [] }, dir = "/sorigul/기록";
+    const tab = { dead: false, skew: 0, left: Infinity, chats: [], heard: [], mute: !!o.mute }, dir = "/sorigul/기록";
     const alive = (f) => (...a) => { if (!tab.dead) f(...a); };
     const locks = {
       request(name, opts, cb) {
@@ -1249,6 +1344,17 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     };
     class FakeWorker {      // 글을 쓰는 일꾼. left 번까지만 답하고, 그 뒤로는 오래 걸리는 것처럼 답이 없다
       postMessage(m) {
+        if (m.type === "start") {      // 받아쓰는 일꾼: mute 면 답하지 않고 끝없이 받아쓴다
+          tab.heard.push({ language: m.language, engine: m.engine, n: m.audio.length });
+          if (tab.mute) return;
+          const tell = alive((data) => { if (this.onmessage) this.onmessage({ data }); });
+          setTimeout(() => {
+            tell({ type: "ready", device: "webgpu", dtype: "" });
+            tell({ type: "window", chunks: [{ start: 0, end: 2, text: "Neue Pflanzen kommen im Frühling." }], startSec: 0, durSec: 3, end: m.audio.length });
+            tell({ type: "done" });
+          }, 5);
+          return;
+        }
         if (m.type !== "chat") return;
         tab.chats.push(m.prompt);
         if (tab.left-- <= 0) return;
@@ -1259,7 +1365,8 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       terminate() { this.onmessage = null; }
     }
     const window = {
-      SorigulLib: lib, location: new URL("http://localhost/"), indexedDB: { open: () => ({}) },
+      SorigulLib: lib, location: new URL("http://localhost/"), indexedDB: br.audio ? soundStore(br.audio, alive) : { open: () => ({}) },
+      AudioContext: class { decodeAudioData() { const sr = 16000, x = Float32Array.from({ length: sr * 3 }, (_, i) => Math.sin(i / 8) * 0.3); return Promise.resolve({ sampleRate: sr, numberOfChannels: 1, getChannelData: () => x }); } close() {} },
       localStorage: { getItem: (k) => br.ls.has(k) ? br.ls.get(k) : null, setItem: alive((k, v) => br.ls.set(k, String(v))) },
       fetch: (u) => Promise.resolve(new Response(readFileSync(path.join(root, String(u).startsWith("app/") ? "pkg/Sorigul/app/sorigul.py" : "web/sorigul_web.py")))),
       pyodideModule: { loadPyodide: async () => {
@@ -1384,6 +1491,45 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
   ok(x && x.done === 1, "no locks: offered when the sign of life is old");
   ok((await b.start(x)).code === 200 && (await b.done()).status === "done" && !JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] && (await b.docs()).length === 0, "no locks: continued to the end");
   b.kill();
+
+  // 다시 받아쓰기: 화면은 소리를 보내지 않고, backend.js 가 저장소에서 꺼내 받아쓰는 일꾼에 넘긴다
+  {
+    const kept = JSON.stringify(Object.assign(JSON.parse(record), { audio: RID + ".m4a", lang: "ko", quality: "accurate" }));
+    const sound = new Blob([new Uint8Array(3000)]);
+    br = browser();
+    br.disk.set(RID + ".json", new TextEncoder().encode(kept)); br.disk.set(RID + ".m4a", new Uint8Array(0));
+    br.audio = new Map([[RID, { blob: sound, name: "가.m4a" }]]);
+    const job = async (t) => (await t.send("GET", "/api/state")).json.job, URL_ = "/api/start?name=x&lang=de&quality=fast&vocab=0&auto=none&again=" + RID;
+    const end = async (t) => { for (let i = 0; i < 400; i++) { const j = await job(t); if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(25); } throw new Error("timeout: again"); };
+    a = await open(br);
+    r = await a.send("POST", URL_);
+    ok(r.code === 200, "again (tab): starts without sending the sound: " + JSON.stringify(r.json));
+    let j1 = await end(a);
+    ok(j1.status === "done" && a.heard.length === 1 && a.heard[0].language === "de" && a.heard[0].n === 48000, "again (tab): the kept sound went to the worker: " + JSON.stringify([j1.status, j1.error, a.heard]));
+    await until(() => /Neue Pflanzen/.test(onDisk(br, RID + ".json").script), "again (tab): stored");
+    ok(onDisk(br, RID + ".json").prev.script === LONG && br.audio.size === 1 && br.audio.get(RID).blob === sound && !JSON.parse(br.ls.get("sorigul.web.job_inflight") || "null"), "again (tab): old script kept, sound untouched, no mark left");
+    await a.send("POST", "/api/reset");
+    ok((await a.send("POST", URL_.replace(RID, "20260101-000000-aaaaaa"))).code === 404, "again (tab): an unknown record is a 404");
+    a.kill();
+    // 탭이 잠들었다 깨면 기록의 소리로 처음부터 다시 받아쓴다. 그동안 기록은 그대로다
+    br.disk.set(RID + ".json", new TextEncoder().encode(kept));
+    a = await open(br, { mute: true });
+    await a.send("POST", URL_);
+    await until(() => a.heard.length === 1, "again (sleep): running");
+    const mk = JSON.parse(br.ls.get("sorigul.web.job_inflight"));
+    ok(/&again=/.test(mk.q) && br.audio.size === 1, "again (sleep): only a mark is left, the sound is not stored a second time");
+    a.kill();
+    b = await open(br, { discarded: true });
+    ok(onDisk(br, RID + ".json").script === LONG, "again (sleep): the record is as it was");
+    await until(() => b.heard.length === 1, "again (sleep): started again by itself");
+    ok((await end(b)).status === "done" && b.heard[0].language === "de", "again (sleep): finished with the same choices");
+    await b.send("POST", "/api/reset");
+    // 브라우저가 소리를 지웠으면 시작하지 않는다
+    br.audio.clear();
+    r = await b.send("POST", URL_);
+    ok(r.code === 400 && /찾지 못해서/.test(r.json.error) && await job(b) === null, "again (tab): refused when the browser has lost the sound");
+    b.kill();
+  }
 }
 
 console.log(pass + " passed, " + fail + " failed");

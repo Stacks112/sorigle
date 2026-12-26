@@ -380,6 +380,21 @@ TU=$($PY -I -B "$ROOT/t/test_unfinished.py" 2>&1)
 echo "$TU" | grep -E '(FAIL|ERROR)' | head -5
 check "test_unfinished.py all passed" "$(echo "$TU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== transcribing a record again (t/test_again.py, server killed and started again)"
+TG=$($PY -I -B "$ROOT/t/test_again.py" 2>&1)
+echo "$TG" | grep -E '(FAIL|ERROR)' | head -5
+check "test_again.py all passed" "$(echo "$TG" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== languages of the recording (t/test_languages.py)"
+TL=$($PY -I -B "$ROOT/t/test_languages.py" 2>&1)
+echo "$TL" | grep -E '(FAIL|ERROR)' | head -5
+check "test_languages.py all passed" "$(echo "$TL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== own summary forms (t/test_templates.py)"
+TT=$($PY -I -B "$ROOT/t/test_templates.py" 2>&1)
+echo "$TT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_templates.py all passed" "$(echo "$TT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== documents cut off by a crash (t/test_ai_unfinished.py, server killed and started again, fake AI)"
 TAU=$($PY -I -B "$ROOT/t/test_ai_unfinished.py" 2>&1)
 echo "$TAU" | grep -E '(FAIL|ERROR)' | head -5

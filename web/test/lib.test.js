@@ -337,6 +337,15 @@ function covers(ws, total) {
   const pf = rp({ ai: Object.assign({}, ma, { kinds: ["summary"], form: "lecture" }) });
   check("resume: an interrupted summary keeps its form; odd or missing forms fall back to meeting", pf && pf.form === "lecture" && pa.form === "meeting" &&
     rp({ ai: Object.assign({}, ma, { form: "x<y" }) }).form === "meeting" && rp({ ai: Object.assign({}, ma, { form: "custom" }) }).form === "custom", [pf, pa]);
+  const pfo = rp({ ai: Object.assign({}, ma, { form: "t0a1b2c3d" }) }), py = require("fs").readFileSync(require("path").join(__dirname, "../../pkg/Sorigul/app/sorigul.py"), "utf8");
+  const ids = Array.from(/SUMMARY_FORM_NAMES = \{([\s\S]*?)\n\}/.exec(py)[1].matchAll(/"(\w+)": "/g)).map(m => m[1]);
+  check("resume: own forms and the newer built-in ones are kept too", pfo.form === "t0a1b2c3d" && rp({ ai: Object.assign({}, ma, { form: "one_on_one" }) }).form === "one_on_one", pfo);
+  check("forms: the built-in ids are the installed app's", ids.length === 14 && L.SUMMARY_FORMS.join() === ids.join(), [ids, L.SUMMARY_FORMS]);
+  check("forms: which ids can be a form", ids.concat("custom", "t00000000").every(L.knownForm) && !["", "essay", "t0A1B2C3D", "t0a1b2c3d4", "../x", null, 3, "constructor"].some(L.knownForm));
+  check("again: the record id is read from a start request", L.againOf("/api/start?name=a&again=20261226-101010-abcdef&lang=ko") === "20261226-101010-abcdef" && L.againOf("again=20261226-101010-abcdef") === "20261226-101010-abcdef" &&
+    L.againOf("name=a&lang=ko") === "" && L.againOf("name=again%3D1&x=1") === "" && L.againOf("/api/start?notagain=1") === "" && L.againOf("again=..%2Fx") === "" && L.againOf("again=%E0%A4%A") === "" && L.againOf(null) === "");
+  const pag = rp({ job: { q: "again=20261226-101010-abcdef&lang=de&quality=fast", t: NOW - 1000 } });
+  check("resume: a cut-off re-transcription keeps its record id", pag && pag.do === "transcribe" && L.againOf(pag.q) === "20261226-101010-abcdef", pag);
   const rf = { docs: { summary: { text: "가", form: "lecture" }, minutes: { text: "나" } } }, rold = { docs: { summary: { text: "가" } } };
   check("missing docs: a summary in another form counts as missing (re-make cut off), same form or no form given does not",
     L.missingDocs(rf, ["summary", "minutes"], "interview").join() === "summary" && L.missingDocs(rf, ["summary", "minutes"], "lecture").join() === "" &&

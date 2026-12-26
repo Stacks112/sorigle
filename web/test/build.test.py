@@ -49,7 +49,10 @@ with tempfile.TemporaryDirectory() as d:
     check("SORIGUL_WEB.audioUrl(" in html, "audioUrl 로 바꿈")
     check("‘받아쓴 글’ 폴더" not in html, "받아쓴 글 폴더 글귀 없음")
     check('id: "btn-folder"' not in html, "저장 폴더 열기 메뉴 없음")
-    check('<option value="auto">' not in html, "자동 언어 없음")
+    check(html.count('<option value="auto">자동으로 알아내기</option>') == 1 and html.count('["auto", "자동으로 알아내기"]') == 1, "자동으로 알아내기는 웹에도 있음 (Cohere 로 받아쓴다: sorigul_web.py 의 WHISPER_AUTO)")
+    check("S.WHISPER_AUTO = False" in (out / "sorigul_web.py").read_text(encoding="utf-8"), "웹의 Whisper 는 말하는 언어를 스스로 알아내지 못한다고 알림")
+    check("#ro-level-field, #again-level-field { display: none !important; }" in html and html.count('id="again-level-field"') == 1, "다시 받아쓰기 창의 작은 소리 키우기도 웹에서 감춤")
+    check(html.count('id="dlg-again"') == html.count('id="dlg-forms"') == 1 and html.count('class="link js-forms"') == 4, "다시 받아쓰기와 틀 관리는 설치판과 같은 창")
     check('href="/icon.ico"' not in html, "아이콘 주소")
     check("#btn-open-folder, #gone { display: none !important; }" in html, "설치판 전용 단추 감춤")
     check("#level-field, #unfinished, #set-done-sec { display: none !important; }" in html and all(html.count('id="%s"' % k) == 1 for k in ("level-field", "unfinished", "set-done-sec")),

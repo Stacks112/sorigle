@@ -226,14 +226,15 @@ so a crash there cannot take the server down. Test hooks: `SORIGUL_FAKE_SPEAKERS
 NOT VERIFIED on Windows: pip inside the embedded Python, the wheel, the download, the sub-process.
 
 ## POST /api/start  (raw file bytes as body, as 1.1.0)
-Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|auto, default ko),
+Query: `name` (file name, used for title and extension), `lang` (default ko; see "Languages of the recording" at the end),
 `quality` (accurate|fast|cohere, default accurate; 1.3.0 adds `cohere`), NEW optional:
 - `folder`: "" or an existing folder name; unknown -> 400 `"그런 폴더가 없어요."`
 - `vocab`: `0` | `1` (default 0). With 1 and a non-empty word list the words are passed to Whisper as hotwords.
 - `auto`: `none` | `summary` | `all` (default none). Other values -> 400 `"설정이 올바르지 않아요."`
-- `form` (요약 틀 of the automatic 요약): `meeting` (default when missing or empty) | `lecture` | `interview` | `call` |
-  `custom`. Other values -> 400 `"설정이 올바르지 않아요."`. `custom` with `auto=summary|all` and no saved `summary_heads`
-  -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."` (the same text as `/api/ai/start`). The job keeps it and shows
+- `again=<record id>` (after 1.7.0): transcribe the kept audio of that record again instead of an upload; see "Transcribing a record again" at the end.
+- `form` (요약 틀 of the automatic 요약): `meeting` (default when missing or empty) or any id of `GET /api/forms`.
+  Other values -> 400 `"설정이 올바르지 않아요."`. An own form that does not exist (any more) with `auto=summary|all`
+  -> 400 with the same text as `/api/ai/start`. The job keeps it and shows
   `"form"` in `/api/state`'s `job`. With `auto=none` it is checked but changes nothing.
 - `memo`: URL-encoded UTF-8 text, max 5000 chars, else 400 `"메모가 너무 길어요. 5000자까지 쓸 수 있어요."`
   (`encodeURIComponent` it; the whole URL must stay under ~60 KB).
@@ -271,7 +272,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 ## GET /api/state?since=N[&ai=1]
 `{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
   "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>,
-  "engines": {"cohere": {"installed": bool}},
+  "engines": {"cohere": {"installed": bool}}, "langs": {"accurate": [...], "fast": [...], "cohere": [...]},
   "speakers": {"ready": bool, "mb": 55, "install": <install job|null>, "job": <split job|null>}}`
   (1.3.0: `cohere` in models/model_mb, and `engines`; 1.4.0: `speakers`)
 - 1.4.0 `speakers.install`: `{"id","status" (installing|downloading|done|error|cancelled),"done","total" (bytes),
@@ -365,7 +366,8 @@ While a job runs, `기록/_unfinished.json` holds `{"jobs": [{"id", "name", "fil
 audio in `runtime/work/`, `q` the `/api/start` options as sent (`START_KEYS`). The entry goes away when the job ends (done, error,
 cancelled). `marks` is one of them, so bookmarks made while recording come back too. If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
 audio is missing or has another size are dropped. One entry per file (same name and size: the newest), five at most. Nothing restarts by itself.
-- `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now.
+- `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now. A cut-off re-transcription also has
+  `"again": <record id>` (its `name` is the record's title now, its `file` in the note is `""`: the sound is the record's own, and dropping the entry leaves it alone).
 - `POST /api/unfinished/resume?id=` -> as `/api/start` (200 `{"ok", "id": <new job id>}`, 400/409 with the same texts; the entry stays
   when it is refused). Starts from the beginning with the kept audio and options; a folder deleted meanwhile becomes "no folder". 404 unknown id.
 - `POST /api/unfinished/drop?id=` -> 200 `{"ok": true, "jobs": [...]}`; removes the entry and the kept audio. 409 for the running job.
@@ -535,13 +537,15 @@ was put to sleep while answering never restarts documents or re-asks the questio
 
 ## Summary forms (요약 틀)
 - `/api/ai/start` takes `form`: `meeting` (회의, default when missing or empty), `lecture` (강의·세미나), `interview`
-  (면담·인터뷰), `call` (통화·상담), `custom` (내 틀). Anything else -> 400 `"요약 틀이 올바르지 않아요."`.
-  `custom` with `summary` in `kinds` and no saved `summary_heads` -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`.
+  (면담·인터뷰), `call` (통화·상담), the ten added after 1.7.0 (next section), or an own form: `custom` (내 틀) or `t` + 8 hex digits.
+  Anything else -> 400 `"요약 틀이 올바르지 않아요."`.
+  `custom` with `summary` in `kinds` and no saved `summary_heads` -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`; another own form that is
+  not in the list -> 400 `"고른 요약 틀을 찾지 못했어요. 지운 틀일 수 있으니 다른 틀을 골라 주세요."`.
   The form is checked even when `kinds` has no `summary`, but then it changes nothing. 회의록 and 할 일 never use it.
   `/api/start`'s automatic summary (`auto=summary|all`) uses `/api/start`'s `form` (default `meeting`).
 - `ai_job` snapshot adds `"form"`. The job keeps the form, and for `custom` the headings saved when it started.
-- The written 요약 is stored as `docs.summary = {"text", "made", "model", "form", "heads"?}` (`heads` only for `custom`:
-  the headings it was written under). `GET /api/record` returns it as is; records made before this have no `form`
+- The written 요약 is stored as `docs.summary = {"text", "made", "model", "form", "form_name", "heads"?}` (`heads` only for own forms:
+  the headings it was written under; `form_name`: the name of the form then, so it can be told after the form was renamed or deleted; missing in older records). `GET /api/record` returns it as is; records made before this have no `form`
   (read as `meeting`). Re-making the 요약 with another form replaces the whole entry, as re-making always did.
   Editing the text by hand (`/api/record/save` `docs`) keeps `form`.
 - `meeting`: exactly the earlier prompt and assembly (direct prompt for short scripts; for long ones digest +
@@ -591,6 +595,62 @@ was put to sleep while answering never restarts documents or re-asks the questio
   요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
   same form; the resume call sends `&form=`. A transcription cut off by sleep restarts with its whole `/api/start`
   query (`job_inflight.q`), `form` included, and its automatic 요약 writes `ai_inflight.form` like any other.
+
+## Own summary forms (틀 관리) — added after 1.7.0, VERSION not bumped
+- Built-in forms (`SUMMARY_FORM_NAMES`, `FORM_SPECS`; ids are stored in records and never change): `meeting`, `lecture`, `interview`, `call`, and new `weekly` 주간 회의,
+  `one_on_one` 1:1 면담, `client` 고객 미팅, `talk` 인터뷰, `class` 강의·수업, `brainstorm` 브레인스토밍, `project` 프로젝트 점검, `phone` 전화 통화, `seminar` 세미나·발표,
+  `training` 교육·온보딩. The prompts of the first four are unchanged.
+- An own form: `{"id", "name" (1-30 chars, not the name of another form), "heads": [as summary_heads, may be []], "ask": "" or up to 600 chars}`; `heads` or `ask` must be there. At most 10.
+- Stored in the settings as `summary_forms`. The one own form of earlier versions is the form with id `custom`: its headings stay in `summary_heads` only, so
+  `form=custom` and `POST /api/settings {"summary_heads"}` keep working and the old form shows up first in the list as "내 틀" without any conversion step.
+  (That POST answers 400 with the "10개까지" text when it would add an eleventh form.) `/api/settings` itself does not show `summary_forms`.
+
+### GET /api/forms
+`{"built": [{"id", "name", "heads"}], "forms": [<own form>], "max": 10}`.
+### POST /api/forms/save   `{"id"?, "name", "heads", "ask"}`   (no `id`: a new form)
+### POST /api/forms/delete   `{"id"}`
+### POST /api/forms/restore   the `removed` object of a delete (puts the form back with the same id in the same place)
+All three answer 200 with the `GET` view plus `"ok": true` and `"form"` (save, restore) or `"removed": {<own form>, "at": <place>}` (delete). 400 with a Korean text
+(name missing/too long/taken, nothing filled in, too many, bad headings, `ask` too long, bad JSON), 404 `"그 틀을 찾지 못했어요. 이미 지웠을 수 있어요."`. Bodies up to 64 KB.
+Summaries already made are not touched by any of them.
+
+### How the instructions (`ask`) are used
+- `form_wish(ask)`: a block `[모양에 대한 부탁]` … `[모양에 대한 부탁 끝]` after the summary request (before `[쓰는 언어]`), followed by rules: it is about the shape of the text only, it is not
+  part of the recording, and it changes none of the rules (only what the text says, nothing made up, the given headings, stamps as they are). A line in it that looks like the
+  end of a block is taken out. `""` adds nothing at all, so without instructions every request is byte for byte what it was (`t/test_templates.py`).
+- Short scripts: part of the one request. An own form without headings uses the layout of `meeting`.
+- Long scripts: the summary is put together by the program from the notes, so it is shown once more in pieces of whole headings (`wish_pieces`, `AI_WISH_CHARS` = 1600) and the
+  model rewrites each in the wished shape (`shape_summary`, `prompt_wish`). A piece whose headings come back different is kept as it was; stamps that were not in it are removed.
+- `| … |` rows with a `|---|` line under the first one are drawn as a table on the page and in the shared HTML file.
+- Web: `S.web_shape_summary` is the awaited twin; `lib.js` `knownForm` knows the ids.
+
+## Transcribing a record again (다시 받아쓰기) — added after 1.7.0, VERSION not bumped
+### POST /api/start?again=<record id>&lang=&quality=&vocab=&speakers=&level=   (no body)
+Same checks, answers and job as a normal start; every other parameter is ignored. The words from the user's material (`terms`) are the record's own.
+404 `"기록을 찾지 못했어요."`; 400 `"문서는 다시 받아쓸 수 없어요."`, `"보관한 녹음 파일이 없어서 다시 받아쓸 수 없어요."`. The job shows `"again": <record id>` and the record's title as `filename`.
+- The record changes only when the job ends `done` (`replace_transcript`): script, segments, `lang`, `quality`, `engine`, `level`, speaker names and voices are the new ones; title, date, folder,
+  star, memo, people, `terms`, documents and the kept audio stay. Bookmarks go to the paragraph that starts at that time, else the one being spoken then. Cancel, error or a killed program: the record file is untouched.
+- What was replaced is kept in the record as `prev` (one level, `VERSION_KEYS`; not the audio, never exported). `GET /api/record` shows only
+  `"prev": {"at", "undone": bool, "chars", "speakers", "lang", "quality", "engine"}` or `null`, and `"lang"`.
+- Documents and answers made from another transcript than the present one carry `"stale": true` in `GET /api/record` (`docs.<kind>`, `asks[]`; missing = not stale). On disk they have
+  `ver`, the version tag of the transcript they were made from; the record has the present one. A new transcript with exactly the same text makes nothing stale. Translations, quiz and slides use their own `src` as before.
+- While it runs: `/api/record/delete` and the two calls below answer 409 for that record.
+### POST /api/record/again/undo?id=
+Swaps the present transcript with the kept one (bookmarks, speaker names and corrections go with each) and returns the record view; `prev.undone` tells which one is kept now. Calling it again swaps back.
+400 `"되돌릴 이전 글이 없어요."`, 404, 409 (this record is being transcribed, split by speaker or written about).
+### POST /api/record/again/drop?id=
+Forgets the kept one. Returns the record view.
+### Web version
+`backend.js` takes the sound out of the browser's store (`audioGet(<record id>)`) and hands it to the engine; nothing is stored twice. A tab that was put to sleep starts the same request again by itself
+(`job_inflight` holds only the query). A closed tab or browser leaves the record as it was and nothing is offered, as for a normal transcription.
+
+## Languages of the recording — added after 1.7.0, VERSION not bumped
+- `LANG_NAMES` (35 codes: ko, en, ja, zh, then by Korean name) plus `auto`. `langs` in `/api/state` lists what each `quality` can take: Whisper all of them, Cohere `COHERE_LANGS` (14).
+  `auto` is there when the engine can find the language itself; not for Whisper on the web (`WHISPER_AUTO = False`). The page has the same table (`LANG_LIST`).
+- `/api/start` with a pair that does not fit is not refused: `fit_engine(lang, quality)` picks the first of `accurate`, `cohere`, `fast` that can, and the job has the reason in
+  `"engine_note"` (`""` otherwise), e.g. `"Cohere는 태국어를 알아듣지 못해서 ‘정확하게’로 받아써요."`. The page does the same before sending (`fitEngine`) and keeps the engine the user wanted. Codes outside the table -> 400.
+- Word hints with Hangul are not passed to Whisper for the languages added here (`merge_hotwords`). Documents are written in the record's `doc_lang` whatever was spoken.
+- A question in Korean about a script in another language shares no letters with it; then excerpts spread over the whole script are read (`ask_spread`) instead of answering "not found".
 
 ## Translated copies (번역본) — added after 1.4.1, VERSION not bumped
 
@@ -650,7 +710,7 @@ A record can hold the text of a document (PDF or plain-text file) instead of a r
 
 ### POST /api/doc/start   (JSON body)
 `{"name": "<title>", "filename"?: "<original file name>", "folder"?: "", "pages": [{"n": 1, "text": "..."}, ...],
-  "auto": "none"|"summary", "form"?: "meeting"|"lecture"|"interview"|"call"|"custom"}`
+  "auto": "none"|"summary", "form"?: <id of a summary form>}`
 - `n`: page number, whole number, strictly increasing (left out -> position from 1). `text`: the page's text; line breaks
   are kept, a blank line separates paragraphs. Pages without text are allowed (scanned pages) but count as pages.
 - Title = `name` with a trailing `.pdf` / `.txt` / `.md` removed (`문서` when empty). `filename` defaults to `name` when it
@@ -662,7 +722,7 @@ A record can hold the text of a document (PDF or plain-text file) instead of a r
   more than `DOCREC_MAX_PAGES` = 500 pages `"문서는 500쪽까지 올릴 수 있어요."`; more than `DOCREC_MAX_CHARS` = 800,000 characters
   (sum of page texts) or a body over 8 MB `"문서가 너무 길어요. 800,000자까지 올릴 수 있어요."`; bad JSON / bad `pages` / bad `n`
   `"문서 내용이 올바르지 않아요."`; bad `auto` or `form` `"설정이 올바르지 않아요."`; unknown folder `"그런 폴더가 없어요."`;
-  `custom` form with `auto: "summary"` and no saved headings `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`. Host/Origin checked as everywhere.
+  an own form that is not there with `auto: "summary"`: the same texts as `/api/ai/start`. Host/Origin checked as everywhere.
 
 ### Record
 - On disk: `"source": "doc"`, `"pages": <page count>`, `"duration": 0`, `"audio": ""`, no `engine`/`quality`.

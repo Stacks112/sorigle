@@ -159,6 +159,14 @@ def answer_for(prompt):
         m = re.search(MARK, part) or re.search(MARK, prompt)
         extra = " [p.999]" if "[p." in part else ""     # 문서: 없는 쪽도 하나 섞는다
         return "견적서는 금요일까지 다시 보내기로 했어요. %s\n- 다음 회의는 월요일이에요. [9:59:59]%s\n" % (m.group(0) if m else "", extra)
+    if "[정리한 글]" in prompt and "바람에 맞는 모양으로" in prompt:     # 엮은 요약을 부탁한 모양으로: 소제목마다 표 ('망가진 답'을 부탁하면 소제목을 바꾼 답)
+        part = prompt.split("[정리한 글]", 1)[1].split("[정리한 글 끝]", 1)[0]
+        out = ["표로 고쳤습니다."]
+        for sec in part.strip().split("## ")[1:]:
+            head, lines = sec.split("\n", 1)
+            out += ["## " + ("엉뚱한 소제목" if "망가진 답" in prompt else head), "| 내용 | 시각 |", "|---|---|"]
+            out += ["| %s | [9:59:59] |" % l.lstrip("- ").replace("|", "/") for l in lines.strip().split("\n")] + [""]
+        return "\n".join(out) + "\n"
     if "소제목은 아래에 적힌 것만" in prompt:     # 요약 틀: 적힌 소제목마다 한 줄 (마지막 소제목은 비우고, 없는 소제목 하나와 녹음보다 늦은 시각을 섞는다)
         ask = prompt.split("소제목은 아래에 적힌 것만", 1)[1]
         heads = re.findall(r"^## (.+)$", ask, re.M)
