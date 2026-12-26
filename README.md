@@ -12,7 +12,7 @@
 - (1.3.1) 다시 듣는 동안 지금 나오는 **문장**에 배경색이 따라가고, 문장을 누르면 그 문장부터 재생 (문장 시각은 저장된 조각 시각으로 어림)
 - 요약·회의록·담당자별 할 일: PC 안의 무료 AI(Ollama + 공개 모델)로 작성
 - (1.3.1) **AI 프로그램 설치하기** 단추: Ollama 공식 설치 파일을 내려받아 서명을 확인하고 조용히 설치한 뒤 기본 모델까지 받음. 안 되면 "직접 설치하기"로 안내. **윈도우에서 한 번도 돌려 보지 못했음** (`t/test_install.py` 와 화면 시험은 가짜 설치로 흐름만 확인)
-- 내 기록 표(검색, 별표, 폴더), 단어장(이름·전문 용어를 더 잘 알아듣게), 밝은/어두운 화면 (1.3.1 부터 흑백 테마, 밝은 화면이 기본)
+- 내 기록 표(검색, 골라 보기, 별표, 폴더, 여러 기록 고르기), 단어장(이름·전문 용어를 더 잘 알아듣게), 밝은/어두운 화면 (1.3.1 부터 흑백 테마, 밝은 화면이 기본)
 - 내보내기: `.txt`, `.srt`
 - (1.4.1 뒤) **PDF로 저장**: 내보내기 메뉴에서 스크립트·요약·회의록·할 일을 브라우저의 인쇄 창으로 저장(프린터를 ‘PDF로 저장’으로 고름). 숨겨 둔 인쇄용 상자(`#print-view`)를 채우고 `@media print` 로 그것만 흰 바탕에 검은 글씨로 찍음. 라이브러리 없음
 - (1.4.1 뒤) **책갈피**: 스크립트 줄 오른쪽 끝의 표시로 줄에 책갈피를 꽂고, ‘책갈피만 보기’로 그 줄만 봄. 줄의 시작 시각(초)으로 기록에 저장(`/api/record/mark`, 최대 500개). 글을 고쳐 그 시각의 줄이 없어지면 책갈피도 지워짐
@@ -63,6 +63,9 @@
 - (1.7.0 뒤, 버전은 그대로) **한 줄만 말한 사람 바꾸기**: 스크립트의 말한 사람 표시를 누르면 `이 줄만 다른 사람으로`(있는 사람이나 새 사람)와 `이 사람의 모든 줄`(이름 바꾸기)을 고릅니다. 한 줄만 바꾼 것은 되돌릴 수 있고, 내보낸 파일과 AI가 읽는 글에도 들어갑니다(`/api/record/line-speaker`). 기억한 목소리는 건드리지 않습니다.
 - (1.7.0) **끊긴 글 이어서 만들기**: 요약·회의록·할 일을 만드는 중에 프로그램이나 PC, 브라우저가 꺼지면 다음에 열 때 홈과 그 기록의 요약·회의록·할 일 탭 맨 위에서 ‘이어서 만들까요?’라고 묻습니다(`기록/_unfinished_docs.json`, 설치판과 웹판이 같은 코드). 스스로 시작하지 않고, `이어서 만들기`는 보통의 만들기와 같은 요청이라 이미 읽어 둔 단계 다음부터 합니다. 클라우드 AI로 만들던 것이면 받아쓴 글이 다시 구글로 나간다고 먼저 알리고, 그사이 키를 지웠으면 기기 안의 AI로 이어 갑니다. 웹판에서 탭이 둘일 때는 만들고 있는 탭이 끝나거나 닫힐 때까지 다른 탭에서 묻지 않습니다(`web/README.md`). API 는 `docs/BACKEND_CONTRACT.md` "Unfinished documents". 시험: `t/test_ai_unfinished.py`, `uitest/run_resume_offer.js`, `web/test/backend.test.mjs`, `web/test/lib.test.js`.
 - (1.7.0) **클라우드 AI (선택)**: 본인의 무료 키로 요약·회의록·할 일을 구글 Gemini 로 만드는 선택지. 기본은 늘 기기 안의 AI입니다. 아래 "클라우드 AI" 참고.
+- (1.7.0 뒤, 버전은 그대로) **기록 안의 글까지 찾기**: 내 기록의 찾기 칸이 제목뿐 아니라 받아쓴 글 전체·요약·회의록·할 일·메모·참석자·파일 이름을 찾고, 어느 칸의 몇 분에 나왔는지 앞뒤 글과 함께 보여 줍니다. 누르면 그 자리로 열립니다. 한글은 띄어쓰기를 가리지 않고(`회의 록` = `회의록`), 낱말이 여럿이면 모두 나온 기록만 찾습니다. 찾을 글은 메모리에 두고 바뀐 기록만 다시 읽습니다(`find_records`, 한 시간 남짓 되는 지어낸 기록 300개에서 처음 1초, 그다음은 0.1초 안쪽). API 는 `docs/BACKEND_CONTRACT.md` "Finding and picking records". 시험: `t/test_find.py`, `uitest/run_find_select.js`, `web/test/backend.test.mjs`. **실제 브라우저에서 한글을 치는 동안의 느낌과, 웹판에서 기록이 많을 때 처음 찾는 데 걸리는 시간은 확인하지 못했습니다.**
+- (1.7.0 뒤, 버전은 그대로) **골라 보기**: 내 기록에서 만든 날(오늘·이번 주·이번 달·직접 고르기), 종류(녹음 파일·바로 녹음·문서), 요약이 있는지로 골라 봅니다. 찾기·폴더·중요 표시와 함께 쓰이고, 켜 둔 조건은 하나씩 빼거나 `모두 지우기`로 지웁니다. 창을 닫으면 잊습니다. 바로 녹음한 것은 파일 이름이 `.webm` 으로 끝나는지로 가리므로, 밖에서 가져온 `.webm` 파일도 바로 녹음으로 나옵니다. 시험: `uitest/run_find_select.js`. **실제 휴대폰의 날짜 고르는 창은 확인하지 못했습니다.**
+- (1.7.0 뒤, 버전은 그대로) **여러 기록을 한꺼번에**: 내 기록의 `선택`을 누르고 여러 기록을 골라 폴더로 옮기기, 중요 표시, 휴지통으로 옮기기(바로 되살리기), `글 한꺼번에 받기`(기록마다 스크립트·요약·회의록·할 일을 글 파일로 담은 zip, 200개까지)를 합니다. Shift 를 누르고 고르면 그 사이가 모두 골라지고 Esc 로 끝냅니다. 도중에 안 된 기록이 있으면 까닭과 함께 알립니다. API 는 `docs/BACKEND_CONTRACT.md` "Finding and picking records". 시험: `t/test_batch.py`, `uitest/run_find_select.js`, `web/test/backend.test.mjs`. **윈도우 탐색기에서 zip 의 한글 이름이 보이는 모양, 실제 브라우저의 내려받기, 휴대폰 앱의 공유 창, 360px 화면에서 아래 막대의 모양은 확인하지 못했습니다.**
 
 아직 없는 것: 유튜브 링크 받아쓰기.
 
@@ -98,7 +101,7 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 251개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 252개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_find.py, test_batch.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 342개 중 341개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
@@ -134,6 +137,9 @@ venv/bin/python -I t/test_ask.py                      # 질문 탭: 조각 고�
 venv/bin/python -I t/test_askall.py                   # 모든 기록에 묻기: 여러 기록에서 고르기, 표시 다듬기, 목록, API (21개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_memo_title.py               # 메모 반영과 AI 제목: 부탁, 제목 규칙, API (22개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_askall.py                   # 모든 기록에 묻기: 여러 기록에서 고르기, 표시 다듬기, 목록, 기록 없이 묻기, 이어서 묻기, API (30개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_find.py                     # 내 기록에서 찾기: 띄어쓰기, 여러 낱말, 어느 칸의 몇 분인지, 고치고 지운 뒤, 기록 300개의 빠르기, API (22개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_batch.py                    # 여러 기록을 한꺼번에: 옮기기·중요 표시·휴지통, 도중에 안 될 때, zip 의 내용과 이름, API (15개, api_test2.sh 안에서도 돎)
+node uitest/run_find_select.js                        # 기록 안의 글까지 찾기, 골라 보기, 여러 기록 고르기와 zip(기록 파일을 직접 만들어 열고, 화면 날짜를 2026-12-16 으로 고정): 84개
 venv/bin/python -I t/test_rewrite.py                  # 보낼 글: 읽힐 글, 답 다듬기, 저장, API (12개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_cloud.py                    # 클라우드 AI: 모델 고르기, 한도에 걸렸을 때, 키가 새지 않는지 (가짜 구글, 28개, api_test2.sh 안에서도 돎)
 node uitest/run_cloud.js                              # 클라우드 AI 화면: 키 넣기, 고르기, 기본으로 쓰기, 기기 안의 AI가 없는 PC (가짜 구글): 37개

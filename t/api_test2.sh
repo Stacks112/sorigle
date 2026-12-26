@@ -475,6 +475,16 @@ TPT=$($PY -I -B "$ROOT/t/test_people_trash.py" 2>&1)
 echo "$TPT" | grep -E '(FAIL|ERROR)' | head -5
 check "test_people_trash.py all passed" "$(echo "$TPT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== finding inside the records (t/test_find.py)"
+TFD=$($PY -I -B "$ROOT/t/test_find.py" 2>&1)
+echo "$TFD" | grep -E '(FAIL|ERROR)' | head -5
+check "test_find.py all passed" "$(echo "$TFD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== several records at once: move, star, trash, zip (t/test_batch.py, fake AI)"
+TBT=$($PY -I -B "$ROOT/t/test_batch.py" 2>&1)
+echo "$TBT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_batch.py all passed" "$(echo "$TBT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
