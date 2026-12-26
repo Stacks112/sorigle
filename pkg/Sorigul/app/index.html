@@ -800,6 +800,11 @@
     .records { grid-template-columns: 176px minmax(0, 1fr); }
     .rmain { padding: 24px 16px; }
     .page { padding: 24px 20px 32px; }
+    /* 창이 좁으면 기록 목록의 이름 칸이 모자란다: 폴더 칸을 접고, 요약·회의록 표시는 제목 아랫줄로 내린다 */
+    .rtable col.c-fold { width: 0 !important; }
+    .rtable th.fold, .rtable td.fold { padding-left: 0; padding-right: 0; overflow: hidden; color: transparent; }
+    .namecell .ttl { flex-wrap: wrap; gap: 4px 8px; }
+    .namecell .ttl b { flex: 0 0 100%; }
   }
   @media (max-width: 760px) {
     .newgrid, .starts { grid-template-columns: 1fr; }
@@ -1220,7 +1225,7 @@
           </div>
           <p class="note find-note hidden" id="find-note" role="status"></p>
           <table class="rtable" id="rec-table">
-            <colgroup><col><col style="width:84px"><col style="width:100px"><col style="width:112px"><col style="width:48px"></colgroup>
+            <colgroup><col><col style="width:84px"><col class="c-fold" style="width:100px"><col style="width:112px"><col style="width:48px"></colgroup>
             <thead><tr>
               <th scope="col">이름</th><th scope="col">길이</th><th scope="col" class="fold">폴더</th>
               <th scope="col" id="th-created" aria-sort="descending"><button type="button" id="sort-created">만든 날 <span id="sort-arrow">↓</span></button></th>
