@@ -3373,7 +3373,9 @@ CLOUD_MIN_OUT = 8192        # 큰 AI는 생각하는 데에도 토큰을 쓰므�
 CLOUD_TRIES = 5             # 한 부탁에 써 보는 모델 수
 CLOUD_THINK = "low"         # 글 정리는 깊이 생각할 일이 아니다. 낮추면 첫 글자가 훨씬 빨리 나온다
 CLOUD_BUSY_SEC = 6.0        # 붐빈다는 답에 같은 모델로 한 번 더 해 보기 전에 쉬는 시간
-CLOUD_REST = 600            # 붐비거나 답이 늦었던 모델은 이만큼(초) 뒤로 미룬다
+CLOUD_REST = 600            # 붐비거나 답이 늦었던 모델은 이만큼(초) 쉬게 둔다
+CLOUD_DAY_REST = 6 * 3600   # 하루 한도를 다 쓴 모델은 이만큼
+CLOUD_FIRST_MAX = 150.0     # 글이 길수록 첫 글자가 늦게 나온다: 2,000자에 1초씩 더 기다리되 이만큼까지만
 CLOUD_WAITS = 6             # 무료 한도 때문에 기다렸다 다시 하는 횟수
 CLOUD_WAIT_SEC = 20.0       # 얼마나 기다릴지 알려 주지 않았을 때
 CLOUD_WAIT_MAX = 65.0
@@ -3386,9 +3388,9 @@ try:
 except ValueError:
     CLOUD_WAIT_SCALE = 1.0
 try:
-    CLOUD_FIRST = max(0.05, float(os.environ.get("SORIGUL_CLOUD_FIRST", "120")))   # 이만큼(초) 지나도 답이 시작되지 않으면 다음 모델로
+    CLOUD_FIRST = max(0.05, float(os.environ.get("SORIGUL_CLOUD_FIRST", "45")))   # 이만큼(초) 지나도 답이 시작되지 않으면 다음 모델로
 except ValueError:
-    CLOUD_FIRST = 120.0
+    CLOUD_FIRST = 45.0
 
 CLOUD_NO_KEY = "클라우드 AI를 쓰려면 설정의 ‘클라우드 AI’에서 구글의 무료 키를 먼저 넣어 주세요."
 CLOUD_KEY_ODD = "키의 모양이 올바르지 않아요. 구글에서 만든 키를 빠짐없이 그대로 붙여 넣어 주세요."
@@ -3405,8 +3407,8 @@ CLOUD_WAIT_NOTE = "구글의 무료 한도 때문에 잠깐 기다리는 중이�
 CLOUD_BUSY_NOTE = "구글의 AI가 붐벼서 잠깐 기다리는 중이에요."
 CLOUD_SWAP_NOTE = "구글의 AI가 붐벼서 다른 모델로 다시 하는 중이에요."
 
-# 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 잘 된 모델, 생각의 깊이를 못 정하는 모델, 붐비거나 늦었던 모델(언제)
-_cloud = {"models": None, "limits": {}, "good": "", "plain": set(), "tired": {}}
+# 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 생각의 깊이를 못 정하는 모델, 쉬게 둔 모델(언제까지. 못 쓰는 모델은 끝없이)
+_cloud = {"models": None, "limits": {}, "plain": set(), "rest": {}}
 
 
 def cloud_base():
@@ -3452,7 +3454,7 @@ def save_cloud_key(key):
 
 
 def cloud_forget():
-    _cloud.update(models=None, limits={}, good="", plain=set(), tired={})
+    _cloud.update(models=None, limits={}, plain=set(), rest={})
 
 
 def cloud_default(d=None):
@@ -3664,8 +3666,22 @@ def cloud_listed(data):
     return ids
 
 
+def cloud_order(models):
+    """써 볼 차례: 새 flash 둘, 가벼운 것(lite) 하나, 그다음 flash, 그다음 lite, 나머지.
+    구글이 붐빌 때에는 새 flash 가 몇 분씩 답을 시작하지 않아도 가벼운 모델은 바로 답한다."""
+    solid = [m for m in models if "flash" in m and not m.endswith("-latest")]
+    flash, lite = [m for m in solid if "lite" not in m], [m for m in solid if "lite" in m]
+    first = flash[:2] + lite[:1] + flash[2:3] + lite[1:2]
+    return first + [m for m in models if m not in first]
+
+
+def cloud_first(chars):
+    """답이 시작되기를 기다려 주는 시간(초)."""
+    return min(max(CLOUD_FIRST_MAX, CLOUD_FIRST), CLOUD_FIRST + chars / 2000.0)
+
+
 def cloud_candidates(job):
-    """이번 부탁에 써 볼 모델들: 이미 잘 된 것, 설정에서 고른 것, 목록에서 고른 차례."""
+    """이번 부탁에 써 볼 모델들: 설정에서 고른 것, 목록에서 고른 차례. 쉬게 둔 모델은 뒤로 (빨리 깨는 것부터)."""
     if _cloud["models"] is None:
         try:
             status, data = cloud_call(job, "GET", "/v1beta/models?pageSize=1000")
@@ -3679,10 +3695,10 @@ def cloud_candidates(job):
             if str(e) in (CLOUD_BAD_KEY, CLOUD_NO_KEY):
                 raise
     fixed = cloud_view()["model"]
-    ids = [_cloud["good"], "" if fixed == "auto" else fixed] + (_cloud["models"] or [CLOUD_MODEL_FALLBACK])
-    ids, now = list(dict.fromkeys(x for x in ids if x)), time.time()
-    rested = [x for x in ids if now - _cloud["tired"].get(x, -CLOUD_REST) >= CLOUD_REST]     # 방금 붐비거나 늦었던 모델은 뒤로
-    return (rested + [x for x in ids if x not in rested])[:CLOUD_TRIES]
+    ids = ["" if fixed == "auto" else fixed] + cloud_order(_cloud["models"] or [CLOUD_MODEL_FALLBACK])
+    ids, now, rest = list(dict.fromkeys(x for x in ids if x)), time.time(), _cloud["rest"]
+    ready = [x for x in ids if rest.get(x, 0) <= now]
+    return (ready + sorted((x for x in ids if x not in ready), key=lambda x: rest[x]))[:CLOUD_TRIES]
 
 
 def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
@@ -3710,6 +3726,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                 job.set(text="".join(got["text"]))
 
     tried, waits, boost, busy = 0, 0, 1, 0
+    first = cloud_first(len(system) + sum(len(p.get("text") or "") for c in contents for p in c.get("parts") or []))
     while True:
         model = models[tried]
         limit = _cloud["limits"].get(model)
@@ -3720,7 +3737,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
             gen["thinkingConfig"] = {"thinkingLevel": CLOUD_THINK}
         got.update(text=[], finish="", blocked=False, error=None)
         status, data = cloud_call(job, "POST", "/v1beta/models/%s:streamGenerateContent?alt=sse" % model, {
-            "system_instruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}, on_line, first=CLOUD_FIRST)
+            "system_instruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}, on_line, first=first)
         job.set(note="")
         if status == 200 and got["error"]:      # 답을 흘려보내다가 알린 오류
             data = got["error"]
@@ -3737,6 +3754,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                 _cloud["plain"].add(model)
                 continue
             if why in ("next", "zero", "day"):      # 무료 한도는 모델마다 따로다
+                _cloud["rest"][model] = time.time() + CLOUD_DAY_REST if why == "day" else float("inf")
                 tried += 1
                 if tried >= len(models):
                     raise UserError(CLOUD_QUOTA if why == "day" else CLOUD_NO_MODEL)
@@ -3752,7 +3770,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                     job.set(note="")
                 continue
             if why in ("busy", "slow"):         # 계속 붐비거나 답이 시작되지 않는다: 다음 모델로
-                _cloud["tired"][model] = time.time()
+                _cloud["rest"][model] = time.time() + CLOUD_REST
                 tried, busy = tried + 1, 0
                 if tried >= len(models):
                     raise UserError(CLOUD_BUSY)
@@ -3780,7 +3798,6 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
             raise UserError(CLOUD_EMPTY)
         if not got["finish"]:       # 끝났다는 말이 없이 끊긴 답은 쓰다 만 글이다
             raise UserError(CLOUD_CUT)
-        _cloud["good"] = model
         job.cloud_model = model
         return text
 
