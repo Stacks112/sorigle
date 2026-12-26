@@ -386,7 +386,21 @@ audio is missing or has another size are dropped. One entry per file (same name 
 - `POST /api/unfinished/drop?id=` -> 200 `{"ok": true, "jobs": [...]}`; removes the entry and the kept audio. 409 for the running job.
 On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume: it keeps the whole
 `/api/start` query and sends the same one again).
-- 1.7.0: `GET /api/unfinished` also returns `"docs"`; see the next section.
+- 1.7.0: `GET /api/unfinished` also returns `"docs"`, and later `"recs"`; see the next sections.
+
+## Recordings that could not be transcribed (받아쓰지 못한 녹음; both builds) — after 1.7.0
+A sound made with the page's own recorder exists nowhere else, so it survives a failed or cancelled job. The page starts such a job with
+`/api/start?...&live=1` (also kept in `START_KEYS`). `job` in `/api/state` has `"kept": true` when it ended in `error`/`cancelled` and the sound was kept
+(set before the status). Never for uploaded files, never for `again`.
+- `GET /api/unfinished` -> `"recs": [{"id", "name", "created", "why"}]`: at most the newest failed one (installed). `why` is the text the user saw. Not listed in `jobs`.
+- `GET /api/unfinished/sound?id=` -> the sound (as `/api/record/audio`: Range, type by file name); 404 unknown id.
+- `POST /api/unfinished/resume?id=` starts it again with the same options (as above; the entry goes while the job runs and comes back, with the new job's id, if it fails again).
+- `POST /api/unfinished/drop?id=` throws it away; the answer then also has `"recs"`.
+- Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). A newer failure removes the older one.
+  Not counted in the five of the cut-off ones.
+- Web (`backend.js`, same addresses): the tab's mark `job_inflight:<slot>` in localStorage gets `failed`, the sound stays under `__inflight__:<slot>`, the tab takes a new slot. Also listed:
+  a `live` recording whose tab closed while transcribing (its slot lock is free), including after a reload of the same tab; a tab that was put to sleep still restarts by itself.
+  With no room for the sound it is listed in that tab only and closing the tab asks. If transcription succeeded but the sound could not be stored with the record, the recording stays listed too.
 
 ## Unfinished documents (끝내지 못한 글 만들기: 요약·회의록·할 일; both builds) — 1.7.0
 While a documents job (`run_ai_job`, started by hand or by "받아쓴 뒤 자동으로") runs, `기록/_unfinished_docs.json` holds
@@ -395,7 +409,8 @@ While a documents job (`run_ai_job`, started by hand or by "받아쓴 뒤 자동
 (done, error, cancelled), before that status is set. Asking, translating, quizzes, slides, texts to send and titles write nothing.
 Newest first, five at most. A new job on the same record leaves of the older entry only the kinds it does not make itself.
 A note that cannot be written never stops the job. Nothing restarts by itself.
-- `GET /api/unfinished` -> `"docs": [{"id", "rid", "title", "kinds", "model", "form", "doc_lang", "cloud", "cloud_gone", "done", "total", "created"}]`.
+- `GET /api/unfinished` -> `"docs": [{"id", "rid", "title", "kinds", "model", "form", "doc_lang", "cloud", "cloud_gone", "done", "total", "created"[, "refs"]}]`
+  (`refs`: how many reference files the record has, only when there are any; the page then says that they go to Google too).
   Empty while any AI job runs. Left out: records that are gone or in the trash (they come back when restored) and entries with nothing left to write.
   - `kinds`: what is still missing. A document whose `made` is earlier than `created` is the old text of a re-make and counts as missing (as
     `missingDocs` in `web/lib.js`); one edited by hand after `created` does not, so continuing never overwrites it.
@@ -874,7 +889,8 @@ that record alone, so solving, editing, exporting and clearing need nothing new.
   (its `t` is a time in **that** record). Results of one record have neither key.
 - `GET /api/record`: `quiz.sources` / `slides.sources` = `[{"id", "title", "exists"}]` (today's titles; `id` is `""` and `exists` false for a record that was deleted or is
   not on this device), items keep `from`. `stale` is also true when the text of another source changed; a deleted one does not make it stale.
-- A record file (`/api/record/export`) keeps the entries, but on import only their titles stay.
+- A record file (`/api/record/export`) says only how many there were: `"sources": [{"title": <this record>}, {}, …]` (`file_made`; no ids, titles or text hashes of other
+  records). After an import those have `"title": "기록", "exists": false, "unnamed": true`. Files exported before 2026-12-26 still carry titles, which are shown.
 - Slides: the title slide is `<title> 외 N개 기록` with the first and last date and the titles of the records.
 
 ## Slide draft (슬라이드 초안) — added after 1.4.1, VERSION not bumped

@@ -53,6 +53,9 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   if (!await until(async () => (await fetch(base + "/api/ping")).ok, 15000)) { console.log("FAIL server did not start"); process.exit(1); }
   const server = async p => (await fetch(base + p)).json();
   await fetch(base + "/api/vocab", { method: "POST", body: JSON.stringify({ words: ["초록받침"] }) });
+  const send = async (p, o) => (await fetch(base + p, { method: "POST", body: JSON.stringify(o) })).json();
+  await send("/api/forms/save", { name: "없어질 틀", ask: "짧게", heads: ["정한 것"] });
+  const goneForm = (await server("/api/forms")).forms.slice(-1)[0].id;
   const html = await (await fetch(base + "/")).text(), errors = [];
 
   async function open(o) {
@@ -162,8 +165,10 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   // 고칠 것이 접힌 곳에 있으면 펴서 보인다
   quality("cohere"); $("btn-start").click();
   check("dialog: a refusal about a folded choice unfolds it", vis("new-error") && vis("quality"), $("new-error").textContent);
-  quality("accurate"); set("use-vocab", false); set("use-level", false); set("auto", "summary"); set("auto-form", "custom"); $("new-adv-btn").click(); $("btn-start").click();
-  check("dialog: so does a missing form", vis("auto-form") && d.activeElement === $("auto-form") && /소제목/.test($("new-error").textContent));
+  quality("accurate"); set("use-vocab", false); set("use-level", false); set("auto", "summary"); set("auto-form", goneForm); $("new-adv-btn").click();
+  // 예전에는 소제목을 적지 않은 ‘내 틀’(custom)을 화면이 막고 그 칸을 폈다. 틀 관리가 생긴 뒤로 목록에는 있는 틀만 나오므로, 없는 틀은 그사이 다른 창에서 지운 때뿐이다: 서버가 거절하고 창을 다시 열어 까닭을 보인다
+  await send("/api/forms/delete", { id: goneForm }); $("btn-start").click();
+  check("dialog: so does a missing form", await until(() => vis("dlg-new") && vis("new-error"), 5000) && /요약 틀을 찾지 못했어요/.test($("new-error").textContent) && $("drop").classList.contains("has"), $("new-error").textContent);
   set("auto-form", "meeting"); set("auto", "none");
 
   // ================================================================ 받아쓰는 화면

@@ -212,10 +212,10 @@ class Kept(unittest.TestCase):
         rec = dict(s.load_record(A), quiz=self.entry(), slides=slides)
         back = s.read_record_file(json.loads(json.dumps(s.record_file(rec))))
         self.assertNotIn(B, json.dumps(back, ensure_ascii=False))                                          # 다른 기기의 기록 번호는 뜻이 없다
-        self.assertEqual(back["quiz"]["sources"], [{"title": "1강"}, {"title": "2강"}])
+        self.assertEqual(back["quiz"]["sources"], [{"title": "1강"}, {"title": ""}])                              # 다른 기록의 제목도 나가지 않는다 (t/test_export_leaks.py)
         v, w = s.record_quiz(back), s.record_slides(back)
         self.assertEqual([it.get("from") for it in v["items"]], [None, 1, None, 1])
-        self.assertEqual((v["level"], v["stale"], v["sources"][1]), ("hard", False, {"id": "", "title": "2강", "exists": False}))
+        self.assertEqual((v["level"], v["stale"], v["sources"][1]), ("hard", False, {"id": "", "title": "기록", "exists": False, "unnamed": True}))
         self.assertEqual((w["items"][0]["notes"], w["stale"], len(w["sources"])), ("노트\n둘째 줄", False, 2))
 
 

@@ -199,8 +199,10 @@ async def web_run_job(job):
                 os.remove(job.path)
             except OSError:
                 pass
+        # 마이크로 녹음한 것이 안 됐거나 멈췄으면 녹음은 backend.js 가 맡아 둔다 (설치판의 keep_failed 와 같은 뜻: 화면이 다시 받아쓰기와 저장을 보인다)
+        job.kept = bool(job.live and not job.again and job.status in ("error", "cancelled"))
         try:
-            BRIDGE.jobEnded()      # 탭이 잠들었다 깼을 때 다시 시작하려고 맡아 둔 녹음을 치운다
+            BRIDGE.jobEnded(job.status, job.error or "")      # 탭이 잠들었다 깼을 때 다시 시작하려고 맡아 둔 녹음을 치운다
         except Exception:
             pass
         _persist()

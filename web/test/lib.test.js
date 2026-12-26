@@ -436,10 +436,40 @@ function covers(ws, total) {
     L.filesDirty({}, { [rec]: same }) && L.filesDirty({ [rec]: seen(1, same) }, {}) && !L.filesDirty({ [rec]: cut(1) }, {}) && L.filesDirty({ [rec]: cut(1) }, { [rec]: same }));
   check("files: which names belong to a record", L.isRecordFile(rec) && L.isRecordFile(bin) && L.isRecordFile(snd) && !L.isRecordFile(list) && !L.isRecordFile("") && !L.isRecordFile("20261226-101010-abcdeg.json"));
 
-  check("old layout: taken when the new store has nothing", L.legacyStep(rec, undefined, 100) === "take");
-  check("old layout: over when the new store has the same or newer", L.legacyStep(rec, at(1, 100), 100) === "done" && L.legacyStep(rec, at(1, 200), 100) === "done");
-  check("old layout: taken when a tab of the old version wrote something newer", L.legacyStep(rec, at(1, 100), 200) === "take" && L.legacyStep(list, dead(1, 100), 200) === "take");
-  check("old layout: a deleted record is not taken again", L.legacyStep(rec, dead(1, 100), 200) === "done" && L.legacyStep(bin, dead(1, 100), 200) === "done");
+  // ---- 예전 저장소에서 한 번만 옮기기. (다 옮겼다는 표시가 있으면 legacyStep 을 부르지도 않는다: backend.test.mjs)
+  const copy = (rev, t, size = 10) => ({ rev, t, size, old: true });
+  check("old layout: taken when the new store has nothing", L.legacyStep(rec, undefined, 100, 10) === "take" && L.legacyStep("_vocab.json", undefined, 100, 10) === "take");
+  check("old layout: over when the new store has the same or newer", L.legacyStep(rec, at(1, 100), 100, 10) === "done" && L.legacyStep(rec, at(1, 200), 100, 10) === "done" && L.legacyStep(rec, copy(1, 100), 100, 10) === "done");
+  check("old layout: what the new build has written is never replaced, however new the old file is", L.legacyStep(rec, at(1, 100), 200, 10) === "done" && L.legacyStep("_vocab.json", at(1, 100), 200, 99) === "done" && L.legacyStep("_settings.json", at(3, 100), 9e15, 5) === "done");
+  check("old layout: an untouched copy of an unfinished move follows the old file", L.legacyStep(rec, copy(1, 100), 200, 10) === "take" && L.legacyStep(rec, copy(1, 100), 100, 11) === "take" && L.legacyStep(list, copy(1, 200), 100, 10) === "take");
+  check("old layout: nothing deleted here is taken again, neither records nor lists", L.legacyStep(rec, dead(1, 100), 200, 10) === "done" && L.legacyStep(bin, dead(1, 100), 200, 10) === "done" && L.legacyStep(list, dead(1, 100), 200, 10) === "done");
+  // 옮기지 못해 예전 저장소의 사본으로 도는 동안 (base.old)
+  const left = m => ({ rev: 0, t: 100, mark: m, old: true });
+  check("old copy in use: left alone, written when edited, marked when deleted", step(rec, left(same), undefined, same) === "" && step(rec, left(same), undefined, edit) === "put" && step(rec, left(same), undefined, undefined) === "tomb");
+  check("old copy in use: the same copy moved by another tab is no news", step(rec, left(same), copy(1, 100), same) === "" && step(rec, left(same), copy(1, 100), edit) === "put" && step(rec, left(same), copy(1, 100), undefined) === "tomb");
+  check("old copy in use: a newer text of another tab is", step(rec, left(same), at(2, 300), same) === "load" && step(rec, left(same), at(2, 300), undefined) === "load" && step(rec, left(same), dead(2, 300), same) === "drop");
+  check("old copy in use: is not something to save", !L.filesDirty({ [rec]: left(same) }, { [rec]: same }) && L.filesDirty({ [rec]: left(same) }, { [rec]: edit }) && L.dirtyUnits({ [rec]: left(same) }, { [rec]: same }).length === 0);
+
+  // ---- 자리가 모자랄 때 하나씩
+  const R2 = "20261226-090000-aaaaaa";
+  check("one by one: a record goes with all its files, a list by itself", [rec, bin, snd].every(n => L.unitOf(n) === R) && L.unitOf(list) === list && L.unitOf("") === "");
+  check("one by one: deletes first, then the newest edit", L.dirtyUnits({ [list]: seen(1, same), [R2 + ".json"]: seen(1, same), "gone.json": seen(1, same) }, { [rec]: m(3, 500), [list]: m(4, 900), [R2 + ".json"]: m(5, 700), "x.tmp": same }).join() === ["gone.json", list, R2, R].join(),
+    L.dirtyUnits({ [list]: seen(1, same), [R2 + ".json"]: seen(1, same), "gone.json": seen(1, same) }, { [rec]: m(3, 500), [list]: m(4, 900), [R2 + ".json"]: m(5, 700) }));
+  check("one by one: a record moved to the trash is one thing", L.dirtyUnits({ [rec]: seen(1, same) }, { [bin]: edit }).join() === R && L.dirtyUnits({ [rec]: seen(1, same) }, { [rec]: same }).length === 0 && L.dirtyUnits({ [rec]: cut(1) }, {}).length === 0);
+  check("copy check: the same bytes give the same value, one changed byte another", L.quickHash(new Uint8Array([1, 2, 3])) === L.quickHash(new Uint8Array([1, 2, 3])) && L.quickHash(new Uint8Array([1, 2, 3])) !== L.quickHash(new Uint8Array([1, 2, 4])) && L.quickHash(new Uint8Array([0])) !== L.quickHash(new Uint8Array([0, 0])) && L.quickHash(new TextEncoder().encode("a")) === 0xe40c292c);
+  check("old store's mark", L.oldMark({ n: 3, t: 5 }) === "3:5" && L.oldMark({ n: 3, t: 6 }) !== L.oldMark({ n: 3, t: 5 }) && L.oldMark(null) === "");
+  check("room for old sounds: some is left for texts", L.roomFor({ quota: 1e9, usage: 5e8 }, 1e8) && !L.roomFor({ quota: 1e9, usage: 9e8 }, 5e6) && L.roomFor(null, 1e12) && L.roomFor({}, 1e12));
+  check("why a save failed", L.saveWhy({ name: "QuotaExceededError" }) === "room" && L.saveWhy(new Error("Quota exceeded")) === "room" && L.saveWhy({ name: "UnknownError" }) === "other" && L.saveWhy(null) === "other");
+  const tt = L.troubleText;
+  check("notice: nothing to say, nothing said", tt() === "" && tt({ why: "room" }) === "");
+  check("notice: what is not saved, what closing does, what to do", /^저장 공간이 모자라서 .*저장하지 못했어요/.test(tt({ why: "room", files: true })) && /이 탭을 닫으면/.test(tt({ why: "room", files: true })) && ["휴지통", "지워서 자리를", "내보내기"].every(x => tt({ why: "room", files: true }).includes(x)));
+  check("notice: old records not moved, a sound not kept, another reason", /예전 기록을 새 자리에 저장하지 못했어요. 기록은 예전 자리에 그대로 있고/.test(tt({ why: "room", old: true })) && /녹음 소리를 보관하지 못했어요. 받아쓴 글은 그대로/.test(tt({ why: "room", sound: true })) && !/공간/.test(tt({ why: "other", files: true })));
+  // ---- 받아쓰지 못한 녹음
+  const K = (id, t, more, q) => ({ id, mark: Object.assign({ q: q === undefined ? "name=x&live=1&lang=ko" : q, t }, more) }), ids = (l, st, me) => L.keptList(l, st, me).map(x => x.id).join();
+  check("kept recordings: only what came from the microphone", L.liveOf("a=1&live=1") && L.liveOf("live=1") && L.liveOf("/x?live=1&b") && !L.liveOf("live=10") && !L.liveOf("alive=1") && !L.liveOf() && ids([K("a", 5, { failed: "x" }, "name=f")], null, "me") === "");
+  check("kept recordings: failed ones, and those whose tab is gone, newest first", ids([K("a", 5, { failed: "" }), K("b", 9), K("c", 7)], { held: [] }, "me") === "b,c,a");
+  check("kept recordings: not one that is being transcribed, nor this tab's own running one", ids([K("a", 5), K("b", 9), K("me", 8)], { held: [{ name: L.SLOT_LOCK + "a" }] }, "me") === "b" && ids([K("a", 5, { failed: "x" })], { held: [{ name: L.SLOT_LOCK + "a" }] }, "me") === "");
+  check("kept recordings: without locks only those that say why", ids([K("a", 5), K("b", 9, { failed: "x" }), { id: "z", mark: null }], null, "me") === "b");
 
   const now = new Date(2026, 11, 26, 12, 0, 0).getTime();
   check("sounds: kept while the record has its placeholder", !L.soundOver(R, { [snd]: at(1, 1) }, now) && !L.soundOver(R, { [snd]: at(1, 1), [rec]: dead(2, 1) }, now));

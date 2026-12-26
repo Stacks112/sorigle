@@ -109,6 +109,17 @@ def plain(text):
 
 
 class Files(unittest.TestCase):
+    def test_numbers_too_large_for_a_list(self):
+        """목록 번호로 쓸 수 없는 큰 수(날짜, 문서 번호)로 시작하는 줄은 적힌 그대로의 문단이다. 워드의 번호는 32767 까지다."""
+        body = s._WxBody()
+        body.markdown("20261226. 화분 회의\n99999999999999999999) 문서 번호\n32768. 넘는 수\n0. 영부터\n32767. 끝까지 되는 수\n3. 셋부터\n4. 넷")
+        d = Docx(self, s.docx_file("제목", [], "요약", body))
+        got = [(text, num and d.start(num[0])) for style, text, num in d.paras() if style in ("", "ListParagraph")]
+        self.assertEqual(got, [("20261226. 화분 회의", None), ("99999999999999999999) 문서 번호", None), ("32768. 넘는 수", None), ("0. 영부터", None),
+                               ("끝까지 되는 수", 32767), ("셋부터", 3), ("넷", 3)])
+        starts = re.findall(r'startOverride w:val="(\d+)"', d.z.read("word/numbering.xml").decode("utf-8"))
+        self.assertTrue(starts and all(1 <= int(x) <= 32767 for x in starts), starts)
+
     def open(self, rec, kind, trans=False):
         data, name = s.record_docx(rec, kind, trans)
         return Docx(self, data), name

@@ -10,7 +10,9 @@ const later = (f) => setImmediate(f);
 const err = (name, msg) => Object.assign(new Error(msg || name), { name });
 
 class Storage {      // 브라우저 하나의 저장소
-  constructor() { this.dbs = new Map(); this.refuse = null; this.writes = []; }
+  // refuse(저장소, 열쇠, 값): 참이면 그 쓰기를 자리가 모자란다고 거절한다. full(트랜잭션): 참이면 다 받아 놓고 끝낼 때(commit) 거절한다 (진짜 브라우저는 이럴 때가 많다).
+  // broken: 열리지 않는 데이터베이스의 이름들
+  constructor() { this.dbs = new Map(); this.refuse = null; this.full = null; this.broken = new Set(); this.writes = []; }
   // 탭 하나가 보는 indexedDB. tab.dead 이면 그 탭의 일은 거기서 멈추고, 끝내지 못한 트랜잭션은 취소된다
   factory(tab) { return { open: (name, version) => this._open(tab || {}, String(name), version) }; }
 
@@ -19,6 +21,7 @@ class Storage {      // 브라우저 하나의 저장소
     const say = (h, type) => { if (!tab.dead && typeof req[h] === "function") req[h]({ type, target: req, preventDefault() {} }); };
     const go = () => {
       if (tab.dead) return;
+      if (this.broken.has(name)) { req.error = err("UnknownError", "Internal error opening backing store"); say("onerror", "error"); return; }
       let db = this.dbs.get(name);
       const fresh = !db, want = version || (db ? db.version : 1);
       if (db && want < db.version) { req.error = err("VersionError"); say("onerror", "error"); return; }
@@ -104,6 +107,7 @@ class Tx {
   _end(ok, silent) {
     if (this.over) return;
     this.over = true;
+    if (ok && this.mode === "readwrite" && this.storage.full && this.storage.full(this)) { ok = false; this.error = err("QuotaExceededError", "no space at commit"); }
     if (ok && this.mode !== "readonly") this.scope.forEach((n) => { this.db.stores.get(n).data = this.view.get(n); });
     this.db.txs = this.db.txs.filter((t) => t !== this);
     if (!silent) { this._say(ok ? "oncomplete" : "onabort", ok ? "complete" : "abort"); if (this.done) this.done(ok); }
@@ -124,6 +128,7 @@ class Tx {
       get: (k) => this._ask(() => copy(map().get(k))),
       getAll: () => this._ask(() => sorted().map((k) => copy(map().get(k)))),
       getAllKeys: () => this._ask(sorted),
+      count: () => this._ask(() => map().size),
       put: (v, k) => {
         write(); v = copy(v);
         return this._ask(() => {
@@ -134,9 +139,9 @@ class Tx {
       delete: (k) => { write(); return this._ask(() => { map().delete(k); this.storage.writes.push([this.db.name, name, k, "delete"]); }); },
       indexNames: { contains: (n) => this.db.stores.get(name).indexes.has(n) },
       createIndex: (n) => { this.db.stores.get(name).indexes.add(n); },
-      index: (path) => ({ openKeyCursor: () => {      // 그 칸이 있는 것만, 칸의 차례대로
+      index: (path) => ({ openKeyCursor: (_range, dir) => {      // 그 칸이 있는 것만, 칸의 차례대로 (dir 이 "prev" 면 거꾸로)
         let list = null, i = 0;
-        const next = () => { list = list || sorted().filter((k) => map().get(k)[path] !== undefined).sort((a, b) => map().get(a)[path] - map().get(b)[path]); return i < list.length ? { key: copy(map().get(list[i])[path]), primaryKey: list[i], continue: () => { i++; this.reqs.push({ req, op: next }); } } : null; };
+        const next = () => { list = list || sorted().filter((k) => map().get(k)[path] !== undefined).sort((a, b) => (map().get(a)[path] - map().get(b)[path]) * (dir === "prev" ? -1 : 1)); return i < list.length ? { key: copy(map().get(list[i])[path]), primaryKey: list[i], continue: () => { i++; this.reqs.push({ req, op: next }); } } : null; };
         const req = this._ask(next);
         return req;
       } }),

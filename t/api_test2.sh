@@ -380,6 +380,16 @@ TU=$($PY -I -B "$ROOT/t/test_unfinished.py" 2>&1)
 echo "$TU" | grep -E '(FAIL|ERROR)' | head -5
 check "test_unfinished.py all passed" "$(echo "$TU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== recordings that could not be transcribed (t/test_kept_recording.py)"
+TKR=$($PY -I -B "$ROOT/t/test_kept_recording.py" 2>&1)
+echo "$TKR" | grep '^RESULT:'
+check "test_kept_recording.py all passed" "$(echo "$TKR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== nothing of other records in the file of one (t/test_export_leaks.py)"
+TEL=$($PY -I -B "$ROOT/t/test_export_leaks.py" 2>&1)
+echo "$TEL" | grep '^RESULT:'
+check "test_export_leaks.py all passed" "$(echo "$TEL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== transcribing a record again (t/test_again.py, server killed and started again)"
 TG=$($PY -I -B "$ROOT/t/test_again.py" 2>&1)
 echo "$TG" | grep -E '(FAIL|ERROR)' | head -5

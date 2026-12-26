@@ -1124,13 +1124,16 @@
   /**
    * 파일 하나를 어떻게 할지. base: 이 탭이 마지막으로 맞춘 판 { rev, gone, mark } (없으면 처음 보는 파일), store: 저장소에 있는 것 { rev, t, gone },
    * local: 지금 이 탭의 파일 { ino, t, size } (없으면 지워졌거나 없던 것).
+   * base.old 는 자리가 모자라 아직 옮기지 못한 예전 저장소의 사본 { rev: 0, t, mark, old: true }: 고치지 않았으면 그대로 두고(옮기는 일은 따로 한다),
+   * 고치면 쓰고, 지우면 지웠다고 적는다 (다음에 옮길 때 되살아나지 않게). 그사이 다른 탭이 옮긴 같은 사본(store.old)은 새 글이 아니다.
    * 돌려주는 값: "" 그대로 | "put" 저장소에 쓰기 | "tomb" 지웠다고 적기 | "load" 저장소에서 읽어 오기 | "drop" 이 탭에서도 지우기 | "note" 판 번호만 맞추기 |
    * "forget" 양쪽에 다 없으니 잊기 (filePlan 에는 "undo" 도 있다)
    */
   function fileStep(name, base, store, local) {
-    if (!store) return local ? "put" : base ? "forget" : "";      // 저장소에 표시조차 없다: 지운 것이 아니라 잃은 것이므로 이 탭에 있으면 다시 쓴다
     var mine = base ? (base.gone ? !!local : !sameMark(local, base.mark)) : !!local;
-    var theirs = !base || base.rev !== store.rev;
+    if (!store && base && base.old) return !mine ? "" : local ? "put" : "tomb";
+    if (!store) return local ? "put" : base ? "forget" : "";      // 저장소에 표시조차 없다: 지운 것이 아니라 잃은 것이므로 이 탭에 있으면 다시 쓴다
+    var theirs = !base || (base.rev !== store.rev && !(base.old && store.old && base.t === store.t));
     if (!mine) return !theirs ? "" : store.gone ? (local ? "drop" : "note") : "load";
     if (!theirs) return local ? "put" : "tomb";
     // 두 탭이 서로 모르고 바꿨다: 나중에 고친 쪽이 남는다. 다만 지운 기록은 되살리지 않고, 못 본 새 글은 지우지 않는다
@@ -1165,14 +1168,68 @@
     return Object.keys(local).some(function (n) { return !/\.tmp$/.test(n) && !(base[n] && !base[n].gone && sameMark(base[n].mark, local[n])); }) ||
       Object.keys(base).some(function (n) { return !base[n].gone && !local[n]; });
   }
+  /** 한꺼번에 저장하지 못했을 때 따로 저장하는 단위: 기록 하나(딸린 파일까지. 지우기는 여러 파일을 함께 바꾸므로), 그 밖에는 파일 하나. */
+  function unitOf(name) { name = String(name || ""); return isRecordFile(name) ? name.split(".")[0] : name; }
+  /** 저장할 것이 있는 단위들의 차례: 지우기만 하는 것부터(자리가 생긴다), 그다음은 방금 고친 것부터(작은 고침이 큰 파일에 막히지 않게). */
+  function dirtyUnits(base, local) {
+    var at = {};
+    function note(n, t) { var u = unitOf(n); at[u] = Math.max(at[u] === undefined ? -1 : at[u], t); }
+    Object.keys(local).forEach(function (n) { if (!/\.tmp$/.test(n) && !(base[n] && !base[n].gone && sameMark(base[n].mark, local[n]))) note(n, local[n].t); });
+    Object.keys(base).forEach(function (n) { if (!base[n].gone && !local[n]) note(n, -1); });
+    return Object.keys(at).sort(function (a, b) { return (at[a] < 0 ? 0 : 1) - (at[b] < 0 ? 0 : 1) || at[b] - at[a] || (a < b ? -1 : 1); });
+  }
+  // ---- 예전 저장소(IDBFS)에서 옮기기. 한 번만, 한쪽으로만 옮긴다: 다 옮겼다는 표시(저장소 "#" 의 moved)가 있으면 예전 저장소에서는 아무것도 가져오지 않는다.
   /**
-   * 예전 저장 모양(파일 이름 전체가 열쇠이고 { timestamp, mode, contents })에 남아 있는 파일 하나를 어떻게 할지.
-   * store: 새 저장소에 있는 것 (없으면 undefined), t: 예전 것을 고친 때. "take" 옮긴다 | "done" 새 저장소에 같거나 더 새 것이 있으니 치워도 된다
+   * 아직 다 옮기지 못했을 때, 예전 저장소에 남아 있는 파일 하나를 어떻게 할지. store: 새 저장소에 있는 것 (없으면 undefined), t·size: 예전 것을 고친 때와 크기.
+   * "take" 옮긴다 | "done" 그대로 둔다. 새 저장소에 이미 있으면 새것이 이긴다. 옮기다 끊긴 사본(store.old: 그 뒤로 아무도 고치지 않은 것)만
+   * 예전 것이 그사이 달라졌을 때 다시 가져온다.
    */
-  function legacyStep(name, store, t) {
+  function legacyStep(name, store, t, size) {
     if (!store) return "take";
-    if (store.gone && isRecordFile(name)) return "done";
-    return t > store.t ? "take" : "done";
+    return !store.gone && store.old && (store.t !== t || store.size !== size) ? "take" : "done";
+  }
+  /** 옮긴 것이 예전 것과 같은지 보는 값 (FNV-1a, 32비트). 크기와 함께 견준다. */
+  function quickHash(bytes) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
+    return h >>> 0;
+  }
+  /** 예전 저장소의 지문 { n: 파일 수, t: 가장 늦게 고친 때 } 를 한 줄로. 옮긴 때의 것과 다르면 예전 판의 페이지가 그 뒤에 무언가 바꾼 것이다. */
+  function oldMark(m) { return m ? (Number(m.n) || 0) + ":" + (Number(m.t) || 0) : ""; }
+  /** 예전 녹음을 새 저장소로 하나 더 옮겨도 글을 저장할 자리가 남는지. est: navigator.storage.estimate() 의 답 (모르면 해 본다). */
+  var SOUND_SPARE = 100 * 1048576;
+  function roomFor(est, size) {
+    if (!est || !(Number(est.quota) > 0)) return true;
+    return Number(est.quota) - (Number(est.usage) || 0) - (Number(size) || 0) >= SOUND_SPARE;
+  }
+  /** 저장하지 못한 까닭: "room" 자리가 모자람, "other" 그 밖. */
+  function saveWhy(e) { return /quota/i.test(String(e && (e.name || "") + " " + (e.message || "")) || "") ? "room" : "other"; }
+  /**
+   * 저장하지 못한 것이 있는 동안 띄우는 알림의 글. o: { why: "room" | "other", files: 저장하지 못한 것이 있는지, old: 예전 기록을 새 자리로 옮기지 못했는지,
+   * sound: 녹음 소리를 보관하지 못했는지 }. 알릴 것이 없으면 "".
+   */
+  function troubleText(o) {
+    o = o || {};
+    if (!o.files && !o.old && !o.sound) return "";
+    var lead = o.why === "other" ? "브라우저 저장소가 받아 주지 않아서 " : "저장 공간이 모자라서 ";
+    var how = o.why === "other" ? "브라우저를 껐다 켜기 전에, 남겨 둘 기록은 ‘내보내기’로 내려받아 두세요. 받아 주면 저절로 다시 저장해요."
+      : "휴지통을 비우고, 필요 없는 기록(녹음도 함께 지워져요)이나 이 기기의 다른 파일을 지워서 자리를 만들어 주세요. 남겨 둘 기록은 ‘내보내기’로 내려받아 두세요.";
+    if (o.files) return lead + "방금 바꾼 것 가운데 일부를 저장하지 못했어요. 이 탭을 닫으면 그만큼 사라져요. " + how + (o.why === "other" ? "" : " 자리가 생기면 저절로 다시 저장해요.");
+    if (o.sound) return lead + "녹음 소리를 보관하지 못했어요. 받아쓴 글은 그대로 있어요. " + how;
+    return lead + "예전 기록을 새 자리에 저장하지 못했어요. 기록은 예전 자리에 그대로 있고 지금처럼 쓸 수 있어요. " + how + " 다음에 열 때 다시 옮겨요.";
+  }
+  var OLD_PAGE = "예전 소리글 페이지가 열려 있었어요. 업데이트한 뒤에 그 페이지에서 만들거나 바꾼 것은 여기로 옮겨지지 않아요. 열어 둔 예전 탭을 모두 닫고 이 페이지를 새로 고쳐 주세요.";
+  // ---- 받아쓰지 못한 녹음: 마이크로 녹음한 것(/api/start 의 live=1)은 받아쓰기가 안 되거나 멈춰도 맡아 둔 채로 다시 받아쓰거나 저장하게 한다
+  function liveOf(q) { return /(^|[?&])live=1(&|$)/.test(String(q || "")); }
+  /**
+   * 화면에 보일 받아쓰지 못한 녹음들, 새것부터. marks: [{ id: 칸(탭의 번호), mark: { q, name, t, failed: 까닭 } }], state: 지금 쥐어진 잠금들(모르면 null), mine: 이 탭의 번호.
+   * 까닭이 적힌 것(하나뿐)과, 받아쓰다가 탭이 닫힌 것. 어느 탭이 아직 받아쓰고 있는 것은 뺀다 (잠금을 모르면 까닭이 적힌 것만).
+   */
+  function keptList(marks, state, mine) {
+    return marks.filter(function (x) {
+      if (!x.mark || !liveOf(x.mark.q) || lockHeld(state, SLOT_LOCK + x.id)) return false;
+      return typeof x.mark.failed === "string" || (!!state && x.id !== mine);
+    }).sort(function (a, b) { return (Number(b.mark.t) || 0) - (Number(a.mark.t) || 0); });
   }
   /**
    * 녹음 소리(id 는 기록의 id)를 지워도 되는지. files: 이름 → { gone } (이 탭이 저장소와 맞춘 것), now: 지금(ms).
@@ -1558,7 +1615,8 @@
     RESUME: RESUME, SUMMARY_FORMS: SUMMARY_FORMS, knownForm: knownForm, againOf: againOf, folderIn: folderIn, withFolder: withFolder, resumePlan: resumePlan, missingDocs: missingDocs,
     DOCS_JOB: DOCS_JOB, docsHeldIn: docsHeldIn, docsOffer: docsOffer,
     SLOT_LOCK: SLOT_LOCK, lockHeld: lockHeld, slotOf: slotOf, slotOver: slotOver, isRecordFile: isRecordFile, sameMark: sameMark, fileStep: fileStep, filePlan: filePlan, filesDirty: filesDirty,
-    legacyStep: legacyStep, soundOver: soundOver,
+    legacyStep: legacyStep, soundOver: soundOver, unitOf: unitOf, dirtyUnits: dirtyUnits, quickHash: quickHash, oldMark: oldMark, roomFor: roomFor, SOUND_SPARE: SOUND_SPARE,
+    saveWhy: saveWhy, troubleText: troubleText, OLD_PAGE: OLD_PAGE, liveOf: liveOf, keptList: keptList,
     WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };
 });
