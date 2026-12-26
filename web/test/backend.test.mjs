@@ -729,6 +729,64 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   [r1, r2, r3].forEach((x) => req("POST", "/api/record/delete?id=" + x));
 }
 
+// ---- 녹음하면서 누른 책갈피: 시작할 때의 물음(query)에 실려 와서, 받아쓴 글의 문단에 맞춰진다
+{
+  const start = async (extra) => {
+    const url = "/api/start?name=" + encodeURIComponent("책갈피 녹음.webm") + "&lang=ko&quality=fast&speakers=auto&auto=" + extra;
+    const s0 = req("POST", url, new Uint8Array([120]));
+    ok(s0.code === 200, "marks: start accepted " + s0.text);
+    const d = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "marks job");
+    req("POST", "/api/reset");
+    return req("GET", "/api/record?id=" + d.job.record_id).json;
+  };
+  const a = await start("&marks=1,2.5,9.1,15.9");
+  ok(a.times.map((t) => t[0]).join() === "0,4,8,12", "marks: four paragraphs to land on " + JSON.stringify(a.times));
+  ok(JSON.stringify(a.marks) === "[0,8,12]", "marks: pressed times land on the paragraph being spoken, two in one paragraph become one " + JSON.stringify(a.marks));
+  // 탭이 잠들었다 깨면 backend.js 는 적어 둔 물음을 그대로 다시 보낸다 → 책갈피도 그대로다 (물음이 그대로인지는 lib.test.js 가 본다)
+  const b = await start("&marks=1,2.5,9.1,15.9");
+  ok(b.id !== a.id && JSON.stringify(b.marks) === JSON.stringify(a.marks), "marks: starting again with the stashed query keeps the bookmarks");
+  const c = await start("");
+  ok(JSON.stringify(c.marks) === "[]", "marks: none without the setting");
+  for (const bad of ["x", "-3", "1;2", "nan"]) {
+    const r = req("POST", "/api/start?name=a.webm&marks=" + encodeURIComponent(bad), new Uint8Array([120]));
+    ok(r.code === 400 && /설정이 올바르지 않아요/.test(r.json.error), "marks: refused: " + bad + " " + r.text);
+  }
+  const off = req("POST", "/api/record/mark?id=" + a.id + "&t=8&on=0");
+  ok(off.code === 200 && JSON.stringify(off.json.marks) === "[0,12]", "marks: they are ordinary bookmarks afterwards");
+  [a, b, c].forEach((x) => req("POST", "/api/record/delete?id=" + x.id));
+}
+
+// ---- 이 줄만 다른 사람으로 바꾸기, 되돌리기
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (url, o) => req("POST", url, J(o), "application/json");
+  voiceStub = { voices: [[0.9, 0.1, 0, 0], [0, 0.1, 0.95, 0]], voice_model: "web/test/v1" };
+  ok(req("POST", "/api/start?name=line.m4a&lang=ko&quality=fast&speakers=auto", new Uint8Array([120])).code === 200, "line: start");
+  const d = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "line job");
+  req("POST", "/api/reset"); voiceStub = null;
+  const id = d.job.record_id;
+  const onDisk = () => JSON.parse(new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + id + ".json")));
+  const srt = () => req("GET", "/api/record/srt?id=" + id).text;
+  const v0 = req("GET", "/api/record?id=" + id).json, srt0 = srt(), voices0 = JSON.stringify(onDisk().spk_voices);
+  const lines = v0.script.split("\n"), at = lines.findIndex((l) => l.startsWith("[00:04]"));
+  const from = +/참석자 (\d)/.exec(lines[at])[1], to = 3 - from;
+  let r = post("/api/record/line-speaker", { id, line: at, text: lines[at], n: to });
+  ok(r.code === 200 && r.json.line_speaker === to, "line: moved to the other speaker " + r.text.slice(0, 200));
+  const l1 = r.json.script.split("\n");
+  ok(l1[at] === lines[at].replace("참석자 " + from, "참석자 " + to) && l1.every((l, i) => i === at || l === lines[i]), "line: only that one line changed: " + l1[at]);
+  ok(srt() !== srt0 && srt().split("참석자 " + to).length === srt0.split("참석자 " + to).length + 1, "line: the subtitles follow for that one sentence only");
+  ok(JSON.stringify(onDisk().spk_voices) === voices0 && !/spk_undo|vecs/.test(r.text), "line: the remembered-voice data is untouched and nothing internal is sent");
+  r = post("/api/record/line-speaker/undo", { id });
+  ok(r.code === 200 && r.json.script === v0.script && srt() === srt0, "line: undo puts the script and the subtitles back");
+  ok(post("/api/record/line-speaker/undo", { id }).code === 400, "line: nothing more to undo");
+  r = post("/api/record/line-speaker", { id, line: at, text: lines[at], name: "한빛나" });
+  ok(r.code === 200 && r.json.line_speaker === 3 && r.json.script.split("\n")[at].startsWith("[00:04] 한빛나: ") && r.json.speakers === 3, "line: a new person can be made for one line " + r.text.slice(0, 200));
+  ok(req("GET", "/api/record/text?id=" + id + "&ts=1").text.includes("한빛나"), "line: the text export carries the new name");
+  ok(post("/api/record/line-speaker", { id, line: at, text: lines[at], n: to }).code === 400, "line: a line that has changed since is refused, not guessed");
+  ok(post("/api/record/line-speaker", { id: "20200101-000000-abcdef", line: 0, text: "x", n: 1 }).code === 404, "line: unknown record");
+  req("POST", "/api/record/delete?id=" + id);
+}
+
 // ---- 문서 기록 (문서 분석): /api/doc/start 도 같은 길로 들어오고, 소리 저장은 하지 않는다
 {
   const J = (o) => new TextEncoder().encode(JSON.stringify(o));

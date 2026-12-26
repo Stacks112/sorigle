@@ -58,6 +58,9 @@
   - **끊긴 받아쓰기 이어서 하기**: 받아쓰는 중에 프로그램이나 PC 가 꺼지면 다음에 열 때 홈에서 묻습니다(`기록/_unfinished.json`, 녹음은 `runtime/work/`). 스스로 다시 시작하지 않고, 이어서 하면 같은 선택지로 처음부터 받아씁니다. 여러 파일을 넣었을 때는 받아쓰던 파일 하나만 남습니다. 웹판은 예전처럼 `web/backend.js` 가 합니다. API 는 `docs/BACKEND_CONTRACT.md` "Unfinished transcription".
   - **끝나면 알림 받기**: 설정의 스위치(기본은 꺼짐). 20초 넘게 걸린 일이 끝났을 때 다른 창을 보고 있으면 시스템 알림을 한 번 보냅니다(`doneTick`). 웹판의 알림은 그대로 `web/backend.js` 에 있습니다.
 - (1.6.0) **설치판 1.6.0**: 1.5.0 뒤에 `sorigul.py`·`index.html` 에 넣은 것(위의 `(1.6.0)` 항목 모두)을 설치판 zip 에 담고 `VERSION` 을 1.6.0 으로 올렸습니다. 모두 설치판 서버(가짜 Whisper·가짜 Ollama)와 jsdom 화면으로 시험했고, 웹판 전용 코드(`web/`)에 기대는 것은 없습니다. 화면은 `http://127.0.0.1:<포트>/` 로 열어서 복사와 브라우저 알림에 필요한 조건(보안 컨텍스트)에 맞습니다. 윈도우에는 파이썬이 쓸 시간대 자료가 없어서 일정 파일은 서울·도쿄 같은 여름 시간 없는 곳만 바르게 바꿉니다(`t/test_events.py` 가 자료가 없는 모습으로 시험). 함께 고친 것: 윈도우에서 다른 곳이 잠깐 연 파일은 바꿔 놓거나 지우지 못하므로 1초쯤 다시 해 보고(`file_retry`), 지운 기록의 녹음은 화면이 바로 놓아줍니다(`releaseAudio`; 놓지 않으면 휴지통을 비워도 녹음이 남을 수 있음). **윈도우에서 돌려 보지는 못했습니다.** 웹판에만 있는 것: 위 1.5.0 항목에 적은 것과 ‘홈 화면에 추가’.
+- (1.7.0 뒤, 버전은 그대로) **눌러서 바로 녹음**: 홈의 `지금 녹음하기`나 일정의 `녹음 시작`을 누르면 기억해 둔 설정으로 바로 녹음을 시작합니다. 옆의 톱니바퀴(`녹음 설정`)에서 마이크, 언어, 정확도(Cohere 포함), 말한 사람 나누기와 사람 수, 폴더, 받아쓴 뒤 만들 글과 요약 틀을 고릅니다. 처음에는 파일 받아쓰기에서 마지막에 쓴 설정을 따라가고, 녹음 설정에서 하나라도 바꾸면 따로 기억합니다(`localStorage` 의 `sorigul.recOptions`). 두 곳이 보내는 값은 `startOpts` 하나가 만들어서 서로 달라지지 않습니다. 엔진이나 폴더, 고른 마이크가 없으면 있는 것으로 하고 한 줄로 알립니다.
+- (1.7.0 뒤, 버전은 그대로) **녹음하면서 책갈피**: 녹음하는 동안 `책갈피` 단추나 Ctrl+B 를 누르면 그때 말하고 있던 문단에 책갈피가 꽂힙니다(`/api/start` 의 `marks`, `snap_marks`). 마지막 것은 뺄 수 있고, 받아쓰기가 끊겼다가 이어져도 남습니다.
+- (1.7.0 뒤, 버전은 그대로) **한 줄만 말한 사람 바꾸기**: 스크립트의 말한 사람 표시를 누르면 `이 줄만 다른 사람으로`(있는 사람이나 새 사람)와 `이 사람의 모든 줄`(이름 바꾸기)을 고릅니다. 한 줄만 바꾼 것은 되돌릴 수 있고, 내보낸 파일과 AI가 읽는 글에도 들어갑니다(`/api/record/line-speaker`). 기억한 목소리는 건드리지 않습니다.
 - (1.7.0) **끊긴 글 이어서 만들기**: 요약·회의록·할 일을 만드는 중에 프로그램이나 PC, 브라우저가 꺼지면 다음에 열 때 홈과 그 기록의 요약·회의록·할 일 탭 맨 위에서 ‘이어서 만들까요?’라고 묻습니다(`기록/_unfinished_docs.json`, 설치판과 웹판이 같은 코드). 스스로 시작하지 않고, `이어서 만들기`는 보통의 만들기와 같은 요청이라 이미 읽어 둔 단계 다음부터 합니다. 클라우드 AI로 만들던 것이면 받아쓴 글이 다시 구글로 나간다고 먼저 알리고, 그사이 키를 지웠으면 기기 안의 AI로 이어 갑니다. 웹판에서 탭이 둘일 때는 만들고 있는 탭이 끝나거나 닫힐 때까지 다른 탭에서 묻지 않습니다(`web/README.md`). API 는 `docs/BACKEND_CONTRACT.md` "Unfinished documents". 시험: `t/test_ai_unfinished.py`, `uitest/run_resume_offer.js`, `web/test/backend.test.mjs`, `web/test/lib.test.js`.
 - (1.7.0) **클라우드 AI (선택)**: 본인의 무료 키로 요약·회의록·할 일을 구글 Gemini 로 만드는 선택지. 기본은 늘 기기 안의 AI입니다. 아래 "클라우드 AI" 참고.
 
@@ -95,7 +98,7 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 250개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 251개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 342개 중 341개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
@@ -114,11 +117,14 @@ node uitest/run_events.js                             # 일정 파일 가져오�
 node uitest/run_people.js                             # 사람 목록, 참석자 고르기, 휴지통, 자주 나온 낱말(기록 파일을 직접 만들어 엶, 마이크는 흉내): 52개
 venv/bin/python -I t/test_people_trash.py             # 사람 목록과 참석자 글, 휴지통, API (16개, api_test2.sh 안에서도 돎)
 node uitest/run_inline.js                             # 스크립트 한 줄 고치기와 자막 파일, 요약 언어, 일정 알림(화면의 시각을 옮겨 가며, 마이크와 알림은 흉내, 가짜 AI): 67개
+node uitest/run_recorder.js                           # 눌러서 바로 녹음, 녹음 설정, 마이크 고르기, 녹음하면서 책갈피, 파일 받아쓰기와 같은 값을 보내는지(마이크·화면 공유는 흉내): 75개
+node uitest/run_line_speaker.js                       # 말한 사람 표시의 메뉴: 한 줄만 바꾸기, 새 사람, 되돌리기, 모든 줄 이름 바꾸기(기록 파일을 직접 만들어 엶): 23개
+venv/bin/python -I t/test_line_speaker.py             # 한 줄만 말한 사람 바꾸기와 되돌리기: 조각, 자막, AI가 읽는 글, 목소리 정보가 그대로인지, API (20개, api_test2.sh 안에서도 돎)
 node uitest/run_unfinished.js                         # 작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드(서버를 껐다 켬), 끝나면 알림(알림과 시각은 흉내): 31개
 venv/bin/python -I t/test_level.py                    # 작은 소리 키우기: 웹판과 같은 결과인지(node 필요), 언제 키우는지, 엔진이 받는 소리(가짜 엔진) (17개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_notes_resume.py             # 긴 녹음의 글 만들기가 끊겼을 때 다 읽은 조각 다음부터 이어서 하는지, 결과가 끊기지 않은 것과 같은지 (19개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_long_meeting.py             # 회의가 몇 시간이어도 AI에게 보내는 부탁의 길이가 한도 안인지, 보통 길이에서는 예전과 같은지 (17개, api_test2.sh 안에서도 돎. --sizes 를 붙이면 단계마다 가장 긴 부탁을 표로)
-venv/bin/python -I t/test_unfinished.py               # 끝내지 못한 받아쓰기: 서버를 강제로 끄고 다시 켬, API (8개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_unfinished.py               # 끝내지 못한 받아쓰기: 서버를 강제로 끄고 다시 켬, 녹음하면서 꽂은 책갈피, API (9개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_ai_unfinished.py            # 끝내지 못한 글(요약·회의록·할 일): 서버를 강제로 끄고 다시 켬, 해 둔 단계 다음부터 하는지, 클라우드, API (18개, api_test2.sh 안에서도 돎)
 node uitest/run_resume_offer.js                       # 끊긴 글을 이어서 만들지 묻는 화면: 홈과 기록, 두 단추, 클라우드 글귀(서버를 껐다 켬, 가짜 AI·가짜 구글): 31개
 node uitest/run_phone.js                              # 휴대폰 너비 화면: 1부는 jsdom, 2부는 진짜 브라우저(Playwright 의 크로미움이 있어야 하고, 없으면 실패 1개로 셈)로 크기와 자리를 재고 phone-shots/ 에 사진을 남김
@@ -228,6 +234,8 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
     끊긴 받아쓰기는 리눅스에서 서버를 강제로 끄는 것으로만 시험했고, 윈도우에서 PC 가 꺼졌을 때는 보지 못했습니다. Edge 앱 창에서 끝나면 알림이 실제로 뜨는지, 창을 오래 내려 두었을 때 얼마나 늦는지도 모릅니다.
 22. (1.7.0) 끊긴 글 이어서 만들기: 설치판은 리눅스에서 서버를 강제로 끄는 것으로만, 웹판은 흉내 낸 탭·저장소·잠금으로만 시험했습니다. 윈도우에서 PC 가 꺼졌을 때, 진짜 브라우저의 잠금(Web Locks)과
     탭이 죽었을 때 저장소에 어디까지 남는지는 보지 못했습니다.
+23. (1.7.0 뒤) 눌러서 바로 녹음, 마이크 고르기, 녹음하면서 책갈피는 jsdom 에서 흉내 낸 마이크로만 시험했습니다. 진짜 브라우저에서 허용을 묻는 창이 뜬 채로 화면을 옮겼을 때, 마이크를 뽑고 꽂을 때,
+    브라우저가 마이크 이름을 언제 알려 주는지, Ctrl+B 가 브라우저의 다른 단축키와 겹치지 않는지, 휴대폰에서 단추의 자리는 보지 못했습니다. 책갈피의 시각은 화면이 잰 것이라 녹음 파일의 시각과 조금 어긋날 수 있습니다.
 
 ## 지켜야 할 것
 

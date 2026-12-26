@@ -133,7 +133,7 @@ const MOCK = `
   var hash = (location.hash || "#home").slice(1).split("&");
   var start = hash[0] || "home", light = hash.indexOf("dark") < 0;
   document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
-  try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
+  try { localStorage.removeItem("sorigul.newOptions"); localStorage.removeItem("sorigul.recOptions"); } catch (e) {}
   var now = Date.now() / 1000;
   var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast", summary_heads: [] };
   var vocab = D.words.slice(), folders = D.folders.slice();
@@ -178,7 +178,7 @@ const MOCK = `
       if (bad !== undefined) return json({ error: "'" + bad + "' — 단어는 2자에서 24자 사이로 적어 주세요." }, 400);
       vocab = body.words; return json({ words: vocab, max: 50 }); }
     if (p === "/api/settings") { if (m === "POST") Object.keys(body).forEach(function (k) { settings[k] = body[k]; }); return json(settings); }
-    var r = find(q.get("id") || "");
+    var r = find(q.get("id") || (p.indexOf("/api/record/line-speaker") === 0 && body.id) || "");
     if (p === "/api/record") return r ? json(r) : json({ error: "기록을 찾지 못했어요." }, 404);
     if (p === "/api/record/save" && r) {
       Object.keys(body).forEach(function (k) { if (k === "docs") Object.keys(body.docs).forEach(function (d) { r.docs[d] = { text: body.docs[d] }; }); else r[k] = body[k]; });
@@ -194,6 +194,19 @@ const MOCK = `
         return line.slice(m.length).indexOf(who.name + ": ") === 0 ? m + nm + ": " + line.slice(m.length + who.name.length + 2) : line;
       }).join("\\n");
       who.name = nm; return json(r);
+    }
+    if (p === "/api/record/line-speaker" && r) {      // 한 줄의 말한 사람만 (되돌리기는 바로 앞의 한 번)
+      var ln = r.script.split("\\n"), had = r.speaker_names.filter(function (s) { return String(ln[body.line] || "").replace(/^\\[[0-9:]+\\] /, "").indexOf(s.name + ": ") === 0; })[0];
+      if (ln[body.line] !== body.text || !had) return json({ error: "그 줄을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요." }, 400);
+      var to = r.speaker_names.filter(function (s) { return body.n ? s.n === body.n : s.name === body.name; })[0];
+      r.lineUndo = { script: r.script, names: r.speaker_names.slice() };
+      if (!to) { to = { n: Math.max.apply(null, r.speaker_names.map(function (s) { return s.n; })) + 1, name: body.name }; r.speaker_names.push(to); }
+      ln[body.line] = body.text.replace(had.name + ": ", function () { return to.name + ": "; });
+      r.script = ln.join("\\n"); r.speakers = r.speaker_names.length;
+      return json(Object.assign({}, r, { line_speaker: to.n }));
+    }
+    if (p === "/api/record/line-speaker/undo" && r && r.lineUndo) {
+      r.script = r.lineUndo.script; r.speaker_names = r.lineUndo.names; r.speakers = r.speaker_names.length; r.lineUndo = null; return json(r);
     }
     if (p === "/api/record/mark" && r) {
       var mt = Number(q.get("t")), on = q.get("on") === "1";

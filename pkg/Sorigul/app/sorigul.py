@@ -1081,8 +1081,9 @@ def selfcheck_cohere():
 class Job:
     def __init__(self, filename, path, lang, quality, folder="", memo="", vocab=False, auto="none",
                  hotwords="", speakers="", terms=None, form="meeting", titled=False,
-                 title="", event="", attend=None, people="", doc_lang="", level=False):
+                 title="", event="", attend=None, people="", doc_lang="", level=False, marks=None):
         self.id = uuid.uuid4().hex
+        self.marks = list(marks or [])  # 녹음하면서 책갈피를 꽂은 때(초). 기록을 만들 때 그때의 문단에 맞춘다
         self.level = level        # 작은 소리 키우기 (시험)
         self.level_n = None       # 소리를 키운 조각 수 (None = 켜지 않았거나 키우다 실패함)
         self.doc_lang = doc_lang  # 요약·회의록·할 일을 쓰는 언어 ("" = 설정에 남은 마지막 언어)
@@ -1181,7 +1182,7 @@ UNFINISHED_PATH = RECORDS_DIR / "_unfinished.json"
 UNFINISHED_MAX = 5              # 녹음을 함께 맡아 두므로 많이 쌓지 않는다
 KEEP_UNFINISHED = True          # 웹판은 끈다 (탭이 잠들었을 때 다시 시작하는 일은 web/backend.js 가 한다)
 START_KEYS = ("lang", "quality", "folder", "vocab", "auto", "memo", "title", "titled", "speakers", "terms", "attend", "people",
-              "form", "doc_lang", "event", "level")      # /api/start 의 선택지 가운데 적어 두었다가 그대로 다시 쓰는 것
+              "form", "doc_lang", "event", "level", "marks")      # /api/start 의 선택지 가운데 적어 두었다가 그대로 다시 쓰는 것
 _UNFINISHED_FILE_RE = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,8})?\Z")
 _unfinished_lock = threading.RLock()
 
@@ -1656,6 +1657,8 @@ def new_record(job):
         rec["level"], rec["level_n"] = True, job.level_n        # 작은 소리 키우기를 켰고, 그만큼의 조각을 키웠다
     if job.attend or job.people:
         set_people(rec, job.attend, job.people, fit=True)
+    if job.marks:
+        rec["marks"] = snap_marks(job.marks, rec["segments"])
     voices = getattr(job, "spk_voices", None)
     if voices and speaker_count(rec["segments"]):
         rec["spk_voices"] = voices          # 참석자마다의 목소리 벡터 (이 기기 안에만, 화면에는 보내지 않음)
@@ -2121,21 +2124,21 @@ def split_who(text, names):
 
 
 def script_lines(script, names=()):
-    """스크립트를 줄마다 {"t": 초 또는 None, "rest": 시각을 뗀 글, "who", "body": 이름까지 뗀 글} 로 읽는다.
+    """스크립트를 줄마다 {"t": 초 또는 None, "rest": 시각을 뗀 글, "who", "body": 이름까지 뗀 글, "i": 몇째 줄} 로 읽는다.
     빈 줄 없이 바로 다음 줄에 시각 없이 이어진 글은 앞줄에 잇는다 (문단 안에서 줄만 바꾼 것)."""
     out, blank = [], True
-    for raw in (script or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for i, raw in enumerate((script or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")):
         if not raw.strip():
             blank = True
             continue
         m = _TIMED_LINE_RE.match(raw)
         if m:
             t = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
-            out.append({"t": t, "rest": m.group(4)})
+            out.append({"t": t, "rest": m.group(4), "i": i})
         elif out and not blank:
             out[-1]["rest"] += " " + raw.strip()
         else:
-            out.append({"t": None, "rest": raw.strip()})
+            out.append({"t": None, "rest": raw.strip(), "i": i})
         blank = False
     for x in out:
         x["who"], x["body"] = split_who(x["rest"], names)
@@ -2393,6 +2396,31 @@ def timed_record(rec):
 def script_loose(rec):
     return not is_doc(rec) and bool(timed_record(rec).get("script_edited_loose"))
 
+
+
+def parse_marks(text):
+    """/api/start 의 marks: 책갈피를 꽂은 때(초)들을 쉼표로 이은 글. 올바르지 않으면 None."""
+    out = []
+    for x in (text or "").split(","):
+        if not x.strip():
+            continue
+        try:
+            t = float(x)
+        except ValueError:
+            return None
+        if not 0 <= t <= 360000:
+            return None
+        out.append(t)
+    return out if len(out) <= MAX_MARKS else None
+
+
+def snap_marks(times, segments):
+    """녹음하면서 책갈피를 꽂은 때들을, 그때 말하고 있던 문단의 시작 시각으로 바꾼다 (줄의 책갈피와 같은 모양).
+    말과 말 사이의 조용한 때에 꽂은 것은 더 가까운 문단으로. 한 문단에 여러 번 꽂은 것은 하나가 된다."""
+    paras = build_paragraphs(segments)
+    if not paras:
+        return []
+    return sorted({max(0, int(min(paras, key=lambda p: max(p["start"] - t, t - p["end"], 0))["start"])) for t in times})
 
 
 def set_mark(rid, t, on):
@@ -8589,7 +8617,7 @@ REC_FILE_MAX_SCRIPT = 5000000           # 스크립트의 글자 수 (넘으면 
 REC_FILE_MAX_DOC = 1000000              # 요약·회의록·번역본 하나의 글자 수
 REC_FILE_MAX_TIME = 359999.0            # 시각(초): 99:59:59
 # 내보내지 않는 칸: 이 기기에서만 뜻이 있는 것(id, 녹음 파일 이름), 목소리에서 나온 것, 다시 만들 수 있는 AI 메모, 되돌리기용 옛 글
-REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "digest_part", "notes_part", "todo_part", "fix_undo",
+REC_FILE_SKIP = ("id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "todo_notes", "digest_part", "notes_part", "todo_part", "fix_undo", "spk_undo",
                  "people_ids", "people_was", "people_extra", "trashed")     # 사람 목록과 이어진 참석자: 글로 쓴 people 만 나간다
 _WIN_RESERVED = re.compile(r"^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)", re.I)
 
@@ -10660,6 +10688,103 @@ def rename_speaker(rid, n, name, merge=False):
 
 
 # ----------------------------------------------------------------------------
+# 한 줄의 말한 사람만 바꾸기: 스크립트에서는 그 줄 앞의 이름만, 조각(자막 파일, 담당자 찾기)에서는 그 문단의 조각들의 번호만 바꾼다.
+# 참석자의 이름(spk_names)과 목소리(spk_voices, spk_auto, 기억한 목소리)는 건드리지 않는다. 새 사람에게는 목소리 정보가 없다.
+# 바로 앞의 한 번은 되돌릴 수 있게 "spk_undo" 에 남긴다. 그 뒤에 스크립트가 바뀌었으면 되돌리지 않는다.
+# ----------------------------------------------------------------------------
+LINE_GONE = "그 줄을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요."
+
+
+def silent_speakers(rec):
+    """지금은 한 줄도 없지만 이름이나 목소리가 이 기록에 남아 있는 참석자의 번호들 (하나뿐인 줄을 다른 사람에게 옮겼을 때)."""
+    kept = set()
+    for d in (rec.get("spk_names"), _in_dict(rec.get("spk_voices")).get("vecs")):
+        kept.update(int(k) for k in _in_dict(d) if str(k).isdigit())
+    return sorted(kept - set(speaker_ids(rec.get("segments"))))
+
+
+def set_line_speaker(rid, line, text, n=None, name=None):
+    """스크립트의 line 째 줄(0부터, 지금 글이 text 인 줄)을 참석자 n 이 한 말로 바꾼다. n 이 None 이면 이름이 name 인 새 참석자.
+    (기록, 참석자 번호) 를 돌려준다."""
+    got = [n]
+
+    def change(rec):
+        segs, script = rec.get("segments") or [], rec.get("script") or ""
+        if is_doc(rec) or not speaker_ids(segs):
+            raise UserError("말한 사람을 나눈 기록에서만 바꿀 수 있어요.")
+        raws = script.split("\n")
+        if not 0 <= line < len(raws) or raws[line].rstrip("\r") != text:
+            raise UserError(LINE_GONE)
+        if "script_edited_loose" not in rec:
+            keep_up(rec)                        # 예전 판에서 고친 글은 먼저 조각에 옮긴다
+        names, smap = _names_long_first(rec), dict(_in_dict(rec.get("spk_names")))
+        lines = script_lines(script, names)
+        at = next((x for x in lines if x["i"] == line), None)
+        if at is None or at["who"] is None:
+            raise UserError("그 줄에는 말한 사람 표시가 없어요.")
+        who, ids, silent = got[0], speaker_ids(segs), silent_speakers(rec)
+        if who is not None and who not in ids:
+            raise UserError("그 참석자를 찾지 못했어요.")
+        if who is None:                         # 새 사람. 이미 있는(또는 있던) 이름을 적었으면 그 사람으로
+            who = next((k for k in ids + silent if spk_name(k, smap) == name), None) or max(ids + silent) + 1
+        starts = _para_starts(rec, lines, names)
+        seen = {x["t"] for x in lines}
+        groups = [g for g in _para_groups(rec, starts, names) if g["text"] or g["t"] in seen]
+        group = next((g for x, g in _pair_lines(lines, groups) if x is at), None)
+        if group is None and who not in ids:    # 조각을 찾지 못하면 새 번호를 둘 곳이 없다
+            raise UserError("직접 고친 줄이라 새 사람을 붙이지 못했어요. 이미 있는 사람 가운데에서 골라 주세요.")
+        got[0] = who
+        if at["who"] == spk_name(who, smap):
+            return                              # 이미 그 사람의 줄이다
+        undo = {"line": line, "was": raws[line], "seg": []}
+        if name and spk_name(who, smap) != name:
+            smap[str(who)], undo["named"] = name, str(who)
+            rec["spk_names"] = smap
+        if group is not None:
+            _set_starts(segs, starts)           # 앞뒤와 같은 사람이 되어도 문단이 붙지 않게 지금 나뉜 자리를 적어 둔다
+            first = next(i for i, s in enumerate(segs) if s is group["segs"][0])
+            for i, s in enumerate(group["segs"], first):
+                if isinstance(s.get("spk"), int) or (s.get("text") or "").strip():
+                    undo["seg"].append([i, s.get("spk")])
+                    s["spk"] = who
+        m = _TIMED_LINE_RE.match(raws[line])
+        k = m.start(4) if m else len(raws[line]) - len(raws[line].lstrip())      # 이름이 시작하는 자리
+        if not raws[line].startswith(at["who"] + ":", k):
+            raise UserError(LINE_GONE)
+        raws[line] = raws[line][:k] + spk_name(who, smap) + raws[line][k + len(at["who"]):]
+        rec["script"] = "\n".join(raws)
+        keep_up(rec)
+        undo["after"] = script_hash(rec["script"], "")
+        rec["spk_undo"] = undo
+        rec.pop("fix_undo", None)
+    rec = update_record(rid, change)
+    return rec, got[0]
+
+
+def undo_line_speaker(rid):
+    """방금 바꾼 한 줄의 말한 사람을 되돌린다."""
+    def change(rec):
+        u, segs = rec.get("spk_undo"), rec.get("segments") or []
+        if not isinstance(u, dict):
+            raise UserError("되돌릴 것이 없어요.")
+        script = rec.get("script") or ""
+        raws = script.split("\n")
+        if u.get("after") != script_hash(script, "") or u["line"] >= len(raws) or any(i >= len(segs) for i, _n in u["seg"]):
+            raise UserError("그사이 글이 바뀌어서 되돌리지 못했어요.")
+        raws[u["line"]] = u["was"]
+        for i, n in u["seg"]:
+            segs[i]["spk"] = n
+            if n is None:
+                segs[i].pop("spk")
+        if u.get("named"):
+            _in_dict(rec.get("spk_names")).pop(u["named"], None)
+        rec["script"] = "\n".join(raws)
+        rec.pop("spk_undo")
+        keep_up(rec)
+    return update_record(rid, change)
+
+
+# ----------------------------------------------------------------------------
 # 목소리 기억하기 (2026-12-20): 이름을 붙이고 '기억하기'를 고른 참석자의 목소리를 이 기기 안에 두었다가,
 # 다음 녹음에서 말한 사람을 나눈 바로 뒤에 견줘 보고 그 이름을 붙인다.
 # 목소리 벡터는 이 기기 밖으로 나가지 않는다: 로그에 적지 않고, 내보내기(글·srt·PDF·복사)와 API 응답에 넣지 않는다.
@@ -11097,6 +11222,7 @@ def run_spk_job(job):
                 rec["script"] = to_text(segs, timestamps=True, names=rec["spk_names"])
                 rec["script_edited_loose"] = False
                 rec.pop("fix_undo", None)
+                rec.pop("spk_undo", None)
             job.count = n
         try:
             update_record(job.rid, change)
@@ -11350,6 +11476,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._terms_extract(q)
             if path in ("/api/record/fix-suggest", "/api/record/fix-apply", "/api/record/fix-undo"):
                 return self._fix_post(path)
+            if path in ("/api/record/line-speaker", "/api/record/line-speaker/undo"):
+                return self._line_speaker(path)
             if path == "/api/ask/all":
                 return self._askall_start()
             if path == "/api/ask/all/clear":
@@ -11864,6 +11992,31 @@ class Handler(BaseHTTPRequestHandler):
                 view["changed"] = n
                 return self._send(200, view)
             return self._send(200, record_view(undo_fixes(rid)))
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+
+    def _line_speaker(self, path):
+        """한 줄의 말한 사람만 바꾸기와 되돌리기. 이 사람의 모든 줄을 바꾸는 것은 /api/record/speaker-name."""
+        data = self._read_json(256 * 1024, "요청이 올바르지 않아요.")
+        if data is None:
+            return None
+        rid, sj = data.get("id") if isinstance(data.get("id"), str) else "", _spk_job
+        if sj is not None and sj.active and sj.rid == rid:
+            return self._send(409, {"error": "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 해 주세요."})
+        try:
+            if path.endswith("/undo"):
+                return self._send(200, record_view(undo_line_speaker(rid)))
+            line, text, n, name = data.get("line"), data.get("text"), data.get("n"), None
+            if type(line) is not int or not isinstance(text, str) or (n is not None and type(n) is not int):
+                return self._send(400, {"error": "요청이 올바르지 않아요."})
+            if n is None:
+                name = clean_spk_name(data["name"]) if isinstance(data.get("name"), str) else None
+                if name is None:
+                    return self._send(400, {"error": "이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요."})
+            rec, who = set_line_speaker(rid, line, text, n, name)
+            return self._send(200, dict(record_view(rec), line_speaker=who))
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         except UserError as e:
@@ -12596,8 +12749,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
         form = q.get("form") or "meeting"       # 자동으로 만드는 요약의 틀. 없으면 회의 (예전과 같다)
         level = q.get("level", "0")            # 작은 소리 키우기 (시험)
+        marks = parse_marks(q.get("marks"))     # 녹음하면서 꽂은 책갈피 (초)
         lang_to = q.get("doc_lang") or ""      # 자동으로 만드는 글을 쓰는 언어. 없으면 설정에 남은 마지막 언어
-        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS or (lang_to and lang_to not in DOC_LANG) or level not in ("0", "1"):
+        if vocab not in ("0", "1") or auto not in ("none", "summary", "all") or speakers is None or form not in SUMMARY_FORMS or (lang_to and lang_to not in DOC_LANG) or level not in ("0", "1") or marks is None:
             drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
         if form == "custom" and auto != "none" and not get_settings()["summary_heads"]:
@@ -12637,7 +12791,7 @@ class Handler(BaseHTTPRequestHandler):
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
                           auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
                           title=title, event=(q.get("event") or "")[:64],
-                          attend=attend, people=people, doc_lang=lang_to, level=level == "1")
+                          attend=attend, people=people, doc_lang=lang_to, level=level == "1", marks=marks)
                 _current = job
         if busy:
             drain()

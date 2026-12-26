@@ -332,6 +332,8 @@ function covers(ws, total) {
   check("resume: stops after three automatic restarts within an hour", rp({ job: mj, resumes: [NOW - 50 * 60 * 1000, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }) === null && rp({ job: mj, resumes: [NOW - 3 * H, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: [NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: "x" }).do === "transcribe");
   const mjf = Object.assign({}, mj, { q: "name=a&quality=fast&auto=all&form=call" }), pjf = rp({ job: mjf });
   check("resume: a cut-off transcription restarts with the summary form chosen in the dialog (the whole query is kept)", pjf && pjf.do === "transcribe" && pjf.q === mjf.q && /&form=call$/.test(pjf.q), pjf);
+  const mjm = Object.assign({}, mj, { q: "name=a&quality=fast&auto=&marks=1.5,60,3601" }), pjm = rp({ job: mjm });
+  check("resume: bookmarks made while recording come back with a cut-off transcription (marks stay in the query)", pjm && pjm.do === "transcribe" && pjm.q === mjm.q && /&marks=1\.5,60,3601$/.test(pjm.q), pjm);
   const pf = rp({ ai: Object.assign({}, ma, { kinds: ["summary"], form: "lecture" }) });
   check("resume: an interrupted summary keeps its form; odd or missing forms fall back to meeting", pf && pf.form === "lecture" && pa.form === "meeting" &&
     rp({ ai: Object.assign({}, ma, { form: "x<y" }) }).form === "meeting" && rp({ ai: Object.assign({}, ma, { form: "custom" }) }).form === "custom", [pf, pa]);

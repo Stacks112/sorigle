@@ -62,9 +62,9 @@ PATCHES = [
      '              <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>', 1),
     ('setQuality(qualityOf(o.quality));', 'setQuality(window.SORIGUL_WEB.pickQuality(o));', 1),
     ('return { lang: $("lang").value, quality: quality(),', 'return { lang: $("lang").value, quality: quality(), qset: window.SORIGUL_WEB.qualitySet,', 1),
-    ('lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto:', 'lang: "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto:', 1),
-    ('if (q === "cohere") h.textContent += " 시험용이라 단어장은 쓰지 않아요.";',
-     'if (q === "cohere") h.textContent += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";', 1),
+    ('lang: o.lang || "ko", quality: qualityOf(o.quality), auto:', 'lang: o.lang || "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto:', 1),
+    ('if (q === "cohere") hint += " 시험용이라 단어장은 쓰지 않아요.";',
+     'if (q === "cohere") hint += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";', 1),
     ('"시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."',
      '"단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요. 문장 시각은 어림값이에요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."', 1),
     ('return "Cohere(시험용)";', 'return "Cohere";', 1),
@@ -104,13 +104,14 @@ INSTALL = """      <div class="set-sec" id="set-install">
 """
 
 # 설치판에만 있는 단추와 알림은 감춘다.
-# #level-field: 웹판은 작은 소리 키우기를 늘 켜 둔다 (worker.js). #unfinished: 끊긴 일은 backend.js 가 알아서 다시 시작한다.
+# #level-field, #ro-level-field(녹음 설정): 웹판은 작은 소리 키우기를 늘 켜 둔다 (worker.js). #unfinished: 끊긴 일은 backend.js 가 알아서 다시 시작한다.
 # #set-done-sec: 웹판의 '끝나면 알림 받기'는 일하는 동안의 안내 막대에 있다 (backend.js).
 # 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
 # 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
 #level-field, #unfinished, #set-done-sec { display: none !important; }
+#ro-level-field { display: none !important; }
 @media not all and (max-width: 640px) {
 .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }

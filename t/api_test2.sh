@@ -420,6 +420,11 @@ TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
 check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== changing the speaker of one line (t/test_line_speaker.py)"
+TLS=$($PY -I -B "$ROOT/t/test_line_speaker.py" 2>&1)
+echo "$TLS" | grep -E '(FAIL|ERROR)' | head -5
+check "test_line_speaker.py all passed" "$(echo "$TLS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== remembering voices (t/test_voices.py, fake diarizer and made-up vectors)"
 TV=$($PY -I -B "$ROOT/t/test_voices.py" 2>&1)
 echo "$TV" | grep -E '(FAIL|ERROR)' | head -5

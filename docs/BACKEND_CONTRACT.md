@@ -87,6 +87,7 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
   "문단마다 시간 표시" off therefore drops all bookmarks).
 - Bookmarks do not change `script`, `/api/record/text` or `/api/record/srt`.
 - Web version: passed through `web/backend.js` like every other `/api/...` call (no list to update).
+- Bookmarks made while recording come in with `marks` on `POST /api/start` (see there) and are ordinary bookmarks from then on.
 
 ### POST /api/record/delete?id=
 After 1.5.0: moves the record to the trash (see "Trash"). 200 `{"ok": true, "trashed": true}`; the kept audio file stays until the
@@ -153,6 +154,25 @@ speaker already shows -> 1.4.1: **409** `{"error": "‘<name>’은(는) 이미 
 re-labelled, `spk_names` entry of `n` dropped, paragraph prefixes in `script` rewritten). Cannot be undone.
 Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
 `script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
+
+### POST /api/record/line-speaker   (after 1.7.0: the speaker of one line only, 이 줄만)
+JSON `{"id", "line": <0-based index in script.split("\n")>, "text": <that whole line as the page has it>, "n": <existing speaker>}`, or
+`"name": "<name>"` instead of `n` for a new speaker. `speaker-name` above stays the way to change every line of a speaker.
+- 200 -> the record view plus `"line_speaker": <n the line belongs to now>`.
+- Only that line's `<name>: ` prefix and the `spk` of that paragraph's segments change (`set_line_speaker`), so .srt, .txt, .md, the shared file, the record
+  file and the text given to the AI all follow. Paragraph starts are written down (`p`) first, so a line never melts into its neighbour when both
+  have the same speaker afterwards. Words, times, bookmarks, `spk_voices` and `spk_auto` are not touched; a new speaker has no voice vector.
+- `name`: same rule and text as `speaker-name`. A name that a speaker of this record has (also one with no lines left) means that speaker.
+  A new speaker gets the next unused number.
+- 400 `"그 줄을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요."` when `line` is not exactly `text` any more; `"그 줄에는 말한 사람 표시가 없어요."`;
+  `"그 참석자를 찾지 못했어요."`; `"말한 사람을 나눈 기록에서만 바꿀 수 있어요."` (also documents); wrong types `"요청이 올바르지 않아요."`. 404 unknown record.
+  409 while this record's speakers are being split.
+- A line rewritten by hand so much that it cannot be matched to segments: with an existing speaker only the script changes and `script_edited_loose`
+  becomes true; with a new speaker 400 `"직접 고친 줄이라 새 사람을 붙이지 못했어요. …"`.
+### POST /api/record/line-speaker/undo
+JSON `{"id"}` -> the record view with the last such change taken back (once). The step is kept on disk only, in the record key `spk_undo`; it is not in the
+record view or the record file, and a new split drops it. 400 `"되돌릴 것이 없어요."`; 400 `"그사이 글이 바뀌어서 되돌리지 못했어요."` when the script
+has changed since. A speaker change drops the undo of word fixes (`fix_undo`), as an edit by hand does.
 
 ### Remembering voices (2026-12-20, version string unchanged)
 A speaker the user has named can be remembered; later splits label that voice by name instead of `참석자 N`.
@@ -227,6 +247,9 @@ Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|aut
   `"level": bool`; the record stores `level: true` and `level_n` (number of 20-30 s windows raised; 0 = nothing to raise) and the
   record view always has both (`false`, 0 when it was off or the lifting failed and the sound was used as it is).
   The web page never sends it: there the worker always levels.
+- `marks` (after 1.7.0; bookmarks made while recording): seconds from the start of the recording joined by commas (`12.5,63`), each 0..360000, at most
+  `MAX_MARKS` = 500; missing or empty = none. Anything else -> 400 `"설정이 올바르지 않아요."`. When the record is made each time becomes the start of the
+  paragraph being spoken then (`snap_marks`; in a silence the nearer paragraph; several in one paragraph become one) and is stored in `marks`.
 1.3.0 `quality=cohere` (trial engine): when the Cohere engine is not installed -> 400
 `{"error": "Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요."}`
 (check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
@@ -340,13 +363,14 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 ## Unfinished transcription (끝내지 못한 받아쓰기; installed build only)
 While a job runs, `기록/_unfinished.json` holds `{"jobs": [{"id", "name", "file", "size", "created", "q"}]}`: `file` is the uploaded
 audio in `runtime/work/`, `q` the `/api/start` options as sent (`START_KEYS`). The entry goes away when the job ends (done, error,
-cancelled). If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
+cancelled). `marks` is one of them, so bookmarks made while recording come back too. If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
 audio is missing or has another size are dropped. One entry per file (same name and size: the newest), five at most. Nothing restarts by itself.
 - `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now.
 - `POST /api/unfinished/resume?id=` -> as `/api/start` (200 `{"ok", "id": <new job id>}`, 400/409 with the same texts; the entry stays
   when it is refused). Starts from the beginning with the kept audio and options; a folder deleted meanwhile becomes "no folder". 404 unknown id.
 - `POST /api/unfinished/drop?id=` -> 200 `{"ok": true, "jobs": [...]}`; removes the entry and the kept audio. 409 for the running job.
-On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume).
+On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume: it keeps the whole
+`/api/start` query and sends the same one again).
 - 1.7.0: `GET /api/unfinished` also returns `"docs"`; see the next section.
 
 ## Unfinished documents (끝내지 못한 글 만들기: 요약·회의록·할 일; both builds) — 1.7.0
@@ -854,7 +878,7 @@ own text stays as text.
 {"app": "sorigul", "kind": "record", "format": 1, "version": "<VERSION>", "record": {...the stored record...}}
 ```
 Left out of `record` (`REC_FILE_SKIP`, and any key with `voice` in its name): `id`, `audio`, `updated`, `spk_voices`, `spk_auto`,
-the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undo of word fixes (`fix_undo`). `filename` is cut to its last part.
+the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undos of word fixes (`fix_undo`) and of a line's speaker (`spk_undo`). `filename` is cut to its last part.
 Raise `REC_FILE_FORMAT` when a later change makes older versions misread the file.
 
 ### POST /api/record/import  (body = that file, UTF-8, a BOM is fine)
@@ -1147,6 +1171,21 @@ Shown only while the app is open. `checkEvents()` runs from the existing state p
 `button.line-btn` on every row of `#script-rows` opens a field for that line's words (`lineOpen` / `lineEnd`). It is saved as a whole `script` through `/api/record/save`, so
 `follow_script` maps it: same stamps and speakers, one changed line, so the new words go to that line's segments and `script_edited_loose` stays false. Empty text is refused. Line breaks become
 spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the start of a line without its own mark get a space. Document records: one paragraph is one row; its page's segment follows.
+
+## Recording: one click, its own options, bookmarks — added after 1.7.0, VERSION not bumped (page only, except `marks` above)
+- `#card-rec` (home) and 녹음 시작 of an event (`recordNow(fill)`) open the recorder and start at once with the kept options. `openRecorder(fill)`
+  (`window.sorigul.openRecorder`, retry after an error) only opens it. An answer to the browser's permission prompt that comes after the screen was left starts nothing.
+- `startOpts(o)` is the only place that turns options into what `/api/start` gets; the upload dialog (`currentOpts`) and the recorder (`recPlan`) both go through it, and
+  `startUpload` is the only place that builds the query. A new option therefore reaches both.
+- `localStorage` `sorigul.recOptions`: `{"src": "mic|screen|both", "mic": {"id", "label"}, "own": {...}}`. Without `own` recordings follow what the upload dialog used
+  last (`sorigul.newOptions`); `own` is written when something is changed in `#dlg-rec-opts`, and `#ro-follow` removes it.
+- `recPlan()` gives the options and the notes: an engine, speaker parts or folder that is not there now is replaced for this recording and said in `#rec-set-note`; the choice is kept.
+- Microphone: `#ro-mic` from `enumerateDevices()` (`마이크 1`, `마이크 2` … while the browser hides the names), sent as `deviceId: {exact}`. If it is gone the
+  default one is used and `#rec-set-note` says so.
+- Gears: `#btn-home-rec-opts`, `#btn-rec-opts`. The web version hides `#ro-level-field` (`web/build.py`).
+- Bookmarks: `#btn-rec-mark` or Ctrl+B (⌘B) while recording or paused, `#btn-rec-unmark` takes the last one back, `#rec-marks-text` counts. They wait with the unsaved recording
+  (retry sends them again) and leave with it as `marks`.
+- Speaker label (`button.spk`) opens a menu: 이 줄만 다른 사람으로 (the others, `#spk-line-new`) and 이 사람의 모든 줄 (`#spk-rename`, the dialog as before).
 
 ## Cloud AI (클라우드 AI, optional) — 1.7.0
 

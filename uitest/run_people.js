@@ -82,7 +82,7 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   const type = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event("input", { bubbles: true })); };
   const chips = id => Array.from($(id).querySelectorAll(".chip")).map(c => c.textContent + (c.classList.contains("new") ? "*" : ""));
   const opts = id => Array.from($(id + "-list").children).map(b => b.textContent);
-  const open = id => { w.sorigul.openRecord(id); return until(() => vis("view-rec") && $("rec-title").value === (id === RID ? "화분 회의" : "예전 기록"), 4000); };
+  const open = id => { w.sorigul.openRecord(id); return until(() => vis("view-rec") && $("rec-title").value === (id === RID ? "화분 회의" : id === KW ? "낱말 많은 회의" : "예전 기록"), 4000); };
   const waitRec = (id, fn) => until(async () => fn(await server("/api/record?id=" + id)), 5000);
   await until(() => w.sorigul && calls.some(c => /\/api\/people/.test(c)), 4000);
 
@@ -116,12 +116,12 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   type("rec-people", "손님 두 분");
   check("free text is kept after the chosen people", await waitRec(RID, r => r.people === "이하늘(초록상사), 박바다, 손님 두 분" && r.people_extra === "손님 두 분"));
   check("mail text starts with the addresses", await until(() => { const c = d.querySelector('#rewrite-list [data-to="mail"] .rwtext'); return c && c.textContent.indexOf("받는 사람: sky@test.invalid\n제목: 화분") === 0; }, 3000), $("rewrite-list").textContent);
-  $("script-rows").querySelector("button.spk").click();
+  $("script-rows").querySelector("button.spk").click(); $("spk-rename").click();
   check("speaker rename offers the attendees first", vis("name-people-row") && Array.from($("name-people").children).map(b => b.textContent).join() === "이하늘,박바다", $("name-people").textContent);
   $("name-people").children[0].click(); $("name-ok").click();
   check("speaker renamed", await waitRec(RID, r => r.speaker_names[0].name === "이하늘"));
   await until(() => !vis("dlg-name"), 2000);
-  $("script-rows").querySelectorAll("button.spk")[1].click();
+  $("script-rows").querySelectorAll("button.spk")[1].click(); $("spk-rename").click();
   check("a name another speaker shows is not offered", Array.from($("name-people").children).map(b => b.textContent).join() === "박바다");
   $("name-cancel").click();
   $("btn-add-folder").click(); check("not offered for folders", !vis("name-people-row")); $("name-cancel").click();

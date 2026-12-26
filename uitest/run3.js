@@ -517,7 +517,7 @@ process.on("exit", stopAll);
   $("btn-rec-stop").click();
   check("stop uploads", await until(() => starts.length === ns + 1, 3000) && w.__trackStopped === true);
   const rq = new URL(starts[ns], base).searchParams;
-  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모" && !rq.has("form"), starts[ns]);
+  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("folder") === "회사" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모" && !rq.has("form"), starts[ns]);
   check("recorder: the prefilled title does not count as typed by hand", !rq.has("titled"));
   check("recorder -> record view", await until(() => vis("view-rec") && $("rec-title").value === iso + " 녹음", 25000), $("rec-title").value);
   check("auto summary starts on new record", await until(() => vis("ai-run"), 5000) || (await server("/api/state")).ai_job !== null);
@@ -549,7 +549,7 @@ process.on("exit", stopAll);
   check("unstar from table", await until(async () => (await server("/api/record?id=" + rid)).star === false, 3000) && await until(() => vis("list-empty"), 2000));
   d.querySelectorAll("#fixed-filters .pick")[0].click();
   Array.from(d.querySelectorAll("#folder-list .pick")).find(b => b.textContent.includes("회사")).click();
-  check("folder filter", JSON.stringify(rowsText()) === '["주간 회의"]' && $("list-title").textContent === "회사");
+  check("folder filter", rowsText().sort().join("|") === [iso + " 녹음", "주간 회의"].join("|") && $("list-title").textContent === "회사", rowsText());      // 바로 녹음한 것도 마지막으로 쓴 폴더에 들어간다
   d.querySelectorAll("#fixed-filters .pick")[0].click();
   const row2 = Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2);
   row2.querySelector("td:last-child button").click();
@@ -766,7 +766,7 @@ process.on("exit", stopAll);
   check("speakers: record button says 'again'", vis4("btn-spk") && $4("btn-spk").textContent.trim() === "말한 사람 다시 나누기", $4("btn-spk").textContent);
 
   // 이름 바꾸기
-  tags4().find(b => b.textContent === "참석자 2").click();
+  tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
   check("rename: name dialog opens with the current name", vis4("dlg-name") && $4("name-title").textContent === "참석자 이름 바꾸기" && $4("name-label").textContent === "이름" && $4("name-input").value === "참석자 2" && $4("name-input").maxLength === 20);
   type4("name-input", "박:준호"); $4("name-ok").click();
   check("rename: bad name refused with the reason", await until(() => vis4("name-error") && $4("name-error").textContent.includes("쌍점"), 3000) && vis4("dlg-name"), $4("name-error").textContent);
@@ -783,7 +783,7 @@ process.on("exit", stopAll);
   check("rename: toast", /‘참석자 2’을\(를\) ‘박준호’\(으\)로 바꿨어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
 
   // 합치기 (1.4.1): 같은 사람이 둘로 나뉘었을 때, 다른 참석자와 같은 이름을 적고 '예'
-  tags4().find(b => b.textContent === "참석자 1").click();
+  tags4().find(b => b.textContent === "참석자 1").click(); $4("spk-rename").click();
   type4("name-input", "박준호"); $4("name-ok").click();
   check("merge: same name + yes -> every paragraph is one speaker", await until(() => !vis4("dlg-name") && tags4().length > 0 && tags4().every(b => b.textContent === "박준호"), 4000), tags4().map(b => b.textContent));
   check("merge: toast, server has one speaker", /‘참석자 1’이\(가\) 한 말을 ‘박준호’에게 합쳤어요/.test($4("toast-text").textContent) && (await server4("/api/record?id=" + rid4)).speakers === 1 && !$4("text").value.includes("참석자 1"), $4("toast-text").textContent);
@@ -825,7 +825,7 @@ process.on("exit", stopAll);
   await w4.sorigul.openRecord(rid4);
   await until(() => vis4("view-rec") && tags4().length > 0, 4000);
   check("voice: no recognised note on a record with no remembered voices", !vis4("voice-note"));
-  tags4().find(b => b.textContent === "참석자 2").click();
+  tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
   check("voice: remember checkbox shown in the rename dialog, off by default", vis4("dlg-name") && vis4("name-voice-row") && !$4("name-voice").checked && !vis4("name-voice-none") &&
     /다음 녹음에서도 이 이름으로/.test($4("name-voice-row").textContent) && /이 기기 안에만/.test($4("name-voice-row").textContent), $4("name-voice-row").textContent);
   type4("name-input", "한빛나"); $4("name-voice").checked = true; $4("name-ok").click();
