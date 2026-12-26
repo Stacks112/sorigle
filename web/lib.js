@@ -1054,6 +1054,29 @@
     if (fresh(job) && typeof job.q === "string" && job.q) return { do: "transcribe", q: job.q, name: typeof job.name === "string" ? job.name : "" };
     return null;
   }
+  // ---------------------------------------------------------------- 끝내지 못한 글 만들기를 이어서 할지 물어도 되는지
+  // 탭마다 뒷부분(파이썬)이 따로 돌므로, 다른 탭이 지금 만들고 있는 글도 이 탭에서는 끊긴 일처럼 보인다.
+  // 만드는 탭은 그 기록의 이름으로 잠금(Web Lock)을 쥐고, everyMs 마다 살아 있다는 표시도 남긴다 (잠금이 없는 브라우저는 이것으로만 가린다).
+  var DOCS_JOB = { lock: "sorigul-web-docs:", everyMs: 30000, quietMs: 150000 };
+  /** 잠금 목록(navigator.locks.query 의 답)에서 지금 글을 만들고 있는 기록 id 들. 잠금을 모르면 null. */
+  function docsHeldIn(state) {
+    if (!state || !Array.isArray(state.held)) return null;
+    return state.held.map(function (l) { return String(l && l.name || ""); })
+      .filter(function (n) { return n.indexOf(DOCS_JOB.lock) === 0; }).map(function (n) { return n.slice(DOCS_JOB.lock.length); });
+  }
+  /**
+   * note: 적어 둔 일 { id, rid, created(초) }, over: 끝나거나 그만둔 일의 id 들, held: 다른 탭이 만들고 있는 기록 id 들 (잠금을 모르면 null),
+   * beat: 그 기록을 만들던 탭이 마지막으로 살아 있던 때(ms, 모르면 0), now: 지금(ms).
+   * 돌려주는 값: "ask"(물어본다) | "elsewhere"(다른 탭이 아직 만들고 있다) | "over"(다른 탭에서 이미 끝났다)
+   */
+  function docsOffer(o) {
+    o = o || {};
+    var note = o.note || {};
+    if (Array.isArray(o.over) && o.over.indexOf(note.id) >= 0) return "over";
+    if (Array.isArray(o.held)) return o.held.indexOf(note.rid) >= 0 ? "elsewhere" : "ask";
+    var last = Math.max(Number(o.beat) || 0, (Number(note.created) || 0) * 1000);
+    return Math.abs((Number(o.now) || 0) - last) < DOCS_JOB.quietMs ? "elsewhere" : "ask";
+  }
   // ---------------------------------------------------------------- 오래 걸리는 일을 하는 동안의 안내
   var WORK = { showAfterMs: 3000, endAfterMs: 5000, notifyMinMs: 20000 };
   /**
@@ -1421,6 +1444,7 @@
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
     RESCUE: RESCUE, liftQuiet: liftQuiet,
     RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs,
+    DOCS_JOB: DOCS_JOB, docsHeldIn: docsHeldIn, docsOffer: docsOffer,
     WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };
 });

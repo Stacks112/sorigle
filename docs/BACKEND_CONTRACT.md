@@ -271,6 +271,8 @@ AI job starts; if they were all removed while transcribing, no AI job is started
   manual way),"model","model_ready","can_cancel" (only while downloading/pulling),"elapsed"}`.
 - ai_job: `{"id","rid","kinds","kind","model","status" (starting|pulling|notes|writing|done|error|cancelled),
   "step","steps","text","done_kinds","error","pull_done","pull_total","elapsed"}` (unchanged).
+  1.7.0: `"had"` = reading steps a cut-off job had already finished as a whole stage, so they are not in `step`/`steps` (0 otherwise;
+  only while `notes`). The page shows `had + step` of `had + steps`.
 
 ## AI endpoints (1.3.1 adds the install ones)
 - 1.3.1 POST `/api/ai/install` -> `{"ok":true,"id"}`; 409 `{"error":"이미 AI 프로그램을 설치하는 중이에요."}` while one is
@@ -345,6 +347,33 @@ audio is missing or has another size are dropped. One entry per file (same name 
   when it is refused). Starts from the beginning with the kept audio and options; a folder deleted meanwhile becomes "no folder". 404 unknown id.
 - `POST /api/unfinished/drop?id=` -> 200 `{"ok": true, "jobs": [...]}`; removes the entry and the kept audio. 409 for the running job.
 On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume).
+- 1.7.0: `GET /api/unfinished` also returns `"docs"`; see the next section.
+
+## Unfinished documents (끝내지 못한 글 만들기: 요약·회의록·할 일; both builds) — 1.7.0
+While a documents job (`run_ai_job`, started by hand or by "받아쓴 뒤 자동으로") runs, `기록/_unfinished_docs.json` holds
+`{"jobs": [{"id": <job id>, "rid", "kinds", "model", "form", "doc_lang", "created": <start, epoch seconds>}]}`, written like
+`_unfinished.json` (temp file, fsync, `file_retry(os.replace)`). The entry goes away when the job ends in a way the user is told
+(done, error, cancelled), before that status is set. Asking, translating, quizzes, slides, texts to send and titles write nothing.
+Newest first, five at most. A new job on the same record leaves of the older entry only the kinds it does not make itself.
+A note that cannot be written never stops the job. Nothing restarts by itself.
+- `GET /api/unfinished` -> `"docs": [{"id", "rid", "title", "kinds", "model", "form", "doc_lang", "cloud", "cloud_gone", "done", "total", "created"}]`.
+  Empty while any AI job runs. Left out: records that are gone or in the trash (they come back when restored) and entries with nothing left to write.
+  - `kinds`: what is still missing. A document whose `made` is earlier than `created` is the old text of a re-make and counts as missing (as
+    `missingDocs` in `web/lib.js`); one edited by hand after `created` does not, so continuing never overwrites it.
+  - `model`: the tag to start with now. `cloud: true` -> `"cloud"`: continuing sends the script to Google again and the page has to say so first.
+    `cloud_gone: true`: it was a cloud job but the key has been removed; `model` is then the on-device choice (`ai.device`).
+  - `done` of `total`: reading steps of a long script already saved (`docs_steps`: `notes`/`notes_part`, `todo_notes`/`todo_part`), counted as the
+    progress card counts them (`had + step` of `had + steps`). `0, 0` for a short script or when nothing is saved for this model and speed;
+    equal when the whole script has been read and only writing is left.
+- Continuing is the ordinary `POST /api/ai/start?id=<rid>&kinds=&model=&form=&doc_lang=` with these values: same checks, same errors (the entry stays
+  when it is refused). Saved steps are skipped as always (`saved_parts`). The page asks for the list once more right before it starts.
+- `POST /api/unfinished/docs/drop?id=<id>` -> 200 `{"ok": true, "docs": [...]}` (also for an unknown id); 409 for the running job. Saved steps and
+  documents stay in the record.
+- Web version: same file, copied to browser storage when it is written, after every piece and when it is removed (`unfinished_docs_saved`,
+  `part_saved`). `backend.js` answers `GET /api/unfinished` after `resumeAfterSleep` has decided and drops the entries that `docsOffer`
+  (`web/lib.js`) does not answer with `"ask"`: another tab holds the lock `sorigul-web-docs:<rid>`, or the job ended in another tab (`docs_over` in
+  localStorage). Without `navigator.locks` it goes by the last sign of life (`docs_beat`, every 30 s; quiet for 150 s). `POST /api/ai/start` for a
+  record another tab is writing gets 409. A second tab that opens (or wakes) leaves the running tab's `ai_inflight` mark alone.
 
 ## 1.4.1 additions
 

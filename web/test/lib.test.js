@@ -350,6 +350,22 @@ function covers(ws, total) {
   check("missing docs: a document written before the cut-off job began counts as missing (re-make cut off); one written during it, or with no time, does not",
     L.missingDocs(rs, ["summary", "minutes", "tasks"], "", "", ma.t).join() === "summary" && L.missingDocs(rs, ["summary", "minutes", "tasks"]).join() === "" &&
     L.missingDocs(rs, ["summary", "minutes"], "", "", 0).join() === "" && L.missingDocs(rs, ["summary"], "", "", "x").join() === "");
+
+  // ---- 끝내지 못한 글 만들기를 이어서 할지 물어도 되는지 (탭이 둘일 때)
+  {
+    const note = { id: "a1", rid: "20261226-101010-cccccc", created: (NOW - 10 * 60000) / 1000 }, lock = L.DOCS_JOB.lock;
+    const ask = o => L.docsOffer(Object.assign({ note, over: [], held: [], beat: 0, now: NOW }, o));
+    check("docs offer: names of the locks are read, others are skipped", JSON.stringify(L.docsHeldIn({ held: [{ name: lock + "r1" }, { name: "sorigul-web-busy" }, null, { name: lock + "r2" }], pending: [{ name: lock + "r3" }] })) === '["r1","r2"]' &&
+      L.docsHeldIn(null) === null && L.docsHeldIn({}) === null && JSON.stringify(L.docsHeldIn({ held: [] })) === "[]");
+    check("docs offer: asked when no tab holds the record", ask() === "ask" && ask({ held: ["20261226-999999-cccccc"] }) === "ask");
+    check("docs offer: not while a tab holds the lock, however old the sign of life", ask({ held: [note.rid] }) === "elsewhere" && ask({ held: [note.rid], beat: 1 }) === "elsewhere");
+    check("docs offer: with locks a fresh sign of life does not matter (that tab has crashed)", ask({ beat: NOW - 1000 }) === "ask");
+    check("docs offer: ended in another tab", ask({ over: ["x", "a1"] }) === "over" && ask({ over: ["a1"], held: [note.rid] }) === "over" && ask({ over: "a1" }) === "ask");
+    check("docs offer without locks: only when the sign of life is older than a couple of minutes", ask({ held: null, beat: NOW - 60000 }) === "elsewhere" && ask({ held: null, beat: NOW - L.DOCS_JOB.quietMs }) === "ask" &&
+      L.DOCS_JOB.quietMs >= 120000 && L.DOCS_JOB.quietMs > 2 * 60000 && L.DOCS_JOB.everyMs <= 60000);
+    check("docs offer without locks: no sign of life, then the start of the job counts", ask({ held: null }) === "ask" && ask({ held: null, note: Object.assign({}, note, { created: NOW / 1000 - 30 }) }) === "elsewhere");
+    check("docs offer without locks: a clock set back far does not hide it for good", ask({ held: null, beat: NOW + 3600000 }) === "ask" && ask({ held: undefined, beat: NOW + 5000 }) === "elsewhere");
+  }
   // ---- 일하는 동안의 안내와 끝났다는 알림
   const wh = L.workHint("default"), wg = L.workHint("granted");
   check("work hint: asks to keep the tab on screen; offers the notify button only while permission is undecided", /이 탭을 화면에 열어 두세요/.test(wh.text) && wh.button === "끝나면 알림 받기" && wg.button === "" && /알림으로 알려 드려요/.test(wg.text) && L.workHint("denied").button === "" && L.workHint("").button === "" && !/알림/.test(L.workHint(undefined).text));

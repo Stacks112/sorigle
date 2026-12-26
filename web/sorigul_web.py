@@ -350,9 +350,21 @@ def _async_twin(fn, swaps):
     return ns["web_" + fn.__name__]
 
 
+def _docs_saved(gone):
+    """끝내지 못한 글 만들기를 적거나 지운 뒤 (설치판의 unfinished_docs_saved): 브라우저 저장소에 옮기고, 지운 일의 id 는 다른 탭도 알게 한다
+    (탭마다 파이썬이 따로라서, 다른 탭의 파이썬은 처음 열 때 읽은 것을 그대로 가지고 있다)."""
+    if gone:
+        try:
+            BRIDGE.docsOver(json.dumps(list(gone)))
+        except Exception:
+            S.log("docs over (web) failed:", traceback.format_exc())
+    _persist()
+
+
 def _ai_mark(job):
     """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다
-    (긴 글은 다 읽은 조각 다음부터: 설치판의 save_parts)."""
+    (긴 글은 다 읽은 조각 다음부터: 설치판의 save_parts). 탭이 잠든 것이 아니라 닫히거나 브라우저가 꺼진 때에는
+    설치판과 같은 기록/_unfinished_docs.json 을 보고 화면이 이어서 만들지 묻는다."""
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
             "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
@@ -368,6 +380,7 @@ async def _ai_job_wrap(job):
         await S.web_run_ai_job(job)
     except Exception:
         S.log("web ai job failed:", traceback.format_exc())
+        S.forget_unfinished_docs(job.id)
         if job.active:
             job.set(status="error", t_end=time.time(), error="AI가 글을 만드는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
@@ -643,6 +656,7 @@ def install(bridge):
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
     S.part_saved = _persist         # 글 만들기의 조각 하나를 마칠 때마다 브라우저 저장소에 옮긴다 (탭이 잠들어도 거기까지는 남게)
+    S.unfinished_docs_saved = _docs_saved       # 끝내지 못한 글 만들기는 설치판과 같은 파일에 적고, 여기서 바로 저장소에 옮긴다
     S.KEEP_UNFINISHED = False       # 끊긴 받아쓰기를 다시 시작하는 일은 backend.js 가 한다 (resumeAfterSleep)
     # 엔진은 브라우저가 맡는다
     S.ensure_model = lambda job, key: _FakeModel()

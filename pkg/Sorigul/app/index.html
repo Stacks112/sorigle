@@ -583,6 +583,13 @@
   .unf-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 10px 0; border-top: 1px solid var(--line); }
   .unf-row b { overflow-wrap: anywhere; min-width: 0; }
   .unf-row .row { margin-left: auto; }
+  .unf-row .unf-ask { flex: 1 1 100%; margin: 0; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+  .unf-row .unf-say { flex: 1 1 260px; min-width: 0; margin: 0; }
+  .unf-row .unf-say p { margin: 0; font-size: 13.5px; color: var(--soft); }
+  .unf-row .unf-say p.away { font-weight: 600; color: var(--clay-ink); }
+  .unf-row .notice { flex: 1 1 100%; margin: 4px 0 0; }
+  #doc-offer .unf-row:first-child { border-top: 0; padding-top: 0; }
+  #doc-offer .unf-row:last-child { padding-bottom: 0; }
   .queue .q-now { font-size: 14px; color: var(--soft); overflow-wrap: anywhere; }
   .opts { display: flex; flex-direction: column; gap: 16px; }
   .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -911,6 +918,10 @@
           <div id="unfinished-list"></div>
           <p class="notice hidden" id="unfinished-error" role="alert" style="margin-top:10px"></p>
         </section>
+        <section id="unfinished-docs" class="card queue hidden" aria-labelledby="unfinished-docs-title">
+          <div class="q-head"><h2 id="unfinished-docs-title" tabindex="-1">지난번에 끝내지 못한 글이 있어요.</h2></div>
+          <div id="unfinished-docs-list"></div>
+        </section>
         <div id="queue-home">
           <section id="queue" class="card queue hidden" aria-labelledby="queue-title">
             <div class="q-head"><h2 id="queue-title" tabindex="-1"></h2><button type="button" class="link" id="queue-close">닫기</button></div>
@@ -1149,6 +1160,7 @@
             </div>
           </div>
           <div class="pane-body" id="doc-panel" role="tabpanel" aria-labelledby="tab-summary">
+            <div id="doc-offer" class="guide hidden" role="region" aria-label="끝내지 못한 글"></div>
             <div id="ai-error" class="notice hidden" role="alert"></div>
             <div id="ai-wait" class="guide hidden"><p style="margin:0">이 PC 안의 AI를 확인하는 중…</p></div>
             <div id="ai-install" class="guide hidden">
@@ -2270,7 +2282,7 @@
 
   // ---------------------------------------------------------------- 끝내지 못한 받아쓰기: 받아쓰는 중에 소리글이나 PC 가 꺼졌을 때 (웹판에서는 서버가 늘 빈 목록을 준다)
   function loadUnfinished() {
-    return getJSON("/api/unfinished").then(function (j) { renderUnfinished(j.jobs || []); }).catch(function () { /* 다음에 홈을 열 때 다시 */ });
+    return getJSON("/api/unfinished").then(function (j) { renderUnfinished(j.jobs || []); takeOffers(j); }).catch(function () { /* 다음에 홈을 열 때 다시 */ });
   }
   function unfinishedError(msg) { var e = $("unfinished-error"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }
   function renderUnfinished(jobs) {
@@ -2312,6 +2324,80 @@
     postUnfinished("drop", x, btns, "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요.").then(function (j) {
       if (j) { renderUnfinished(j.jobs || []); toast("끝내지 못한 받아쓰기를 치웠어요."); }
     });
+  }
+
+  // ---------------------------------------------------------------- 끝내지 못한 글: 요약·회의록·할 일을 만드는 중에 소리글이나 PC, 브라우저가 꺼졌을 때.
+  // 홈과 그 기록의 요약·회의록·할 일 탭 맨 위에서 이어서 만들지 묻는다. 스스로 시작하지 않는다.
+  var docOffers = [], offersAt = 0, offersSig = "", offerWait = false;
+  function takeOffers(j) { offersAt = Date.now(); docOffers = j.docs || []; renderOffers(); }
+  function loadOffers() {
+    offersAt = Date.now();
+    return getJSON("/api/unfinished").then(takeOffers).catch(function () { /* 다음에 다시 */ });
+  }
+  // 웹판에서는 다른 탭이 만들던 글이 나중에 끊길 수 있으므로, 켜 둔 동안 가끔 다시 묻는다
+  function checkOffers() { if ((view === "home" || view === "rec") && !aiActive() && !offerWait && Math.abs(Date.now() - offersAt) > 60000) loadOffers(); }
+  function renderOffers() {
+    if (aiActive()) { docOffers = []; offersAt = 0; }      // 일이 끝나면 새로 묻는다 (checkOffers). 그사이 만든 글을 끊긴 것으로 보이지 않게
+    var free = docOffers, here = view === "rec" && rec && KINDS.indexOf(docTab) >= 0 ? free.filter(function (x) { return x.rid === rec.id; }) : [];
+    var sig = JSON.stringify([free, here.length && [rec.id, rec.title]]);
+    if (sig === offersSig) return;
+    offersSig = sig;
+    [["unfinished-docs", $("unfinished-docs-list"), free], ["doc-offer", $("doc-offer"), here]].forEach(function (a) {
+      clear(a[1]); a[2].forEach(function (x) { a[1].appendChild(offerRow(x)); });
+      $(a[0]).classList.toggle("hidden", !a[2].length);
+    });
+  }
+  function offerRow(x) {
+    var row = el("div", "unf-row"), say = el("div", "unf-say"), bad = el("p", "notice hidden"), acts = el("div", "row");
+    var go = el("button", "primary", "이어서 만들기"), no = el("button", null, "그만두기");
+    var title = (rec && rec.id === x.rid ? rec.title : x.title) || "녹음", what = x.kinds.map(function (k) { return KIND_NAME[k]; }).join("·");
+    row.appendChild(el("p", "unf-ask", "‘" + title + "’의 " + what + "을 만들다가 끊겼어요. 이어서 만들까요?"));
+    say.appendChild(el("p", null, (x.done >= x.total && x.total ? "받아쓴 글은 다 읽어 두었어요. 이어서 하면 바로 글을 써요." :
+      x.done ? x.total + "단계 가운데 " + x.done + "단계까지 해 둔 데서 이어 가요." : "처음부터 다시 만들어요.") + " (" + fmtDate(x.created) + "에 시작)"));
+    if (x.cloud) say.appendChild(el("p", "away", "이어서 만들면 이 기록의 받아쓴 글이 다시 구글 서버로 나가요."));
+    if (x.cloud_gone) say.appendChild(el("p", null, "클라우드 AI의 키를 지워서, 이어서 만들면 이 기기 안의 AI로 만들어요."));
+    bad.setAttribute("role", "alert"); go.type = no.type = "button";
+    go.setAttribute("aria-label", "‘" + title + "’ " + what + " 이어서 만들기"); no.setAttribute("aria-label", "‘" + title + "’ " + what + " 만들기 그만두기");
+    var ui = { btns: [go, no], say: function (msg) { bad.textContent = msg || ""; bad.classList.toggle("hidden", !msg); go.disabled = no.disabled = offerWait = false; } };
+    go.addEventListener("click", function () { continueDocs(x, ui); });
+    no.addEventListener("click", function () { dropDocs(x, ui); });
+    acts.appendChild(go); acts.appendChild(no);
+    [say, acts, bad].forEach(function (n) { row.appendChild(n); });
+    return row;
+  }
+  function offerBusy(ui) { ui.say(""); offerWait = true; ui.btns.forEach(function (b) { b.disabled = true; }); }
+  // 이어서 만들기는 보통의 만들기와 같은 요청이다. 다 읽은 조각은 서버가 알아서 건너뛴다.
+  function continueDocs(x, ui) {
+    if (!x.cloud && ai && ai.known && !ai.running) { ui.say("이 기기 안의 AI가 꺼져 있어요. AI를 켜거나 준비한 뒤에 다시 눌러 주세요."); return; }
+    offerBusy(ui);
+    flushSave().then(function () { return getJSON("/api/unfinished"); }).then(function (j) {
+      var now = (j.docs || []).filter(function (y) { return y.id === x.id; })[0];
+      // 그사이 다른 창에서 이어 만들었거나 끝났거나, 어디로 보내는지가 달라졌으면 시작하지 않고 새로 보여 준다
+      if (!now || now.cloud !== x.cloud || now.cloud_gone !== x.cloud_gone) {
+        ui.say(""); takeOffers(j); schedule(0);
+        toast(now ? "클라우드 AI 설정이 바뀌었어요. 다시 확인하고 눌러 주세요." : "이 글은 이미 만들고 있거나 다 만들었어요.");
+        return null;
+      }
+      return postJSON("/api/ai/start?id=" + enc(now.rid) + "&kinds=" + enc(now.kinds.join(",")) + "&model=" + enc(now.model) +
+                      "&form=" + enc(now.form) + "&doc_lang=" + enc(now.doc_lang)).then(function (res) {
+        ui.say(res.ok ? "" : res.j.error || "시작하지 못했어요.");
+        if (!res.ok) return;
+        takeOffers({ docs: docOffers.filter(function (y) { return y.id !== x.id; }) });
+        if (view === "rec" && rec && rec.id === now.rid) {
+          $("ai-error").classList.add("hidden");
+          if (now.kinds.indexOf(docTab) < 0) setDocTab(now.kinds[0]);
+          schedule(0);
+        } else openRecord(now.rid, { tab: now.kinds[0] });
+      });
+    }).catch(function () { ui.say("시작하지 못했어요. 잠시 뒤에 다시 눌러 주세요."); });
+  }
+  function dropDocs(x, ui) {
+    offerBusy(ui);
+    postJSON("/api/unfinished/docs/drop?id=" + enc(x.id)).then(function (res) {
+      if (!res.ok) { ui.say(res.j.error || "치우지 못했어요. 잠시 뒤에 다시 눌러 주세요."); return; }
+      ui.say(""); docOffers = docOffers.filter(function (y) { return y.id !== x.id; }); renderOffers(); loadOffers();
+      toast("이어서 만들지 않을게요. 필요하면 기록에서 다시 만들 수 있어요.");
+    }).catch(function () { ui.say("치우지 못했어요. 잠시 뒤에 다시 눌러 주세요."); });
   }
 
   // ---------------------------------------------------------------- 기록 목록 불러오기
@@ -3608,7 +3694,7 @@
       handleSpkJob();
       queueTick(st);
       doneTick(!!(jobActive || qu.cur || queueGoing() || aiActive() || spkJobActive()));
-      checkEvents();
+      checkEvents(); checkOffers();
       if (next == null && (qu.cur || queueGoing())) next = 1000;
       if (next == null) next = instActive() || spkInstActive() || spkJobActive() ? 1000 : view === "rec" || (view === "records" && askAllJob()) ? (aiActive() ? 1000 : 3000) : (aiActive() ? 2000 : 4000);
       schedule(next);
@@ -3718,7 +3804,7 @@
       $("script-body").scrollTop = 0;
       if ($("pane-sw").offsetHeight) $("view-rec").scrollTop = 0;
       setPane(opts.pane || (opts.tab ? "docs" : "script")); paneTop = {};
-      setDocTab(opts.tab || "summary");
+      setDocTab(opts.tab || "summary"); loadOffers();
       schedule(0);
     }).catch(function () { toast("기록을 열지 못했어요."); goHome(null); });
   }
@@ -4954,7 +5040,7 @@
     return p;
   }
   function renderAi() {
-    renderTrans();
+    renderTrans(); renderOffers();
     if (view !== "rec" || !rec || docTab === "memo") return;
     var active = aiActive(), here = active && aiJob.rid === rec.id;
     var showing = { wait: false, install: false, off: false, run: false, ready: false };
@@ -4976,8 +5062,9 @@
     if (here) {
       var pr = aiPrep(), busy = pr.busy, pct = pr.pct, s = pr.s, d = pr.d;
       if (aiJob.status === "notes") {
-        s = "글을 나눠 읽는 중…" + (aiJob.steps ? " (" + aiJob.step + "/" + aiJob.steps + ")" : "");
-        if (aiJob.steps) { busy = false; pct = Math.max(3, (aiJob.step - 1) / aiJob.steps * 100); }
+        var had = aiJob.had || 0;      // 끊긴 일을 이어서 할 때, 앞서 다 마친 단계
+        s = "글을 나눠 읽는 중…" + (aiJob.steps ? " (" + (had + aiJob.step) + "/" + (had + aiJob.steps) + ")" : "");
+        if (aiJob.steps) { busy = false; pct = Math.max(3, (had + aiJob.step - 1) / (had + aiJob.steps) * 100); }
       } else if (aiJob.status === "writing") {
         s = aiJob.kind === "ask" ? "답을 쓰는 중…" : aiJob.kind === "title" ? "제목을 짓는 중…" : KIND_NAME[aiJob.kind] + " 쓰는 중…";
         if (aiJob.kind === "quiz") {

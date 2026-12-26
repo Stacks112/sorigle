@@ -1186,10 +1186,10 @@ _UNFINISHED_FILE_RE = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,8})?\Z")
 _unfinished_lock = threading.RLock()
 
 
-def _read_unfinished():
+def _read_unfinished(path=UNFINISHED_PATH):
     with _unfinished_lock:
         try:
-            with open(UNFINISHED_PATH, "r", encoding="utf-8") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 return [x for x in json.load(f)["jobs"] if isinstance(x, dict)]
         except FileNotFoundError:
             return []
@@ -1212,20 +1212,20 @@ def load_unfinished():
     return out
 
 
-def _save_unfinished(items):
+def _save_unfinished(items, path=UNFINISHED_PATH):
     if not items:
         try:
-            file_retry(os.remove, UNFINISHED_PATH)
+            file_retry(os.remove, path)
         except FileNotFoundError:
             pass
         return
     RECORDS_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = UNFINISHED_PATH.with_name(UNFINISHED_PATH.name + ".tmp")
+    tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"jobs": items}, f, ensure_ascii=False)
         f.flush()
         os.fsync(f.fileno())        # PC 가 갑자기 꺼져도 남아 있게
-    file_retry(os.replace, tmp, UNFINISHED_PATH)
+    file_retry(os.replace, tmp, path)
 
 
 def note_unfinished(job, q):
@@ -1277,6 +1277,116 @@ def unfinished_view():
     cur = _current
     return [{"id": x["id"], "name": x["name"], "created": x["created"]}
             for x in load_unfinished() if cur is None or x["id"] != cur.id]
+
+
+# ----------------------------------------------------------------------------
+# 끝내지 못한 글 만들기 (요약·회의록·할 일): 위와 같은 방법으로 기록/_unfinished_docs.json 에 적어 둔다. 웹판도 함께 쓴다.
+# 만들기 시작할 때 적고, 끝나면(다 만들었든, 오류를 알렸든, 멈췄든) 지운다. 그 사이에 프로그램이나 PC, 브라우저가 꺼지면 남아서
+# 다음에 켰을 때 홈과 그 기록에서 이어서 만들지 묻는다. 스스로 다시 시작하지는 않는다.
+# 이어서 만드는 일은 보통의 만들기(/api/ai/start)이고, 다 읽은 조각은 기록에 남아 있어(PART_KEYS) 그다음부터 한다.
+# 질문·번역·퀴즈·제목 같은 다른 AI 일은 적지 않는다.
+# ----------------------------------------------------------------------------
+UNFINISHED_DOCS_PATH = RECORDS_DIR / "_unfinished_docs.json"
+
+
+def load_unfinished_docs():
+    """끝내지 못한 글 만들기, 새것부터. 모양이 이상한 것은 뺀다. created 는 시작한 때."""
+    out = []
+    for x in _read_unfinished(UNFINISHED_DOCS_PATH):
+        try:
+            kinds = [k for k in DOC_KINDS if k in x["kinds"]]
+            if kinds and isinstance(x["id"], str) and x["id"] and REC_ID_RE.match(x["rid"]) and AI_TAG_RE.match(x["model"]) \
+                    and x["form"] in SUMMARY_FORMS and x["doc_lang"] in DOC_LANG:
+                out.append({"id": x["id"], "rid": x["rid"], "kinds": kinds, "model": x["model"], "form": x["form"],
+                            "doc_lang": x["doc_lang"], "created": float(x["created"])})
+        except (KeyError, TypeError, ValueError):
+            pass
+    out.sort(key=lambda x: x["created"], reverse=True)
+    return out
+
+
+def docs_left(rec, x):
+    """끊긴 일이 아직 쓰지 못한 글. 그 일을 시작하기 전에 AI가 쓴 글은 다시 쓰려던 옛 글이므로 아직 못 쓴 것으로 친다
+    (웹판의 missingDocs 와 같은 규칙). 그 뒤에 사용자가 손으로 고친 글은 이어서 만든 글로 덮지 않도록 뺀다."""
+    left = []
+    for k in x["kinds"]:
+        doc = (rec.get("docs") or {}).get(k)
+        doc = doc if isinstance(doc, dict) else {}
+        made, edited = (v if isinstance(v, (int, float)) else 0 for v in (doc.get("made"), doc.get("edited")))
+        if edited > x["created"]:
+            continue
+        if not str(doc.get("text") or "").strip() or 0 < made < x["created"]:
+            left.append(k)
+    return left
+
+
+def note_unfinished_docs(job):
+    """글 만들기를 시작할 때 적어 둔다. 적지 못해도 글은 그대로 만든다.
+    같은 기록의 앞선 일은 이번에 만들지 않는 글만 남기고, 다 만들었거나 기록이 아주 지워진 것은 이때 치운다."""
+    try:
+        with _unfinished_lock:
+            had = _read_unfinished(UNFINISHED_DOCS_PATH)
+            keep = []
+            for x in load_unfinished_docs():
+                try:
+                    left = docs_left(load_record(x["rid"]), x)
+                except KeyError:
+                    left = x["kinds"] if trash_path(x["rid"]).is_file() else []     # 휴지통에서 되살릴 수 있다
+                left = [k for k in left if x["rid"] != job.rid or k not in job.kinds]
+                if left and x["id"] != job.id:
+                    keep.append(dict(x, kinds=left))
+            keep = keep[:UNFINISHED_MAX - 1]
+            _save_unfinished([{"id": job.id, "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": job.form,
+                               "doc_lang": job.doc_lang, "created": job.t_start}] + keep, UNFINISHED_DOCS_PATH)
+            unfinished_docs_saved([str(x.get("id")) for x in had if x.get("id") not in [y["id"] for y in keep]])
+    except Exception:
+        log("unfinished documents note failed:", traceback.format_exc())
+
+
+def forget_unfinished_docs(jid):
+    """적어 둔 것을 지운다. 그런 것이 없으면 False. 해 둔 조각은 기록에 남으므로 나중에 다시 만들어도 거기서부터 한다."""
+    try:
+        with _unfinished_lock:
+            items = _read_unfinished(UNFINISHED_DOCS_PATH)
+            rest = [x for x in items if x.get("id") != jid]
+            if len(rest) == len(items):
+                return False
+            _save_unfinished(rest, UNFINISHED_DOCS_PATH)
+            unfinished_docs_saved([jid])
+        return True
+    except Exception:
+        log("unfinished documents note not removed:", traceback.format_exc())
+        return False
+
+
+def unfinished_docs_saved(gone):
+    """웹판이 바꿔 끼운다: 적거나 지울 때마다 브라우저 저장소에도 옮기고, 지운 일의 id(gone)를 다른 탭에도 알린다."""
+
+
+def unfinished_docs_view():
+    """화면에 보낼 모양. AI가 다른 일을 하는 동안은 비어 있고, 기록이 없거나(휴지통 포함) 글이 이미 있는 것은 뺀다.
+    model 은 지금 이어서 만들 때 쓸 모델이다: 클라우드 AI로 만들던 것인데 그사이 키를 지웠으면(cloud_gone) 기기 안의 AI."""
+    ai = _ai_job
+    if ai is not None and ai.active:
+        return []
+    out = []
+    for x in load_unfinished_docs():
+        try:
+            rec = load_record(x["rid"])
+            kinds = docs_left(rec, x)
+            if not kinds or (ai is not None and ai.id == x["id"]):
+                continue
+            cloud = x["model"] == CLOUD
+            gone = cloud and not cloud_key()
+            model = ai_status_view()["device"] if gone else x["model"]
+            done, total = docs_steps(rec, model)
+            out.append(dict(x, title=rec.get("title") or "", kinds=kinds, model=model, cloud=cloud and not gone, cloud_gone=gone,
+                            done=done, total=total))
+        except KeyError:
+            pass
+        except Exception:
+            log("unfinished documents not shown:", traceback.format_exc())
+    return out
 
 
 def run_job(job):
@@ -3476,9 +3586,12 @@ def remember_ai_model(model):
         update_settings({"ai_model": model})
 
 
+AI_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$")
+
+
 def bad_ai_model(model):
     """이 모델로 시작할 수 없는 까닭 (없으면 "")."""
-    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model or ""):
+    if not AI_TAG_RE.match(model or ""):
         return "AI 모델 이름이 올바르지 않아요."
     return CLOUD_NO_KEY if model == CLOUD and not cloud_key() else ""
 
@@ -4040,6 +4153,7 @@ class AiJob:
         self.kind = ""            # 지금 쓰고 있는 문서
         self.step = 0
         self.steps = 0
+        self.had = 0              # 글을 나눠 읽는 단계에서, 앞서 끊긴 일이 다 마쳐 두어 step/steps 에 들어 있지 않은 수
         self.text = ""            # 지금 쓰고 있는 글 (쓰는 대로 늘어난다)
         self.done_kinds = []
         self.speed = get_settings()["ai_speed"]   # 시작할 때의 설정으로 끝까지 간다
@@ -4077,7 +4191,7 @@ class AiJob:
         with self.lock:
             return {
                 "id": self.id, "rid": self.rid, "kinds": self.kinds, "kind": self.kind, "model": self.model,
-                "status": self.status, "step": self.step, "steps": self.steps, "text": self.text,
+                "status": self.status, "step": self.step, "steps": self.steps, "had": self.had, "text": self.text,
                 "done_kinds": list(self.done_kinds), "error": self.error,
                 "pull_done": self.pull_done, "pull_total": self.pull_total,
                 "elapsed": round((self.t_end or time.time()) - self.t_start, 1),
@@ -5753,6 +5867,25 @@ def watch_ai_proc(job):
 PART_KEYS = {"notes": "notes_part", "todo_notes": "todo_part", "digest": "digest_part"}
 
 
+def docs_steps(rec, model):
+    """긴 글을 나눠 읽는 단계 가운데 (이미 해 둔 수, 모두). 만드는 동안 보이는 셈(job 의 had + step, had + steps)과 같다.
+    나눠 읽지 않는 짧은 글이거나 해 둔 것이 없으면 (0, 0). 글, 해시, 조각 나누기는 run_ai_job 과 같아야 한다 (t/test_ai_unfinished.py 가 견준다)."""
+    script = (rec.get("script") or "").strip() or to_text(rec.get("segments") or []).strip()
+    if len(script) <= (CLOUD_DIRECT_MAX if model == CLOUD else AI_DIRECT_MAX):
+        return 0, 0
+    speed = get_settings()["ai_speed"]
+    mode = model if speed == "full" else model + "\nfast"
+    h, h_todo = script_hash(script, mode + "\nnotes" + NOTES_VER), script_hash(script, mode + "\ntodo" + TODO_VER)
+    if speed == "fast" and not is_doc(rec):
+        script = condense_script(script) or script
+    n = len(split_chunks(script, AI_FAST_CHUNK if speed == "fast" else AI_CHUNK))
+    notes, todo = rec.get("notes") or {}, rec.get("todo_notes") or {}
+    done = [n if notes.get("hash") == h and notes.get("text") else len(saved_parts(rec, "notes_part", h, n, str))]
+    if not is_doc(rec):     # 문서는 할 일을 찾으러 한 번 더 읽지 않는다
+        done.append(n if todo.get("hash") == h_todo and isinstance(todo.get("text"), str) else len(saved_parts(rec, "todo_part", h_todo, n, list)))
+    return (sum(done), n * len(done)) if any(done) else (0, 0)
+
+
 def saved_parts(rec, key, h, n, kind):
     """끊겼던 단계에서 이미 해 둔 조각들의 결과 (앞에서부터). 해시나 조각 수가 다르면 []."""
     p = rec.get(key)
@@ -5840,6 +5973,7 @@ def make_todo(job, rec, script, base=0, total=0, h=""):
 
 
 def run_ai_job(job):
+    note_unfinished_docs(job)       # 도는 사이에 꺼지면 다음에 켰을 때 이어서 만들지 묻는다
     try:
         rec = load_record(job.rid)
         job.doc = is_doc(rec)
@@ -5857,6 +5991,7 @@ def run_ai_job(job):
         # 클라우드의 큰 AI는 글을 통째로 읽는다. 긴 녹음은 소제목과 항목을 더 많이 쓰게 하고, 답의 길이도 그만큼 넉넉히 둔다
         roomy = cloud and (len(script) > CLOUD_ROOMY_CHARS or (rec.get("duration") or 0) > 3600)
         if len(script) > (CLOUD_DIRECT_MAX if cloud else AI_DIRECT_MAX):
+            # 해시와 조각 나누기를 바꾸면 docs_steps 도 똑같이 바꾼다 (끊긴 일을 몇 단계까지 해 두었는지 센다)
             mode = job.model if job.speed == "full" else job.model + "\nfast"
             h = script_hash(script, mode + "\nnotes" + NOTES_VER)
             h_todo = script_hash(script, mode + "\ntodo" + TODO_VER)
@@ -5871,6 +6006,7 @@ def run_ai_job(job):
             n_chunks = len(split_chunks(script, AI_FAST_CHUNK if job.speed == "fast" else AI_CHUNK))
             need_todo = not have_todo and not job.doc       # 문서에는 할 일이 없다: 한 번 더 읽히지 않는다
             total = n_chunks * ((not have_notes) + need_todo)
+            job.set(had=n_chunks * (have_notes + (have_todo and not job.doc)))      # 앞서 끊긴 일이 다 마친 단계 (화면의 셈에만 쓴다)
             if have_notes:
                 notes = cached["text"]
             else:
@@ -5974,17 +6110,22 @@ def run_ai_job(job):
             with job.lock:
                 job.done_kinds.append(kind)
         auto_title(job)     # 글은 모두 저장했다. 제목 짓기는 실패해도 이 일은 잘 끝난 것이다
+        forget_unfinished_docs(job.id)      # 끝났다고 알리기 전에 치운다 (아래도 같다)
         job.set(status="done", t_end=time.time())
         log("ai job done:", job.rid, ",".join(job.kinds), job.model, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
+        forget_unfinished_docs(job.id)
         job.set(status="cancelled", t_end=time.time())
         log("ai job cancelled:", job.rid)
     except UserError as e:
+        forget_unfinished_docs(job.id)
         job.set(status="error", error=str(e), t_end=time.time())
     except KeyError:
+        forget_unfinished_docs(job.id)
         job.set(status="error", error="기록을 찾지 못했어요.", t_end=time.time())
     except Exception:
         log("ai job failed:", traceback.format_exc())
+        forget_unfinished_docs(job.id)
         job.set(status="error", t_end=time.time(),
                 error="AI가 글을 만드는 중에 문제가 생겼어요. 다시 시도해 주세요. (자세한 내용: runtime 폴더의 log.txt)")
 
@@ -6141,7 +6282,7 @@ def auto_ai(job, rec):
         if model != CLOUD and not st["running"]:
             log("auto ai skipped: ai not running")
             return
-        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/:-]{0,120}$", model or ""):
+        if not AI_TAG_RE.match(model or ""):
             return
         form = getattr(job, "form", "meeting")
         if form == "custom" and not get_settings()["summary_heads"]:
@@ -11111,7 +11252,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._audio(q)
             if path == "/api/unfinished":
                 touch()
-                return self._send(200, {"jobs": unfinished_view()})
+                return self._send(200, {"jobs": unfinished_view(), "docs": unfinished_docs_view()})
             if path == "/api/folders":
                 touch()
                 return self._send(200, {"folders": load_folders()})
@@ -11226,6 +11367,12 @@ class Handler(BaseHTTPRequestHandler):
             self._drain()
             if path in ("/api/unfinished/resume", "/api/unfinished/drop"):
                 return self._unfinished_post(path, q)
+            if path == "/api/unfinished/docs/drop":
+                ai = _ai_job
+                if ai is not None and ai.active and ai.id == q.get("id"):
+                    return self._send(409, {"error": "지금 글을 만드는 중이에요."})
+                forget_unfinished_docs(q.get("id", ""))
+                return self._send(200, {"ok": True, "docs": unfinished_docs_view()})
             if path == "/api/record/delete":
                 return self._delete_record(q)
             if path == "/api/trash/restore":

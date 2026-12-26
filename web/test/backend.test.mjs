@@ -28,7 +28,7 @@ const W = py.pyimport("sorigul_web");
 // ---- 흉내 낸 엔진
 const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 backend.js 의 IndexedDB)
 const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
-const calls = { purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
+const calls = { over: [], purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null, chatLeft = -1;
 let todoMode = "direct";    // 긴 글에서 할 일을 찾는 흉내. direct: 받아쓴 글 조각마다 세 가지, one: 첫 조각에서 하나만, follow: 하나도 없고 메모에 '확인 필요' 줄이 있음
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
@@ -37,6 +37,7 @@ const bridge = {
   log(t) { calls.logs.push(String(t)); },
   persist() { calls.persist++; },
   remember(key, json) { calls.marks.push([String(key), JSON.parse(String(json))]); },
+  docsOver(json) { calls.over.push(...JSON.parse(String(json))); },
   jobEnded() { calls.ended++; },
   working(on) { calls.work.push(!!on); },
   keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); if (keep) blobs.add(String(rid)); },
@@ -1098,6 +1099,186 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   ok(post("/api/cloud/key", { key: "" }).json.cloud.has_key === false && !req("GET", "/api/state?ai=1").json.ai.choices.some((c) => c.tag === "cloud") && !new TextDecoder().decode(py.FS.readFile(dir + "_settings.json")).includes(KEY), "cloud: removing the key hides the choice");
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
   ok(/L\.cloudBase\(window\.location, SEARCH\.get\("cloud_base"\)\) \+ path/.test(src) && /redirect: "error"/.test(src) && /name === "\/api\/cloud\/test"/.test(src) && /chat: chat,\n {4}cloud: cloud/.test(src), "cloud: backend.js sends only where lib.js allows");
+}
+
+// ---- 끝내지 못한 글 만들기: 쌍둥이도 시작할 때 적고 끝나면 지우며, 그때마다 브라우저 저장소에 옮긴다
+const LONG = Array.from({ length: 140 }, (_, i) => "[" + String(Math.floor(i / 3)).padStart(2, "0") + ":" + String(i % 3 * 20).padStart(2, "0") + "] 참석자 " + (i % 2 + 1) + ": 달빛보드 시안 " + i + "번을 다시 그리고 예산을 확인하기로 했습니다.").join("\n\n");
+const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
+{
+  const file = "/sorigul/기록/" + DOCS_NOTE, has = () => py.FS.analyzePath(file).exists;
+  const id = String(W.import_record(JSON.stringify({ title: "끊긴 회의", duration: 60, segments: [{ start: 0, end: 5, text: "달빛보드 시안을 화요일까지 다시 그리기로 했습니다." }] })));
+  const url = "/api/ai/start?id=" + id + "&kinds=summary&form=lecture&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const ended = (what) => until(() => { const j = req("GET", "/api/state").json.ai_job; return j && ["done", "error", "cancelled"].includes(j.status) && j; }, what);
+  req("POST", "/api/ai/reset");
+  let go;
+  for (const how of ["done", "cancelled", "error"]) {
+    chatHold = new Promise((r) => { go = r; });
+    calls.over.length = 0;
+    const p0 = calls.persist;
+    ok(req("POST", url).code === 200, "docs note: start (" + how + ")");
+    await until(has, "docs note written");
+    const n = JSON.parse(py.FS.readFile(file, { encoding: "utf8" })).jobs[0];
+    ok(n.rid === id && n.kinds.join() === "summary" && n.form === "lecture" && n.model === "onnx-community/test-model-ONNX" && calls.persist > p0, "docs note: written and stored when the job starts (" + how + ")");
+    ok(req("GET", "/api/unfinished").json.docs.length === 0, "docs note: a running job is not an unfinished one");
+    if (how === "cancelled") req("POST", "/api/ai/cancel");
+    if (how === "error") chatFail = true;
+    const p1 = calls.persist;
+    go(); chatHold = null;
+    const j = await ended(how);
+    chatFail = false;
+    ok((j.status === how || how === "error") && !has() && calls.persist > p1 && calls.over.join() === n.id && req("GET", "/api/unfinished").json.docs.length === 0, "docs note: gone after " + how + ", other tabs are told: " + j.status);
+    req("POST", "/api/ai/reset");
+  }
+  req("POST", "/api/record/delete?id=" + id + "&forever=1");
+}
+
+// ---- 탭을 흉내 내어 backend.js 를 통째로 돌린다. 같은 브라우저의 탭들은 저장소(기록, localStorage)와 잠금을 함께 쓰고 파이썬은 따로 돈다.
+// 탭을 닫거나 브라우저가 꺼진 것은 kill: 그 탭의 일은 거기서 멈추고 잠금만 풀린다. 잠금은 진짜 Web Locks 가 아니라 같은 약속을 흉내 낸 것이다.
+{
+  const PULL = 'return import(PYODIDE_URL + "pyodide.mjs");';
+  const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
+  ok(src.split(PULL).length === 2, "tabs: the place where Pyodide is loaded");
+  const names = ["window", "document", "navigator", "Worker", "Notification", "console", "Date", "setTimeout", "setInterval"];
+  const run = new Function(...names, src.replace(PULL, "return window.pyodideModule;"));
+  const lib = createRequire(import.meta.url)(path.join(root, "web/lib.js"));
+  const RID = "20261226-101010-cccccc";
+  const record = JSON.stringify({ id: RID, title: "긴 시안 회의", filename: "가.m4a", created: Date.now() / 1000, date: "2026-12-26", people: "", duration: 2800, script: LONG, segments: [{ start: 0, end: 1, text: "가" }], docs: {} });
+  const browser = (locks = true) => ({ ls: new Map([["sorigul.web.migrated", "true"]]), disk: new Map([[RID + ".json", new TextEncoder().encode(record)]]), held: new Map(), locks });
+  async function open(br, o = {}) {
+    const tab = { dead: false, skew: 0, left: Infinity, chats: [] }, dir = "/sorigul/기록";
+    const alive = (f) => (...a) => { if (!tab.dead) f(...a); };
+    const locks = {
+      request(name, opts, cb) {
+        if (typeof opts === "function") { cb = opts; opts = {}; }
+        if (opts.mode === "shared") return new Promise(() => {});      // 탭을 멈추지 않게 쥐는 잠금 (holdBusy) 은 여기서 보지 않는다
+        if (br.held.has(name)) return opts.ifAvailable ? Promise.resolve(cb(null)) : new Promise(() => {});
+        br.held.set(name, tab);
+        return Promise.resolve().then(() => cb({ name, mode: "exclusive" })).finally(() => { if (br.held.get(name) === tab) br.held.delete(name); });
+      },
+      query: () => Promise.resolve({ held: [...br.held.keys()].map((name) => ({ name, mode: "exclusive", clientId: "x" })), pending: [] }),
+    };
+    class FakeWorker {      // 글을 쓰는 일꾼. left 번까지만 답하고, 그 뒤로는 오래 걸리는 것처럼 답이 없다
+      postMessage(m) {
+        if (m.type !== "chat") return;
+        tab.chats.push(m.prompt);
+        if (tab.left-- <= 0) return;
+        const say = alive((data) => { if (this.onmessage) this.onmessage({ data }); });
+        say({ type: "ready", device: "webgpu", dtype: "" });
+        bridge.chat(m.model, m.system, m.prompt, m.maxTokens, (kind, text) => { if (kind === "piece") say({ type: "piece", text }); }).then(() => say({ type: "done", tokens: 1, ms: 1, text: "" }));
+      }
+      terminate() { this.onmessage = null; }
+    }
+    const window = {
+      SorigulLib: lib, location: new URL("http://localhost/"), indexedDB: { open: () => ({}) },
+      localStorage: { getItem: (k) => br.ls.has(k) ? br.ls.get(k) : null, setItem: alive((k, v) => br.ls.set(k, String(v))) },
+      fetch: (u) => Promise.resolve(new Response(readFileSync(path.join(root, String(u).startsWith("app/") ? "pkg/Sorigul/app/sorigul.py" : "web/sorigul_web.py")))),
+      pyodideModule: { loadPyodide: async () => {
+        const p = tab.py = await loadPyodide();
+        p.FS.mount = () => {};
+        p.FS.syncfs = (populate, done) => {
+          if (populate) br.disk.forEach((data, name) => p.FS.writeFile(dir + "/" + name, data));
+          else if (!tab.dead) {
+            br.disk.clear();
+            p.FS.readdir(dir).filter((f) => !/^\.+$/.test(f)).forEach((f) => { if (p.FS.isFile(p.FS.stat(dir + "/" + f).mode)) br.disk.set(f, p.FS.readFile(dir + "/" + f)); });
+          }
+          done(null);
+        };
+        return p;
+      } },
+    };
+    class TabDate extends Date { static now() { return Date.now() + tab.skew; } }
+    run(window, { body: null, addEventListener() {}, visibilityState: "visible", hidden: false, wasDiscarded: !!o.discarded },
+      { locks: br.locks ? locks : undefined, gpu: { requestAdapter: async () => ({ features: { has: () => true } }) } },
+      FakeWorker, undefined, { debug() {} }, TabDate, (f, ms) => setTimeout(alive(f), ms), (f, ms) => setInterval(alive(f), ms));
+    tab.left = o.left === undefined ? Infinity : o.left;
+    tab.send = async (method, url) => { const r = await window.fetch(url, { method }); return { code: r.status, json: await r.json() }; };
+    tab.docs = async () => (await tab.send("GET", "/api/unfinished")).json.docs;
+    tab.ai = async () => (await tab.send("GET", "/api/state")).json.ai_job;
+    tab.start = (x) => tab.send("POST", "/api/ai/start?id=" + x.rid + "&kinds=" + x.kinds.join(",") + "&model=" + encodeURIComponent(x.model) + "&form=" + x.form + "&doc_lang=" + x.doc_lang);
+    tab.done = async () => { for (let i = 0; i < 400; i++) { const j = await tab.ai(); if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(25); } throw new Error("timeout: tab job"); };
+    tab.kill = () => { tab.dead = true; [...br.held].forEach(([name, who]) => { if (who === tab) br.held.delete(name); }); };
+    tab.first = tab.docs();     // 화면이 열리자마자 묻는 것
+    await window.SORIGUL_WEB.ready;
+    return tab;
+  }
+  const ALL = { rid: RID, kinds: ["summary", "minutes", "tasks"], model: TAG, form: "meeting", doc_lang: "ko" };
+  const onDisk = (br, name) => br.disk.has(name) ? JSON.parse(new TextDecoder().decode(br.disk.get(name))) : null;
+  const saved = (br, n = 1) => until(() => ((onDisk(br, RID + ".json").notes_part || {}).parts || []).length === n, "tabs: " + n + " pieces are stored");
+  const mark = (br) => JSON.parse(br.ls.get("sorigul.web.ai_inflight") || "null");
+
+  // 탭을 닫았거나 브라우저가 꺼졌을 때, 그리고 탭이 둘일 때
+  let br = browser(), a = await open(br, { left: 1 });
+  ok((await a.first).length === 0 && (await a.start(ALL)).code === 200, "tabs: a long job starts");
+  await saved(br);
+  const note = onDisk(br, DOCS_NOTE).jobs[0];
+  ok(note.rid === RID && (await a.docs()).length === 0 && br.held.size === 1, "tabs: the note is in browser storage, and the tab holds a lock");
+  let b = await open(br, { discarded: true });
+  ok(b.py.FS.analyzePath("/sorigul/기록/" + DOCS_NOTE).exists && (await b.first).length === 0 && (await b.docs()).length === 0, "tabs: a second tab does not offer what the first one is still making");
+  let r = await b.start(ALL);
+  ok(r.code === 409 && r.json.error.includes("다른 탭") && b.chats.length === 0 && await b.ai() === null, "tabs: nor does it start a second copy, by hand or by itself: " + r.code);
+  ok((mark(br) || {}).rid === RID, "tabs: the mark of the running tab is left alone");
+  a.kill();
+  let x = (await b.docs())[0];
+  ok(x && x.id === note.id && x.done === 1 && x.total >= 6 && x.title === "긴 시안 회의" && x.kinds.length === 3, "tabs: offered once the running tab is gone: " + JSON.stringify(x));
+  let c = await open(br, { left: 1 });
+  x = (await c.first)[0];
+  ok(x && x.done === 1 && await c.ai() === null && c.chats.length === 0, "tabs: after a crash the next visit asks and starts nothing by itself");
+  ok((await c.start(x)).code === 200, "tabs: continued");
+  await until(() => c.chats.length === 2, "tabs: continuing");
+  ok(c.chats[0] === a.chats[1] && !c.chats.includes(a.chats[0]), "tabs: goes on with the next piece");
+  ok((await b.docs()).length === 0 && (await b.start(ALL)).code === 409, "tabs: hidden in the other tab again while it is being continued");
+  await saved(br, 2);
+  c.kill();
+  ok((await b.docs()).length === 0, "tabs: the old note is over for good, though the other tab still has it in memory");
+  c = await open(br);
+  x = (await c.first)[0];
+  ok(x && x.done === 2 && (await c.start(x)).code === 200 && (await c.done()).status === "done", "tabs: cut off twice, finished on the third visit");
+  await until(() => !br.disk.has(DOCS_NOTE) && onDisk(br, RID + ".json").docs.tasks, "tabs: finished work is stored");
+  ok((await c.docs()).length === 0 && (await b.docs()).length === 0 && br.held.size === 0 && mark(br) === null, "tabs: nothing is offered anywhere after the end, and the lock is free");
+  ok((await b.start(Object.assign({}, ALL, { kinds: ["summary"] }))).code === 200 && (await b.done()).status === "done", "tabs: the other tab can make documents again");
+  // 받아쓴 뒤 저절로 시작한 일(요청을 거치지 않음)도 자리를 잡는다. 멈추면 묻지 않는다
+  await b.send("POST", "/api/ai/reset"); b.left = 0;
+  b.py.runPython("import sorigul as S\nS._ai_job = S.AiJob('" + RID + "', ['summary'], '" + TAG + "')\nS.threading.Thread(target=S.run_ai_job, args=(S._ai_job,)).start()");
+  await until(() => br.held.size === 1, "tabs: lock of a job that started by itself");
+  ok((await c.start(ALL)).code === 409, "tabs: a job that started by itself holds the lock too");
+  await b.send("POST", "/api/ai/cancel");
+  await until(() => br.held.size === 0, "tabs: cancelled", 9000);
+  ok((await b.docs()).length === 0 && (await b.done()).status === "cancelled", "tabs: a cancelled job is not offered");
+  await until(() => !br.disk.has(DOCS_NOTE), "tabs: cancelled note is gone from storage");
+  b.kill(); c.kill();
+
+  // 브라우저가 탭을 재웠다가 다시 열었을 때: 예전처럼 알아서 다시 시작하고, 묻지 않는다
+  br = browser(); a = await open(br, { left: 1 });
+  await a.start(ALL); await saved(br);
+  a.kill();
+  b = await open(br, { discarded: true, left: 1 });
+  ok((await b.first).length === 0, "sleep: not offered while the tab decides and starts by itself");
+  await until(() => b.chats.length === 2, "sleep: running again");
+  const j = await b.ai();
+  ok(j.rid === RID && j.kinds.length === 3 && j.model === TAG && b.chats[0] === a.chats[1] && (await b.docs()).length === 0, "sleep: the job was started again by itself from the next piece, no offer");
+  ok(JSON.parse(br.ls.get("sorigul.web.resumes")).length === 1, "sleep: counted");
+  await saved(br, 2);
+  b.kill();
+  // 한 시간에 세 번을 넘기면 스스로 다시 시작하지 않는다: 그때는 묻는다
+  br.ls.set("sorigul.web.resumes", JSON.stringify([Date.now(), Date.now(), Date.now()]));
+  c = await open(br, { discarded: true });
+  x = (await c.first)[0];
+  ok(x && x.done === 2 && await c.ai() === null && mark(br) === null, "sleep: asks instead when it has restarted too often");
+  await c.send("POST", "/api/unfinished/docs/drop?id=" + x.id);
+  await until(() => !br.disk.has(DOCS_NOTE), "sleep: dropped");
+  ok((await c.docs()).length === 0, "sleep: dropped for good");
+  c.kill();
+
+  // 잠금이 없는 브라우저: 만들던 탭이 살아 있다는 표시가 2분 넘게 오래됐을 때만 묻는다
+  br = browser(false); a = await open(br, { left: 1 });
+  await a.start(ALL); await saved(br);
+  b = await open(br);
+  ok((await b.first).length === 0 && JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] > Date.now() - 60000, "no locks: hidden while the other tab was alive a moment ago");
+  a.kill(); b.skew = 200000;
+  x = (await b.docs())[0];
+  ok(x && x.done === 1, "no locks: offered when the sign of life is old");
+  ok((await b.start(x)).code === 200 && (await b.done()).status === "done" && !JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] && (await b.docs()).length === 0, "no locks: continued to the end");
+  b.kill();
 }
 
 console.log(pass + " passed, " + fail + " failed");

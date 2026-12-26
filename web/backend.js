@@ -7,7 +7,7 @@
 // 구글(generativelanguage.googleapis.com)로 보냅니다 (아래 cloud). 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261226a";
+  var V = "20261226b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -192,6 +192,82 @@
       freed = true;
       setTimeout(function () { if (release) { release(); release = null; } }, 3000);
     };
+  }
+
+  // ------------------------------------------------------------------ 요약·회의록·할 일을 어느 탭이 만들고 있는지
+  // 탭마다 파이썬이 따로 돌아서, 다른 탭이 만들고 있는 글도 이 탭에는 끊긴 일(기록/_unfinished_docs.json)로 보입니다.
+  // 만드는 탭이 그 기록 이름의 잠금(Web Lock)을 끝날 때까지 쥐고 있으면, 다른 탭은 이어서 만들지 묻지도, 같은 글을 또 만들지도 않습니다.
+  // 탭이 닫히거나 브라우저가 꺼지면 잠금은 저절로 풀립니다. 잠금이 없는 브라우저는 30초마다 적는 표시(docs_beat)로 가립니다 (lib.js 의 docsOffer).
+  var DOCS_ELSEWHERE = "다른 탭에서 이 기록의 글을 만들고 있어요. 그 탭에서 끝나기를 기다려 주세요.";
+  var docsRun = null, docsRid = "";      // 이 탭이 쥐고 있는 자리 { rid, free }, 이 탭이 지금 글을 만들고 있는 기록
+  var resumed = Promise.resolve(null);   // 잠들었다 깬 탭이 알아서 다시 시작할지 정하는 일 (resumeAfterSleep)
+  function lsList(key) { var v = lsGet(key, []); return Array.isArray(v) ? v : []; }
+  function locksApi() {
+    try { var l = navigator.locks; return l && l.request && l.query ? l : null; } catch (e) { return null; }
+  }
+  // 어느 탭이든 지금 글을 만들고 있는 기록 id 들. 잠금을 쓸 수 없으면 null
+  function docsHeld() {
+    var l = locksApi();
+    if (!l) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      setTimeout(function () { resolve(null); }, 2000);
+      l.query().then(function (s) { resolve(L.docsHeldIn(s)); }, function () { resolve(null); });
+    }).catch(function () { return null; });
+  }
+  function docsBeat(rid, on) {
+    var old = lsGet("docs_beat", {}), now = Date.now(), out = {};
+    for (var k in old) if (k !== rid && Math.abs(now - Number(old[k])) < 86400000) out[k] = old[k];
+    if (on) out[rid] = now;
+    lsSet("docs_beat", out);
+  }
+  // 그 기록의 글을 만들 자리를 잡습니다. 다른 탭이 만들고 있으면 null.
+  function docsTake(rid) {
+    var release = null, freed = false, timer = null, l = locksApi();
+    var me = { rid: rid,
+      keep: function () { docsBeat(rid, true); timer = setInterval(function () { docsBeat(rid, true); }, L.DOCS_JOB.everyMs); },
+      free: function () {
+        if (freed) return;
+        freed = true;
+        if (timer) { clearInterval(timer); docsBeat(rid, false); }
+        if (release) release();
+      } };
+    if (!l) return Promise.resolve(me);
+    return new Promise(function (resolve) {
+      l.request(L.DOCS_JOB.lock + rid, { ifAvailable: true }, function (lock) {
+        if (!lock) { resolve(null); return null; }
+        resolve(me);
+        return new Promise(function (res) { if (freed) res(); else release = res; });
+      }).catch(function () { resolve(me); });
+    }).catch(function () { return me; });
+  }
+  function docsKeep(me) { if (docsRun) docsRun.free(); docsRun = me; me.keep(); }
+  // 파이썬이 글 만들기를 시작하고 끝낼 때 (ai_inflight 표시와 함께). 받아쓴 뒤 저절로 시작한 일은 여기서 자리를 잡습니다.
+  function docsMark(mark) {
+    docsRid = mark ? String(mark.rid) : "";
+    if (!mark) { if (docsRun) docsRun.free(); docsRun = null; return; }
+    if (docsRun && docsRun.rid === docsRid) return;
+    docsTake(docsRid).then(function (me) {
+      if (!me) return;
+      if (docsRid === me.rid && !docsRun) docsKeep(me); else me.free();
+    });
+  }
+  // 요약·회의록·할 일을 만들라는 요청이면 그 기록 id
+  function docsAsked(method, path) {
+    if (method !== "POST" || path.split("?")[0] !== "/api/ai/start") return "";
+    var q = new URLSearchParams(path.split("?")[1] || "");
+    return /(^|,)(summary|minutes|tasks)(,|$)/.test(q.get("kinds") || "") ? q.get("id") || "" : "";
+  }
+  // 끝내지 못한 일의 목록에서, 다른 탭이 아직 만들고 있거나 이미 끝낸 글 만들기는 뺍니다.
+  function unfinishedHere(path) {
+    var res = call("GET", path), body = JSON.parse(new TextDecoder().decode(res.data));
+    if (res.code !== 200 || !(body.docs || []).length) return Promise.resolve(jsonResponse(res.code, body));
+    return docsHeld().then(function (held) {
+      var beats = lsGet("docs_beat", {}) || {};
+      body.docs = body.docs.filter(function (n) {
+        return L.docsOffer({ note: n, over: lsList("docs_over"), held: held, beat: beats[n.rid], now: Date.now() }) === "ask";
+      });
+      return jsonResponse(200, body);
+    });
   }
 
   // ------------------------------------------------------------------ 일하는 동안의 안내와 끝났다는 알림
@@ -551,7 +627,7 @@
       try {
         var v = JSON.parse(String(json));
         lsSet(String(key), v);
-        if (String(key) === "ai_inflight") { if (v) workStart(); else workEnd(); }     // 글 만들기가 시작되고 끝날 때
+        if (String(key) === "ai_inflight") { docsMark(v); if (v) workStart(); else workEnd(); }     // 글 만들기가 시작되고 끝날 때
       } catch (e) { /* 무시 */ }
     },
     keepAudio: function (rid, keep) {
@@ -564,6 +640,8 @@
     trashPurged: function () { setTimeout(reconcileAudio, 0); persistSoon(); },
     // 받아쓰기 일이 (잘 끝났든 아니든) 끝나면 파이썬이 부릅니다: 다시 시작하려고 맡아 둔 것을 치웁니다.
     jobEnded: function () { clearStash(); workEnd(); },
+    // 끝났거나 그만둔 글 만들기의 id: 그 일을 끊긴 것으로 알고 있는 다른 탭이 이어서 만들지 묻지 않게 합니다.
+    docsOver: function (json) { lsSet("docs_over", lsList("docs_over").concat(JSON.parse(String(json))).slice(-30)); },
     // 질문에 답을 쓰는 동안: 안내만 띄웁니다. 끊겨도 다시 시작하지 않으므로 ai_inflight 에는 적지 않습니다.
     working: function (on) { if (on) workStart(); else workEnd(); },
     transcribe: transcribe,
@@ -575,6 +653,7 @@
   // ------------------------------------------------------------------ 탭이 잠들어 끊긴 일을 다시 시작하기
   // 크롬은 메모리가 모자라면 뒤에 있는 탭을 재웁니다(내용을 버리고, 다시 누르면 새로 엽니다). 그러면 하던 받아쓰기나
   // 글 만들기가 사라지므로, 시작할 때 표시를 적어 두고 잠들었다 깬 것이면(document.wasDiscarded) 알아서 다시 시작합니다.
+  // 탭을 닫았거나 브라우저, PC 가 꺼진 때에는 스스로 시작하지 않습니다: 글 만들기는 화면이 이어서 만들지 묻습니다 (/api/unfinished 의 docs).
   function clearStash() {
     lsSet("job_inflight", null);
     audioDelete(STASH).catch(function () { /* 무시 */ });
@@ -586,9 +665,11 @@
       else audioDelete(STASH).catch(function () { /* 무시 */ });      // 맡기는 사이에 일이 벌써 끝났으면 바로 치움
     }).catch(function (e) { log("stash for resume failed:", e); });
   }
-  function resumeAfterSleep() {
+  function resumeAfterSleep(held) {
     var job = lsGet("job_inflight", null), ai = lsGet("ai_inflight", null), resumes = lsGet("resumes", []);
-    lsSet("job_inflight", null); lsSet("ai_inflight", null);
+    lsSet("job_inflight", null);
+    if (ai && held && held.indexOf(String(ai.rid)) >= 0) ai = null;      // 다른 탭이 지금 만들고 있는 글의 표시: 그대로 두고, 여기서 또 만들지 않습니다
+    else lsSet("ai_inflight", null);
     var slept = document.wasDiscarded === true || SEARCH.get("resume_test") === "1";
     var plan = L.resumePlan({ job: job, ai: ai, slept: slept, resumes: resumes, now: Date.now() });
     if (!plan) { audioDelete(STASH).catch(function () { /* 무시 */ }); return Promise.resolve(null); }
@@ -663,6 +744,16 @@
     // '연결 확인'은 구글의 답을 기다려야 해서 파이썬의 다른 함수를 부릅니다
     if (method === "POST" && name === "/api/cloud/test") {
       return Promise.resolve(web.cloud_test()).then(function (t) { var a = JSON.parse(String(t)); return jsonResponse(a[0], a[1]); });
+    }
+    if (method === "GET" && name === "/api/unfinished") return resumed.then(function () { return unfinishedHere(path); });
+    var rid = docsAsked(method, path);
+    if (rid && !(docsRun && docsRun.rid === rid)) {
+      return docsTake(rid).then(function (me) {
+        if (!me) return jsonResponse(409, { error: DOCS_ELSEWHERE });
+        var res = routeSync(method, path, EMPTY, ctype);
+        if (res.code === 200) docsKeep(me); else me.free();
+        return new Response(res.data, { status: res.code, headers: { "Content-Type": res.ct } });
+      });
     }
     return bytes.then(function (b) {
       var res = routeSync(method, path, b, ctype);
@@ -805,12 +896,12 @@
       log("소리글", version, "web backend ready");
       stage = "old";
       return migrateOld();
-    }).then(function () {
+    }).then(docsHeld).then(function (held) {
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* 무시 */ }
       bootResolve();
       hideBanner();
       runSample();
-      try { resumeAfterSleep(); } catch (e) { log("resume check failed:", e); }
+      try { resumed = resumeAfterSleep(held); } catch (e) { log("resume check failed:", e); }
     }).catch(function (e) {
       log("boot failed at", stage + ":", e && (e.stack || e.message) || e);
       showBanner(stage === "pyodide" || stage === "app"

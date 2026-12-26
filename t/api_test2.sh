@@ -380,6 +380,11 @@ TU=$($PY -I -B "$ROOT/t/test_unfinished.py" 2>&1)
 echo "$TU" | grep -E '(FAIL|ERROR)' | head -5
 check "test_unfinished.py all passed" "$(echo "$TU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== documents cut off by a crash (t/test_ai_unfinished.py, server killed and started again, fake AI)"
+TAU=$($PY -I -B "$ROOT/t/test_ai_unfinished.py" 2>&1)
+echo "$TAU" | grep -E '(FAIL|ERROR)' | head -5
+check "test_ai_unfinished.py all passed" "$(echo "$TAU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== one-button AI program install (t/test_install.py)"
 IT=$($PY -I "$ROOT/t/test_install.py" 2>&1)
 echo "$IT" | grep -E '(FAIL|ERROR)' | head -5
