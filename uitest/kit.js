@@ -1,5 +1,5 @@
 // 화면 시험에 함께 쓰는 것들: 진짜 서버(SORIGUL_FAKE=1)와 가짜 Ollama 를 띄우고 jsdom 으로 화면을 연다.
-// run_again.js, run_languages.js, run_templates.js 가 쓴다. 이 파일만 돌리면 아무 일도 하지 않는다.
+// run_again.js, run_languages.js, run_templates.js, run_refs.js, run_multi_made.js 가 쓴다. 이 파일만 돌리면 아무 일도 하지 않는다.
 const { JSDOM, VirtualConsole } = require("jsdom");
 const fs = require("fs");
 const net = require("net");
@@ -67,9 +67,15 @@ async function start(name, env, ai) {
           const url = new URL(u, S.base), opts = { method: p.method || "GET", headers: p.headers };
           if (typeof p.body === "string") opts.body = p.body;
           if (opts.method === "POST") st.posts.push([url.pathname, typeof p.body === "string" ? p.body : p.body ? "(file)" : ""]);
+          // 화면이 고른 파일을 보내는 다른 요청: jsdom 의 File 에서 바이트를 꺼내 보낸다
+          if (url.pathname !== "/api/start" && p.body instanceof w.Blob) opts.body = await new Promise(r => { const fr = new w.FileReader(); fr.onload = () => r(Buffer.from(fr.result)); fr.readAsArrayBuffer(p.body); });
           if (url.pathname === "/api/start") { st.starts.push(url.searchParams); if (p.body) opts.body = st.sound(url.searchParams.get("name")); }
           return fetch(url, opts);
         };
+        // 내려받은 파일들: st.saved 에 { name, blob }
+        st.saved = []; let blob = null;
+        w.URL.createObjectURL = b => { blob = b; return "blob:x"; }; w.URL.revokeObjectURL = () => {};
+        w.HTMLAnchorElement.prototype.click = function () { if (this.download) st.saved.push({ name: this.download, blob }); };
         w.confirm = t => { st.confirms.push(t); return true; };
         w.HTMLMediaElement.prototype.play = () => Promise.resolve();
         w.HTMLMediaElement.prototype.pause = () => {};

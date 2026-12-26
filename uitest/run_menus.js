@@ -107,11 +107,11 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   make("make-rec"); check("지금 녹음하기: the recorder, recording", await until(() => vis("view-recorder") && !$("btn-rec-stop").disabled, 4000));
   w.sorigul.home(); await sleep(100); confirms.length = 0;
 
-  // 퀴즈: 기록 하나를 고르고 선택지까지 정해서
+  // 퀴즈: 기록을 고르고 선택지까지 정해서 (여러 개를 고르는 길은 run_multi_made.js)
   await until(async () => (await server("/api/state?ai=1")).ai.running, 10000); await until(() => !$("home-ai-ok").classList.contains("hidden"), 8000);      // 화면도 AI가 준비된 것을 알 때까지
   make("make-quiz");
-  check("퀴즈: choose one record, with the same options as the quiz tab", vis("dlg-pick") && $("pick-title").textContent === "퀴즈 만들기" && all("#pick-rows input").every(x => x.type === "radio") && all("#pick-rows li").length === 3 && $("pick-ok").disabled &&
-    ["quiz-n", "quiz-type"].every(id => $("pick-" + id).innerHTML === $(id).innerHTML));
+  check("퀴즈: choose records, with the same options as the quiz tab", vis("dlg-pick") && $("pick-title").textContent === "퀴즈 만들기" && all("#pick-rows input").every(x => x.type === "checkbox") && all("#pick-rows li").length === 3 && $("pick-ok").disabled &&
+    ["quiz-n", "quiz-type", "quiz-level"].every(id => $("pick-" + id).innerHTML === $(id).innerHTML));
   row(R1).querySelector("input").click(); $("pick-quiz-n").value = "10"; $("pick-quiz-type").value = "short";
   $("pick-ok").click();
   check("퀴즈: the record opens on its quiz tab and it starts", await until(() => started("quiz").length === 1, 4000) && vis("view-rec") && $("rec-title").value === "화분 회의" && $("tab-quiz").getAttribute("aria-selected") === "true" &&
@@ -189,7 +189,8 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
 
   // ================================================================ 내보내기: 자주 쓰는 셋과 네 묶음
   await w.sorigul.openRecord(R1); await until(() => vis("view-rec"), 3000);
-  const OLD_EXPORT = ["btn-save", "btn-export-md", "btn-srt", "btn-share-html", "btn-export-rec", "btn-save-quiz", "btn-save-slides", "btn-pptx-slides", "btn-pdf-script", "btn-pdf-summary", "btn-pdf-minutes", "btn-pdf-tasks", "btn-pdf-quiz", "btn-pdf-slides", "btn-folder"];
+  const OLD_EXPORT = ["btn-save", "btn-export-md", "btn-srt", "btn-share-html", "btn-export-rec", "btn-save-quiz", "btn-save-slides", "btn-pptx-slides", "btn-pdf-script", "btn-pdf-summary", "btn-pdf-minutes", "btn-pdf-tasks", "btn-pdf-quiz", "btn-pdf-slides", "btn-folder",
+    "btn-docx-script", "btn-docx-summary", "btn-docx-minutes", "btn-docx-tasks"];      // 워드 파일은 뒤에 더했다
   const list = () => all("#menu .mitem"), subs = () => all("#menu .mitem.sub");
   $("btn-export").focus(); $("btn-export").click();
   check("export: three things at once, the rest in four groups", list().map(b => b.textContent).join("|") === "스크립트 글 파일 (.txt)|요약을 PDF로 저장|공유용 파일 (.html)|글 받기|문서로 받기|자막·기타|공유", list().map(b => b.textContent));

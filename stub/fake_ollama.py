@@ -82,6 +82,8 @@ def answer_for(prompt):
     ask = LANG_ASK.search(prompt)
     if ask:
         return lang_answer(prompt, ask.group(1))
+    if "줄마다 '틀린 말 => 바른 말' 모양으로" in prompt:     # 참고 자료로 이름 바로잡기: 쓸 수 있는 것 하나와, 버려야 하는 것들(숫자, 글에 없는 말, 자료에 없는 말, 소리가 다른 말)
+        return "찾은 말입니다.\n- 김민지 => 김민제\n1. '박준호' => \"박준오\"\n금요일 => 15일\n없는이름 => 김민제\n견적서 => 견적표\n회의실 => 김민제\n"
     if "붙일 제목을 지으세요" in prompt:     # 기록 제목: 군더더기를 섞은 짧은 제목. 정리한 글에 '…제목'이 있으면 쓸 수 없는 답
         part = prompt.split("[정리한 글]", 1)[1].split("[정리한 글 끝]", 1)[0]
         if "빈 제목" in part:
@@ -113,6 +115,9 @@ def answer_for(prompt):
             return "슬라이드를 만들어 보았습니다.\n- 요점 하나\n- 요점 둘\n"
         words = re.findall(r"[^\s.,?!:]+", re.sub(r"^참석자 \d+:\s*", "", part))
         head = " ".join(words[:3]) if words else "내용"
+        if "\n말할 내용: (두세 문장)\n" in prompt:     # 말할 내용까지: 시각을 섞고 두 줄에 나눠 쓴다. 두 번째 슬라이드도 붙인다
+            return ("**제목:** %s 이야기\n- %s 내용을 다뤘어요\n- 둘째 요점이에요\n- 셋째 요점\n**말할 내용:** 먼저 %s 이야기를 했습니다. [00:12]\n그래서 받침을 바꾸기로 했습니다.\n\n"
+                    "제목: 두 번째\n- 읽지 않을 줄\n" % (head, head, head)) if "메모 없이" not in part else "제목: %s 이야기\n- 하나\n- 둘\n- 셋\n" % head
         return ("네, 슬라이드입니다.\n**제목:** %s 이야기 [00:12]\n1. %s 내용을 다뤘어요\n- **둘째** 요점이에요 [p.2]\n* 셋째 요점\n"
                 "- 넷째 요점은 아주 길게 써서 팔십 자를 훌쩍 넘어 버리는 줄이라 낱말 경계에서 잘려야 하는 요점 줄입니다 정말로 길어요 그래서 여기에 말을 더 붙여 둡니다\n" % (head, head))
     if "[슬라이드 목록]" in prompt and "[슬라이드 목록 끝]" in prompt:     # 정리 슬라이드: 제목마다 한 줄 ('정리 실패'가 있으면 쓸 수 없는 답)
@@ -120,7 +125,7 @@ def answer_for(prompt):
         if "정리 실패" in lst:
             return "잘 모르겠습니다.\n"
         titles = re.findall(r"^## (.+)$", lst, re.M)
-        return "정리 요점입니다.\n" + "".join("- %s 기억하기\n" % t for t in titles[:4])
+        return "정리 요점입니다.\n" + "".join("- %s 기억하기\n" % t for t in titles[:4]) + ("- 말할 내용: 오늘 이야기는 여기까지입니다.\n" if "'말할 내용: '으로 시작해" in prompt else "")
     if "[퀴즈 부분]" in prompt and "[퀴즈 부분 끝]" in prompt:     # 퀴즈: 부분의 첫 낱말을 묻는다. 정답은 늘 1번 (서버가 돌려 퍼뜨린다).
         part = prompt.split("[퀴즈 부분]", 1)[1].split("[퀴즈 부분 끝]", 1)[0].strip()   # '망가진 부분'이면 모양이 틀린 답
         if "망가진 부분" in part:
@@ -262,7 +267,12 @@ class H(BaseHTTPRequestHandler):
                             "lang": (LANG_ASK.search(prompt) or [None, ""])[1],       # 어느 언어로 쓰라고 했는지 ("" = 한국어)
                             "sys_lang": (re.search(r"답은 \S+\((English|日本語|中文)\)로", req["messages"][0]["content"]) or [None, ""])[1],
                             "title": "붙일 제목을 지으세요" in prompt,      # 기록 제목을 짓는 부탁인지
-                            "memo": prompt.split("[참고]\n", 1)[1].split("\n[참고 끝]", 1)[0] if "[참고]\n" in prompt else ""})
+                            "memo": prompt.split("[참고]\n", 1)[1].split("\n[참고 끝]", 1)[0] if "[참고]\n" in prompt else "",
+                            "refs": prompt.split("[참고 자료]\n", 1)[1].split("\n[참고 자료 끝]", 1)[0] if "[참고 자료]\n" in prompt else "",
+                            "fix": "줄마다 '틀린 말 => 바른 말' 모양으로" in prompt,      # 참고 자료로 이름을 바로잡는 부탁인지
+                            "level": "easy" if "- 쉬운 문제로 만드세요." in prompt else "hard" if "- 어려운 문제로 만드세요." in prompt else "",
+                            "quiz": prompt.split("[퀴즈 부분]\n", 1)[1].split("\n[퀴즈 부분 끝]", 1)[0] if "[퀴즈 부분]\n" in prompt else "",
+                            "slide": prompt.split("[슬라이드 부분]\n", 1)[1].split("\n[슬라이드 부분 끝]", 1)[0] if "[슬라이드 부분]\n" in prompt else ""})
                 if req.get("model") not in MODELS:
                     emit({"error": "model not found"})
                     return

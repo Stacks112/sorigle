@@ -70,8 +70,11 @@
 - (1.7.0 뒤, 버전은 그대로) **녹음에 나오는 말 35가지**: 스페인어·프랑스어·독일어·베트남어·태국어·인도네시아어·러시아어·아랍어 등을 고를 수 있습니다(`LANG_NAMES`). 고른 방식이 그 말을 모르면 받아쓸 수 있는 방식으로 바꾸고 한 줄로 알립니다(`fit_engine`). 함께 고친 것: 한글·영문이 없는 글(일본어, 러시아어 …)은 ‘빠르게’ 요약할 때 문장이 통째로 빠지던 것. 시험: `t/test_languages.py`, `uitest/run_languages.js`. **한국어가 아닌 말은 진짜 모델로 받아써 보지 못했습니다.**
 - (1.7.0 뒤, 버전은 그대로) **요약 틀 만들기**: 요약 틀을 고르는 곳마다 있는 `틀 관리`에서 이름, 소제목, 모양에 대한 부탁(예: "결정 사항은 표로")을 적은 틀을 10개까지 만들고, 기본 틀을 복사해 고칩니다(`/api/forms`). 예전의 `내 틀`은 첫 번째 틀로 남습니다. 부탁은 글의 모양에만 쓰고 녹음에 없는 내용은 쓰지 않게 합니다(`form_wish`). 기본 틀도 열 가지(주간 회의, 1:1 면담, 고객 미팅 …)를 더했습니다. 시험: `t/test_templates.py`, `uitest/run_templates.js`. **진짜 AI가 부탁을 얼마나 잘 따르는지는 확인하지 못했습니다.**
 - (1.7.0 뒤, 버전은 그대로) **어느 화면에서나 묻기**: 왼쪽 메뉴(휴대폰은 아래쪽 막대)의 `묻기`가 묻는 판을 열고, 화면을 옮겨도 열려 있습니다. 넓은 창에서는 오른쪽에 붙고 휴대폰에서는 탭 막대 위로 올라옵니다. 물어볼 곳은 이 기록(연 기록을 따라감), 고른 기록들, 폴더, 사람(그 사람이 참석했거나 말한 기록), 모든 기록, 기록 없이 가운데서 고르고 늘 보입니다. 질문과 답은 이름을 붙일 수 있는 대화로 묶이며 예전에 물은 것도 그대로 대화로 나옵니다(저장하는 자리는 예전 그대로). 답의 시각을 누르면 판을 닫지 않고 그 자리로 갑니다. API 는 `docs/BACKEND_CONTRACT.md` "Conversations of the ask panel". 시험: `t/test_chats.py`, `uitest/run_askpanel.js`, `web/test/backend.test.mjs`. **실제 브라우저와 휴대폰에서 판의 크기와 자리는 확인하지 못했습니다.**
-- (1.7.0 뒤, 버전은 그대로) **새로 만들기**: 홈의 단추와 휴대폰 막대의 `만들기`가 시작할 수 있는 일을 한 메뉴로 보입니다: 파일 받아쓰기, 녹음, 문서 올리기, 그리고 기록을 골라 퀴즈·슬라이드 초안·번역(기록 하나), 여러 기록에 묻기. 시험: `uitest/run_menus.js`.
+- (1.7.0 뒤, 버전은 그대로) **새로 만들기**: 홈의 단추와 휴대폰 막대의 `만들기`가 시작할 수 있는 일을 한 메뉴로 보입니다: 파일 받아쓰기, 녹음, 문서 올리기, 그리고 기록을 골라 퀴즈·슬라이드 초안(여러 기록도 됨)·번역(기록 하나), 여러 기록에 묻기. 시험: `uitest/run_menus.js`.
 - (1.7.0 뒤, 버전은 그대로) **간단해진 창과 메뉴**: 새 받아쓰기 창과 녹음 설정은 파일·언어·말한 사람·폴더·받아쓴 뒤 만들 글만 보이고 나머지는 `자세한 설정`에 접혀 있으며, 기본과 다른 것을 한 줄로 알려 줍니다. 내보내기는 자주 쓰는 셋과 네 묶음(글 받기, 문서로 받기, 자막·기타, 공유), 설정은 일곱 묶음입니다. 받아쓰는 화면에는 `내 기록 보기`가 있습니다. 없앤 기능은 없습니다. 시험: `uitest/run_menus.js`.
+- (1.7.0 뒤, 버전은 그대로) **참고 자료**: 새 받아쓰기 창의 `자세한 설정`이나 기록의 `요약` 탭에서 안건·용어 목록 같은 파일(.txt .md .pdf .docx, 5개까지, 하나에 10MB까지)을 넣으면 요약·회의록·할 일을 만들 때 함께 읽혀 이름과 용어, 앞뒤 사정을 알아보게 합니다. 내용은 받아쓴 글에서만 가져오게 부탁합니다(`refs_block`). 기록에는 꺼낸 글만 남고, 기기 안의 AI에게는 받아쓴 글과 겹치는 낱말이 많은 대목만 골라 보이며(`refs_pick`), 긴 녹음에서는 마지막에만 읽혀 잘못 들은 이름을 바로잡습니다(`fix_by_refs`). 어느 자료를 읽었는지 글 아래에 적습니다. 자료가 없으면 부탁은 예전과 글자 하나 다르지 않습니다. 시험: `t/test_refs.py`, `uitest/run_refs.js`, `web/test/backend.test.mjs`. **진짜 AI가 자료를 얼마나 알맞게 쓰는지는 확인하지 못했습니다.**
+- (1.7.0 뒤, 버전은 그대로) **워드 파일로 저장**: 내보내기의 `문서로 받기`에서 요약·회의록·할 일·스크립트를 `.docx` 로 저장합니다(`/api/record/export.docx`, 표준 라이브러리만). 제목·목록·번호·표가 워드의 것으로 들어가고 할 일은 표가 됩니다. 시험: `t/test_docx.py`. **진짜 워드로 열어 보지는 못했습니다**(다른 문서 프로그램 하나로만 열어 봄).
+- (1.7.0 뒤, 버전은 그대로) **퀴즈 난이도와 여러 기록으로 만들기**: 퀴즈는 5·10·20문제와 쉬움·보통·어려움을 고르고, 퀴즈와 슬라이드 초안은 `새로 만들기` 메뉴나 내 기록의 `선택`에서 기록을 10개까지 골라 하나로 만듭니다. 만든 것은 가장 먼저 만든 기록에 남고 읽은 기록들로 가는 길이 붙습니다(`sources`). 슬라이드마다 발표할 때 말할 내용이 생기고 `.pptx` 의 발표자 노트로 들어갑니다. 시험: `t/test_multi_made.py`, `uitest/run_multi_made.js`. **진짜 AI가 난이도를 얼마나 잘 맞추는지, 노트가 파워포인트에서 어떻게 보이는지는 확인하지 못했습니다.**
 
 아직 없는 것: 유튜브 링크 받아쓰기.
 
@@ -107,7 +110,7 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 256개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_find.py, test_batch.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 260개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_find.py, test_batch.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 341개 중 340개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
@@ -116,6 +119,11 @@ node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.
 venv/bin/python -I t/test_again.py                    # 다시 받아쓰기: 글만 바뀌는지, 되돌리기, 책갈피, 멈춤·오류·강제로 끔, 녹음이 없을 때 (13개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_languages.py                # 녹음에 나오는 말: 엔진마다의 목록(node 필요), 엔진 바꾸기, 한국어가 아닌 글 (19개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_templates.py                # 만든 요약 틀: 만들기·지우기·한도, 예전 '내 틀', 부탁 칸과 예전과 같은 부탁, 긴 녹음, API (20개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_refs.py                     # 참고 자료: 파일에서 글 꺼내기와 한도, 보일 대목 고르기, 자료가 없을 때 예전과 같은 부탁, 긴 녹음은 마지막에만, 클라우드, API (25개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_docx.py                     # 워드 파일: 꾸러미와 XML, 글과 차례가 그대로인지, 목록·표·머리말, 번역본과 글꼴, 주소 (12개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_multi_made.py               # 퀴즈 난이도와 문제 수, 여러 기록으로 만드는 퀴즈·슬라이드, 말할 내용과 .pptx 노트, 예전과 같은 부탁 (16개, api_test2.sh 안에서도 돎)
+node uitest/run_refs.js                               # 참고 자료 넣고 빼기(새 받아쓰기 창과 기록 화면, PDF 읽기는 흉내), 낱말도 뽑기, 워드 파일 받기(가짜 AI): 42개
+node uitest/run_multi_made.js                         # 여러 기록을 골라 퀴즈·슬라이드 만들기, 한도, 읽은 기록으로 가기, 말할 내용 고치기(기록 파일을 직접 만들어 엶, 가짜 AI): 35개
 node uitest/run_again.js                              # 다시 받아쓰기 창, 멈추기, 되돌리기와 치우기, 끊긴 뒤의 홈 카드(서버를 껐다 켬, 가짜 AI): 37개
 node uitest/run_languages.js                          # 녹음에 나오는 말 고르기, 엔진 바꾸기 알림, 녹음 설정, 다른 언어의 기록: 25개
 node uitest/run_templates.js                          # 틀 관리 창, 틀을 고르는 칸 넷, 표로 쓴 요약(가짜 AI): 42개

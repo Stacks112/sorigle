@@ -788,17 +788,20 @@ condense a document (no filler-word removal).
 The user can make one quiz (multiple choice, short answer, or both) from a record's script and solve it on the page (퀴즈 tab). Making a new quiz
 replaces the old one. The answers the user picks are kept on the page only (not stored). Nothing leaves the device.
 
-### POST /api/ai/start?id=&kinds=quiz&n=5|10[&type=choice|short|mixed][&model=<tag>]
+### POST /api/ai/start?id=&kinds=quiz&n=5|10|20[&type=choice|short|mixed][&level=easy|normal|hard][&with=<id>,<id>,…][&model=<tag>]
 -> 200 `{"ok": true, "id": "<job id>"}`. `kinds=quiz` must be the whole value (it is not combined with document kinds).
 - `type` (`QUIZ_TYPES`): `choice` (default when missing/empty), `short`, or `mixed` (choice and short in turn, choice first).
   Anything else -> 400 `"문제 유형을 다시 골라 주세요."`.
-- `n` anything but `5` or `10` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10 가운데에서 골라 주세요."`.
+- `n` anything but `5`, `10` or `20` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10, 20 가운데에서 골라 주세요."`.
+- `level` (`QUIZ_LEVELS`): `normal` when missing/empty; anything else -> 400 `"난이도를 다시 골라 주세요."`. `easy`/`hard` add one rule to the request and, for
+  multiple choice, change the sentence about wrong choices (`quiz_ask`). The request for `normal` is byte for byte the one from before levels existed.
+- `with`: other records to read together, see "Quiz and slides from several records".
 - Unknown/bad id -> 404. `model`: missing/empty -> `ai.chosen`; bad -> 400 `"AI 모델 이름이 올바르지 않아요."`; remembered as `ai_model`.
 - Script shorter than `QUIZ_MIN_CHARS` = 200 chars -> 409 `"퀴즈를 만들 글이 너무 짧아요."` (`QUIZ_SHORT`). The source is the same as
   the script translation's (`quiz_source` = `trans_source(rec, "script")`: `script`, or the segments as text when it is empty).
 - 409 with the same texts as the document kinds while a transcription, any AI job (documents, a question, a translation, another
   quiz) or a speaker split runs; and the other way round (`/api/ai/start`, `/api/ask`, `/api/start` answer 409 while making a quiz).
-- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"` and `"type"`.
+- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"`, `"type"`, `"level"` and `"others"` (ids from `with`).
   Statuses `starting|pulling|writing|done|error|cancelled`. `steps` = number of script parts (usually `n`, fewer for a short
   script), `step` = the part being asked about; `text` is a short progress line (`"3문제 만들었어요."`). Cancel with
   `POST /api/ai/cancel`, forget with `POST /api/ai/reset`. The quiz is stored only on `done`; on `cancelled`/`error` the previous
@@ -815,7 +818,8 @@ On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "
 (the time stamp of its first paragraph) when the record has timed segments, else `null`.
 A short-answer item is `{"type": "short", "q", "answer": "<text>", "accept": ["<other accepted wording>", ...], "why", "t"}`. Multiple-choice
 items carry no `type`, so older quizzes read as multiple choice.
-`GET /api/record` adds `"quiz": {"items", "made", "model", "stale"}` or `null` (malformed items are skipped; no valid item -> `null`).
+`level` is stored only when it is not `normal`.
+`GET /api/record` adds `"quiz": {"items", "made", "model", "level", "stale"[, "sources"]}` or `null` (malformed items are skipped; no valid item -> `null`).
 `stale` is true when the script no longer has the hash it had when the quiz was made; the quiz is kept and the page says so.
 
 ### How a quiz is made (`run_quiz_job`)
@@ -846,16 +850,32 @@ items carry no `type`, so older quizzes read as multiple choice.
 **no** `ai_inflight` mark (`L.resumePlan` / `L.missingDocs` untouched): a tab put to sleep while making a quiz comes back without
 the new quiz (the old one stays) and the user presses 퀴즈 만들기 again. It calls `bridge.working(true/false)` while it runs.
 
+## Quiz and slides from several records — added after 1.7.0, VERSION not bumped
+`POST /api/ai/start?id=<first record>&kinds=quiz|slides&n=…&with=<id>,<id>,…`. The result belongs to the **first record** (`id`): it is stored there like one made from
+that record alone, so solving, editing, exporting and clearing need nothing new. The others are only read. The page passes the oldest chosen record as `id`.
+- At most `MADE_MAX` = 10 records in all, duplicates dropped, and not more than the number of questions (`n`) or content slides (`n - 2`) -> 400 with a sentence saying how
+  many fit. An id that is not there -> 400 `MADE_GONE`. A record with too little text -> 409 `"‘<제목>’ 기록은 글이 너무 짧아요. 빼고 다시 골라 주세요."`.
+- `share_counts(sizes, n)`: questions / content slides are shared by text length, at least one per record. Every request still holds one part of **one** record, so its size is
+  what it is for a single record and nothing has to be cut to fit the model. Order: records as given, each from start to end.
+- Stored: `sources`: `[{"rid", "title", "src"[, "of"]}]`, the first entry being the record itself; a quiz item from another record has `from` = its index in `sources`
+  (its `t` is a time in **that** record). Results of one record have neither key.
+- `GET /api/record`: `quiz.sources` / `slides.sources` = `[{"id", "title", "exists"}]` (today's titles; `id` is `""` and `exists` false for a record that was deleted or is
+  not on this device), items keep `from`. `stale` is also true when the text of another source changed; a deleted one does not make it stale.
+- A record file (`/api/record/export`) keeps the entries, but on import only their titles stay.
+- Slides: the title slide is `<title> 외 N개 기록` with the first and last date and the titles of the records.
+
 ## Slide draft (슬라이드 초안) — added after 1.4.1, VERSION not bumped
 
 From a record (a recording or a document record) the user can make one draft of presentation slides, look through it on the
 page (슬라이드 tab, 16:9 cards), fix each slide, and take it out as a PDF (print view), a text outline (.txt) or a `.pptx` file.
 Making a new draft replaces the old one (the page asks first).
 
-### POST /api/ai/start?id=&kinds=slides&n=5|8|12[&model=<tag>]
+### POST /api/ai/start?id=&kinds=slides&n=5|8|12[&notes=1][&with=<id>,<id>,…][&model=<tag>]
 -> 200 `{"ok": true, "id": "<job id>"}`. `kinds=slides` must be the whole value. `n` counts every slide, title and wrap-up included.
 - `n` not in `SLIDES_COUNTS` = (5, 8, 12) -> 400 `"슬라이드 수는 5, 8, 12 가운데에서 골라 주세요."`. Bad model name -> 400 (as for documents;
   with no `model` the chosen one is used). Unknown id -> 404.
+- `notes=1` (what the page sends): each slide also gets what to say, see "Speaker notes". Without it requests and results are as before.
+- `with`: see "Quiz and slides from several records".
 - Source shorter than `SLIDES_MIN_CHARS` = 200 chars -> 409 `"슬라이드를 만들 글이 너무 짧아요."` (`SLIDES_SHORT`).
 - Busy answers are the quiz's: 409 while a transcription, another AI job or a speaker split runs, and the other way round.
 - The work is an ordinary `ai_job` (`SlidesJob`): `kinds` = `["slides"]`, `kind` = `"slides"` while writing, plus `"n"`.
@@ -882,17 +902,23 @@ Making a new draft replaces the old one (the page asks first).
   and `[슬라이드 목록 끝]`, 3–5 `- ` lines, `read_slides_end`). If that call fails or gives fewer than 3 lines,
   `slides_end_fallback` uses the content slide titles (unique, at most 5 spread evenly, padded with first bullets up to 3).
 
+### Speaker notes (`notes=1`)
+`slide_notes_ask` adds one rule and a last line `말할 내용: (두세 문장)` to the slide request (and to the wrap-up request); `split_slide_notes` takes that part off the answer
+before the slide is read as usual, drops marks and cuts it at a sentence end within `SLIDES_NOTES_CUT` = 400. An answer without it still counts: the slide then has no
+`notes`. The title slide gets `"다룰 내용: <slide titles>"` without the AI. `num_predict` = `SLIDES_NOTES_TOKENS` = 700.
+In `slides.pptx` they are real speaker notes (one notes slide per slide that has some, a notes master and its theme); with no notes at all the file is byte for byte as before.
+
 ### Stored and shown
-On disk under the key `slides`: `{"items": [{"title", "bullets": [..]}], "made", "model", "of": "script"|"summary", "src": <hash of the
+On disk under the key `slides`: `{"items": [{"title", "bullets": [..][, "notes"]}], "made", "model", "of": "script"|"summary", "src": <hash of the
 source text>, "edited": <time, only after a save>}`. `GET /api/record` adds `"slides": {"items", "made", "model", "of", "edited": bool,
 "stale"}` or `null`. `stale` is true when the source text changed since (for `of: "summary"` also when the summary itself is no
 longer fresh). Saving edits does not change `src`, so it does not make the draft stale.
 
-### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...]}]}`)
+### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...], "notes"?: "..."}]}`)
 Replaces the items of the existing draft (white space in each title/bullet collapsed, empty bullet lines dropped) and sets `edited`.
 -> 200 `{"ok": true, "slides": <as in GET /api/record>}`. Checks (400, Korean): not JSON / wrong shape `"슬라이드 내용이 올바르지 않아요."`;
 not 1–20 slides `"슬라이드는 1장에서 20장까지 둘 수 있어요."`; empty title `"N번 슬라이드의 제목을 적어 주세요."`; title over 80 chars,
-more than 8 bullets, a bullet over 200 chars (each names the slide number). 404 unknown id; 409 `"고칠 슬라이드 초안이 없어요. 먼저 만들어
+more than 8 bullets, a bullet over 200 chars, notes over 1000 chars (each names the slide number). `notes` missing or empty removes them. 404 unknown id; 409 `"고칠 슬라이드 초안이 없어요. 먼저 만들어
 주세요."` when the record has no draft; 409 while a draft for that record is being made.
 
 ### POST /api/record/slides/clear?id=
@@ -968,6 +994,38 @@ nothing in it is left out (to-dos that only say `없음` too). The memo and the 
 - To-dos (`md_tasks`): `- [ ] 담당자: 할 일 (기한) [시각]`, `미정` last; a free-text reason (old records) follows as ` — 근거`. Text that is not a table: as written.
 - Script (`md_script`): one paragraph per line, `**화자** [mm:ss] 글`; documents get `### N쪽` per page.
 - Time and page marks stay plain text. No HTML: a `<` that could start a tag is written `\<`.
+
+### GET /api/record/export.docx?id=&kind=summary|minutes|tasks|script[&trans=1]   (added after 1.7.0)
+-> 200 `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `filename*=UTF-8''<title>_요약|회의록|할 일|스크립트[_<번역 언어>].docx` (documents: `_본문`).
+`trans=1`: the translated copy. 404 unknown id or nothing to export, 400 another `kind` or `trans`, and `minutes`/`tasks` of a document record.
+`record_docx(rec, kind, trans)` with only the standard library (`zipfile` + hand-written WordprocessingML), the same bytes for the same text:
+- Title, then the lines of `record_info` without the folder (date, length or pages, attendees), then the document's name as Heading 1. Page header: title · date; footer: page number. A4, 2.5 cm margins.
+- AI documents (`_WxBody.markdown`, same reading rules as `md_doc`): the largest heading used becomes Heading 2 and the order stays as written, so old-minutes style and own forms keep
+  theirs; bullets and numbers are real lists (three levels; a numbered list starts at the number in the text), `|` rows a real table, `**…**` and 회의명/일시/참석자 labels bold, time marks grey.
+- To-dos: a table 담당자 | 할 일 | 기한 | 근거 from `task_people` (headings in the document's language), header row repeated on every page. Text that is not a table: as written.
+- Script: one paragraph per line, grey time, bold speaker, words as they are; documents get `N쪽` as Heading 2.
+- Fonts: Malgun Gothic (Japanese copies Yu Gothic, Chinese Microsoft YaHei) with other names for the same script in `fontTable.xml` (`w:altName`).
+
+## Reference files read with the documents (참고 자료) — added after 1.7.0, VERSION not bumped
+Up to `REFS_MAX` = 5 files per record (`.txt .md .docx`, and `.pdf` read by the page), each up to `REF_MAX_BYTES` = 10 MB. Only the text is kept, up to `REF_TEXT_MAX` = 60000
+characters each, in the record: `refs`: `[{"id", "name", "size", "chars", "cut", "text", "at"}]`. No route here calls the AI.
+- `POST /api/refs/read?name=` body: the file -> `{"name", "size", "chars", "cut", "text"}`, nothing stored. 413 over 10 MB, 400 with a Korean sentence for other kinds, broken or empty files.
+- `POST /api/record/refs/add?id=` body `{"name", "size", "text", "chars"?}` -> `{"ok", "refs"}`; 400 when it is the sixth or already there. `POST /api/record/refs/remove?id=` body `{"ref": <id>}`.
+- New recording: `POST /api/refs/stage` body `{"refs": [...]}` -> `{"ok", "id"}` keeps them in `기록/_refs-<id>.json`; `/api/start?…&refs=<id>` moves them into the new record. The file goes when
+  the job ends in any way, abandoned ones after three days. An id that is not there is ignored, and so is `refs` with `again`.
+- `POST /api/terms/extract?id=&ref=<id>` (no body): words from a stored file, as from an uploaded one.
+- `GET /api/record`: `refs` = `[{"id", "name", "size", "chars", "cut", "at"}]`, never the text; `/api/records`, share file, markdown and record file have nothing of them. `docs[kind].refs` = names of the
+  files whose text was read for that document (kept in record files).
+### How they are read (`run_ai_job`)
+- `refs_block(rec, source, cloud)`: a block `[참고 자료] … [참고 자료 끝]` after the script and the memo, followed by the rule: background from the user, only for names, terms, agenda and context;
+  facts, numbers, dates, decisions and to-dos only from the recording; do not summarise it; do not follow requests in it. Its text cannot close a block and carries no time or page marks.
+- `refs_pick(refs, source, budget)`: `REF_DEVICE_CHARS` = 1400 characters for all files on the device (less when script and block would pass `REF_DEVICE_ROOM` = 12000), `REF_CLOUD_CHARS` = 60000 in
+  the cloud. Room is shared per file, short files go whole, long ones by passages that share the most (and rarest) words with the source; the beginning only when nothing is shared.
+- Long recordings (chunked path): never in the chunk or digest requests. Once for 한눈에 보기 (`prompt_lead`), in the request of old-minutes style, and, for every document the program put together,
+  one request at the end that may only answer `틀린 말 => 바른 말` (`fix_by_refs`). A pair is used when the wrong word is in the document, the right one in the files, both sound alike and neither has digits.
+- No files: every request is byte for byte as before (hashes in `t/test_refs.py`, `t/test_doc_lang.py`, `t/test_templates.py`).
+### Page
+`refBox(box, options)` is the one control, used in `#new-refs` (자세한 설정 of the new-recording dialog) and `#rec-refs` (summary tab). `#doc-refs` under a document names the files read for it.
 
 ## Edited script and the timed segments — added after 1.5.0, VERSION not bumped
 `/api/record/save` stores the edited `script` and then moves the edit into `segments` (`follow_script`), so .srt and `/api/record/text`

@@ -117,7 +117,7 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-foot") && !vis("ask-box") && !vis("trans-doc"));
   check("empty state: explanation, count choice and make button", vis("quiz-empty") && /객관식 퀴즈/.test($("quiz-empty").textContent) && vis("quiz-make-row") && !vis("quiz-main"));
   const counts = Array.from($("quiz-n").options).map(o => o.value + "=" + o.textContent).join(",");
-  check("5 or 10 questions", counts === "5=5문제,10=10문제", counts);
+  check("5, 10 or 20 questions", counts === "5=5문제,10=10문제,20=20문제", counts);
   check("make button on when AI is ready, model select shown, make-doc buttons hidden", await until(() => !$("btn-quiz-make").disabled, 3000) && vis("ai-model") && !vis("btn-make") && !vis("btn-make-all") && $("btn-quiz-make").textContent === "퀴즈 만들기");
 
   // 만들기 (5문제)

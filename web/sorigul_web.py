@@ -193,6 +193,7 @@ async def web_run_job(job):
             job.set(status="error", t_end=time.time(), error="받아쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
         _unproxy(cb)
+        S.drop_staged(job.refs_token)       # 함께 넣은 참고 자료: 받아쓰기가 끝나 기록에 옮겨졌거나, 취소·실패해서 쓸 곳이 없다
         if not job.again:       # 다시 받아쓰는 기록의 path 는 기록/ 에 있는 자리표시 파일이다: 지우지 않는다
             try:
                 os.remove(job.path)
@@ -692,6 +693,7 @@ def install(bridge):
     S.web_auto_title = _async_twin(S.auto_title, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_title_job = _async_twin(S.run_title_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_shape_summary = _async_twin(S.shape_summary, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_fix_by_refs = _async_twin(S.fix_by_refs, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_ai_job = _async_twin(S.run_ai_job, [
         ("make_notes(job, rec, script, ", "await web_make_notes(job, rec, script, "),
         ("make_todo(job, rec, script, ", "await web_make_todo(job, rec, script, "),
@@ -701,6 +703,7 @@ def install(bridge):
         ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
         ("shape_summary(job, rec, ", "await web_shape_summary(job, rec, "),
         ("make_digest(job, rec, source, ", "await web_make_digest(job, rec, source, "),
+        ("fix_by_refs(job, rec, ", "await web_fix_by_refs(job, rec, "),
         ("auto_title(job)", "await web_auto_title(job)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])
