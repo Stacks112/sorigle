@@ -9,6 +9,8 @@
   gone      404 를 내는 모델 이름들                     zero   무료로 못 쓰는(limit: 0) 모델 이름들     forbidden  403 을 내는 모델 이름들
   safety    "prompt"(부탁을 막음) / "answer"(답을 막음)  empty_max  이 횟수만큼 빈 글로 MAX_TOKENS      cut  true 면 끝났다는 말 없이 끊는다
   thought   true(기본)면 답 앞에 생각하는 글을 섞는다      list_fail  이 상태 코드로 모델 목록을 거절        slow  답 앞에서 이만큼(초) 쉰다
+  plain     생각의 깊이(thinkingConfig)를 받지 않는 모델 이름들 (400)                               busy_models  늘 503 을 내는 모델 이름들
+  hold      답을 시작하기 전에(머리말도 보내기 전에) 이만큼(초) 쉰다. hold_models 가 있으면 그 모델들만
 """
 import json
 import re
@@ -19,7 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 DEFAULTS = {"key": "test-key-0123456789", "rate": 0, "delay": "7s", "day": False, "busy": 0, "gone": [], "zero": [], "forbidden": [],
-            "safety": "", "empty_max": 0, "cut": False, "thought": True, "list_fail": 0, "slow": 0}
+            "safety": "", "empty_max": 0, "cut": False, "thought": True, "list_fail": 0, "slow": 0,
+            "plain": [], "busy_models": [], "hold": 0, "hold_models": []}
 S = dict(DEFAULTS)
 LOG = []
 LOCK = threading.Lock()
@@ -123,8 +126,13 @@ class H(BaseHTTPRequestHandler):
         if self.bad_key():
             return None
         name, req = m.group(1), json.loads(text)
-        if set(req["generationConfig"]) != {"maxOutputTokens"} or not req["system_instruction"]["parts"][0]["text"]:
+        think = req["generationConfig"].get("thinkingConfig")
+        if set(req["generationConfig"]) - {"thinkingConfig"} != {"maxOutputTokens"} or not req["system_instruction"]["parts"][0]["text"]:
             return self.error(400, "INVALID_ARGUMENT", "unexpected request")
+        if think is not None and (set(think) != {"thinkingLevel"} or think["thinkingLevel"] not in ("minimal", "low", "medium", "high")):
+            return self.error(400, "INVALID_ARGUMENT", "Invalid value at 'generation_config.thinking_config'")
+        if think is not None and name in S["plain"]:
+            return self.error(400, "INVALID_ARGUMENT", "Thinking level is not supported for this model.")
         if name in S["gone"] or name not in [x["baseModelId"] for x in MODELS]:
             return self.error(404, "NOT_FOUND", "models/%s is not found for API version v1beta" % name)
         if name in S["forbidden"]:
@@ -137,8 +145,10 @@ class H(BaseHTTPRequestHandler):
         if self.take("rate"):
             return self.error(429, "RESOURCE_EXHAUSTED", "Quota exceeded for metric: free_tier_requests, limit: 10, model: " + name, [
                 {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": S["delay"]}] if S["delay"] else [])
-        if self.take("busy"):
+        if self.take("busy") or name in S["busy_models"]:
             return self.error(503, "UNAVAILABLE", "The model is overloaded. Please try again later.")
+        if S["hold"] and (not S["hold_models"] or name in S["hold_models"]):
+            time.sleep(S["hold"])
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Transfer-Encoding", "chunked")

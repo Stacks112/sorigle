@@ -246,7 +246,7 @@ async def web_run_spk_job(job):
 # ----------------------------------------------------------------------------
 # AI 글 만들기 (요약, 회의록, 할 일)
 # ----------------------------------------------------------------------------
-async def web_cloud_call(job, method, path, payload=None, on_line=None):
+async def web_cloud_call(job, method, path, payload=None, on_line=None, first=None):
     """설치판 cloud_call 과 같은 약속: (상태 코드, 답). 통신은 브라우저의 fetch 가 한다 (backend.js 의 cloud)."""
     key = S.cloud_key()
     if not key:
@@ -261,12 +261,14 @@ async def web_cloud_call(job, method, path, payload=None, on_line=None):
     cb = _proxy(on_text)
     try:
         res = await _call("cloud", method, path, key, "" if payload is None else json.dumps(payload, ensure_ascii=False),
-                          on_line is not None, cb)
+                          on_line is not None, cb, int((first or 0) * 1000))
     finally:
         _unproxy(cb)
     if job is not None and job.cancel.is_set() or res.get("cancelled"):
         raise S.Cancelled()
     if not res.get("ok"):
+        if first and res.get("slow") and not began:
+            return 0, {"slow": True}
         raise S.UserError(S.CLOUD_CUT if began else S.CLOUD_OFFLINE)
     try:
         data = json.loads(res.get("body") or "{}")

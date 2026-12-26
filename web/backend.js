@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261226f";
+  var V = "20261227a";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1096,10 +1096,12 @@
   // ------------------------------------------------------------------ 클라우드 AI: 구글에 한 번 묻기 (사용자가 고른 때에만)
   // 파이썬(sorigul.py 의 cloud_chat)이 무엇을 보낼지 정하고, 여기서는 통신만 합니다. 키는 주소가 아니라 머리말로만 보내고 일지에 적지 않습니다.
   var CLOUD_IDLE_MS = 300000;      // 긴 글은 첫 글자가 나올 때까지 오래 걸립니다
-  function cloud(method, path, key, body, stream, cb) {
+  // firstMs 를 주면 그 안에 답이 시작되지 않을 때 { ok: false, slow: true } 로 끝냅니다 (파이썬이 다음 모델로 넘어갑니다).
+  function cloud(method, path, key, body, stream, cb, firstMs) {
     method = String(method); path = String(path); key = String(key); body = String(body || "");
+    firstMs = Number(firstMs) > 0 ? Number(firstMs) : 0;
     return new Promise(function (resolve) {
-      var done = false, ac = new AbortController(), unbusy = holdBusy(), idle = null, me = { stop: null };
+      var done = false, started = false, ac = new AbortController(), unbusy = holdBusy(), idle = null, me = { stop: null };
       function finish(res) {
         if (done) return;
         done = true;
@@ -1107,7 +1109,12 @@
         if (aiCall === me) aiCall = null;
         resolve(JSON.stringify(res));
       }
-      function alive() { clearTimeout(idle); idle = setTimeout(function () { finish({ ok: false }); ac.abort(); }, method === "POST" ? CLOUD_IDLE_MS : 30000); }
+      function alive() {
+        var early = method === "POST" && firstMs > 0 && !started;
+        clearTimeout(idle);
+        idle = setTimeout(function () { if (early) log("cloud slow:", path.split("?")[0]); finish(early ? { ok: false, slow: true } : { ok: false }); ac.abort(); },
+          early ? firstMs : method === "POST" ? CLOUD_IDLE_MS : 30000);
+      }
       me.stop = function () { finish({ ok: false, cancelled: true }); ac.abort(); };
       if (method === "POST") aiCall = me;
       if (!L.cloudPathOk(path)) { finish({ ok: false }); return; }
@@ -1125,6 +1132,7 @@
         function pump() {
           return reader.read().then(function (x) {
             if (done) return null;
+            if (x.value && x.value.length) started = true;
             alive();
             if (x.done) { feed.push(dec.decode()); feed.end(); finish({ ok: true, status: 200 }); return null; }
             feed.push(dec.decode(x.value, { stream: true }));
