@@ -79,6 +79,13 @@ with tempfile.TemporaryDirectory() as d:
     check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,
           "일정 파일: 이 브라우저에만 있다고 알림")
 
+    # 클라우드 AI
+    check(v == "20261226a" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
+    check(html.count('id="set-cloud"') == 1 and "키는 이 브라우저에만 저장돼요." in html and "녹음에는 브라우저 안의 AI를 쓰세요." in html and "키는 이 PC에만" not in html, "클라우드 AI: 설정과 알림의 말투")
+    check('href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"' in html and 'type="password" id="cloud-key"' in html, "클라우드 AI: 키 만들기 주소와 가려진 입력 칸")
+    check("generativelanguage" not in html and backend.count("cloud_base") == 1 and "generativelanguage.googleapis.com" in (out / "lib.js").read_text(encoding="utf-8"), "클라우드 AI: 보내는 곳은 lib.js 한 곳에서 정함")
+    check("Content-Security-Policy" not in html, "보안 정책 머리말은 없음 (넣게 되면 connect-src 에 구글 주소를 더할 것)")
+
     # 홈 화면에 추가
     m = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
     check(m["name"] == m["short_name"] == "소리글" and m["lang"] == "ko" and m["display"] == "standalone", "앱 정보: 이름과 여는 방식")

@@ -26,6 +26,26 @@ function covers(ws, total) {
   return ws.every(w => w.end > w.start);
 }
 
+// ---------------------------------------------------------------- 클라우드 AI: 보내는 곳은 구글로 정해져 있음
+{
+  const G = "https://generativelanguage.googleapis.com", T = "http://127.0.0.1:5000", page = (u) => new URL(u);
+  check("cloud: the host is Google's", L.CLOUD_HOST === G && L.cloudBase(page("https://stacks112.github.io/sorigle/"), "") === G);
+  check("cloud: a test address works only on a local http page", L.cloudBase(page("http://localhost:8080/"), T) === T && L.cloudBase(page("http://127.0.0.1/"), "http://localhost:81/v1?x=1#y") === "http://localhost:81");
+  const others = ["https://stacks112.github.io/sorigle/", "https://localhost/", "capacitor://localhost/", "http://localhost.evil.example/", "http://127.0.0.1.evil.example/", "http://192.168.0.2/", "http://[::1]/", "file:///index.html"];
+  check("cloud: a crafted link on any other page is ignored", others.every((u) => L.cloudBase(page(u), T) === G && L.cloudBase(page(u), "https://evil.example") === G), others.filter((u) => L.cloudBase(page(u), T) !== G));
+  const bad = ["https://evil.example", "http://evil.example", "http://localhost.evil.example", "http://user:pw@127.0.0.1:5000", "http://127.0.0.1@evil.example", "//evil.example", "javascript:alert(1)", "http://localhost:80\\@evil.example", "localhost", "https://127.0.0.1", null, undefined];
+  check("cloud: even a local page sends only to this machine or Google", bad.every((u) => [G, "http://localhost"].includes(L.cloudBase(page("http://localhost/"), u))), bad.map((u) => L.cloudBase(page("http://localhost/"), u)));
+  check("cloud: no page, no test address", L.cloudBase(null, T) === G);
+  check("cloud: only the two calls are allowed", L.cloudPathOk("/v1beta/models?pageSize=1000") && L.cloudPathOk("/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse") &&
+    ["/v1beta/models?key=abc", "@evil.example/v1beta/models?pageSize=1000", ".evil.example/", "/v1beta/models/../files:streamGenerateContent?alt=sse", "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse&key=abc",
+      "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse\n", "/v1beta/models/other:streamGenerateContent?alt=sse"].every((p) => !L.cloudPathOk(p)));
+  const got = [], feed = L.lineFeed((l) => got.push(l));
+  ["da", "ta: {\"a\":", "1}\r", "\n\r\nda", "ta: 둘\n\n: 숨\ndata: 끝"].forEach((x) => feed.push(x));
+  check("cloud: lines cut anywhere come out whole", got.join("|") === 'data: {"a":1}|data: 둘|: 숨', got);
+  feed.end(); feed.end();
+  check("cloud: the last line without a line break is kept once", got.length === 4 && got[3] === "data: 끝", got);
+}
+
 // ---------------------------------------------------------------- 조각 나누기
 {
   // 70초 말소리(잡음) 가운데 24.0~24.6초, 51.0~51.5초가 조용함

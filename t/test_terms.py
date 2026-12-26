@@ -351,7 +351,7 @@ class Api(unittest.TestCase):
 
     def test_1_extract(self):
         srv = self.srv
-        self.assertEqual(srv.get("/api/ping")["version"], "1.6.0")
+        self.assertEqual(srv.get("/api/ping")["version"], "1.7.0")
         code, j = srv.post("/api/terms/extract", DOC.encode("utf-8"))                       # 붙여 넣은 글
         self.assertEqual((code, j["max"]), (200, s.MAX_TERMS))
         self.assertIn("달빛마켓", j["words"])

@@ -10,7 +10,7 @@
 - `install.js`: 설정의 ‘휴대폰에서 앱처럼 쓰기’ (아래 "홈 화면에 추가").
 - `ai-worker.js`: 요약·회의록·할 일을 쓰는 AI (Gemma, WebGPU. 그래픽 가속이 없으면 작은 모델을 CPU 로).
 
-녹음과 글은 브라우저 밖으로 나가지 않습니다. 기록은 브라우저 저장소(IndexedDB)에 남고, 모델은 처음 쓸 때 한 번 Hugging Face 에서, Pyodide 와 Transformers.js 는 jsDelivr 에서 내려받습니다.
+녹음과 글은 브라우저 밖으로 나가지 않습니다. 사용자가 본인의 구글 키를 넣고 ‘클라우드 AI’를 고른 때만 받아쓴 글이 구글(`generativelanguage.googleapis.com`)로 나갑니다(아래 "클라우드 AI"). 기록은 브라우저 저장소(IndexedDB)에 남고, 모델은 처음 쓸 때 한 번 Hugging Face 에서, Pyodide 와 Transformers.js 는 jsDelivr 에서 내려받습니다.
 
 ## 설치판과 다른 점
 
@@ -34,6 +34,16 @@ PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/b
 
 설치판 화면(`index.html`)을 고치면 `build.py` 의 바꿀 자리가 어긋날 수 있습니다. 그때는 `build.py` 가 멈추고 어느 자리인지 알려 줍니다.
 파일을 고치면 `backend.js` 의 `V` 와 `worker.js`·`spk-worker.js` 의 `?v=` 를 같은 값으로 올립니다 (브라우저가 옛 파일을 쓰지 않게).
+
+## 클라우드 AI
+
+설명과 조심할 것은 맨 위 `README.md` 의 "클라우드 AI". 웹판에서 다른 점만 적습니다.
+
+- 파이썬(Pyodide)은 스스로 통신하지 못하므로 `backend.js` 의 `cloud` 가 `fetch` 로 부릅니다. 무엇을 보낼지, 어느 모델을 쓸지, 얼마나 기다릴지는 설치판 함수의 쌍둥이(`web_cloud_chat` …)가 정합니다.
+- 키는 설정과 같은 파일(`기록/_settings.json`, 브라우저 저장소)에 있습니다. 이 파일은 내보내기에 들어가지 않습니다.
+- 그래픽 가속(WebGPU)이 없는 브라우저에서도 쓸 수 있습니다.
+- 시험용 주소 `?cloud_base=http://127.0.0.1:<포트>` 는 페이지가 `http://localhost` 나 `http://127.0.0.1` 에서 열렸을 때만 듣습니다 (`lib.js` 의 `cloudBase`). 올려 둔 페이지와 휴대폰 앱에서는 무시합니다.
+- 보안 정책(Content-Security-Policy)은 지금 없습니다. 넣게 되면 `connect-src` 에 위 주소 하나를 더해야 합니다.
 
 ## 기본 엔진
 

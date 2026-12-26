@@ -1,6 +1,6 @@
 {
   "name": "sorigul-mobile",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "private": true,
   "description": "소리글 휴대폰 앱: 웹 소리글을 앱 틀에 담는다",
   "scripts": {

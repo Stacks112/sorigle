@@ -3,10 +3,11 @@
 // 브라우저 안에서 도는 파이썬(Pyodide)에 넘깁니다. 파이썬은 설치판의 sorigul.py 그대로이고, sorigul_web.py 가
 // 웹과 맞지 않는 곳(스레드, 받아쓰기 엔진, Ollama)만 바꿔 끼웁니다.
 // 받아쓰기·말한 사람 나누기·AI 글 만들기는 일꾼(worker.js, spk-worker.js, ai-worker.js)이 이 브라우저 안에서 돌립니다.
-// 녹음과 글은 어디로도 보내지 않습니다. 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
+// 녹음과 글은 어디로도 보내지 않습니다. 다만 사용자가 본인의 구글 키를 넣고 '클라우드 AI'를 고른 때에는 받아쓴 글을
+// 구글(generativelanguage.googleapis.com)로 보냅니다 (아래 cloud). 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 (function () {
   "use strict";
-  var V = "20261225a";
+  var V = "20261226a";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -496,6 +497,52 @@
     });
   }
 
+  // ------------------------------------------------------------------ 클라우드 AI: 구글에 한 번 묻기 (사용자가 고른 때에만)
+  // 파이썬(sorigul.py 의 cloud_chat)이 무엇을 보낼지 정하고, 여기서는 통신만 합니다. 키는 주소가 아니라 머리말로만 보내고 일지에 적지 않습니다.
+  var CLOUD_IDLE_MS = 300000;      // 긴 글은 첫 글자가 나올 때까지 오래 걸립니다
+  function cloud(method, path, key, body, stream, cb) {
+    method = String(method); path = String(path); key = String(key); body = String(body || "");
+    return new Promise(function (resolve) {
+      var done = false, ac = new AbortController(), unbusy = holdBusy(), idle = null, me = { stop: null };
+      function finish(res) {
+        if (done) return;
+        done = true;
+        clearTimeout(idle); unbusy();
+        if (aiCall === me) aiCall = null;
+        resolve(JSON.stringify(res));
+      }
+      function alive() { clearTimeout(idle); idle = setTimeout(function () { finish({ ok: false }); ac.abort(); }, method === "POST" ? CLOUD_IDLE_MS : 30000); }
+      me.stop = function () { finish({ ok: false, cancelled: true }); ac.abort(); };
+      if (method === "POST") aiCall = me;
+      if (!L.cloudPathOk(path)) { finish({ ok: false }); return; }
+      var headers = { "x-goog-api-key": key };
+      if (body) headers["Content-Type"] = "application/json";
+      alive();
+      realFetch(L.cloudBase(window.location, SEARCH.get("cloud_base")) + path, {
+        method: method, headers: headers, body: body || undefined, signal: ac.signal,
+        cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer"
+      }).then(function (r) {
+        if (done) return null;
+        log("cloud:", method, path.split("?")[0], r.status);
+        if (r.status !== 200 || !stream) return r.text().then(function (t) { finish({ ok: true, status: r.status, body: t }); });
+        var reader = r.body.getReader(), dec = new TextDecoder(), feed = L.lineFeed(function (l) { if (!done) cb(l); });
+        function pump() {
+          return reader.read().then(function (x) {
+            if (done) return null;
+            alive();
+            if (x.done) { feed.push(dec.decode()); feed.end(); finish({ ok: true, status: 200 }); return null; }
+            feed.push(dec.decode(x.value, { stream: true }));
+            return pump();
+          });
+        }
+        return pump();
+      }).catch(function (e) {
+        if (!done) log("cloud failed:", e && e.name || "error");
+        finish({ ok: false });
+      });
+    });
+  }
+
   // ------------------------------------------------------------------ 파이썬에 건네는 다리
   var bridge = {
     log: function (t) { log(String(t)); },
@@ -521,7 +568,8 @@
     working: function (on) { if (on) workStart(); else workEnd(); },
     transcribe: transcribe,
     diarize: diarize,
-    chat: chat
+    chat: chat,
+    cloud: cloud
   };
 
   // ------------------------------------------------------------------ 탭이 잠들어 끊긴 일을 다시 시작하기
@@ -612,6 +660,10 @@
     else if (body instanceof ArrayBuffer) bytes = Promise.resolve(new Uint8Array(body));
     else if (body && body.buffer instanceof ArrayBuffer) bytes = Promise.resolve(new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
     else bytes = Promise.resolve(EMPTY);
+    // '연결 확인'은 구글의 답을 기다려야 해서 파이썬의 다른 함수를 부릅니다
+    if (method === "POST" && name === "/api/cloud/test") {
+      return Promise.resolve(web.cloud_test()).then(function (t) { var a = JSON.parse(String(t)); return jsonResponse(a[0], a[1]); });
+    }
     return bytes.then(function (b) {
       var res = routeSync(method, path, b, ctype);
       if (staged && res.code === 200) { pending = staged; stashStart(path, staged); workStart(); }
