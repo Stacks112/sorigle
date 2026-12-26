@@ -1478,7 +1478,7 @@ Lists the models with the stored key; no text is sent. `{"ok": true, "model": "<
 In the web version `backend.js` routes it to `sorigul_web.cloud_test()` because it has to wait for the network.
 
 ### `cloud` (in GET/POST /api/settings and in the `ai` status of /api/state?ai=1)
-`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "models": [ids, in the order they are tried]}`.
+`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "models": [ids, ranked by `cloud_rank`; the order of trying is `cloud_order` of it]}`.
 POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `cloud_model` (`"auto"` or an id).
 
 ### Changes in the `ai` status and the `ai_job`
@@ -1490,7 +1490,14 @@ POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `
 ### How it is done (`cloud_chat`)
 - One request per document up to `CLOUD_DIRECT_MAX` characters (`prompt_doc` as for short scripts; `roomy=True` only raises the size hints of long
   recordings), the chunked path above that. `maxOutputTokens = max(8192, 6 × max_tokens)`, capped to the model's limit.
-- Models: `cloud_rank` over the list; 404, 403 (not about the key) and 429 with `limit: 0` move to the next, three at most, and the one that worked is kept for the session.
-- 429: waits `retryDelay` (default 20 s, at most 65 s) and tries again, six times; a per-day quota stops at once. 5xx waits the same way.
+- `generationConfig.thinkingConfig.thinkingLevel` is `low`; a model that answers 400 to it is asked again without it and remembered (`_cloud["plain"]`).
+- Models: `cloud_order(cloud_rank(list))` = the two newest flash, one flash-lite, the next flash, the next lite, then the rest (the settings choice first);
+  five at most per request. A model that cannot be used rests in `_cloud["rest"]` (until when): 404, 403 (not about the key) and 429 with `limit: 0` for the
+  session, a per-day quota for `CLOUD_DAY_REST`, a busy or slow one for `CLOUD_REST`. Resting models go to the back of the order.
+- No first line within `cloud_first(chars)` seconds (45 s plus 1 s per 2,000 characters, at most 150 s): the request is dropped (`cloud_call(..., first=)` returns
+  `(0, {"slow": true})`; web: `bridge.cloud(..., firstMs)` answers `{ok: false, slow: true}`) and the next model is tried. Measured with a real free key on
+  2026-12-27: the newest flash models gave no first byte for minutes while a lite model answered in seconds.
+- 5xx: one retry on the same model after `CLOUD_BUSY_SEC`, then the next model; all busy -> `CLOUD_BUSY`. `ai_job.note` says so while it waits or moves on.
+- 429: waits `retryDelay` (default 20 s, at most 65 s) and tries again, six times; a per-day quota moves on to the next model (quotas are per model).
 - `auto_title` after a cloud document runs on the device unless `default_on`; it is skipped when that AI is not ready.
-- Test hooks: `SORIGUL_CLOUD_URL` (accepted only for 127.0.0.1/localhost), `SORIGUL_CLOUD_WAIT` (factor for the waits); web: `?cloud_base=` (only on a page opened from http://localhost or http://127.0.0.1).
+- Test hooks: `SORIGUL_CLOUD_URL` (accepted only for 127.0.0.1/localhost), `SORIGUL_CLOUD_WAIT` (factor for the waits), `SORIGUL_CLOUD_FIRST` (seconds to wait for a first line); web: `?cloud_base=` (only on a page opened from http://localhost or http://127.0.0.1).
