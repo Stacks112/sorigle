@@ -1118,6 +1118,57 @@ Shown only while the app is open. `checkEvents()` runs from the existing state p
 - `#set-event-notify` (settings, off by default) is kept as `eventNotify` in `localStorage` `sorigul.newOptions`, because the permission belongs to the browser too.
   `Notification.requestPermission()` is called only from that switch. Refused or not supported -> the switch goes back and `#event-notify-note` says so.
 
+## Finding and picking records (내 기록에서 찾기, 여러 기록 고르기) — added after 1.7.0, VERSION not bumped
+Both builds; the web version answers them with the same code (no list to update in `backend.js`).
+
+### GET /api/records/find?q=
+Looks inside whole records: title, script, 요약·회의록·할 일, memo, people and named speakers, file name, and also translated copies, texts to
+send, asks, quiz questions (not the answers) and slides. Trashed records are left out. 400 `"찾을 말을 적어 주세요."` for an empty `q`.
+200 `{"q": "<as sent>", "results": [{"id", "hits": [hit, ...]}]}`, newest record first, 1-3 hits (`FIND_HITS`) per record, one per part:
+```
+{"part": "title"|"script"|"summary"|"minutes"|"tasks"|"memo"|"people"|"file"|"trans"|"rewrites"|"asks"|"quiz"|"slides",
+ "label": "제목" | "받아쓴 글" ("본문" for a document record) | "요약" | "회의록" | "할 일" | "메모" | "참석자" | "파일 이름" | ...,
+ "text": ["글 앞 ", "찾은 말", " 글 뒤…"],      // odd places (1, 3, ...) are the words that were found; always an odd number of entries
+ "find": "<the found words exactly as written there>",
+ "line": 4, "t": 65 | "page": 3,            // script only: line number in `script`.split("\n"), and that line's stamp in seconds (or page) if it has one
+ "of": "summary"}                            // trans: script|summary|minutes|tasks, rewrites: summary|minutes
+```
+- Words (`find_words`): NFC, lower case, split at spaces, at most 10 words and 200 characters; one unfinished letter at the end (`회의ㄹ`) is ignored.
+- Every word must appear somewhere in the record (not necessarily in the same part).
+- Korean spacing does not matter (`find_pattern`): a space next to a Hangul/kana/han character may be there or not, so `회의 록` = `회의록`. For words of
+  up to three characters a match across a space must start where a word starts, so `사과` does not match `회사 과장`. Between Latin letters and
+  digits spaces count.
+- Hits are ordered by how many of the words the part has (words written together as typed come first), then title, script, documents, ... Every
+  word gets a hit if there is room. In a part the line with the most words is shown; words from other lines are added after ` … `.
+- Stamps, `[p.N]`, markdown marks are not part of the searched text.
+- Speed: `_find_index` keeps `{text, low, parts}` per record in memory. Each request lists `기록/` once and reads only files whose mtime, size or
+  inode changed (`save_record` and `_write_record` also drop the entry). The first request reads every record once.
+
+### POST /api/records/batch   (JSON body, at most 256 KB)
+`{"action": "folder", "folder": "<name or \"\">", "ids": [...]}`, `{"action": "star", "star": bool, "ids"}`, `{"action": "trash", "ids"}`,
+`{"action": "restore", "ids"}` (undo of trash). At most `BATCH_MAX` = 1000 ids; the same id twice counts once.
+Records are changed one by one, each file replaced as a whole. One that fails does not stop the others:
+200 `{"ok": <all done>, "done": [ids], "failed": [{"id", "error": "<Korean>"}], "briefs": [<brief of every changed or already right record>]}`
+(`briefs` is `[]` for `trash`). A record the AI is writing for, or whose speakers are being split, is not trashed (same sentences as `/api/record/delete`).
+400: bad body or action `"요청이 올바르지 않아요."`, no ids `"기록을 먼저 골라 주세요."`, unknown folder `"그런 폴더가 없어요."` (nothing is changed), too many ids.
+There is no permanent delete here.
+
+### POST /api/records/zip   `{"ids": [...]}`
+200 `application/zip` (`Content-Disposition` `소리글_기록_YYYY-MM-DD.zip`, ASCII fallback `records.zip`): for each record, in the order sent,
+`<제목>_스크립트.txt` (`_본문.txt` for a document record) and `_요약.txt`, `_회의록.txt`, `_할 일.txt` when they have text. Same text as the page's
+`.txt` files (UTF-8 with BOM, CRLF). Memo, asks and audio are not in it. Names lose characters Windows does not take, are at most 100 characters
+before the suffix, and get ` (2)`, ` (3)` when equal ignoring case. Records that cannot be read are left out and `받지 못한 기록.txt` says how many.
+400 for more than `ZIP_MAX` = 200 ids (`"글은 한 번에 200개까지 받을 수 있어요. 기록을 나눠서 골라 주세요."`) or no ids; 404 when none could be read.
+
+### Page
+- `#rec-q`: titles and previews are filtered at once from the list; `/api/records/find` is asked 250 ms after the last key (Enter at once). Until it answers the previous
+  answer stays; a late answer to older words is dropped; if it fails the title filter stays and `#find-note` says so.
+- A hit is `button.hit[data-part]` in the row; a title hit is marked in the title with a `제목` badge. Clicking it (or the row: first hit) opens the record there:
+  `showFoundRow` puts `find` into the script's own find box and goes to `line`; documents open their tab with the words marked.
+- Filters `#flt-when` (by `created`, a week starts on Sunday like the calendar), `#flt-kind`, `#flt-sum` work on the briefs in the page and are kept only in memory. Kinds: `doc`,
+  else 바로 녹음 when `filename` ends in `.webm` (the recorder always names its file `<제목>.webm`, as `is_auto_title` assumes), else 녹음 파일.
+- Selection mode `#btn-select`, `#selbar`: actions touch only chosen records that the current list shows. The zip goes through `downloadBlob`, like every other file, so the phone app's `native.js` shares it.
+
 ## Language of the AI documents (요약 언어) — added after 1.5.0, VERSION not bumped
 `doc_lang`: `ko` (default) | `en` | `ja` | `zh`, for 요약 (all forms), 회의록 and 할 일. The page's own labels stay Korean.
 - Record: `doc_lang` (new records get the setting; a record without it is Korean), `docs.<kind>.lang` = the language that document was written in (missing = Korean).

@@ -53,8 +53,8 @@
 
   function shown(id) { var el = $(id); return !!el && !el.classList.contains("hidden"); }
   function back() {
-    var menu = document.querySelector(".menu:not(.hidden)");
-    if (menu || document.querySelector(".modal:not(.hidden)")) {
+    var menu = document.querySelector(".menu:not(.hidden)"), picking = document.querySelector(".view:not(.hidden) .selbar:not(.hidden)");      // picking: 내 기록에서 여러 기록을 고르는 중
+    if (menu || picking || document.querySelector(".modal:not(.hidden)")) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       return;
     }

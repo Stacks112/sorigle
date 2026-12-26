@@ -7,6 +7,7 @@
 녹음 파일은 밖으로 나가지 않습니다. 글도 나가지 않습니다. 다만 사용자가 본인의 구글 키를 넣고
 '클라우드 AI'를 직접 고른 때에는 받아쓴 글을 구글(Gemini)로 보냅니다 (1.7.0, cloud_chat).
 """
+import array
 import collections
 import datetime
 import difflib
@@ -15,6 +16,7 @@ import html
 import importlib.util
 import inspect
 import io
+import itertools
 import http.client
 import json
 import math
@@ -1564,6 +1566,7 @@ def save_record(rec):
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False)
         file_retry(os.replace, tmp, p)
+        find_forget(rec["id"])
 
 
 def update_record(rid, change):
@@ -9361,6 +9364,7 @@ def _write_record(path, rec):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(rec, f, ensure_ascii=False)
     file_retry(os.replace, tmp, path)
+    find_forget(rec.get("id"))
 
 
 def trash_record(rid):
@@ -9454,6 +9458,412 @@ def empty_trash():
         for rid in rids:
             destroy_record(rid)
     return len(rids)
+
+
+# ----------------------------------------------------------------------------
+# 내 기록에서 찾기 (GET /api/records/find): 제목, 받아쓴 글, AI가 만든 글, 메모, 참석자, 파일 이름을 함께 본다.
+# - 글자를 칠 때마다 기록 파일을 모두 다시 읽지 않게, 찾을 글만 추려 메모리에 둔다(_find_index). 파일의 시각·크기·번호가 그대로면
+#   그대로 쓰고, 바뀐 파일만 다시 읽는다. 처음 찾을 때 한 번 모두 읽는다. 휴지통의 기록(<id>.trash.json)은 보지 않는다.
+# - 낱말이 여러 개면 모두 나와야 한다(한 기록 안이면 어느 칸이든). 큰 글자와 작은 글자는 가리지 않는다.
+# - 한글 곁의 띄어쓰기는 가리지 않는다: '회의록'과 '회의 록'은 같은 말이다. 다만 세 글자까지의 짧은 말은 띄어 쓴 말의
+#   첫머리에서 시작할 때만 그렇게 본다 ('사과'를 '회사 과장'에서 찾지 않게).
+# ----------------------------------------------------------------------------
+FIND_Q_MAX = 200            # 찾을 말의 글자 수
+FIND_WORDS = 10             # 한 번에 보는 낱말 수
+FIND_HITS = 3               # 기록 하나에서 보여 주는 자리 수 (칸마다 하나)
+FIND_BEFORE, FIND_AFTER = 24, 80        # 찾은 말의 앞뒤로 보여 주는 글자 수
+FIND_SCAN = 300             # 낱말이 함께 나온 줄을 찾으려고 보는 자리 수
+FIND_EMPTY = "찾을 말을 적어 주세요."
+FIND_LABELS = {"title": "제목", "script": "받아쓴 글", "summary": "요약", "minutes": "회의록", "tasks": "할 일", "memo": "메모",
+               "people": "참석자", "file": "파일 이름", "trans": "번역본", "rewrites": "보낼 글", "asks": "질문과 답",
+               "quiz": "퀴즈", "slides": "슬라이드"}
+_FIND_CJK = re.compile(r"[\u1100-\u11ff\u3040-\u30ff\u3130-\u318f\u3400-\u9fff\uac00-\ud7a3]")
+_FIND_SPACE = re.compile(r"[^\S\n]+")
+_FIND_HALF = re.compile(r"(?<=[가-힣])[ㄱ-ㅎㅏ-ㅣ]\Z")      # 한글을 치는 중에 아직 짜 맞추지 못한 끝 글자
+_FIND_DOC_HEAD = re.compile(r"(?m)^ *(?:#{1,6}|[-*•]|\d{1,3}[.)]) +")
+_find_index = {}            # 기록 id -> (파일의 표시, find_entry 의 결과 또는 읽지 못했으면 None). _rec_lock 을 쥐고 바꾼다
+
+
+def find_clean(text):
+    """찾을 글 고르기: 글자를 한 가지 모양(NFC)으로, 이어진 빈칸은 하나로. 줄 수는 바뀌지 않는다."""
+    return _FIND_SPACE.sub(" ", unicodedata.normalize("NFC", text))
+
+
+def _find_low(text):
+    """작은 글자로. 자리가 밀리지 않게 길이는 늘 그대로 둔다."""
+    low = text.lower()
+    if len(low) != len(text):
+        low = "".join(c.lower() if len(c.lower()) == 1 else c for c in text)
+    return text if low == text else low
+
+
+def _find_doc(text):
+    """AI가 쓴 글에서 꾸밈(제목·목록 표시, 굵은 글씨)과 시각 표시를 뗀다. 할 일의 칸은 가운뎃점으로 잇는다."""
+    text = _FIND_DOC_HEAD.sub("", STAMP_RE.sub("", text).replace("**", "")).replace(" | ", " · ")
+    return re.sub(r"(?m)(?:[ \t]*·)+[ \t]*$", "", text)
+
+
+def find_parts(rec):
+    """기록 하나에서 찾을 칸들 [(칸, 글, 딸린 것)]. 화면에 보이는 차례대로."""
+    doc, out = is_doc(rec), []
+
+    def add(part, text, extra=None):
+        if isinstance(text, str) and text.strip():
+            out.append((part, find_clean(text), extra))
+    add("title", rec.get("title") or ("문서" if doc else "녹음"))
+    lines, at, now = [], array.array("l"), -1        # 받아쓴 글: 줄 앞의 시각(문서는 쪽)은 떼어 줄마다 따로 적어 둔다
+    script = rec.get("script") if isinstance(rec.get("script"), str) else ""
+    for line in script.split("\n"):
+        m = (_PAGE_LINE_RE if doc else _TIMED_LINE_RE).match(line)
+        if m and doc:
+            now, line = int(m.group(1)), m.group(2)
+        elif m:
+            now, line = int(m.group(1) or 0) * 3600 + int(m.group(2)) * 60 + int(m.group(3)), m.group(4)
+        at.append(now)
+        lines.append(line)
+    add("script", "\n".join(lines), at)
+    docs = rec.get("docs") if isinstance(rec.get("docs"), dict) else {}
+    for kind in DOC_KINDS:
+        d = docs.get(kind)
+        if isinstance(d, dict) and isinstance(d.get("text"), str):
+            add(kind, _find_doc(d["text"]))
+    add("memo", rec.get("memo"))
+    who = [rec["people"]] if isinstance(rec.get("people"), str) and rec["people"].strip() else []
+    names = rec.get("spk_names") if isinstance(rec.get("spk_names"), dict) else {}
+    who += [n for n in names.values() if isinstance(n, str) and n and not any(n in w for w in who)]
+    add("people", ", ".join(who))
+    add("file", rec.get("filename"))
+    trans = rec.get("trans") if isinstance(rec.get("trans"), dict) else {}
+    for of in TRANS_KINDS:
+        if isinstance(trans.get(of), dict) and isinstance(trans[of].get("text"), str):
+            add("trans", _find_doc(trans[of]["text"]), of)
+    for x in (rec["rewrites"].values() if isinstance(rec.get("rewrites"), dict) else ()):
+        if isinstance(x, dict) and x.get("of") in REWRITE_OF:
+            add("rewrites", x.get("text"), x["of"])
+    asks = [a for a in rec["asks"] if isinstance(a, dict)] if isinstance(rec.get("asks"), list) else []
+    add("asks", "\n".join(_find_doc(t) for a in asks for t in (a.get("q"), a.get("a")) if isinstance(t, str)))
+    quiz = rec.get("quiz") if isinstance(rec.get("quiz"), dict) else {}     # 퀴즈는 문제만 (답이 미리 보이지 않게)
+    add("quiz", "\n".join(it["q"] for it in quiz.get("items") or [] if isinstance(it, dict) and isinstance(it.get("q"), str)))
+    slides = rec.get("slides") if isinstance(rec.get("slides"), dict) else {}
+    add("slides", "\n".join(t for it in _slide_items(slides.get("items")) for t in [it["title"]] + it["bullets"]))
+    return out
+
+
+def find_entry(rec):
+    """찾을 글을 한 줄기로 이어 둔 것: {"text": 보일 글, "low": 견줄 글(같은 길이), "parts": [(시작, 끝, 칸, 딸린 것)], "doc", "created"}."""
+    parts, pos, texts = [], 0, []
+    for part, text, extra in find_parts(rec):
+        texts.append(text)
+        parts.append((pos, pos + len(text), part, extra))
+        pos += len(text) + 1
+    text = "\n".join(texts)
+    created = rec.get("created")
+    return {"text": text, "low": _find_low(text), "parts": parts, "doc": is_doc(rec),
+            "created": created if isinstance(created, (int, float)) else 0}
+
+
+def find_forget(rid):
+    """기록 파일을 새로 썼다: 다음에 찾을 때 다시 읽는다. (파일의 표시로도 알지만, 시계가 거친 곳에서도 놓치지 않게)"""
+    _find_index.pop(rid, None)
+
+
+def find_refresh():
+    """바뀐 기록만 다시 읽고 [(id, find_entry 의 결과)] 를 새것부터 돌려준다."""
+    with _rec_lock:
+        seen = {}
+        try:
+            with os.scandir(RECORDS_DIR) as files:
+                for f in files:
+                    if f.name.endswith(".json") and REC_ID_RE.match(f.name[:-5]):
+                        st = f.stat()
+                        seen[f.name[:-5]] = (st.st_mtime_ns, st.st_size, st.st_ino)
+        except OSError:
+            pass
+        for rid in [x for x in _find_index if x not in seen]:
+            del _find_index[rid]
+        for rid, mark in seen.items():
+            if rid in _find_index and _find_index[rid][0] == mark:
+                continue
+            try:
+                with open(RECORDS_DIR / (rid + ".json"), "r", encoding="utf-8") as f:
+                    rec = json.load(f)
+                if not isinstance(rec, dict) or rec.get("id") != rid:
+                    raise ValueError("bad record")
+                entry = find_entry(rec)
+            except Exception:
+                log("record unreadable:", rid)
+                entry = None
+            _find_index[rid] = (mark, entry)
+        out = [(rid, x[1]) for rid, x in _find_index.items() if x[1]]
+    out.sort(key=lambda x: x[1]["created"], reverse=True)
+    return out
+
+
+def find_words(q):
+    """찾을 말을 낱말로 나눈다 (겹치는 것은 한 번만)."""
+    q = " ".join(find_clean(q if isinstance(q, str) else "")[:FIND_Q_MAX].split())
+    q = _FIND_HALF.sub("", q)
+    return list(dict.fromkeys(_find_low(q).split()))[:FIND_WORDS]
+
+
+def find_pattern(words):
+    """이어 적은 낱말들을 찾는 꼴. 한글 곁에서는 띄어쓰기가 있어도 없어도 되고, 영어와 숫자 사이의 띄어쓰기는 그대로 본다."""
+    chars, gaps = "", []
+    for w in words:
+        for i, c in enumerate(w):
+            if chars:
+                near = _FIND_CJK.match(chars[-1]) or _FIND_CJK.match(c)
+                gaps.append(" ?" if near else "" if i else " ")
+            chars += c
+    esc = [re.escape(c) for c in chars]
+    loose = "".join(g + c for g, c in zip(gaps, esc[1:]))
+    if len(chars) > 3 or " ?" not in gaps:
+        return re.compile(esc[0] + loose)
+    tight = "".join(("" if g == " ?" else g) + c for g, c in zip(gaps, esc[1:]))
+    return re.compile("%s(?:%s|(?<!\\S%s)%s)" % (esc[0], tight, esc[0], loose))
+
+
+def _find_line(low, a, b, m):
+    """칸(a~b) 안에서 찾은 자리가 든 줄의 처음과 끝."""
+    end = low.find("\n", m[1], b)
+    return max(a, low.rfind("\n", a, m[0]) + 1), b if end < 0 else end
+
+
+def _find_spot(e, a, b, pats, phrase):
+    """칸 하나(a~b)에서 보여 줄 자리 (시작, 끝): 이어 적은 그대로 나온 곳, 없으면 낱말이 가장 많이 함께 나온 줄."""
+    low = e["low"]
+    m = phrase.search(low, a, b) if phrase else None
+    if m:
+        return m.span()
+    first = [m for m in (p.search(low, a, b) for p in pats) if m]
+    if len(first) == 1:
+        return first[0].span()
+    # 낱말이 모두 함께 나온 줄에는 가장 드문 낱말도 있으므로 그 낱말의 자리는 다 보고, 흔한 낱말은 앞의 몇 자리만 본다
+    here = sorted(([x.span() for x in itertools.islice(m.re.finditer(low, a, b), FIND_SCAN)] for m in first), key=len)
+
+    def together(spot):
+        ls, le = _find_line(low, a, b, spot)
+        return sum(1 for m in first if m.re.search(low, ls, le))
+    return max(here[0] + [x for y in here[1:] for x in y[:FIND_SCAN // 10]], key=together)
+
+
+def _find_snippet(e, a, b, spot, pats, before=FIND_BEFORE, after=FIND_AFTER, whole=False):
+    """찾은 자리가 든 줄에서 앞뒤 조금(whole 이면 다)과 그 자리 (시작, 끝).
+    글은 [글, 찾은 말, 글, 찾은 말, …, 글]: 홀수 자리(1, 3, …)가 찾은 말이다."""
+    text, low = e["text"], e["low"]
+    ls, le = _find_line(low, a, b, spot)
+    s, t = (ls, le) if whole else (max(ls, spot[0] - before), min(le, spot[1] + after))
+    if s > ls:                      # 낱말 가운데에서 자르지 않는다
+        cut = text.find(" ", s, spot[0])
+        s = cut + 1 if cut >= 0 else s
+    if t < le:
+        cut = text.rfind(" ", spot[1], t)
+        t = cut if cut > spot[1] else t
+    spans = []
+    for x, y in sorted([spot] + [m.span() for p in pats for m in p.finditer(low, s, t)]):
+        if spans and x <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], y)
+        else:
+            spans.append([x, y])
+    out, at = [], s
+    for x, y in spans:
+        out += [text[at:x], text[x:y]]
+        at = y
+    out.append(text[at:t])
+    out[0] = "…" + out[0] if s > ls else out[0].lstrip()
+    out[-1] = out[-1].rstrip() + ("…" if t < le else "")
+    return out, (s, t)
+
+
+def _find_words_text(e, a, b, spot, pats, whole):
+    """한 칸의 보일 글. 같은 칸의 다른 줄에 나온 낱말은 그 앞뒤를 짧게 이어 붙인다 (둘까지)."""
+    out, seen = _find_snippet(e, a, b, spot, pats, whole=whole)
+    seen = [seen]
+    for p in pats:
+        m = p.search(e["low"], a, b)
+        if m is None or len(seen) > 2 or any(p.search(e["low"], x, y) for x, y in seen):
+            continue
+        more, win = _find_snippet(e, a, b, m.span(), pats, 12, 30)
+        out[-1:] = [out[-1].rstrip("… ") + " … " + more[0].lstrip("… ")] + more[1:]
+        seen.append(win)
+    return out
+
+
+def find_hits(e, pats, phrase=None):
+    """기록 하나에서 찾은 자리들. 이어 적은 그대로 나온 칸, 낱말이 많이 나온 칸부터 FIND_HITS 개까지. 빠진 낱말이 있으면 빈 목록."""
+    low = e["low"]
+    if not all(p.search(low) for p in pats) and not (phrase and phrase.search(low)):
+        return []
+    found = []                      # (차례, 칸, 그 칸에 나온 낱말들)
+    for i, (a, b, part, extra) in enumerate(e["parts"]):
+        whole = phrase and phrase.search(low, a, b)
+        have = {n for n, p in enumerate(pats) if whole or p.search(low, a, b)}
+        if have:
+            found.append((-len(have) - bool(whole), i, have))
+    found.sort(key=lambda x: x[:2])
+    picked, seen = [], set()        # 자리가 모자라도 찾은 낱말이 저마다 한 번은 보이게
+    for x in found:
+        if x[2] - seen:
+            picked.append(x)
+            seen |= x[2]
+    picked += [x for x in found if x not in picked]
+    out = []
+    for _, i, _ in sorted(picked[:FIND_HITS], key=lambda x: x[:2]):
+        a, b, part, extra = e["parts"][i]
+        spot = _find_spot(e, a, b, pats, phrase)
+        hit = {"part": part, "label": "본문" if part == "script" and e["doc"] else FIND_LABELS[part],
+               "text": _find_words_text(e, a, b, spot, pats, part == "title"), "find": e["text"][spot[0]:spot[1]]}
+        if part == "script":
+            hit["line"] = low.count("\n", a, spot[0])
+            if extra[hit["line"]] >= 0:
+                hit["page" if e["doc"] else "t"] = extra[hit["line"]]
+        elif extra:
+            hit["of"] = extra
+        out.append(hit)
+    return out
+
+
+def find_records(q):
+    """찾은 기록 [{"id", "hits"}], 새것부터. 찾을 말이 비었으면 UserError."""
+    words = find_words(q)
+    if not words:
+        raise UserError(FIND_EMPTY)
+    pats = [find_pattern([w]) for w in words]
+    phrase = find_pattern(words) if len(words) > 1 else None
+    out = []
+    for rid, e in find_refresh():
+        hits = find_hits(e, pats, phrase)
+        if hits:
+            out.append({"id": rid, "hits": hits})
+    return out
+
+
+# ----------------------------------------------------------------------------
+# 여러 기록을 한꺼번에: 폴더로 옮기기, 중요 표시, 휴지통으로 옮기기와 되살리기 (POST /api/records/batch), 글 한꺼번에 받기 (POST /api/records/zip)
+# 기록마다 파일 하나를 바꿔 놓는 일이라, 도중에 안 되는 것이 있어도 나머지는 그대로 하고 된 것과 안 된 것을 나눠 알린다.
+# ----------------------------------------------------------------------------
+BATCH_MAX = 1000
+ZIP_MAX = 200               # 글 한꺼번에 받기는 여기까지
+BATCH_ACTIONS = ("folder", "star", "trash", "restore")
+BATCH_BAD = "요청이 올바르지 않아요."
+BATCH_NONE = "기록을 먼저 골라 주세요."
+BATCH_FAILED = "저장하지 못했어요. 잠시 뒤에 다시 해 주세요."
+ZIP_TOO_MANY = "글은 한 번에 %d개까지 받을 수 있어요. 기록을 나눠서 골라 주세요." % ZIP_MAX
+ZIP_LOST_NAME = "받지 못한 기록.txt"
+
+
+def batch_ids(data, limit, too_many):
+    """요청의 기록 id 들 (겹치는 것은 한 번만). 이상하면 UserError."""
+    ids = data.get("ids")
+    if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+        raise UserError(BATCH_BAD)
+    ids = list(dict.fromkeys(ids))
+    if not ids:
+        raise UserError(BATCH_NONE)
+    if len(ids) > limit:
+        raise UserError(too_many)
+    return ids
+
+
+def record_busy(rid):
+    """지금 이 기록을 지울 수 없는 까닭 (없으면 "")."""
+    ai, sj = _ai_job, _spk_job
+    if ai is not None and ai.active and ai.rid == rid:
+        return "이 기록으로 AI가 글을 만드는 중이에요. 끝난 뒤에 지워 주세요."
+    if sj is not None and sj.active and sj.rid == rid:
+        return "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 지워 주세요."
+    return ""
+
+
+def _batch_one(action, rid, value):
+    """기록 하나. 바뀐 기록을 돌려준다 (휴지통으로 옮긴 것은 None)."""
+    if action == "trash":
+        busy = record_busy(rid)
+        if busy:
+            raise UserError(busy)
+        if not trash_record(rid) and not trash_path(rid).is_file():     # 이미 휴지통에 있으면 된 것으로 친다
+            raise KeyError(rid)
+        return None
+    if action == "restore":
+        return restore_record(rid)
+    with _meta_lock, _rec_lock:         # 옮기는 사이에 폴더가 없어지지 않게
+        if action == "folder" and value and value not in load_folders():
+            raise UserError("그런 폴더가 없어요.")
+        rec = load_record(rid)
+        if rec[action] != value:
+            rec[action] = value
+            save_record(rec)
+        return rec
+
+
+def batch_records(action, ids, value=None):
+    """고른 기록들에 같은 일을 한다. {"ok": 모두 됐는가, "done": [id], "failed": [{"id", "error"}], "briefs": [바뀐 기록]}"""
+    if action == "folder" and value and value not in load_folders():
+        raise UserError("그런 폴더가 없어요.")
+    done, failed, briefs = [], [], []
+    for rid in ids:
+        try:
+            rec = _batch_one(action, rid, value)
+            if rec is not None:
+                briefs.append(record_brief(rec))
+            done.append(rid)
+        except KeyError:
+            failed.append({"id": rid, "error": "휴지통에서 그 기록을 찾지 못했어요." if action == "restore" else "기록을 찾지 못했어요."})
+        except UserError as e:
+            failed.append({"id": rid, "error": str(e)})
+        except Exception:
+            log("batch", action, "failed:", rid, traceback.format_exc())
+            failed.append({"id": rid, "error": BATCH_FAILED})
+    return {"ok": not failed, "done": done, "failed": failed, "briefs": briefs}
+
+
+def zip_stem(rec, used):
+    """zip 안에서 겹치지 않는 이름의 앞부분. 윈도우는 큰 글자와 작은 글자를 가리지 않으므로 그것까지 다르게 한다."""
+    stem = unicodedata.normalize("NFC", download_stem(rec))
+    name, n = stem, 1
+    while name.casefold() in used:
+        n += 1
+        name = "%s (%d)" % (stem, n)
+    used.add(name.casefold())
+    return name
+
+
+def records_zip(ids):
+    """고른 기록들의 글을 담은 zip 의 바이트. 기록마다 스크립트(문서는 본문)와, 있으면 요약·회의록·할 일이 글 파일 하나씩.
+    화면의 '.txt 저장'과 같은 글(BOM, CRLF)과 이름이다. 읽지 못한 기록은 빼고 그 수를 글 파일로 남긴다. 하나도 없으면 KeyError."""
+    buf, used, lost = io.BytesIO(), set(), 0
+    with zipfile.ZipFile(buf, "w") as z:
+        def put(name, text, when):
+            info = zipfile.ZipInfo(name, when)
+            info.compress_type, info.external_attr = zipfile.ZIP_DEFLATED, 0o644 << 16
+            z.writestr(info, b"\xef\xbb\xbf" + re.sub(r"\r?\n", "\r\n", text).encode("utf-8", "replace"))
+        now = time.localtime()[:6]
+        for rid in ids:
+            try:
+                rec = load_record(rid)
+            except KeyError:
+                lost += 1
+                continue
+            except Exception:
+                log("record unreadable:", rid)
+                lost += 1
+                continue
+            try:
+                when = time.localtime(float(rec.get("created")))[:6]
+            except (TypeError, ValueError, OverflowError, OSError):
+                when = now
+            when = when if 1980 <= when[0] <= 2107 else now         # zip 에 적을 수 있는 해
+            stem = zip_stem(rec, used)
+            put("%s_%s.txt" % (stem, "본문" if is_doc(rec) else "스크립트"), rec.get("script") or "", when)
+            for kind in DOC_KINDS:
+                text = (rec["docs"].get(kind) or {}).get("text") or ""
+                if text.strip():
+                    put("%s_%s.txt" % (stem, DOC_NAMES[kind]), text, when)
+        if lost == len(ids):
+            raise KeyError(ids[0])
+        if lost:
+            put(ZIP_LOST_NAME, "고른 기록 가운데 %d개는 찾지 못했거나 읽을 수 없어서 넣지 못했어요.\n" % lost, now)
+    return buf.getvalue()
 
 
 # ----------------------------------------------------------------------------
@@ -11241,6 +11651,12 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/records":
                 touch()
                 return self._send(200, {"records": list_records(), "trash": len(list_trash())})
+            if path == "/api/records/find":
+                touch()
+                try:
+                    return self._send(200, {"q": q.get("q", ""), "results": find_records(q.get("q", ""))})
+                except UserError as e:
+                    return self._send(400, {"error": str(e)})
             if path == "/api/trash":
                 touch()
                 return self._send(200, {"records": list_trash(), "days": TRASH_DAYS})
@@ -11360,6 +11776,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._slides_save(q)
             if path == "/api/record/import":
                 return self._record_import()
+            if path in ("/api/records/batch", "/api/records/zip"):
+                return self._records_post(path)
             if path in ("/api/events/import", "/api/events/clear", "/api/events/link"):
                 return self._events_post(path)
             if path in ("/api/people/save", "/api/people/delete", "/api/record/people"):
@@ -11870,12 +12288,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
 
     def _delete_record(self, q):
-        ai = _ai_job
-        if ai is not None and ai.active and ai.rid == q.get("id"):
-            return self._send(409, {"error": "이 기록으로 AI가 글을 만드는 중이에요. 끝난 뒤에 지워 주세요."})
-        rid, sj = q.get("id", ""), _spk_job
-        if sj is not None and sj.active and sj.rid == rid:
-            return self._send(409, {"error": "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 지워 주세요."})
+        rid = q.get("id", "")
+        busy = record_busy(rid)
+        if busy:
+            return self._send(409, {"error": busy})
         try:
             rec_path(rid)
         except KeyError:
@@ -11888,6 +12304,31 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "trashed": trash_path(rid).is_file()})
         log("record trashed:", rid)
         return self._send(200, {"ok": True, "trashed": True})
+
+    def _records_post(self, path):
+        """여러 기록을 한꺼번에: /api/records/batch {"action", "ids", "folder"?, "star"?}, 글 한꺼번에 받기: /api/records/zip {"ids"}"""
+        data = self._read_json(256 * 1024, BATCH_BAD)
+        if data is None:
+            return None
+        try:
+            if path == "/api/records/zip":
+                ids = batch_ids(data, ZIP_MAX, ZIP_TOO_MANY)
+                body = records_zip(ids)
+                log("zip made: %d records, %d bytes" % (len(ids), len(body)))
+                return self._send(200, body, "application/zip", {"Content-Disposition": disposition(
+                    "records.zip", "소리글_기록_%s.zip" % time.strftime("%Y-%m-%d"))})
+            action = data.get("action")
+            value = {"folder": data.get("folder"), "star": data.get("star")}.get(action) if isinstance(action, str) else None
+            if action not in BATCH_ACTIONS or action == "folder" and not isinstance(value, str) or action == "star" and not isinstance(value, bool):
+                raise UserError(BATCH_BAD)
+            ids = batch_ids(data, BATCH_MAX, "기록은 한 번에 %d개까지 고를 수 있어요." % BATCH_MAX)
+            res = batch_records(action, ids, value.strip() if action == "folder" else value)
+        except KeyError:
+            return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        log("batch %s: %d done, %d failed" % (action, len(res["done"]), len(res["failed"])))
+        return self._send(200, res)
 
     def _people_post(self, path, q):
         """사람 목록: 더하기·고치기({id?, name, org, email, note}), 지우기({id}), 기록의 참석자 정하기(?id=, {ids, extra})"""

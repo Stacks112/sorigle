@@ -255,6 +255,14 @@ async function phone(page, base, W, H) {
   const before = await js(() => document.querySelector("#rec-rows tr").getAttribute("data-id"));
   await page.selectOption("#sort-phone", "asc"); check(name("records can be sorted"), await js(id => document.querySelector("#rec-rows tr").getAttribute("data-id") !== id, before)); await page.selectOption("#sort-phone", "desc");
   await tap("#rec-rows tr:nth-child(6) td:last-child button"); await look("record menu", "records-menu"); await page.keyboard.press("Escape");
+  // 골라 보기의 날짜 칸, 여러 기록을 고를 때 아래에 붙는 막대
+  await page.selectOption("#flt-when", "pick"); await look("records, picking days", "records-days"); await page.selectOption("#flt-when", "");
+  await tap("#btn-select"); await js(() => [0, 1].forEach(i => document.querySelectorAll("#rec-rows tr")[i].click())); await look("records, choosing", "records-select");
+  check(name("records, choosing: the bar fits the screen and stays above the tabs"), await js(() => {
+    const b = document.getElementById("selbar").getBoundingClientRect(), tabs = document.querySelector(".rail").getBoundingClientRect().top;
+    return b.left >= 0 && b.right <= innerWidth + 0.5 && b.bottom <= tabs + 0.5 && Array.from(document.querySelectorAll(".selacts button")).every(x => x.scrollWidth <= x.clientWidth + 1);
+  }));
+  await tap("#sel-close");
   if (!await seen("#askall-body")) await tap("#btn-askall-toggle");
   await wait("#askall-list .askall-item"); await look("ask all records", "ask-all"); await js(() => { const l = document.getElementById("askall-list"); l.scrollTop = l.scrollHeight; }); await look("ask all records, follow-up", "ask-all-follow");
   await tap("#btn-askall-toggle");

@@ -170,6 +170,32 @@ const MOCK = `
     var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
     if (p === "/api/state") return json({ app: "sorigul", version: "1.7.0", job: null, speakers: { ready: true, mb: 55, install: null, job: null }, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
     if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }), trash: trash.length });
+    if (p === "/api/records/find") {      // 미리보기의 찾기: 적은 말이 그대로 나온 첫 줄만 (진짜 규칙은 sorigul.py 의 find_records)
+      var fq = (q.get("q") || "").trim().toLowerCase();
+      return json({ q: q.get("q"), results: recs.map(function (r) {
+        var hits = [];
+        [["title", "제목", r.title], ["script", "받아쓴 글", r.script], ["summary", "요약", r.docs.summary.text], ["minutes", "회의록", r.docs.minutes.text], ["tasks", "할 일", r.docs.tasks.text], ["memo", "메모", r.memo]].forEach(function (x) {
+          (x[2] || "").split("\\n").some(function (line, i) {
+            var st = /^\\[([0-9:]+)\\] ?/.exec(line), body = st ? line.slice(st[0].length) : line, a = body.toLowerCase().indexOf(fq);
+            if (a < 0) return false;
+            var h = { part: x[0], label: x[1], text: [body.slice(0, a), body.substr(a, fq.length), body.slice(a + fq.length)], find: body.substr(a, fq.length) };
+            if (x[0] === "script") { h.line = i; if (st) h.t = st[1].split(":").reduce(function (n, v) { return n * 60 + Number(v); }, 0); }
+            hits.push(h); return true;
+          });
+        });
+        return { id: r.id, hits: hits.slice(0, 3) };
+      }).filter(function (x) { return x.hits.length; }) });
+    }
+    if (p === "/api/records/batch") {
+      var here = body.action === "restore" ? trash : recs, some = here.filter(function (r) { return body.ids.indexOf(r.id) >= 0; });
+      some.forEach(function (r) {
+        if (body.action === "folder") r.folder = body.folder;
+        else if (body.action === "star") r.star = body.star;
+        else { here.splice(here.indexOf(r), 1); r.trashed = Date.now() / 1000; if (here === recs) trash.unshift(r); else recs.push(r); }
+      });
+      return json({ ok: true, done: some.map(function (r) { return r.id; }), failed: [], briefs: body.action === "trash" ? [] : some.map(brief) });
+    }
+    if (p === "/api/records/zip") return json({ error: "데모 화면이라 파일을 만들지 않아요." }, 409);
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
     if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
     if (p === "/api/folders/rename") { folders = folders.map(function (f) { return f === body.from ? body.to : f; }); recs.forEach(function (r) { if (r.folder === body.from) r.folder = body.to; }); return json({ folders: folders }); }

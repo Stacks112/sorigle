@@ -1012,6 +1012,38 @@ ok(req("POST", "/api/record/delete?id=" + imp + "&forever=1").code === 200 && !J
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
   ok(/"\/api\/record\/delete" \|\| name === "\/api\/trash\/empty"\) reconcileAudio\(\)/.test(src) && /trashPurged: function \(\) \{ setTimeout\(reconcileAudio, 0\); persistSoon\(\); \}/.test(src), "trash: backend.js frees sounds after destroy, empty and purge");
 }
+
+// ---- 내 기록에서 찾기, 여러 기록을 한꺼번에, 글 한꺼번에 받기: 설치판과 같은 길이고, zip 의 바이트가 그대로 나온다
+{
+  const post = (p, o) => req("POST", p, new TextEncoder().encode(JSON.stringify(o)), "application/json");
+  const find = (q) => req("GET", "/api/records/find?q=" + encodeURIComponent(q)).json.results;
+  const add = (title, more) => String(W.import_record(JSON.stringify({ title, duration: 60, segments: [{ start: 0, end: 5, text: "가지런한 첫 문장입니다." }, { start: 65, end: 70, text: more }] })));
+  const a = add("가", "물 주기 표는 지난 회의 록에 있어요."), b = add("나", "둥근 받침으로 정했어요.");
+  [a, b].forEach((x) => post("/api/record/save?id=" + x, { title: "화분/모임" }));
+  let r = find("회의록 표");
+  ok(r.length === 1 && r[0].id === a && r[0].hits[0].label === "받아쓴 글" && r[0].hits[0].t === 65 && r[0].hits[0].text.filter((x, i) => i % 2).join("|") === "표|회의 록", "find: script hit with its time: " + JSON.stringify(r));
+  ok(find("화분").filter((x) => [a, b].includes(x.id)).length === 2 && find("화분")[0].hits[0].label === "제목" && req("GET", "/api/records/find?q=").code === 400, "find: titles, and nothing to look for is refused");
+  post("/api/record/save?id=" + b, { memo: "보랏빛 리본" });
+  ok(find("보랏빛리본").map((x) => x.id).join() === b, "find: sees an edit at once");
+  const gone = "20991231-000000-ffffff";
+  let p0 = calls.persist;
+  r = post("/api/records/batch", { action: "star", ids: [a, gone, b], star: true });
+  ok(r.code === 200 && r.json.ok === false && r.json.done.join() === a + "," + b && r.json.failed[0].id === gone && r.json.briefs.every((x) => x.star), "batch: star, and which one failed: " + r.text);
+  ok(post("/api/records/batch", { action: "folder", ids: [a], folder: "없는 폴더" }).code === 400, "batch: unknown folder refused");
+  const raw = W.handle("POST", "/api/records/zip", new TextEncoder().encode(JSON.stringify({ ids: [a, b] })), "application/json").toJs();
+  py.globals.set("zip_ids", JSON.stringify([a, b]));
+  const wantProxy = py.runPython("import json, sorigul\nsorigul.records_zip(json.loads(zip_ids))"), want = wantProxy.toJs(); wantProxy.destroy();
+  ok(raw[0] === 200 && raw[1] === "application/zip" && raw[2].length === want.length && raw[2].every((x, i) => x === want[i]) && raw[2].some((x) => x > 127), "zip: bytes come through intact (" + raw[2].length + " bytes)");
+  py.FS.writeFile("/tmp/web-records.zip", raw[2]);
+  ok(py.runPython("import zipfile\nz = zipfile.ZipFile('/tmp/web-records.zip')\nz.testzip() is None and z.namelist() == ['화분_모임_스크립트.txt', '화분_모임 (2)_스크립트.txt'] and '둥근 받침' in z.read(z.namelist()[1]).decode('utf-8-sig')"),
+    "zip: opens, safe and different names, the text is in it");
+  ok(post("/api/records/zip", { ids: Array.from({ length: 201 }, (_, i) => gone + i) }).code === 400, "zip: at most 200 records");
+  r = post("/api/records/batch", { action: "trash", ids: [a, b] });
+  ok(r.json.ok && find("화분").every((x) => ![a, b].includes(x.id)), "batch: trash, and the trash is not searched");
+  ok(post("/api/records/batch", { action: "restore", ids: [a, b] }).json.done.length === 2 && find("보랏빛 리본").length === 1, "batch: back from the trash");
+  ok(calls.persist === p0, "batch: python leaves saving to backend.js (after every POST)");
+  [a, b].forEach((x) => req("POST", "/api/record/delete?id=" + x + "&forever=1"));
+}
 ok(req("GET", "/api/settings").json.keep_audio === true, "settings read");
 ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ keep_audio: false })), "application/json").code === 200 && req("GET", "/api/settings").json.keep_audio === false, "settings write to the records folder");
 ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file sits where it is saved with the records");
@@ -1192,6 +1224,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       FakeWorker, undefined, { debug() {} }, TabDate, (f, ms) => setTimeout(alive(f), ms), (f, ms) => setInterval(alive(f), ms));
     tab.left = o.left === undefined ? Infinity : o.left;
     tab.send = async (method, url) => { const r = await window.fetch(url, { method }); return { code: r.status, json: await r.json() }; };
+    tab.fetch = (url, o) => window.fetch(url, o);
     tab.docs = async () => (await tab.send("GET", "/api/unfinished")).json.docs;
     tab.ai = async () => (await tab.send("GET", "/api/state")).json.ai_job;
     tab.start = (x) => tab.send("POST", "/api/ai/start?id=" + x.rid + "&kinds=" + x.kinds.join(",") + "&model=" + encodeURIComponent(x.model) + "&form=" + x.form + "&doc_lang=" + x.doc_lang);
@@ -1245,6 +1278,20 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
   await until(() => br.held.size === 0, "tabs: cancelled", 9000);
   ok((await b.docs()).length === 0 && (await b.done()).status === "cancelled", "tabs: a cancelled job is not offered");
   await until(() => !br.disk.has(DOCS_NOTE), "tabs: cancelled note is gone from storage");
+  {      // 화면과 똑같이 fetch 로: 여러 기록에 한꺼번에 한 일은 저장소에 남고, zip 은 화면이 Blob 으로 만들 바이트 그대로 온다
+    const body = (o) => ({ method: "POST", cache: "no-store", body: JSON.stringify(o), headers: { "Content-Type": "application/json" } });
+    const hit = await (await b.fetch("/api/records/find?q=" + encodeURIComponent("긴 시안"))).json();
+    ok(hit.results.length === 1 && hit.results[0].id === RID, "fetch: find goes through backend.js");
+    ok((await (await b.fetch("/api/records/batch", body({ action: "star", star: true, ids: [RID] }))).json()).ok, "fetch: batch goes through backend.js");
+    await until(() => onDisk(br, RID + ".json").star === true, "fetch: batch change reaches browser storage");
+    const res = await b.fetch("/api/records/zip", body({ ids: [RID] })), bytes = new Uint8Array(await res.arrayBuffer());
+    ok(res.ok && res.headers.get("Content-Type") === "application/zip" && bytes[0] === 0x50 && bytes[1] === 0x4b, "fetch: zip comes back as a zip (" + bytes.length + " bytes)");
+    b.py.FS.writeFile("/tmp/fetched.zip", bytes);
+    ok(b.py.runPython("import zipfile, sorigul\nz = zipfile.ZipFile('/tmp/fetched.zip')\nz.testzip() is None and z.namelist()[0] == '긴 시안 회의_스크립트.txt' and z.read(z.namelist()[0]).decode('utf-8-sig').replace('\\r\\n', '\\n') == sorigul.load_record('" + RID + "')['script']"),
+      "fetch: the bytes of the zip are intact");
+    const no = await b.fetch("/api/records/zip", body({ ids: [] }));
+    ok(no.status === 400 && (await no.json()).error === "기록을 먼저 골라 주세요.", "fetch: a refusal is still JSON");
+  }
   b.kill(); c.kill();
 
   // 브라우저가 탭을 재웠다가 다시 열었을 때: 예전처럼 알아서 다시 시작하고, 묻지 않는다
