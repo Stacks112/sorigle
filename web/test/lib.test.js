@@ -332,9 +332,20 @@ function covers(ws, total) {
   check("resume: stops after three automatic restarts within an hour", rp({ job: mj, resumes: [NOW - 50 * 60 * 1000, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }) === null && rp({ job: mj, resumes: [NOW - 3 * H, NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: [NOW - 30 * 60 * 1000, NOW - 60 * 1000] }).do === "transcribe" && rp({ job: mj, resumes: "x" }).do === "transcribe");
   const mjf = Object.assign({}, mj, { q: "name=a&quality=fast&auto=all&form=call" }), pjf = rp({ job: mjf });
   check("resume: a cut-off transcription restarts with the summary form chosen in the dialog (the whole query is kept)", pjf && pjf.do === "transcribe" && pjf.q === mjf.q && /&form=call$/.test(pjf.q), pjf);
+  const mjm = Object.assign({}, mj, { q: "name=a&quality=fast&auto=&marks=1.5,60,3601" }), pjm = rp({ job: mjm });
+  check("resume: bookmarks made while recording come back with a cut-off transcription (marks stay in the query)", pjm && pjm.do === "transcribe" && pjm.q === mjm.q && /&marks=1\.5,60,3601$/.test(pjm.q), pjm);
   const pf = rp({ ai: Object.assign({}, ma, { kinds: ["summary"], form: "lecture" }) });
   check("resume: an interrupted summary keeps its form; odd or missing forms fall back to meeting", pf && pf.form === "lecture" && pa.form === "meeting" &&
     rp({ ai: Object.assign({}, ma, { form: "x<y" }) }).form === "meeting" && rp({ ai: Object.assign({}, ma, { form: "custom" }) }).form === "custom", [pf, pa]);
+  const pfo = rp({ ai: Object.assign({}, ma, { form: "t0a1b2c3d" }) }), py = require("fs").readFileSync(require("path").join(__dirname, "../../pkg/Sorigul/app/sorigul.py"), "utf8");
+  const ids = Array.from(/SUMMARY_FORM_NAMES = \{([\s\S]*?)\n\}/.exec(py)[1].matchAll(/"(\w+)": "/g)).map(m => m[1]);
+  check("resume: own forms and the newer built-in ones are kept too", pfo.form === "t0a1b2c3d" && rp({ ai: Object.assign({}, ma, { form: "one_on_one" }) }).form === "one_on_one", pfo);
+  check("forms: the built-in ids are the installed app's", ids.length === 14 && L.SUMMARY_FORMS.join() === ids.join(), [ids, L.SUMMARY_FORMS]);
+  check("forms: which ids can be a form", ids.concat("custom", "t00000000").every(L.knownForm) && !["", "essay", "t0A1B2C3D", "t0a1b2c3d4", "../x", null, 3, "constructor"].some(L.knownForm));
+  check("again: the record id is read from a start request", L.againOf("/api/start?name=a&again=20261226-101010-abcdef&lang=ko") === "20261226-101010-abcdef" && L.againOf("again=20261226-101010-abcdef") === "20261226-101010-abcdef" &&
+    L.againOf("name=a&lang=ko") === "" && L.againOf("name=again%3D1&x=1") === "" && L.againOf("/api/start?notagain=1") === "" && L.againOf("again=..%2Fx") === "" && L.againOf("again=%E0%A4%A") === "" && L.againOf(null) === "");
+  const pag = rp({ job: { q: "again=20261226-101010-abcdef&lang=de&quality=fast", t: NOW - 1000 } });
+  check("resume: a cut-off re-transcription keeps its record id", pag && pag.do === "transcribe" && L.againOf(pag.q) === "20261226-101010-abcdef", pag);
   const rf = { docs: { summary: { text: "가", form: "lecture" }, minutes: { text: "나" } } }, rold = { docs: { summary: { text: "가" } } };
   check("missing docs: a summary in another form counts as missing (re-make cut off), same form or no form given does not",
     L.missingDocs(rf, ["summary", "minutes"], "interview").join() === "summary" && L.missingDocs(rf, ["summary", "minutes"], "lecture").join() === "" &&
@@ -350,11 +361,129 @@ function covers(ws, total) {
   check("missing docs: a document written before the cut-off job began counts as missing (re-make cut off); one written during it, or with no time, does not",
     L.missingDocs(rs, ["summary", "minutes", "tasks"], "", "", ma.t).join() === "summary" && L.missingDocs(rs, ["summary", "minutes", "tasks"]).join() === "" &&
     L.missingDocs(rs, ["summary", "minutes"], "", "", 0).join() === "" && L.missingDocs(rs, ["summary"], "", "", "x").join() === "");
+
+  // ---- 끝내지 못한 글 만들기를 이어서 할지 물어도 되는지 (탭이 둘일 때)
+  {
+    const note = { id: "a1", rid: "20261226-101010-cccccc", created: (NOW - 10 * 60000) / 1000 }, lock = L.DOCS_JOB.lock;
+    const ask = o => L.docsOffer(Object.assign({ note, over: [], held: [], beat: 0, now: NOW }, o));
+    check("docs offer: names of the locks are read, others are skipped", JSON.stringify(L.docsHeldIn({ held: [{ name: lock + "r1" }, { name: "sorigul-web-busy" }, null, { name: lock + "r2" }], pending: [{ name: lock + "r3" }] })) === '["r1","r2"]' &&
+      L.docsHeldIn(null) === null && L.docsHeldIn({}) === null && JSON.stringify(L.docsHeldIn({ held: [] })) === "[]");
+    check("docs offer: asked when no tab holds the record", ask() === "ask" && ask({ held: ["20261226-999999-cccccc"] }) === "ask");
+    check("docs offer: not while a tab holds the lock, however old the sign of life", ask({ held: [note.rid] }) === "elsewhere" && ask({ held: [note.rid], beat: 1 }) === "elsewhere");
+    check("docs offer: with locks a fresh sign of life does not matter (that tab has crashed)", ask({ beat: NOW - 1000 }) === "ask");
+    check("docs offer: ended in another tab", ask({ over: ["x", "a1"] }) === "over" && ask({ over: ["a1"], held: [note.rid] }) === "over" && ask({ over: "a1" }) === "ask");
+    check("docs offer without locks: only when the sign of life is older than a couple of minutes", ask({ held: null, beat: NOW - 60000 }) === "elsewhere" && ask({ held: null, beat: NOW - L.DOCS_JOB.quietMs }) === "ask" &&
+      L.DOCS_JOB.quietMs >= 120000 && L.DOCS_JOB.quietMs > 2 * 60000 && L.DOCS_JOB.everyMs <= 60000);
+    check("docs offer without locks: no sign of life, then the start of the job counts", ask({ held: null }) === "ask" && ask({ held: null, note: Object.assign({}, note, { created: NOW / 1000 - 30 }) }) === "elsewhere");
+    check("docs offer without locks: a clock set back far does not hide it for good", ask({ held: null, beat: NOW + 3600000 }) === "ask" && ask({ held: undefined, beat: NOW + 5000 }) === "elsewhere");
+  }
   // ---- 일하는 동안의 안내와 끝났다는 알림
   const wh = L.workHint("default"), wg = L.workHint("granted");
   check("work hint: asks to keep the tab on screen; offers the notify button only while permission is undecided", /이 탭을 화면에 열어 두세요/.test(wh.text) && wh.button === "끝나면 알림 받기" && wg.button === "" && /알림으로 알려 드려요/.test(wg.text) && L.workHint("denied").button === "" && L.workHint("").button === "" && !/알림/.test(L.workHint(undefined).text));
   check("done notice: only when allowed, the tab is hidden and the work took a while", L.shouldNotifyDone({ permission: "granted", hidden: true, ms: 60000 }) === true && !L.shouldNotifyDone({ permission: "granted", hidden: false, ms: 60000 }) && !L.shouldNotifyDone({ permission: "default", hidden: true, ms: 60000 }) && !L.shouldNotifyDone({ permission: "granted", hidden: true, ms: 5000 }) && !L.shouldNotifyDone());
   check("tokenLoop: repeats of one token or a short group", L.tokenLoop(Array(16).fill(7)) === 1 && L.tokenLoop(Array(15).fill(7)) === 0 && L.tokenLoop([1, 2, 3].concat(Array(8).fill([4, 5]).flat())) === 2 && L.tokenLoop([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) === 0 && L.tokenLoop([]) === 0);
+}
+
+// ---------------------------------------------------------------- 탭이 여럿일 때: 파일마다 할 일, 예전 저장 모양, 탭마다의 칸, 소리 치우기
+{
+  const R = "20261226-101010-abcdef", rec = R + ".json", bin = R + ".trash.json", snd = R + ".m4a", list = "_folders.json";
+  const m = (ino, t, size = 10) => ({ ino, t, size }), seen = (rev, mark) => ({ rev, mark }), cut = rev => ({ rev, gone: true }), at = (rev, t) => ({ rev, t, size: 10 }), dead = (rev, t) => ({ rev, t, gone: true });
+  const step = (name, base, store, local) => L.fileStep(name, base, store, local);
+  // [이름, 이 탭이 마지막으로 맞춘 판, 저장소, 지금 이 탭의 파일, 할 일, 설명]
+  const same = m(1, 100), edit = m(2, 200);
+  const table = [
+    [rec, seen(1, same), at(1, 100), same, "", "nothing changed"],
+    [rec, undefined, undefined, same, "put", "a new file of this tab"],
+    [rec, seen(1, same), at(1, 100), edit, "put", "changed here only"],
+    [rec, seen(1, same), at(2, 300), same, "load", "changed elsewhere only: never written, read instead"],
+    [rec, seen(1, same), at(2, 50), same, "load", "changed elsewhere only, even with an older time (a restored copy)"],
+    [rec, undefined, at(1, 100), undefined, "load", "a new file of another tab"],
+    [rec, seen(1, same), at(1, 100), undefined, "tomb", "deleted here"],
+    [rec, seen(1, same), dead(2, 300), same, "drop", "deleted elsewhere"],
+    [rec, seen(1, same), dead(2, 300), undefined, "note", "deleted on both sides"],
+    [rec, undefined, dead(2, 300), undefined, "note", "deleted before this tab ever saw it"],
+    [rec, cut(2), dead(2, 300), undefined, "", "stays deleted"],
+    [rec, seen(1, same), at(2, 150), edit, "put", "both changed: this one is later"],
+    [rec, seen(1, same), at(2, 250), edit, "load", "both changed: the other one is later"],
+    [rec, seen(1, same), at(2, 200), edit, "load", "both changed at the same moment: what is stored stays"],
+    [rec, seen(1, same), dead(2, 150), edit, "drop", "a deleted record does not come back, though the edit is later"],
+    [bin, undefined, dead(2, 150), edit, "drop", "nor does a trashed one"],
+    [list, seen(1, same), dead(2, 150), edit, "put", "a list that was emptied and written again does"],
+    [list, seen(1, same), dead(2, 250), edit, "drop", "unless it was emptied later"],
+    [rec, seen(1, same), at(2, 300), undefined, "load", "deleted here without having seen a newer text: the text stays"],
+    [rec, cut(2), dead(2, 300), edit, "put", "written again after a delete this tab knew of"],
+    [rec, seen(3, same), undefined, same, "put", "the store has lost it: written again"],
+    [rec, seen(3, same), undefined, undefined, "forget", "gone from both"],
+    [rec, undefined, undefined, undefined, "", "never there"],
+  ];
+  table.forEach(([n, b, s, l, want, say]) => check("files: " + say, step(n, b, s, l) === want, [step(n, b, s, l), want]));
+  // 약속 둘을 모든 경우에: 바뀌지 않은 사본은 쓰지 않는다, 지운 기록은 되살리지 않는다
+  let bad = 0, cases = 0;
+  for (const b of [undefined, cut(1), cut(2), seen(1, same), seen(2, same)]) for (const s of [undefined, at(1, 100), at(2, 50), at(2, 300), dead(2, 50), dead(2, 300)]) for (const l of [undefined, same, edit]) {
+    const x = step(rec, b, s, l); cases++;
+    if (x === "put" && s && b && b.mark && L.sameMark(l, b.mark)) bad++;                            // 낡은 사본으로 덮기
+    if (x === "put" && s && s.gone && (!b || b.rev !== s.rev)) bad++;                                 // 지운 줄 모르고 되살리기
+    if (x === "tomb" && (!b || b.rev !== s.rev)) bad++;                                               // 못 본 새 글을 지우기
+  }
+  check("files: in every combination no older copy is written, nothing deleted comes back, no unseen text is deleted", bad === 0 && cases === 90, [bad, cases]);
+
+  const plan = (b, s, l) => L.filePlan(b, s, l).map(x => x.name.replace(R, "R") + " " + x.step).join(", ");
+  check("files: a plan covers every name once and skips half-written files", plan({ [rec]: seen(1, same) }, { [rec]: at(1, 100), [list]: at(1, 5) }, { [rec]: edit, "a.json.tmp": same }) === "R.json put, _folders.json load");
+  const was = { [rec]: seen(1, same), [snd]: seen(1, same) }, news = { [rec]: at(2, 300), [snd]: at(1, 100) };
+  check("files: a delete that is taken back takes its sound and its copy in the trash with it", plan(was, news, { [bin]: edit }) === "R.json load, R.m4a load, R.trash.json undo" && plan(was, news, {}) === "R.json load, R.m4a load", plan(was, news, { [bin]: edit }));
+  check("files: an ordinary delete does not", plan(was, { [rec]: at(1, 100), [snd]: at(1, 100) }, { [bin]: edit, [snd]: same }) === "R.json tomb, R.trash.json put");
+  check("files: whether there is anything to write", !L.filesDirty({}, {}) && !L.filesDirty({ [rec]: seen(1, same) }, { [rec]: same, "x.tmp": same }) && L.filesDirty({ [rec]: seen(1, same) }, { [rec]: edit }) &&
+    L.filesDirty({}, { [rec]: same }) && L.filesDirty({ [rec]: seen(1, same) }, {}) && !L.filesDirty({ [rec]: cut(1) }, {}) && L.filesDirty({ [rec]: cut(1) }, { [rec]: same }));
+  check("files: which names belong to a record", L.isRecordFile(rec) && L.isRecordFile(bin) && L.isRecordFile(snd) && !L.isRecordFile(list) && !L.isRecordFile("") && !L.isRecordFile("20261226-101010-abcdeg.json"));
+
+  // ---- 예전 저장소에서 한 번만 옮기기. (다 옮겼다는 표시가 있으면 legacyStep 을 부르지도 않는다: backend.test.mjs)
+  const copy = (rev, t, size = 10) => ({ rev, t, size, old: true });
+  check("old layout: taken when the new store has nothing", L.legacyStep(rec, undefined, 100, 10) === "take" && L.legacyStep("_vocab.json", undefined, 100, 10) === "take");
+  check("old layout: over when the new store has the same or newer", L.legacyStep(rec, at(1, 100), 100, 10) === "done" && L.legacyStep(rec, at(1, 200), 100, 10) === "done" && L.legacyStep(rec, copy(1, 100), 100, 10) === "done");
+  check("old layout: what the new build has written is never replaced, however new the old file is", L.legacyStep(rec, at(1, 100), 200, 10) === "done" && L.legacyStep("_vocab.json", at(1, 100), 200, 99) === "done" && L.legacyStep("_settings.json", at(3, 100), 9e15, 5) === "done");
+  check("old layout: an untouched copy of an unfinished move follows the old file", L.legacyStep(rec, copy(1, 100), 200, 10) === "take" && L.legacyStep(rec, copy(1, 100), 100, 11) === "take" && L.legacyStep(list, copy(1, 200), 100, 10) === "take");
+  check("old layout: nothing deleted here is taken again, neither records nor lists", L.legacyStep(rec, dead(1, 100), 200, 10) === "done" && L.legacyStep(bin, dead(1, 100), 200, 10) === "done" && L.legacyStep(list, dead(1, 100), 200, 10) === "done");
+  // 옮기지 못해 예전 저장소의 사본으로 도는 동안 (base.old)
+  const left = m => ({ rev: 0, t: 100, mark: m, old: true });
+  check("old copy in use: left alone, written when edited, marked when deleted", step(rec, left(same), undefined, same) === "" && step(rec, left(same), undefined, edit) === "put" && step(rec, left(same), undefined, undefined) === "tomb");
+  check("old copy in use: the same copy moved by another tab is no news", step(rec, left(same), copy(1, 100), same) === "" && step(rec, left(same), copy(1, 100), edit) === "put" && step(rec, left(same), copy(1, 100), undefined) === "tomb");
+  check("old copy in use: a newer text of another tab is", step(rec, left(same), at(2, 300), same) === "load" && step(rec, left(same), at(2, 300), undefined) === "load" && step(rec, left(same), dead(2, 300), same) === "drop");
+  check("old copy in use: is not something to save", !L.filesDirty({ [rec]: left(same) }, { [rec]: same }) && L.filesDirty({ [rec]: left(same) }, { [rec]: edit }) && L.dirtyUnits({ [rec]: left(same) }, { [rec]: same }).length === 0);
+
+  // ---- 자리가 모자랄 때 하나씩
+  const R2 = "20261226-090000-aaaaaa";
+  check("one by one: a record goes with all its files, a list by itself", [rec, bin, snd].every(n => L.unitOf(n) === R) && L.unitOf(list) === list && L.unitOf("") === "");
+  check("one by one: deletes first, then the newest edit", L.dirtyUnits({ [list]: seen(1, same), [R2 + ".json"]: seen(1, same), "gone.json": seen(1, same) }, { [rec]: m(3, 500), [list]: m(4, 900), [R2 + ".json"]: m(5, 700), "x.tmp": same }).join() === ["gone.json", list, R2, R].join(),
+    L.dirtyUnits({ [list]: seen(1, same), [R2 + ".json"]: seen(1, same), "gone.json": seen(1, same) }, { [rec]: m(3, 500), [list]: m(4, 900), [R2 + ".json"]: m(5, 700) }));
+  check("one by one: a record moved to the trash is one thing", L.dirtyUnits({ [rec]: seen(1, same) }, { [bin]: edit }).join() === R && L.dirtyUnits({ [rec]: seen(1, same) }, { [rec]: same }).length === 0 && L.dirtyUnits({ [rec]: cut(1) }, {}).length === 0);
+  check("copy check: the same bytes give the same value, one changed byte another", L.quickHash(new Uint8Array([1, 2, 3])) === L.quickHash(new Uint8Array([1, 2, 3])) && L.quickHash(new Uint8Array([1, 2, 3])) !== L.quickHash(new Uint8Array([1, 2, 4])) && L.quickHash(new Uint8Array([0])) !== L.quickHash(new Uint8Array([0, 0])) && L.quickHash(new TextEncoder().encode("a")) === 0xe40c292c);
+  check("old store's mark", L.oldMark({ n: 3, t: 5 }) === "3:5" && L.oldMark({ n: 3, t: 6 }) !== L.oldMark({ n: 3, t: 5 }) && L.oldMark(null) === "");
+  check("room for old sounds: some is left for texts", L.roomFor({ quota: 1e9, usage: 5e8 }, 1e8) && !L.roomFor({ quota: 1e9, usage: 9e8 }, 5e6) && L.roomFor(null, 1e12) && L.roomFor({}, 1e12));
+  check("why a save failed", L.saveWhy({ name: "QuotaExceededError" }) === "room" && L.saveWhy(new Error("Quota exceeded")) === "room" && L.saveWhy({ name: "UnknownError" }) === "other" && L.saveWhy(null) === "other");
+  const tt = L.troubleText;
+  check("notice: nothing to say, nothing said", tt() === "" && tt({ why: "room" }) === "");
+  check("notice: what is not saved, what closing does, what to do", /^저장 공간이 모자라서 .*저장하지 못했어요/.test(tt({ why: "room", files: true })) && /이 탭을 닫으면/.test(tt({ why: "room", files: true })) && ["휴지통", "지워서 자리를", "내보내기"].every(x => tt({ why: "room", files: true }).includes(x)));
+  check("notice: old records not moved, a sound not kept, another reason", /예전 기록을 새 자리에 저장하지 못했어요. 기록은 예전 자리에 그대로 있고/.test(tt({ why: "room", old: true })) && /녹음 소리를 보관하지 못했어요. 받아쓴 글은 그대로/.test(tt({ why: "room", sound: true })) && !/공간/.test(tt({ why: "other", files: true })));
+  // ---- 받아쓰지 못한 녹음
+  const K = (id, t, more, q) => ({ id, mark: Object.assign({ q: q === undefined ? "name=x&live=1&lang=ko" : q, t }, more) }), ids = (l, st, me) => L.keptList(l, st, me).map(x => x.id).join();
+  check("kept recordings: only what came from the microphone", L.liveOf("a=1&live=1") && L.liveOf("live=1") && L.liveOf("/x?live=1&b") && !L.liveOf("live=10") && !L.liveOf("alive=1") && !L.liveOf() && ids([K("a", 5, { failed: "x" }, "name=f")], null, "me") === "");
+  check("kept recordings: failed ones, and those whose tab is gone, newest first", ids([K("a", 5, { failed: "" }), K("b", 9), K("c", 7)], { held: [] }, "me") === "b,c,a");
+  check("kept recordings: not one that is being transcribed, nor this tab's own running one", ids([K("a", 5), K("b", 9), K("me", 8)], { held: [{ name: L.SLOT_LOCK + "a" }] }, "me") === "b" && ids([K("a", 5, { failed: "x" })], { held: [{ name: L.SLOT_LOCK + "a" }] }, "me") === "");
+  check("kept recordings: without locks only those that say why", ids([K("a", 5), K("b", 9, { failed: "x" }), { id: "z", mark: null }], null, "me") === "b");
+
+  const now = new Date(2026, 11, 26, 12, 0, 0).getTime();
+  check("sounds: kept while the record has its placeholder", !L.soundOver(R, { [snd]: at(1, 1) }, now) && !L.soundOver(R, { [snd]: at(1, 1), [rec]: dead(2, 1) }, now));
+  check("sounds: cleared once the record is destroyed", L.soundOver(R, { [snd]: dead(2, 1), [rec]: dead(2, 1) }, now));
+  check("sounds: without a trace, only after a day", !L.soundOver(R, {}, now) && !L.soundOver(R, { [rec]: at(1, 1) }, now) && L.soundOver("20261225-101010-abcdef", {}, now) && !L.soundOver("20270101-000000-abcdef", {}, now));
+  check("sounds: a recording kept for resuming is not a record's", !L.soundOver("__inflight__", {}, now) && !L.soundOver("__inflight__:ab", {}, now) && !L.soundOver("", {}, now));
+
+  check("slots: one per tab", L.slotOf("job_inflight:ab12", "job_inflight") === "ab12" && L.slotOf("job_inflight", "job_inflight") === "" && L.slotOf("job_inflight2:a", "job_inflight") === "" && L.slotOf(null, "x") === "");
+  check("slots: cleared only when nobody can come back for them", !L.slotOver(now - 3600000, now, false) && L.slotOver(now - L.RESUME.maxAgeMs - 1, now, false) && !L.slotOver(now - L.RESUME.maxAgeMs - 1, now, true) && L.slotOver(undefined, now, false) && L.slotOver(now + 1000, now, false));
+  check("slots: whose tab is at work", L.lockHeld({ held: [{ name: L.SLOT_LOCK + "ab" }] }, L.SLOT_LOCK + "ab") && !L.lockHeld({ held: [{ name: L.SLOT_LOCK + "ab" }] }, L.SLOT_LOCK + "cd") && !L.lockHeld(null, "x") && !L.lockHeld({}, "x"));
+
+  const q = "name=" + encodeURIComponent("가 & 나.m4a") + "&folder=" + encodeURIComponent("주간 회의") + "&lang=ko";
+  check("start query: folder read, changed and dropped, the rest untouched", L.folderIn(q) === "주간 회의" && L.folderIn("folder=a+b") === "a b" && L.folderIn("name=folder") === "" && L.folderIn("folder=%E0%A4%A") === "" && L.folderIn() === "" &&
+    L.withFolder(q, "") === "name=" + encodeURIComponent("가 & 나.m4a") + "&lang=ko" && L.folderIn(L.withFolder(q, "큰 & 회의")) === "큰 & 회의" && L.withFolder(q, "큰").startsWith("name=" + encodeURIComponent("가 & 나.m4a") + "&lang=ko"), L.withFolder(q, "큰"));
 }
 
 // ---------------------------------------------------------------- 자주 나온 낱말 (uitest/run3.js 와 같은 경우)

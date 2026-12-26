@@ -1,6 +1,7 @@
 // 사람 목록·참석자 고르기와 휴지통 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1). 기록 파일은 직접 만들어 두고, 마이크는 흉내 낸다.
 // 이름과 글은 모두 지어낸 것이다. 쓰는 법: node uitest/run_people.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-people)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -51,7 +52,8 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
     "\r\nATTENDEE;CN=이하늘:mailto:a@test.invalid\r\nATTENDEE;CN=최바람:mailto:b@test.invalid\r\nATTENDEE;CN=정노을:mailto:c@test.invalid\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n" });
   const html = await (await fetch(base + "/")).text();
 
-  const errors = [], confirms = [], calls = [];
+  const errors = [], confirms = [], calls = [], gates = [];
+  const gate = path => { const g = { path, held: [], one: () => until(() => g.held.length > 0, 5000).then(ok => { if (ok) g.held.shift()(); return ok; }), open: () => { gates.splice(gates.indexOf(g), 1); g.held.splice(0).forEach(go => go()); } }; gates.push(g); return g; };
   let yes = true, loads = 0;
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(String(e.stack || e))); vc.on("error", e => errors.push(String(e)));
@@ -63,9 +65,11 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
         const opts = { method: o.method || "GET", headers: o.headers };
         if (typeof o.body === "string") opts.body = o.body; else if (o.body instanceof w.Blob) opts.body = await bytes(o.body);
         calls.push(opts.method + " " + u);
-        return fetch(new URL(u, base), opts);
+        const res = await fetch(new URL(u, base), opts), gate = gates.find(g => u.indexOf(g.path) === 0);      // 서버는 이미 답했고, 화면에 닿는 때만 시험이 정한다
+        if (gate) await new Promise(go => gate.held.push(go));
+        return res;
       };
-      w.confirm = t => { confirms.push(t); return yes; };
+      answerSure(w, t => { confirms.push(t); return yes; });
       w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {}; w.HTMLMediaElement.prototype.load = () => { loads++; };
       const track = { stop() {}, addEventListener() {}, kind: "audio" };
       Object.defineProperty(w.navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => Promise.resolve({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
@@ -82,7 +86,7 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   const type = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event("input", { bubbles: true })); };
   const chips = id => Array.from($(id).querySelectorAll(".chip")).map(c => c.textContent + (c.classList.contains("new") ? "*" : ""));
   const opts = id => Array.from($(id + "-list").children).map(b => b.textContent);
-  const open = id => { w.sorigul.openRecord(id); return until(() => vis("view-rec") && $("rec-title").value === (id === RID ? "화분 회의" : "예전 기록"), 4000); };
+  const open = id => { w.sorigul.openRecord(id); return until(() => vis("view-rec") && $("rec-title").value === (id === RID ? "화분 회의" : id === KW ? "낱말 많은 회의" : "예전 기록"), 4000); };
   const waitRec = (id, fn) => until(async () => fn(await server("/api/record?id=" + id)), 5000);
   await until(() => w.sorigul && calls.some(c => /\/api\/people/.test(c)), 4000);
 
@@ -116,12 +120,12 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   type("rec-people", "손님 두 분");
   check("free text is kept after the chosen people", await waitRec(RID, r => r.people === "이하늘(초록상사), 박바다, 손님 두 분" && r.people_extra === "손님 두 분"));
   check("mail text starts with the addresses", await until(() => { const c = d.querySelector('#rewrite-list [data-to="mail"] .rwtext'); return c && c.textContent.indexOf("받는 사람: sky@test.invalid\n제목: 화분") === 0; }, 3000), $("rewrite-list").textContent);
-  $("script-rows").querySelector("button.spk").click();
+  $("script-rows").querySelector("button.spk").click(); $("spk-rename").click();
   check("speaker rename offers the attendees first", vis("name-people-row") && Array.from($("name-people").children).map(b => b.textContent).join() === "이하늘,박바다", $("name-people").textContent);
   $("name-people").children[0].click(); $("name-ok").click();
   check("speaker renamed", await waitRec(RID, r => r.speaker_names[0].name === "이하늘"));
   await until(() => !vis("dlg-name"), 2000);
-  $("script-rows").querySelectorAll("button.spk")[1].click();
+  $("script-rows").querySelectorAll("button.spk")[1].click(); $("spk-rename").click();
   check("a name another speaker shows is not offered", Array.from($("name-people").children).map(b => b.textContent).join() === "박바다");
   $("name-cancel").click();
   $("btn-add-folder").click(); check("not offered for folders", !vis("name-people-row")); $("name-cancel").click();
@@ -133,6 +137,35 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   check("the text alone is saved as before", await waitRec(RID, r => r.people === "손님 넷"));
   type("rec-attend-add", "이하늘, 박바다"); key($("rec-attend-add"), "Enter");
   check("several names at once", chips("rec-attend").length === 2);
+
+  // 앞 이름의 답이 오기 전에 다음 이름을 적기: 답이 오는 차례를 시험이 정한다 (gate)
+  const add = name => { type("rec-attend-add", name); key($("rec-attend-add"), "Enter"); };
+  const names = async id => (await server("/api/record?id=" + id)).people;
+  $("rec-attend").querySelectorAll(".chip button")[1].click(); $("rec-attend").querySelector(".chip button").click(); type("rec-people", "");
+  await waitRec(RID, r => r.people === "");
+  let g1 = gate("/api/people/save"), g2 = gate("/api/record/people");
+  add("첫이름"); add("둘이름");
+  check("race: the second name is typed before the first one is in the list", chips("rec-attend").join() === "첫이름*,둘이름*", chips("rec-attend"));
+  await g1.one(); await sleep(30);
+  check("race: the answer for the first one leaves the second", chips("rec-attend").map(x => x.replace("*", "")).join() === "첫이름,둘이름", chips("rec-attend"));
+  await g1.one(); await g2.one(); add("셋이름"); await sleep(30);
+  check("race: a saved answer does not wipe a name added since", chips("rec-attend").map(x => x.replace("*", "")).join() === "첫이름,둘이름,셋이름", chips("rec-attend"));
+  g1.open(); g2.open();
+  check("race: all three are saved", await waitRec(RID, r => r.people === "첫이름, 둘이름, 셋이름" && r.people_ids.length === 3), await names(RID));
+  check("race: and stay on the screen, no longer new", await until(() => chips("rec-attend").join() === "첫이름,둘이름,셋이름", 3000), chips("rec-attend"));
+  g1 = gate("/api/people/save");
+  add("넷이름"); $("rec-attend").querySelector(".chip button").click();       // 넣는 사이에 다른 사람을 뺀다
+  await sleep(30); g1.open();
+  check("race: someone taken out meanwhile stays out", await waitRec(RID, r => r.people === "둘이름, 셋이름, 넷이름") && chips("rec-attend").join() === "둘이름,셋이름,넷이름", [await names(RID), chips("rec-attend")]);
+  g1 = gate("/api/people/save");
+  add("다섯이름"); await open(OLD); add("여섯이름"); await sleep(30); g1.open();       // 답이 오기 전에 다른 기록으로 옮겨 간다
+  check("race: each name goes to the record it was typed in", await waitRec(RID, r => r.people === "둘이름, 셋이름, 넷이름, 다섯이름") && await waitRec(OLD, r => r.people === "여섯이름, 예전에 적은 이름"), [await names(RID), await names(OLD)]);
+  check("race: no one is in the list twice", (await server("/api/people")).people.length === 8, (await server("/api/people")).people.map(p => p.name));
+  $("rec-attend").querySelector(".chip button").click(); await waitRec(OLD, r => r.people === "예전에 적은 이름");
+  await open(RID);
+  while ($("rec-attend").querySelector(".chip button")) $("rec-attend").querySelector(".chip button").click();
+  type("rec-attend-add", "이하늘, 박바다"); key($("rec-attend-add"), "Enter"); type("rec-people", "손님 넷");
+  for (const p of (await server("/api/people")).people) if (/이름$/.test(p.name)) await post("/api/people/delete", { id: p.id });      // 뒤의 시험이 사람 수를 센다
   await open(OLD);
   check("edits of the last record are saved on leaving", await waitRec(RID, r => r.people === "이하늘(초록상사), 박바다, 손님 넷"));
   check("old record: its text sits in the free box, nothing chosen", $("rec-people").value === "예전에 적은 이름" && chips("rec-attend").length === 0 && (await server("/api/record?id=" + OLD)).people === "예전에 적은 이름");
@@ -190,10 +223,9 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   const rowMenu = id => { d.querySelector('#rec-rows [data-id="' + id + '"] td:last-child button').click(); Array.from(d.querySelectorAll("#menu .mitem")).find(b => b.textContent === "지우기").click(); };
   await until(() => d.querySelectorAll("#rec-rows tr").length === 4, 3000);
   check("trash entry with a count", trashItem().querySelector(".n").textContent === "0");
-  yes = false; rowMenu(OLD); await sleep(100);
-  check("delete says it goes to the trash for 30 days", /휴지통에 30일 동안/.test(confirms[confirms.length - 1]) && !/되돌릴 수 없/.test(confirms[confirms.length - 1]) && (await server("/api/records")).records.length === 4);
-  yes = true; rowMenu(OLD);
-  check("moved to the trash", await until(() => d.querySelectorAll("#rec-rows tr").length === 3 && trashItem().querySelector(".n").textContent === "1", 3000) && fs.existsSync(RECS + OLD + ".m4a") && /휴지통으로 옮겼어요/.test($("toast-text").textContent));
+  const asked = confirms.length; rowMenu(OLD);        // 되살릴 수 있는 일이라 묻지 않고 바로 옮긴다
+  check("moved to the trash without a question", await until(() => d.querySelectorAll("#rec-rows tr").length === 3 && trashItem().querySelector(".n").textContent === "1", 3000) && fs.existsSync(RECS + OLD + ".m4a") && confirms.length === asked, confirms.slice(asked));
+  check("the notice names the record, says 30 days and offers a way back", /‘예전 기록’ 기록을 휴지통으로 옮겼어요. 30일 동안 되살릴 수 있어요/.test($("toast-text").textContent) && vis("toast-btn") && $("toast-btn").textContent === "되살리기", $("toast-text").textContent);
   $("toast-btn").click();
   check("undo from the notice", await until(() => d.querySelectorAll("#rec-rows tr").length === 4, 3000));
   rowMenu(OLD); await until(() => d.querySelectorAll("#rec-rows tr").length === 3, 3000);

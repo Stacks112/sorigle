@@ -4,6 +4,7 @@
 // 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732, 설치 단추 시험 서버 47733 과 그 가짜 Ollama 11482, 말한 사람 나누기 시험 서버 47734.
 // 시험용 복사본: tmp-ui/run3, tmp-ui/run3c, tmp-ui/run3i, tmp-ui/run3s
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
@@ -57,7 +58,7 @@ process.on("exit", stopAll);
         if (String(u).startsWith("/api/ai/start")) aiStarts.push(String(u));
         return fetch(new URL(u, base), opts);
       };
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { w.__dl = this.download; };
       w.__played = 0;
@@ -80,6 +81,14 @@ process.on("exit", stopAll);
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(120); } return false; };
   const type = (id, v, ev) => { const e = typeof id === "string" ? $(id) : id; e.value = v; e.dispatchEvent(new w.Event(ev || "input", { bubbles: true })); };
   const key = (e, k, extra) => e.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, extra || {})));
@@ -164,6 +173,7 @@ process.on("exit", stopAll);
   $("nav-home").click(); await sleep(50);
   $("card-file").click();
   check("new dialog opens", vis("dlg-new") && $("btn-start").disabled && $("lang").value === "ko");
+  $("new-adv-btn").click();      // 정확도·요약 틀·단어장·메모는 ‘자세한 설정’ 안에 있다. 펴 둔 것은 다음에 열 때도 펴져 있다
   check("auto defaults to none with note (AI missing)", $("auto").value === "none" && $("auto-note").textContent.includes("준비되지"), $("auto-note").textContent);
   await until(() => !$("use-vocab").disabled, 3000);
   check("vocab option shows count", !$("use-vocab").disabled && $("vocab-note").textContent.includes("1개"), $("vocab-note").textContent);
@@ -182,17 +192,18 @@ process.on("exit", stopAll);
   const cres = await fetch(base + "/api/start?name=a.m4a&quality=cohere", { method: "POST", body: AUDIO });
   check("API refuses cohere when not installed", cres.status === 400 && (await cres.json()).error.includes("Cohere 엔진 설치"));
   const fast = d.querySelector('input[name="quality"][value="fast"]'); fast.checked = true; fast.dispatchEvent(new w.Event("change", { bubbles: true }));
-  // 자동으로 만드는 요약의 틀: '요약만'이나 '세 가지'를 고를 때만 보인다. 소제목 없이 '내 틀'로는 시작하지 않는다
+  // 자동으로 만드는 요약의 틀: '요약만'이나 '세 가지'를 고를 때만 보인다. 만든 틀이 없으면 기본 틀만 고를 수 있다
   check("auto form: hidden while nothing is made automatically", !vis("auto-form-field") && $("auto-form").value === "meeting");
   $("auto").value = "summary"; $("auto").dispatchEvent(new w.Event("change"));
   check("auto form: shown for an automatic summary, meeting by default, same choices as the record view",
-    vis("auto-form-field") && $("auto-form").value === "meeting" && Array.from($("auto-form").options).map(o => o.value + ":" + o.textContent).join() === "meeting:회의,lecture:강의·세미나,interview:면담·인터뷰,call:통화·상담,custom:내 틀" &&
+    vis("auto-form-field") && $("auto-form").value === "meeting" && Array.from($("auto-form").options).map(o => o.value + ":" + o.textContent).join() === "meeting:회의,lecture:강의·세미나,interview:면담·인터뷰,call:통화·상담,weekly:주간 회의,one_on_one:1:1 면담,client:고객 미팅,talk:인터뷰,class:강의·수업,brainstorm:브레인스토밍,project:프로젝트 점검,phone:전화 통화,seminar:세미나·발표,training:교육·온보딩" &&
     /결정된 것/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
-  $("auto-form").value = "custom"; $("auto-form").dispatchEvent(new w.Event("change"));
-  check("auto form: 내 틀 without saved headings is explained", /저장한 소제목이 아직 없어요/.test($("auto-form-note").textContent), $("auto-form-note").textContent);
+  check("auto form: 내 틀 is not offered before one is made", !$("auto-form").querySelector("optgroup") && !Array.from($("auto-form").options).some(o => o.value === "custom"));
   const nStartsC = starts.length;
-  $("btn-start").click(); await sleep(200);
-  check("auto form: 내 틀 without saved headings does not start", starts.length === nStartsC && vis("dlg-new") && vis("new-error") && /소제목/.test($("new-error").textContent) && (await server("/api/state")).job === null, $("new-error").textContent);
+  $("auto-form-field").querySelector(".js-forms").click();
+  check("auto form: 틀 관리 opens over the dialog and starts nothing", await until(() => vis("dlg-forms") && $("forms-built").children.length === 14, 3000) && vis("dlg-new") && starts.length === nStartsC, $("forms-built").children.length);
+  $("forms-done").click();
+  check("auto form: the dialog is still there afterwards", !vis("dlg-forms") && vis("dlg-new"));
   $("auto").value = "none"; $("auto").dispatchEvent(new w.Event("change"));
   check("auto form: hidden again when nothing is made automatically", !vis("auto-form-field"));
   $("auto-form").value = "meeting"; $("auto-form").dispatchEvent(new w.Event("change"));
@@ -414,12 +425,12 @@ process.on("exit", stopAll);
 
   // 내보내기
   $("btn-export").click();
-  check("export menu", vis("menu") && $("btn-export").getAttribute("aria-expanded") === "true" && !!$("btn-srt"));
-  $("btn-save").click();
+  check("export menu", vis("menu") && $("btn-export").getAttribute("aria-expanded") === "true" && !!exp("btn-srt"));
+  exp("btn-save").click();
   check("script download name", w.__dl === "주간 회의_스크립트.txt" && !vis("menu"), w.__dl);
   $("btn-export").click(); key(d.activeElement || d.body, "Escape");
   check("Esc closes menu", !vis("menu"));
-  $("btn-export").click(); $("btn-srt").click(); await sleep(400);
+  exp("btn-srt").click(); await sleep(400);
   check("srt download name", w.__dl === "주간 회의_자막.srt", w.__dl);
   $("ts").checked = false; $("ts").dispatchEvent(new w.Event("change")); await sleep(500);
   check("timestamps off: rows without stamps", !d.querySelector("#script-rows .stamp") && d.querySelector("#script-rows .stext").textContent.startsWith("시험 문장 1번"));
@@ -468,7 +479,7 @@ process.on("exit", stopAll);
   const printed = [];
   w.print = () => printed.push($("print-view").cloneNode(true));
   $("btn-export").click();
-  check("PDF entries in export menu", ["script", "summary", "minutes", "tasks"].every(k => $("btn-pdf-" + k) && !$("btn-pdf-" + k).disabled) && $("btn-pdf-script").textContent === "스크립트를 PDF로 저장" && $("btn-pdf-tasks").textContent === "할 일을 PDF로 저장");
+  check("PDF entries in export menu", ["script", "summary", "minutes", "tasks"].every(k => exp("btn-pdf-" + k) && !$("btn-pdf-" + k).disabled) && $("btn-pdf-script").textContent === "스크립트를 PDF로 저장" && $("btn-pdf-tasks").textContent === "할 일을 PDF로 저장");
   $("btn-pdf-script").click();
   check("script PDF opens print with the view filled", await until(() => printed.length === 1, 3000) && printed[0].querySelector("h1").textContent === "주간 회의" && printed[0].querySelector(".p-kind").textContent === "스크립트" && printed[0].textContent.includes("참석자 김민지, 박준호") && printed[0].textContent.includes("날짜 2026.12.10"), printed[0] && printed[0].textContent.slice(0, 120));
   const pr = printed[0] ? Array.from(printed[0].querySelectorAll(".p-row")) : [];
@@ -476,10 +487,10 @@ process.on("exit", stopAll);
   check("print hint toast", $("toast-text").textContent.includes("PDF로 저장"));
   w.dispatchEvent(new w.Event("afterprint"));
   check("print view emptied after printing", $("print-view").children.length === 0);
-  $("btn-export").click(); $("btn-pdf-summary").click();
+  exp("btn-pdf-summary").click();
   check("summary PDF keeps headings and lists", await until(() => printed.length === 2, 3000) && printed[1].querySelector(".p-kind").textContent === "요약" && printed[1].querySelector("h4").textContent === "한눈에 보기" && printed[1].querySelectorAll("li").length >= 3);
   w.dispatchEvent(new w.Event("afterprint"));
-  $("btn-export").click(); $("btn-pdf-tasks").click();
+  exp("btn-pdf-tasks").click();
   check("tasks PDF per person", await until(() => printed.length === 3, 3000) && printed[2].querySelectorAll(".p-person").length === 4 && printed[2].querySelector(".p-person h4").textContent === "김민지 (2)");
   w.dispatchEvent(new w.Event("afterprint"));
   const css = Array.from(d.querySelectorAll("style")).map(x => x.textContent).join("\n");
@@ -489,7 +500,7 @@ process.on("exit", stopAll);
   const keepMin = $("doc").value;
   type("doc", ""); await savedOk(); $("btn-doc-edit").click();
   $("btn-export").click();
-  check("PDF entry disabled for a missing document", $("btn-pdf-minutes").disabled && !$("btn-pdf-summary").disabled);
+  check("PDF entry disabled for a missing document", exp("btn-pdf-minutes").disabled && !exp("btn-pdf-summary").disabled);
   key(d.activeElement || d.body, "Escape");
   $("btn-doc-edit").click(); type("doc", keepMin); await savedOk(); $("btn-doc-edit").click();
   $("tab-summary").click();
@@ -517,7 +528,7 @@ process.on("exit", stopAll);
   $("btn-rec-stop").click();
   check("stop uploads", await until(() => starts.length === ns + 1, 3000) && w.__trackStopped === true);
   const rq = new URL(starts[ns], base).searchParams;
-  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모" && !rq.has("form"), starts[ns]);
+  check("recorder start request", rq.get("name") === iso + " 녹음.webm" && rq.get("lang") === "ko" && rq.get("quality") === "fast" && rq.get("folder") === "회사" && rq.get("auto") === "summary" && rq.get("vocab") === "1" && rq.get("memo") === "녹음 메모" && !rq.has("form"), starts[ns]);
   check("recorder: the prefilled title does not count as typed by hand", !rq.has("titled"));
   check("recorder -> record view", await until(() => vis("view-rec") && $("rec-title").value === iso + " 녹음", 25000), $("rec-title").value);
   check("auto summary starts on new record", await until(() => vis("ai-run"), 5000) || (await server("/api/state")).ai_job !== null);
@@ -549,7 +560,7 @@ process.on("exit", stopAll);
   check("unstar from table", await until(async () => (await server("/api/record?id=" + rid)).star === false, 3000) && await until(() => vis("list-empty"), 2000));
   d.querySelectorAll("#fixed-filters .pick")[0].click();
   Array.from(d.querySelectorAll("#folder-list .pick")).find(b => b.textContent.includes("회사")).click();
-  check("folder filter", JSON.stringify(rowsText()) === '["주간 회의"]' && $("list-title").textContent === "회사");
+  check("folder filter", rowsText().sort().join("|") === [iso + " 녹음", "주간 회의"].join("|") && $("list-title").textContent === "회사", rowsText());      // 바로 녹음한 것도 마지막으로 쓴 폴더에 들어간다
   d.querySelectorAll("#fixed-filters .pick")[0].click();
   const row2 = Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2);
   row2.querySelector("td:last-child button").click();
@@ -607,7 +618,7 @@ process.on("exit", stopAll);
         if (String(u).startsWith("/api/start")) starts2.push(String(u));
         return fetch(new URL(u, base2), opts);
       };
-      w2.confirm = () => true;
+      answerSure(w2, () => true);
       w2.URL.createObjectURL = () => "blob:x"; w2.URL.revokeObjectURL = () => {};
       w2.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w2.HTMLMediaElement.prototype.pause = function () {};
@@ -654,7 +665,7 @@ process.on("exit", stopAll);
     url: base3 + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc3,
     beforeParse(w3) {
       w3.fetch = (u, o = {}) => fetch(new URL(u, base3), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined });
-      w3.confirm = () => true;
+      answerSure(w3, () => true);
     }
   });
   const w3 = dom3.window, d3 = w3.document, $3 = id => d3.getElementById(id);
@@ -715,7 +726,7 @@ process.on("exit", stopAll);
         if (opts.method === "POST") posts4.push(String(u));
         return fetch(new URL(u, base4), opts);
       };
-      w4.confirm = m => { w4.__confirmMsg = m; return w4.__confirm !== false; };
+      answerSure(w4, m => { w4.__confirmMsg = m; return w4.__confirm !== false; });
       w4.URL.createObjectURL = () => "blob:x"; w4.URL.revokeObjectURL = () => {};
       w4.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w4.HTMLMediaElement.prototype.pause = function () {};
@@ -766,7 +777,7 @@ process.on("exit", stopAll);
   check("speakers: record button says 'again'", vis4("btn-spk") && $4("btn-spk").textContent.trim() === "말한 사람 다시 나누기", $4("btn-spk").textContent);
 
   // 이름 바꾸기
-  tags4().find(b => b.textContent === "참석자 2").click();
+  tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
   check("rename: name dialog opens with the current name", vis4("dlg-name") && $4("name-title").textContent === "참석자 이름 바꾸기" && $4("name-label").textContent === "이름" && $4("name-input").value === "참석자 2" && $4("name-input").maxLength === 20);
   type4("name-input", "박:준호"); $4("name-ok").click();
   check("rename: bad name refused with the reason", await until(() => vis4("name-error") && $4("name-error").textContent.includes("쌍점"), 3000) && vis4("dlg-name"), $4("name-error").textContent);
@@ -783,7 +794,7 @@ process.on("exit", stopAll);
   check("rename: toast", /‘참석자 2’을\(를\) ‘박준호’\(으\)로 바꿨어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
 
   // 합치기 (1.4.1): 같은 사람이 둘로 나뉘었을 때, 다른 참석자와 같은 이름을 적고 '예'
-  tags4().find(b => b.textContent === "참석자 1").click();
+  tags4().find(b => b.textContent === "참석자 1").click(); $4("spk-rename").click();
   type4("name-input", "박준호"); $4("name-ok").click();
   check("merge: same name + yes -> every paragraph is one speaker", await until(() => !vis4("dlg-name") && tags4().length > 0 && tags4().every(b => b.textContent === "박준호"), 4000), tags4().map(b => b.textContent));
   check("merge: toast, server has one speaker", /‘참석자 1’이\(가\) 한 말을 ‘박준호’에게 합쳤어요/.test($4("toast-text").textContent) && (await server4("/api/record?id=" + rid4)).speakers === 1 && !$4("text").value.includes("참석자 1"), $4("toast-text").textContent);
@@ -825,7 +836,7 @@ process.on("exit", stopAll);
   await w4.sorigul.openRecord(rid4);
   await until(() => vis4("view-rec") && tags4().length > 0, 4000);
   check("voice: no recognised note on a record with no remembered voices", !vis4("voice-note"));
-  tags4().find(b => b.textContent === "참석자 2").click();
+  tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
   check("voice: remember checkbox shown in the rename dialog, off by default", vis4("dlg-name") && vis4("name-voice-row") && !$4("name-voice").checked && !vis4("name-voice-none") &&
     /다음 녹음에서도 이 이름으로/.test($4("name-voice-row").textContent) && /이 기기 안에만/.test($4("name-voice-row").textContent), $4("name-voice-row").textContent);
   type4("name-input", "한빛나"); $4("name-voice").checked = true; $4("name-ok").click();
@@ -844,7 +855,7 @@ process.on("exit", stopAll);
   check("voice: undo restores 참석자 N in that record", await until(() => !vis4("voice-note") && !tags4().some(b => b.textContent === "한빛나") && tags4().some(b => b.textContent === "참석자 2"), 4000) &&
     !$4("text").value.includes("한빛나") && /되돌렸어요/.test($4("toast-text").textContent), [tags4().map(b => b.textContent), $4("toast-text").textContent]);
   // 설정: 기억한 목소리 목록, 지우기
-  w4.sorigul.openSettings();
+  w4.sorigul.openSettings(); $4("settab-people").click();
   const vitems4 = () => Array.from(d4.querySelectorAll("#voice-list li"));
   check("voice: settings list the remembered names with a delete button and the main switch", await until(() => vis4("dlg-settings") && vitems4().length === 1, 3000) &&
     vitems4()[0].querySelector("b").textContent === "한빛나" && vitems4()[0].querySelector("button").textContent === "지우기" && vis4("voice-switch-row") && $4("set-voice-match").checked &&
@@ -854,7 +865,7 @@ process.on("exit", stopAll);
   $4("set-voice-match").checked = true; $4("set-voice-match").dispatchEvent(new w4.Event("change", { bubbles: true }));
   await until(async () => (await server4("/api/voices")).on === true, 3000);
   w4.__confirm = false; w4.__confirmMsg = "";
-  vitems4()[0].querySelector("button").click();
+  vitems4()[0].querySelector("button").click(); await sleep(100);
   check("voice: delete asks first; 'no' keeps it", /목소리를 지울까요/.test(w4.__confirmMsg) && /그대로 남아요/.test(w4.__confirmMsg) && (await server4("/api/voices")).voices.length === 1, w4.__confirmMsg);
   w4.__confirm = true;
   vitems4()[0].querySelector("button").click();
@@ -896,6 +907,7 @@ process.on("exit", stopAll);
   };
   $4("btn-back").click();
   w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "기획 회의.m4a"));
+  $4("new-adv-btn").click();      // 자료 낱말과 예전 회의록은 ‘자세한 설정’ 안에 있다
   check("new dialog: materials and previous-minutes fields are there", vis4("terms-field") && vis4("style-field") && $4("btn-terms").textContent.trim() === "자료 넣기" && $4("btn-new-style").textContent.trim() === "회의록 넣기" && /기획서나 안건/.test($4("terms-note").textContent) && /넣어 두면/.test($4("new-style-note").textContent), [$4("terms-note").textContent, $4("new-style-note").textContent]);
   $4("btn-terms").click();
   check("terms: dialog opens empty", vis4("dlg-terms") && vis4("terms-empty") && $4("terms-count").textContent === "0 / 30" && $4("terms-ok").textContent === "이 낱말 쓰기");
@@ -1019,33 +1031,37 @@ process.on("exit", stopAll);
   await w.sorigul.openRecord(rid);
   w.sorigul.setDocTab("summary");
   check("form: chooser shown under the make button on the summary tab", await until(() => vis("ai-ready") && vis("form-row") && !$("btn-make").disabled, 15000) &&
-    Array.from($("sum-form").options).map(o => o.value).join() === "meeting,lecture,interview,call,custom" && $("sum-form").value === "meeting" &&
-    !vis("heads-box") && /결정된 것/.test($("sum-form-note").textContent));
+    Array.from($("sum-form").options).map(o => o.value).join() === "meeting,lecture,interview,call,weekly,one_on_one,client,talk,class,brainstorm,project,phone,seminar,training" && $("sum-form").value === "meeting" &&
+    /결정된 것/.test($("sum-form-note").textContent));
   check("form: existing summary says it was written as a meeting", $("doc-note").textContent === "‘회의’ 틀로 만든 요약이에요.", $("doc-note").textContent);
   w.sorigul.setDocTab("minutes");
-  check("form: chooser hidden on other tabs", !vis("form-row") && !vis("heads-box") && $("doc-note").textContent === "");
+  check("form: chooser hidden on other tabs", !vis("form-row") && $("doc-note").textContent === "");
   w.sorigul.setDocTab("summary");
-  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
-  check("form: own headings editor shows for 내 틀", vis("heads-box") && $("heads-state").textContent === "아직 저장한 소제목이 없어요." && $("btn-heads-save").disabled);
   const nStart = aiStarts.length;
-  $("btn-make").click(); await sleep(300);
-  check("form: 내 틀 without saved headings does not start", aiStarts.length === nStart && /내 틀 저장/.test($("heads-state").textContent) && (await server("/api/state")).ai_job === null, $("heads-state").textContent);
-  type("sum-heads", "오늘 배운 것\n\n궁금한 점\n");
-  check("form: unsaved headings noted", $("heads-state").textContent === "아직 저장하지 않았어요." && !$("btn-heads-save").disabled);
-  $("btn-heads-save").click();
-  check("form: headings saved in settings", await until(async () => JSON.stringify((await server("/api/settings")).summary_heads) === JSON.stringify(["오늘 배운 것", "궁금한 점"]), 4000) &&
-    await until(() => /저장했어요/.test($("heads-state").textContent), 2000) && $("sum-heads").value === "오늘 배운 것\n궁금한 점", $("heads-state").textContent);
+  // 예전에 하나뿐이던 '내 틀'(설정의 summary_heads): 틀 관리에 첫 번째 틀로 들어 있고, 고르는 칸에도 나온다
+  await fetch(base + "/api/settings", { method: "POST", body: JSON.stringify({ summary_heads: ["오늘 배운 것", "궁금한 점"] }) });
+  $("form-row").querySelector(".js-forms").click();
+  const mine = () => Array.from($("forms-mine").children).map(li => li.getAttribute("data-form") + ":" + li.querySelector("b").textContent + ":" + li.querySelector(".optnote").textContent).join("|");
+  check("form: the old own form is in the list", await until(() => mine() === "custom:내 틀:오늘 배운 것 · 궁금한 점", 4000) && $("forms-count").textContent === "1 / 10", mine());
+  $("forms-done").click();
+  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
+  check("form: 내 틀 can be chosen and says its headings", $("sum-form").value === "custom" && /소제목 2개\(오늘 배운 것, 궁금한 점\)/.test($("sum-form-note").textContent), $("sum-form-note").textContent);
   $("sum-form").value = "lecture"; $("sum-form").dispatchEvent(new w.Event("change"));
-  check("form: editor hides again for a fixed form, choice remembered", !vis("heads-box") && /용어/.test($("sum-form-note").textContent) && JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}").sumForm === "lecture", w.localStorage.getItem("sorigul.newOptions"));
+  check("form: the note follows a fixed form, choice remembered", /용어/.test($("sum-form-note").textContent) && JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}").sumForm === "lecture", w.localStorage.getItem("sorigul.newOptions"));
   $("btn-make").click();
   check("form: start call carries the form", await until(() => aiStarts.length === nStart + 1, 3000) && /&kinds=summary&.*&form=lecture$/.test(aiStarts[nStart]), aiStarts.slice(nStart));
   check("form: lecture summary written and labelled", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "lecture"), 60000) &&
     await until(() => $("doc-note").textContent === "‘강의·세미나’ 틀로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "한눈에 보기|핵심 내용|설명과 예시|나온 용어|기억하거나 찾아볼 것", 4000),
     [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
   $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
-  type("sum-heads", "오늘 배운 것\n궁금한 점\n다음 준비");
+  $("form-row").querySelector(".js-forms").click();
+  await until(() => $("forms-mine").querySelector(".js-form-edit"), 3000);
+  $("forms-mine").querySelector(".js-form-edit").click();
+  type("form-heads", "오늘 배운 것\n\n궁금한 점\n다음 준비\n");
+  $("form-save").click();
+  await until(() => !vis("forms-edit"), 3000); $("forms-done").click();
   $("btn-make").click();
-  check("form: unsaved 내 틀 headings are saved first, then the summary starts", await until(() => aiStarts.length === nStart + 2, 4000) && /&form=custom$/.test(aiStarts[nStart + 1]) &&
+  check("form: headings changed in 틀 관리 are used for the next summary", await until(() => aiStarts.length === nStart + 2, 4000) && /&form=custom$/.test(aiStarts[nStart + 1]) &&
     JSON.stringify((await server("/api/settings")).summary_heads) === JSON.stringify(["오늘 배운 것", "궁금한 점", "다음 준비"]), aiStarts.slice(nStart));
   check("form: 내 틀 summary under exactly those headings", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "custom"), 60000) &&
     await until(() => $("doc-note").textContent === "‘내 틀’로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "오늘 배운 것|궁금한 점|다음 준비", 4000),

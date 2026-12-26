@@ -1030,13 +1030,33 @@
 
   // ---------------------------------------------------------------- 탭이 잠들어 끊긴 일을 다시 시작하기
   var RESUME = { maxAgeMs: 6 * 3600 * 1000, maxRecent: 3, recentMs: 3600 * 1000 };
-  var SUMMARY_FORMS = ["meeting", "lecture", "interview", "call", "custom"];
+  // 기본 요약 틀의 id 들 (sorigul.py 의 SUMMARY_FORM_NAMES 와 같습니다). 사용자가 만든 틀은 custom(예전의 '내 틀')이거나 t 와 여덟 글자입니다.
+  var SUMMARY_FORMS = ["meeting", "lecture", "interview", "call", "weekly", "one_on_one", "client", "talk", "class",
+    "brainstorm", "project", "phone", "seminar", "training"];
+  function knownForm(id) { return typeof id === "string" && (SUMMARY_FORMS.indexOf(id) >= 0 || /^(?:custom|t[0-9a-f]{8})$/.test(id)); }
+  /** 받아쓰기 시작 요청의 주소(또는 물음표 뒤의 글)에서 다시 받아쓸 기록의 id. 새 녹음이면 "". */
+  function againOf(q) {
+    q = String(q || "");
+    var m = /(?:^|&)again=([^&]*)/.exec(q.indexOf("?") >= 0 ? q.slice(q.indexOf("?") + 1) : q), id = "";
+    try { id = m ? decodeURIComponent(m[1]) : ""; } catch (e) { return ""; }
+    return /^[A-Za-z0-9-]{1,80}$/.test(id) ? id : "";
+  }
   /**
    * 브라우저가 메모리를 아끼려고 탭을 재웠다가 다시 열었을 때, 하던 일을 어디서부터 다시 할지 정합니다.
    * job: 받아쓰기를 시작할 때 적어 둔 표시 { q, name, t }, ai: 글 만들기를 시작할 때 적어 둔 표시 { rid, kinds, model, form, lang, t },
    * slept: 이번에 열린 것이 잠들었다 깬 것인지, resumes: 요즘 알아서 다시 시작한 시각들.
    * 돌려주는 값: null(아무것도 안 함) | { do: "docs", rid, kinds, model, form, lang } | { do: "transcribe", q, name }
    */
+  /** 받아쓰기를 시작할 때의 물음(name=…&folder=…)에 적힌 폴더 이름. 없으면 "". */
+  function folderIn(q) {
+    var m = /(?:^|&)folder=([^&]*)/.exec(String(q || ""));
+    try { return m ? decodeURIComponent(m[1].replace(/\+/g, " ")).trim() : ""; } catch (e) { return ""; }
+  }
+  /** 그 물음의 폴더를 name 으로 바꾼 것 ("" 면 폴더 없이). 다른 칸은 글자 그대로 둔다. */
+  function withFolder(q, name) {
+    var rest = String(q || "").split("&").filter(function (x) { return x && x.indexOf("folder=") !== 0; });
+    return rest.concat(name ? ["folder=" + encodeURIComponent(name)] : []).join("&");
+  }
   function resumePlan(o) {
     o = o || {};
     if (!o.slept) return null;
@@ -1047,13 +1067,185 @@
     var ai = o.ai, job = o.job;
     if (fresh(ai) && typeof ai.rid === "string" && /^[A-Za-z0-9-]{1,80}$/.test(ai.rid) && Array.isArray(ai.kinds)) {
       var kinds = ai.kinds.filter(function (k) { return k === "summary" || k === "minutes" || k === "tasks"; });
-      var form = SUMMARY_FORMS.indexOf(ai.form) >= 0 ? ai.form : "meeting";     // 요약 틀: 끊긴 요약을 같은 틀로 다시 쓴다
+      var form = knownForm(ai.form) ? ai.form : "meeting";     // 요약 틀: 끊긴 요약을 같은 틀로 다시 쓴다
       if (kinds.length) return { do: "docs", rid: ai.rid, kinds: kinds, model: typeof ai.model === "string" ? ai.model : "", form: form,
         lang: ["en", "ja", "zh"].indexOf(ai.lang) >= 0 ? ai.lang : "ko", since: Number(ai.t) };      // 쓰는 언어: 끊긴 글을 같은 언어로 다시 쓴다
     }
     if (fresh(job) && typeof job.q === "string" && job.q) return { do: "transcribe", q: job.q, name: typeof job.name === "string" ? job.name : "" };
     return null;
   }
+  // ---------------------------------------------------------------- 끝내지 못한 글 만들기를 이어서 할지 물어도 되는지
+  // 탭마다 뒷부분(파이썬)이 따로 돌므로, 다른 탭이 지금 만들고 있는 글도 이 탭에서는 끊긴 일처럼 보인다.
+  // 만드는 탭은 그 기록의 이름으로 잠금(Web Lock)을 쥐고, everyMs 마다 살아 있다는 표시도 남긴다 (잠금이 없는 브라우저는 이것으로만 가린다).
+  var DOCS_JOB = { lock: "sorigul-web-docs:", everyMs: 30000, quietMs: 150000 };
+  /** 잠금 목록(navigator.locks.query 의 답)에서 지금 글을 만들고 있는 기록 id 들. 잠금을 모르면 null. */
+  function docsHeldIn(state) {
+    if (!state || !Array.isArray(state.held)) return null;
+    return state.held.map(function (l) { return String(l && l.name || ""); })
+      .filter(function (n) { return n.indexOf(DOCS_JOB.lock) === 0; }).map(function (n) { return n.slice(DOCS_JOB.lock.length); });
+  }
+  /**
+   * note: 적어 둔 일 { id, rid, created(초) }, over: 끝나거나 그만둔 일의 id 들, held: 다른 탭이 만들고 있는 기록 id 들 (잠금을 모르면 null),
+   * beat: 그 기록을 만들던 탭이 마지막으로 살아 있던 때(ms, 모르면 0), now: 지금(ms).
+   * 돌려주는 값: "ask"(물어본다) | "elsewhere"(다른 탭이 아직 만들고 있다) | "over"(다른 탭에서 이미 끝났다)
+   */
+  function docsOffer(o) {
+    o = o || {};
+    var note = o.note || {};
+    if (Array.isArray(o.over) && o.over.indexOf(note.id) >= 0) return "over";
+    if (Array.isArray(o.held)) return o.held.indexOf(note.rid) >= 0 ? "elsewhere" : "ask";
+    var last = Math.max(Number(o.beat) || 0, (Number(note.created) || 0) * 1000);
+    return Math.abs((Number(o.now) || 0) - last) < DOCS_JOB.quietMs ? "elsewhere" : "ask";
+  }
+  // ---------------------------------------------------------------- 탭마다 따로 두는 표시 (하던 일, 맡아 둔 녹음)
+  // 하던 일의 표시(job_inflight, ai_inflight)와 맡아 둔 녹음은 탭마다 제 칸에 둔다: 다른 탭을 열거나 거기서 일을 해도 지워지지 않는다.
+  var SLOT_LOCK = "sorigul-web-tab:";      // 받아쓰는 탭이 쥐는 잠금의 이름 (뒤에 탭의 번호)
+  function lockHeld(state, name) { return !!state && Array.isArray(state.held) && state.held.some(function (l) { return !!l && l.name === name; }); }
+  /** 저장해 둔 이름이 다른 탭의 칸이면 그 탭의 번호, 아니면 "". 예: slotOf("job_inflight:ab12", "job_inflight") → "ab12". */
+  function slotOf(key, base) {
+    key = String(key || "");
+    return key.indexOf(base + ":") === 0 ? key.slice(base.length + 1) : "";
+  }
+  /** 주인이 없는 칸을 치워도 되는지. 재워진 탭이 돌아와 이어서 할 수 있는 동안(RESUME.maxAgeMs)에는 둔다. held: 그 칸의 탭이 지금 일하고 있는지. */
+  function slotOver(at, now, held) {
+    var age = (Number(now) || 0) - (Number(at) || 0);
+    return !held && !(Number(at) > 0 && age >= 0 && age < RESUME.maxAgeMs);
+  }
+
+  // ---------------------------------------------------------------- 기록 파일을 브라우저 저장소와 맞추기 (탭이 여럿이어도)
+  // 탭마다 파이썬의 파일이 따로 메모리에 있고, 저장소(IndexedDB)는 함께 쓴다. 파일마다 판 번호(rev)와 고친 때(t)를 적어 두고,
+  // 이 탭이 마지막으로 맞춘 판(base)과 견줘 파일마다 어느 쪽이 바뀌었는지 가린다. 규칙은 두 가지다:
+  //   1) 이 탭에서 바뀌지 않은 파일은 절대로 쓰지 않는다. 다른 탭이 바꿨으면 읽어 온다 (낡은 사본이 새 글을 덮지 않게).
+  //   2) 지운 것은 지웠다는 표시(gone)를 남긴다. 한 번 지운 기록은 그것을 모르던 탭이 되살리지 못한다.
+  var RECORD_FILE = /^\d{8}-\d{6}-[0-9a-f]{6}\./, RECORD_ONLY = /^\d{8}-\d{6}-[0-9a-f]{6}\.json$/;
+  /** 기록 하나에 딸린 파일(기록, 휴지통의 기록, 녹음의 자리표시)인지. 폴더 목록이나 설정 같은 파일은 아니다. */
+  function isRecordFile(name) { return RECORD_FILE.test(String(name || "")); }
+  function sameMark(a, b) { return !!a && !!b && a.ino === b.ino && a.t === b.t && a.size === b.size; }
+  /**
+   * 파일 하나를 어떻게 할지. base: 이 탭이 마지막으로 맞춘 판 { rev, gone, mark } (없으면 처음 보는 파일), store: 저장소에 있는 것 { rev, t, gone },
+   * local: 지금 이 탭의 파일 { ino, t, size } (없으면 지워졌거나 없던 것).
+   * base.old 는 자리가 모자라 아직 옮기지 못한 예전 저장소의 사본 { rev: 0, t, mark, old: true }: 고치지 않았으면 그대로 두고(옮기는 일은 따로 한다),
+   * 고치면 쓰고, 지우면 지웠다고 적는다 (다음에 옮길 때 되살아나지 않게). 그사이 다른 탭이 옮긴 같은 사본(store.old)은 새 글이 아니다.
+   * 돌려주는 값: "" 그대로 | "put" 저장소에 쓰기 | "tomb" 지웠다고 적기 | "load" 저장소에서 읽어 오기 | "drop" 이 탭에서도 지우기 | "note" 판 번호만 맞추기 |
+   * "forget" 양쪽에 다 없으니 잊기 (filePlan 에는 "undo" 도 있다)
+   */
+  function fileStep(name, base, store, local) {
+    var mine = base ? (base.gone ? !!local : !sameMark(local, base.mark)) : !!local;
+    if (!store && base && base.old) return !mine ? "" : local ? "put" : "tomb";
+    if (!store) return local ? "put" : base ? "forget" : "";      // 저장소에 표시조차 없다: 지운 것이 아니라 잃은 것이므로 이 탭에 있으면 다시 쓴다
+    var theirs = !base || (base.rev !== store.rev && !(base.old && store.old && base.t === store.t));
+    if (!mine) return !theirs ? "" : store.gone ? (local ? "drop" : "note") : "load";
+    if (!theirs) return local ? "put" : "tomb";
+    // 두 탭이 서로 모르고 바꿨다: 나중에 고친 쪽이 남는다. 다만 지운 기록은 되살리지 않고, 못 본 새 글은 지우지 않는다
+    if (!local) return store.gone ? "note" : "load";
+    if (store.gone && isRecordFile(name)) return "drop";
+    return local.t > store.t ? "put" : store.gone ? "drop" : "load";
+  }
+  /**
+   * 모든 파일의 할 일 [{ name, step }]. base, store, local 은 이름 → 위의 모양. 쓰다 만 임시 파일(.tmp)은 다루지 않는다.
+   * 기록 하나는 파일 여럿이라, 기록을 지운 것이 물려지면(다른 탭이 그사이 고쳐서 "load") 딸린 것도 함께 물린다: 녹음의 자리표시는 되돌리고,
+   * 휴지통에 막 만든 사본은 "undo"(이 탭에서만 없애기). 산 기록과 휴지통의 사본이 함께 있으면 휴지통을 비울 때 산 기록까지 지워진다.
+   */
+  function filePlan(base, store, local) {
+    var names = {}, out = [];
+    [base, store, local].forEach(function (o) { Object.keys(o || {}).forEach(function (n) { names[n] = 1; }); });
+    Object.keys(names).sort().forEach(function (n) {
+      if (/\.tmp$/.test(n)) return;
+      var step = fileStep(n, (base || {})[n], (store || {})[n], (local || {})[n]);
+      if (step) out.push({ name: n, step: step });
+    });
+    var back = out.filter(function (x) { return x.step === "load" && RECORD_ONLY.test(x.name) && !(local || {})[x.name] && (base || {})[x.name] && !base[x.name].gone; })
+      .map(function (x) { return x.name.slice(0, -4); });
+    out.forEach(function (x) {
+      if (!back.some(function (id) { return x.name.indexOf(id) === 0; })) return;
+      if (x.step === "tomb") x.step = "load";
+      else if (x.step === "put" && /\.trash\.json$/.test(x.name)) x.step = "undo";
+    });
+    return out;
+  }
+  /** 이 탭에서 바뀌어 저장할 것이 있는지 (저장소를 보지 않고 어림: 쓰기로 열지 읽기로 열지 정할 때). */
+  function filesDirty(base, local) {
+    return Object.keys(local).some(function (n) { return !/\.tmp$/.test(n) && !(base[n] && !base[n].gone && sameMark(base[n].mark, local[n])); }) ||
+      Object.keys(base).some(function (n) { return !base[n].gone && !local[n]; });
+  }
+  /** 한꺼번에 저장하지 못했을 때 따로 저장하는 단위: 기록 하나(딸린 파일까지. 지우기는 여러 파일을 함께 바꾸므로), 그 밖에는 파일 하나. */
+  function unitOf(name) { name = String(name || ""); return isRecordFile(name) ? name.split(".")[0] : name; }
+  /** 저장할 것이 있는 단위들의 차례: 지우기만 하는 것부터(자리가 생긴다), 그다음은 방금 고친 것부터(작은 고침이 큰 파일에 막히지 않게). */
+  function dirtyUnits(base, local) {
+    var at = {};
+    function note(n, t) { var u = unitOf(n); at[u] = Math.max(at[u] === undefined ? -1 : at[u], t); }
+    Object.keys(local).forEach(function (n) { if (!/\.tmp$/.test(n) && !(base[n] && !base[n].gone && sameMark(base[n].mark, local[n]))) note(n, local[n].t); });
+    Object.keys(base).forEach(function (n) { if (!base[n].gone && !local[n]) note(n, -1); });
+    return Object.keys(at).sort(function (a, b) { return (at[a] < 0 ? 0 : 1) - (at[b] < 0 ? 0 : 1) || at[b] - at[a] || (a < b ? -1 : 1); });
+  }
+  // ---- 예전 저장소(IDBFS)에서 옮기기. 한 번만, 한쪽으로만 옮긴다: 다 옮겼다는 표시(저장소 "#" 의 moved)가 있으면 예전 저장소에서는 아무것도 가져오지 않는다.
+  /**
+   * 아직 다 옮기지 못했을 때, 예전 저장소에 남아 있는 파일 하나를 어떻게 할지. store: 새 저장소에 있는 것 (없으면 undefined), t·size: 예전 것을 고친 때와 크기.
+   * "take" 옮긴다 | "done" 그대로 둔다. 새 저장소에 이미 있으면 새것이 이긴다. 옮기다 끊긴 사본(store.old: 그 뒤로 아무도 고치지 않은 것)만
+   * 예전 것이 그사이 달라졌을 때 다시 가져온다.
+   */
+  function legacyStep(name, store, t, size) {
+    if (!store) return "take";
+    return !store.gone && store.old && (store.t !== t || store.size !== size) ? "take" : "done";
+  }
+  /** 옮긴 것이 예전 것과 같은지 보는 값 (FNV-1a, 32비트). 크기와 함께 견준다. */
+  function quickHash(bytes) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
+    return h >>> 0;
+  }
+  /** 예전 저장소의 지문 { n: 파일 수, t: 가장 늦게 고친 때 } 를 한 줄로. 옮긴 때의 것과 다르면 예전 판의 페이지가 그 뒤에 무언가 바꾼 것이다. */
+  function oldMark(m) { return m ? (Number(m.n) || 0) + ":" + (Number(m.t) || 0) : ""; }
+  /** 예전 녹음을 새 저장소로 하나 더 옮겨도 글을 저장할 자리가 남는지. est: navigator.storage.estimate() 의 답 (모르면 해 본다). */
+  var SOUND_SPARE = 100 * 1048576;
+  function roomFor(est, size) {
+    if (!est || !(Number(est.quota) > 0)) return true;
+    return Number(est.quota) - (Number(est.usage) || 0) - (Number(size) || 0) >= SOUND_SPARE;
+  }
+  /** 저장하지 못한 까닭: "room" 자리가 모자람, "other" 그 밖. */
+  function saveWhy(e) { return /quota/i.test(String(e && (e.name || "") + " " + (e.message || "")) || "") ? "room" : "other"; }
+  /**
+   * 저장하지 못한 것이 있는 동안 띄우는 알림의 글. o: { why: "room" | "other", files: 저장하지 못한 것이 있는지, old: 예전 기록을 새 자리로 옮기지 못했는지,
+   * sound: 녹음 소리를 보관하지 못했는지 }. 알릴 것이 없으면 "".
+   */
+  function troubleText(o) {
+    o = o || {};
+    if (!o.files && !o.old && !o.sound) return "";
+    var lead = o.why === "other" ? "브라우저 저장소가 받아 주지 않아서 " : "저장 공간이 모자라서 ";
+    var how = o.why === "other" ? "브라우저를 껐다 켜기 전에, 남겨 둘 기록은 ‘내보내기’로 내려받아 두세요. 받아 주면 저절로 다시 저장해요."
+      : "휴지통을 비우고, 필요 없는 기록(녹음도 함께 지워져요)이나 이 기기의 다른 파일을 지워서 자리를 만들어 주세요. 남겨 둘 기록은 ‘내보내기’로 내려받아 두세요.";
+    if (o.files) return lead + "방금 바꾼 것 가운데 일부를 저장하지 못했어요. 이 탭을 닫으면 그만큼 사라져요. " + how + (o.why === "other" ? "" : " 자리가 생기면 저절로 다시 저장해요.");
+    if (o.sound) return lead + "녹음 소리를 보관하지 못했어요. 받아쓴 글은 그대로 있어요. " + how;
+    return lead + "예전 기록을 새 자리에 저장하지 못했어요. 기록은 예전 자리에 그대로 있고 지금처럼 쓸 수 있어요. " + how + " 다음에 열 때 다시 옮겨요.";
+  }
+  var OLD_PAGE = "예전 소리글 페이지가 열려 있었어요. 업데이트한 뒤에 그 페이지에서 만들거나 바꾼 것은 여기로 옮겨지지 않아요. 열어 둔 예전 탭을 모두 닫고 이 페이지를 새로 고쳐 주세요.";
+  // ---- 받아쓰지 못한 녹음: 마이크로 녹음한 것(/api/start 의 live=1)은 받아쓰기가 안 되거나 멈춰도 맡아 둔 채로 다시 받아쓰거나 저장하게 한다
+  function liveOf(q) { return /(^|[?&])live=1(&|$)/.test(String(q || "")); }
+  /**
+   * 화면에 보일 받아쓰지 못한 녹음들, 새것부터. marks: [{ id: 칸(탭의 번호), mark: { q, name, t, failed: 까닭 } }], state: 지금 쥐어진 잠금들(모르면 null), mine: 이 탭의 번호.
+   * 까닭이 적힌 것(하나뿐)과, 받아쓰다가 탭이 닫힌 것. 어느 탭이 아직 받아쓰고 있는 것은 뺀다 (잠금을 모르면 까닭이 적힌 것만).
+   */
+  function keptList(marks, state, mine) {
+    return marks.filter(function (x) {
+      if (!x.mark || !liveOf(x.mark.q) || lockHeld(state, SLOT_LOCK + x.id)) return false;
+      return typeof x.mark.failed === "string" || (!!state && x.id !== mine);
+    }).sort(function (a, b) { return (Number(b.mark.t) || 0) - (Number(a.mark.t) || 0); });
+  }
+  /**
+   * 녹음 소리(id 는 기록의 id)를 지워도 되는지. files: 이름 → { gone } (이 탭이 저장소와 맞춘 것), now: 지금(ms).
+   * 그 기록의 자리표시 파일이 남아 있으면 둔다. 지웠다는 표시가 있으면 지운다. 아무 표시도 없으면 다른 탭이 막 만드는 기록일 수 있으므로
+   * 하루가 지난 것만 지운다 (id 의 앞부분이 만든 때).
+   */
+  function soundOver(id, files, now) {
+    id = String(id || "");
+    if (!isRecordFile(id + ".")) return false;
+    var seen = Object.keys(files || {}).filter(function (n) { return n.indexOf(id + ".") === 0 && !/\.json$/.test(n); });
+    if (seen.some(function (n) { return !files[n].gone; })) return false;
+    if (seen.length) return true;
+    var p = /^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)/.exec(id);
+    return (Number(now) || 0) - new Date(+p[1], +p[2] - 1, +p[3], +p[4], +p[5], +p[6]).getTime() > 86400000;
+  }
+
   // ---------------------------------------------------------------- 오래 걸리는 일을 하는 동안의 안내
   var WORK = { showAfterMs: 3000, endAfterMs: 5000, notifyMinMs: 20000 };
   /**
@@ -1340,7 +1532,7 @@
     "the and that this with for you are was not but have from they will what there about just like okay yeah").split(" ");
   function topWords(text, limit) {
     var counts = {}, order = [];
-    String(text || "").split(/[^가-힣A-Za-z0-9]+/).forEach(function (tok) {
+    String(text || "").split(/[^가-힣A-Za-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]+/).forEach(function (tok) {
       if (!tok || /^\d+$/.test(tok)) return;
       var word = tok;
       if (/[가-힣]/.test(tok)) {
@@ -1420,7 +1612,11 @@
     fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
     RESCUE: RESCUE, liftQuiet: liftQuiet,
-    RESUME: RESUME, resumePlan: resumePlan, missingDocs: missingDocs,
+    RESUME: RESUME, SUMMARY_FORMS: SUMMARY_FORMS, knownForm: knownForm, againOf: againOf, folderIn: folderIn, withFolder: withFolder, resumePlan: resumePlan, missingDocs: missingDocs,
+    DOCS_JOB: DOCS_JOB, docsHeldIn: docsHeldIn, docsOffer: docsOffer,
+    SLOT_LOCK: SLOT_LOCK, lockHeld: lockHeld, slotOf: slotOf, slotOver: slotOver, isRecordFile: isRecordFile, sameMark: sameMark, fileStep: fileStep, filePlan: filePlan, filesDirty: filesDirty,
+    legacyStep: legacyStep, soundOver: soundOver, unitOf: unitOf, dirtyUnits: dirtyUnits, quickHash: quickHash, oldMark: oldMark, roomFor: roomFor, SOUND_SPARE: SOUND_SPARE,
+    saveWhy: saveWhy, troubleText: troubleText, OLD_PAGE: OLD_PAGE, liveOf: liveOf, keptList: keptList,
     WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };
 });

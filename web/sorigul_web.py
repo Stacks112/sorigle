@@ -179,8 +179,8 @@ async def web_run_job(job):
             _CTX.clear()
         job.set(t_start=t_start)
         if job.record_id:
-            try:
-                keep = bool(S.load_record(job.record_id).get("audio"))
+            try:        # 다시 받아쓰기는 이미 보관한 소리를 읽은 것이므로 새로 넣지 않는다
+                keep = not job.again and bool(S.load_record(job.record_id).get("audio"))
             except Exception:
                 keep = False
             try:
@@ -193,12 +193,16 @@ async def web_run_job(job):
             job.set(status="error", t_end=time.time(), error="받아쓰는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
         _unproxy(cb)
+        S.drop_staged(job.refs_token)       # 함께 넣은 참고 자료: 받아쓰기가 끝나 기록에 옮겨졌거나, 취소·실패해서 쓸 곳이 없다
+        if not job.again:       # 다시 받아쓰는 기록의 path 는 기록/ 에 있는 자리표시 파일이다: 지우지 않는다
+            try:
+                os.remove(job.path)
+            except OSError:
+                pass
+        # 마이크로 녹음한 것이 안 됐거나 멈췄으면 녹음은 backend.js 가 맡아 둔다 (설치판의 keep_failed 와 같은 뜻: 화면이 다시 받아쓰기와 저장을 보인다)
+        job.kept = bool(job.live and not job.again and job.status in ("error", "cancelled"))
         try:
-            os.remove(job.path)
-        except OSError:
-            pass
-        try:
-            BRIDGE.jobEnded()      # 탭이 잠들었다 깼을 때 다시 시작하려고 맡아 둔 녹음을 치운다
+            BRIDGE.jobEnded(job.status, job.error or "")      # 탭이 잠들었다 깼을 때 다시 시작하려고 맡아 둔 녹음을 치운다
         except Exception:
             pass
         _persist()
@@ -242,7 +246,7 @@ async def web_run_spk_job(job):
 # ----------------------------------------------------------------------------
 # AI 글 만들기 (요약, 회의록, 할 일)
 # ----------------------------------------------------------------------------
-async def web_cloud_call(job, method, path, payload=None, on_line=None):
+async def web_cloud_call(job, method, path, payload=None, on_line=None, first=None):
     """설치판 cloud_call 과 같은 약속: (상태 코드, 답). 통신은 브라우저의 fetch 가 한다 (backend.js 의 cloud)."""
     key = S.cloud_key()
     if not key:
@@ -257,12 +261,14 @@ async def web_cloud_call(job, method, path, payload=None, on_line=None):
     cb = _proxy(on_text)
     try:
         res = await _call("cloud", method, path, key, "" if payload is None else json.dumps(payload, ensure_ascii=False),
-                          on_line is not None, cb)
+                          on_line is not None, cb, int((first or 0) * 1000))
     finally:
         _unproxy(cb)
     if job is not None and job.cancel.is_set() or res.get("cancelled"):
         raise S.Cancelled()
     if not res.get("ok"):
+        if first and res.get("slow") and not began:
+            return 0, {"slow": True}
         raise S.UserError(S.CLOUD_CUT if began else S.CLOUD_OFFLINE)
     try:
         data = json.loads(res.get("body") or "{}")
@@ -350,9 +356,21 @@ def _async_twin(fn, swaps):
     return ns["web_" + fn.__name__]
 
 
+def _docs_saved(gone):
+    """끝내지 못한 글 만들기를 적거나 지운 뒤 (설치판의 unfinished_docs_saved): 브라우저 저장소에 옮기고, 지운 일의 id 는 다른 탭도 알게 한다
+    (탭마다 파이썬이 따로라서, 다른 탭의 파이썬은 처음 열 때 읽은 것을 그대로 가지고 있다)."""
+    if gone:
+        try:
+            BRIDGE.docsOver(json.dumps(list(gone)))
+        except Exception:
+            S.log("docs over (web) failed:", traceback.format_exc())
+    _persist()
+
+
 def _ai_mark(job):
     """글 만들기가 도는 동안만 표시를 적어 둔다. 탭이 잠들어 끊기면 표시가 남아, 다시 열렸을 때 이어서 만든다
-    (긴 글은 다 읽은 조각 다음부터: 설치판의 save_parts)."""
+    (긴 글은 다 읽은 조각 다음부터: 설치판의 save_parts). 탭이 잠든 것이 아니라 닫히거나 브라우저가 꺼진 때에는
+    설치판과 같은 기록/_unfinished_docs.json 을 보고 화면이 이어서 만들지 묻는다."""
     try:
         BRIDGE.remember("ai_inflight", json.dumps(None if job is None else {
             "rid": job.rid, "kinds": list(job.kinds), "model": job.model, "form": getattr(job, "form", "meeting"),
@@ -368,6 +386,7 @@ async def _ai_job_wrap(job):
         await S.web_run_ai_job(job)
     except Exception:
         S.log("web ai job failed:", traceback.format_exc())
+        S.forget_unfinished_docs(job.id)
         if job.active:
             job.set(status="error", t_end=time.time(), error="AI가 글을 만드는 중에 문제가 생겼어요. 다시 시도해 주세요.")
     finally:
@@ -643,6 +662,7 @@ def install(bridge):
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
     S.part_saved = _persist         # 글 만들기의 조각 하나를 마칠 때마다 브라우저 저장소에 옮긴다 (탭이 잠들어도 거기까지는 남게)
+    S.unfinished_docs_saved = _docs_saved       # 끝내지 못한 글 만들기는 설치판과 같은 파일에 적고, 여기서 바로 저장소에 옮긴다
     S.KEEP_UNFINISHED = False       # 끊긴 받아쓰기를 다시 시작하는 일은 backend.js 가 한다 (resumeAfterSleep)
     # 엔진은 브라우저가 맡는다
     S.ensure_model = lambda job, key: _FakeModel()
@@ -651,6 +671,7 @@ def install(bridge):
     S.whisper_takes_hotwords = lambda: False
     S.model_ready = lambda key: bool(FLAGS["models"].get(key))
     S.cohere_installed = lambda: True
+    S.WHISPER_AUTO = False          # 브라우저의 Whisper 는 말하는 언어를 스스로 알아내지 못한다: '자동으로 알아내기'는 Cohere 로 받아쓴다
     S.speakers_ready = lambda: True
     # AI: Ollama 대신 브라우저 안의 모델
     S.start_ollama = lambda: True
@@ -675,6 +696,8 @@ def install(bridge):
     S.web_form_by_parts = _async_twin(S.form_by_parts, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_auto_title = _async_twin(S.auto_title, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_title_job = _async_twin(S.run_title_job, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_shape_summary = _async_twin(S.shape_summary, [("ai_chat(job, ", "await web_ai_chat(job, ")])
+    S.web_fix_by_refs = _async_twin(S.fix_by_refs, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_run_ai_job = _async_twin(S.run_ai_job, [
         ("make_notes(job, rec, script, ", "await web_make_notes(job, rec, script, "),
         ("make_todo(job, rec, script, ", "await web_make_todo(job, rec, script, "),
@@ -682,7 +705,9 @@ def install(bridge):
         ("make_follow_tasks(job, rec, follow)", "await web_make_follow_tasks(job, rec, follow)"),
         ("make_direct_tasks(job, rec, direct)", "await web_make_direct_tasks(job, rec, direct)"),
         ("form_by_parts(job, rec, ", "await web_form_by_parts(job, rec, "),
+        ("shape_summary(job, rec, ", "await web_shape_summary(job, rec, "),
         ("make_digest(job, rec, source, ", "await web_make_digest(job, rec, source, "),
+        ("fix_by_refs(job, rec, ", "await web_fix_by_refs(job, rec, "),
         ("auto_title(job)", "await web_auto_title(job)"),
         ("ai_chat(job, ", "await web_ai_chat(job, "),
     ])

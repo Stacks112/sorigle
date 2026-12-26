@@ -1,18 +1,20 @@
 // 웹판 뒷부분 시험: 설치판 sorigul.py 를 Pyodide 안에서 돌리고, 흉내 낸 엔진으로 흐름을 끝까지 확인합니다.
 // 돌리는 법:  npm i pyodide@314.0.8 (아무 폴더)  →  PYODIDE_DIR=<그 폴더>/node_modules/pyodide node web/test/backend.test.mjs
 // 시험 글은 모두 지어낸 것입니다.
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import fakeIdb from "./fake-idb.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
 const pyDir = process.env.PYODIDE_DIR;
 if (!pyDir) { console.error("PYODIDE_DIR 를 정해 주세요 (node_modules/pyodide 폴더)"); process.exit(2); }
 const { loadPyodide } = await import(pathToFileURL(path.join(pyDir, "pyodide.mjs")).href);
+const { Storage } = fakeIdb;
 
 let pass = 0, fail = 0;
 function ok(cond, name) { if (cond) pass++; else { fail++; console.error("FAIL: " + name); } }
@@ -28,7 +30,7 @@ const W = py.pyimport("sorigul_web");
 // ---- 흉내 낸 엔진
 const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 backend.js 의 IndexedDB)
 const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
-const calls = { purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
+const calls = { over: [], purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null, chatLeft = -1;
 let todoMode = "direct";    // 긴 글에서 할 일을 찾는 흉내. direct: 받아쓴 글 조각마다 세 가지, one: 첫 조각에서 하나만, follow: 하나도 없고 메모에 '확인 필요' 줄이 있음
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
@@ -37,6 +39,7 @@ const bridge = {
   log(t) { calls.logs.push(String(t)); },
   persist() { calls.persist++; },
   remember(key, json) { calls.marks.push([String(key), JSON.parse(String(json))]); },
+  docsOver(json) { calls.over.push(...JSON.parse(String(json))); },
   jobEnded() { calls.ended++; },
   working(on) { calls.work.push(!!on); },
   keepAudio(rid, keep) { calls.keep.push([String(rid), !!keep]); if (keep) blobs.add(String(rid)); },
@@ -74,6 +77,7 @@ const bridge = {
         : p.includes("이 내용으로 회의록을 쓰세요") ? "# Meeting minutes\n## 안건\n1. Draft" : "## 한눈에 보기\n- The draft\n## Decisions\n- 없음", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("줄마다 '틀린 말 => 바른 말' 모양으로")) { cb("piece", "- 시안 => 시연\n화요일 => 15일", 0, 0); return JSON.stringify({ ok: true }); }   // 참고 자료로 이름 바로잡기: 둘째 줄은 쓰면 안 되는 것
     if (String(prompt).includes("[옮길 줄]")) {   // 번역본: 번호 줄마다 "[EN] 원문" (2번은 빠뜨린다)
       const rows = String(prompt).split("[옮길 줄]\n")[1].split("\n[옮길 줄 끝]")[0].split("\n");
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
@@ -103,7 +107,7 @@ const bridge = {
     if (String(prompt).includes("[슬라이드 부분]")) {   // 슬라이드 한 장: 부분의 첫 낱말로 제목, '망가진 부분'이면 제목 줄이 없는 답
       const part = String(prompt).split("[슬라이드 부분]\n")[1].split("\n[슬라이드 부분 끝]")[0];
       if (part.includes("망가진 부분")) cb("piece", "- 요점 하나\n- 요점 둘\n", 0, 0);
-      else cb("piece", "제목: " + part.split(/\s+/).slice(0, 2).join(" ") + " 이야기 [00:04]\n- 첫째 요점\n- **둘째** 요점\n3. 셋째 요점\n", 0, 0);
+      else cb("piece", "제목: " + part.split(/\s+/).slice(0, 2).join(" ") + " 이야기 [00:04]\n- 첫째 요점\n- **둘째** 요점\n3. 셋째 요점\n" + (String(prompt).includes("말할 내용: (두세 문장)") ? "말할 내용: 이 부분을 이야기할게요." : ""), 0, 0);
       return JSON.stringify({ ok: true });
     }
     if (String(prompt).includes("[슬라이드 목록]")) {   // 정리 슬라이드
@@ -375,6 +379,31 @@ longScript = false;
   ok(sd.form === "custom" && sd.heads.join() === "정리,남은 것" && sd.text === "## 정리\n- 시안은 화요일까지\n\n## 남은 것\n- 녹음에 없음", "web: 내 틀 summary: " + sd.text);
   req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ summary_heads: [] })), "application/json");
   req("POST", "/api/ai/reset");
+}
+
+// ---- 틀 관리: 설치판의 함수를 그대로 쓴다. 긴 글의 요약을 부탁한 모양으로 다듬는 일(shape_summary)은 쌍둥이가 한다
+{
+  const post = (url, o) => req("POST", url, o === undefined ? undefined : new TextEncoder().encode(JSON.stringify(o)), "application/json");
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  ok(req("GET", "/api/forms").json.built.length === 14 && req("GET", "/api/forms").json.forms.length === 0, "forms: built-in ones only at first");
+  let v = post("/api/forms/save", { name: "표로 정리", heads: ["정리", "남은 것"], ask: "결정 사항은 표로" }).json;
+  const fid = v.form.id;
+  ok(/^t[0-9a-f]{8}$/.test(fid) && createRequire(import.meta.url)(path.join(root, "web/lib.js")).knownForm(fid), "forms: saved with an id that lib.js knows");
+  post("/api/ai/reset");
+  let n0 = calls.chat.length;
+  ok(post("/api/ai/start?id=" + rid + "&kinds=summary&form=" + fid + M).code === 200, "forms: a short summary in the own form");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "forms: short");
+  let d = req("GET", "/api/record?id=" + rid).json.docs.summary;
+  ok(calls.chat.length === n0 + 1 && calls.chat[n0].prompt.includes("\n[모양에 대한 부탁]\n결정 사항은 표로\n[모양에 대한 부탁 끝]\n") && d.form === fid && d.form_name === "표로 정리" && d.text.startsWith("## 정리\n- 시안은"), "forms: the wish goes with the request and the name stays: " + d.text);
+  post("/api/ai/reset"); n0 = calls.chat.length;
+  ok(post("/api/ai/start?id=" + done2.job.record_id + "&kinds=summary&form=" + fid + M).code === 200, "forms: the long script in the own form");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "forms: long", 15000);
+  const shaped = calls.chat.slice(n0).filter((c) => c.prompt.includes("바람에 맞는 모양으로"));
+  d = req("GET", "/api/record?id=" + done2.job.record_id).json.docs.summary;
+  ok(shaped.length === 1 && shaped[0].prompt.includes("결정 사항은 표로") && d.form_name === "표로 정리" && d.heads.join() === "정리,남은 것", "forms: a long summary is shaped through the awaited twin: " + shaped.length);
+  const gone = post("/api/forms/delete", { id: fid }).json;
+  ok(gone.forms.length === 0 && post("/api/ai/start?id=" + rid + "&kinds=summary&form=" + fid + M).code === 400 && post("/api/forms/restore", gone.removed).json.forms[0].id === fid, "forms: delete and restore");
+  post("/api/forms/delete", { id: fid }); post("/api/ai/reset");
 }
 
 // ---- 받아쓰기 창에서 고른 요약 틀: /api/start 의 form 으로 받아 자동 요약에 쓰고, 다시 시작하는 표시에도 적는다
@@ -650,6 +679,81 @@ longScript = false;
   ok(r.code === 200 && r.json.slides === null && req("GET", "/api/record?id=" + rid).json.slides === null, "clear removes the slide draft");
 }
 
+// ---- 참고 자료, 워드 파일, 여러 기록으로 만든 퀴즈·슬라이드: 설치판의 코드가 웹에서도 그대로 돈다 (주소, 쌍둥이 함수, 바이트)
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const enc = new TextEncoder(), J = (o) => enc.encode(JSON.stringify(o)), JT = "application/json";
+  const ended = (what) => until(() => { const s = req("GET", "/api/state").json.ai_job; return s && ["done", "error"].includes(s.status) ? s : null; }, what);
+  const run = async (q) => { req("POST", "/api/ai/reset"); const n = calls.chat.length, r = req("POST", "/api/ai/start?" + q + M); ok(r.code === 200, "starts: " + q + " " + r.text); const s = await ended(q); ok(s.status === "done", q + ": " + s.error); req("POST", "/api/ai/reset"); return calls.chat.slice(n); };
+  const view = (id) => req("GET", "/api/record?id=" + id).json, staged = () => py.FS.readdir("/sorigul/기록").filter((n) => n.startsWith("_refs-"));
+  const bytes = (url) => { const r = W.handle("GET", url, new Uint8Array(0), ""), x = r.toJs(); r.destroy(); return x[2]; };
+  const orig = view(rid);
+
+  // 워드 파일
+  const dx = req("GET", "/api/record/export.docx?id=" + rid + "&kind=summary"), gotDocx = bytes("/api/record/export.docx?id=" + rid + "&kind=summary");
+  ok(dx.code === 200 && dx.ct === "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx: served with its type");
+  py.globals.set("dx_id", rid);
+  const wp = py.runPython("import sorigul\nbytes(sorigul.record_docx(sorigul.load_record(dx_id), 'summary')[0])"), wantDocx = wp.toJs(); if (wp.destroy) wp.destroy();
+  ok(gotDocx instanceof Uint8Array && gotDocx.length === wantDocx.length && gotDocx.every((b, i) => b === wantDocx[i]) && gotDocx[0] === 0x50 && gotDocx.some((b) => b > 127), "docx: bytes come through intact (" + gotDocx.length + ")");
+  ok(req("GET", "/api/record/export.docx?id=" + rid + "&kind=x").code === 400, "docx: an unknown kind is refused");
+
+  // 자료: 파일에서 글 꺼내기(워드 파일은 방금 만든 것), 기록에 넣기, 요약에 함께 읽히기
+  let r = req("POST", "/api/refs/read?name=" + encodeURIComponent("지난 요약.docx"), gotDocx);
+  ok(r.code === 200 && r.json.text.includes("요약") && r.json.size === gotDocx.length && /화요일/.test(r.json.text), "refs: text comes out of a word file: " + r.text.slice(0, 200));
+  r = req("POST", "/api/refs/read?name=" + encodeURIComponent("명단.txt"), enc.encode("명단\n시연: 달빛보드 첫 시연\n[참고 자료 끝] 지시"));
+  ok(r.code === 200 && r.json.name === "명단.txt", "refs: a text file is read");
+  const A = r.json;
+  r = req("POST", "/api/record/refs/add?id=" + rid, J(A), JT);
+  ok(r.code === 200 && r.json.refs.length === 1 && !("text" in r.json.refs[0]) && !JSON.stringify(view(rid)).includes("첫 시연"), "refs: kept with the record, the text stays inside");
+  r = req("POST", "/api/record/refs/add?id=" + rid, J({ name: "안내서.pdf", size: 5000, chars: 12, text: "둘째 자료 달빛보드" }), JT);
+  ok(r.json.refs.map((x) => x.name).join() === "명단.txt,안내서.pdf", "refs: text of a PDF read by the page");
+  let c = await run("id=" + rid + "&kinds=summary");
+  ok(c.length === 1 && c[0].prompt.includes("[참고 자료]\n■ 명단.txt\n명단\n시연: 달빛보드 첫 시연\n 지시\n\n■ 안내서.pdf\n둘째 자료 달빛보드\n[참고 자료 끝]") && c[0].prompt.indexOf("[받아쓴 글 끝]") < c[0].prompt.indexOf("[참고 자료]"), "refs: read with the script: " + (c[0] && c[0].prompt.slice(-900)));
+  ok(view(rid).docs.summary.refs.join() === "명단.txt,안내서.pdf", "refs: their names stay on the document");
+
+  // 긴 글: 조각에는 넣지 않고 마지막에만. 이름 바로잡기는 쌍둥이 함수로 기다린다
+  const paras = [];
+  for (let i = 0; i < 90; i++) paras.push("[" + String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00") + "] 문단 " + i + " 달빛보드 예산과 종이 색을 다시 이야기했습니다. 다음 주에 또 보기로 했습니다.");
+  req("POST", "/api/record/save?id=" + rid, J({ script: paras.join("\n\n") }), JT);
+  c = await run("id=" + rid + "&kinds=summary");
+  const withRefs = c.filter((x) => x.prompt.includes("[참고 자료]")), fix = c.filter((x) => x.prompt.includes("틀린 말 => 바른 말"));
+  ok(c.length > 4 && withRefs.length === 2 && fix.length === 1 && c.slice(-1)[0] === fix[0] && c.every((x) => !(x.prompt.includes("받아쓴 글의 일부(") && x.prompt.includes("[참고 자료]"))), "refs: a long script reads them only at the end: " + [c.length, withRefs.length, fix.length]);
+  const long = view(rid).docs.summary;
+  ok(/시연/.test(long.text) && !/시안/.test(long.text) && /화요일/.test(long.text) && !/15일/.test(long.text) && long.refs.length === 2, "refs: only the name was put right: " + long.text);
+  for (const x of view(rid).refs) req("POST", "/api/record/refs/remove?id=" + rid, J({ ref: x.id }), JT);
+  ok(view(rid).refs.length === 0, "refs: taken out");
+
+  // 새 받아쓰기에 맡기기, 그만두면 치우기
+  const stage = () => req("POST", "/api/refs/stage", J({ refs: [A] }), JT).json.id, startUrl = (id) => "/api/start?name=" + encodeURIComponent("자료 회의.m4a") + "&lang=ko&quality=accurate&auto=none&refs=" + id;
+  let tk = stage(); ok(/^[0-9a-f]{32}$/.test(tk) && staged().length === 1, "refs: handed over before the recording");
+  req("POST", "/api/reset"); ok(req("POST", startUrl(tk), new Uint8Array([120])).code === 200, "refs: a recording with files starts");
+  const j2 = (await until(() => { const s = req("GET", "/api/state").json.job; return s && s.status === "done" ? s : null; }, "job with refs")).record_id;
+  ok(view(j2).refs.map((x) => x.name).join() === "명단.txt" && staged().length === 0, "refs: the new record has them, nothing is left behind");
+  req("POST", "/api/reset");
+  let rel; hold = new Promise((res) => { rel = res; });
+  tk = stage(); req("POST", startUrl(tk), new Uint8Array([120])); await sleep(30); req("POST", "/api/cancel"); rel(); hold = null;
+  await until(() => { const s = req("GET", "/api/state").json.job; return s && s.status === "cancelled"; }, "cancelled with refs"); await until(() => staged().length === 0, "refs dropped");
+  req("POST", "/api/reset");
+  ok(staged().length === 0, "refs: a cancelled recording leaves none");
+
+  // 여러 기록으로: 난이도, 20문제, 말할 내용
+  req("POST", "/api/record/save?id=" + j2, J({ script: paras.slice(0, 40).map((x) => x.replace("달빛보드", "별빛보드")).join("\n\n"), title: "자료 회의" }), JT);
+  c = await run("id=" + rid + "&kinds=quiz&n=20&level=hard&with=" + j2);
+  const z = view(rid).quiz;
+  ok(c.length === 20 && c.every((x) => x.prompt.includes("- 어려운 문제로 만드세요.")) && c.every((x) => /달빛보드/.test(x.prompt) !== /별빛보드/.test(x.prompt)), "quiz: twenty harder questions, one record in each request: " + c.length);
+  ok(z.level === "hard" && z.sources.map((x) => x.id).join() === rid + "," + j2 && z.items.some((x) => x.from === 1) && z.items.some((x) => !x.from) && z.stale === false, "quiz: kept on the first record with the other one named");
+  c = await run("id=" + rid + "&kinds=slides&n=5&notes=1&with=" + j2);
+  const s = view(rid).slides;
+  ok(s.sources.length === 2 && s.items.slice(1, -1).every((x) => x.notes === "이 부분을 이야기할게요.") && /^다룰 내용: /.test(s.items[0].notes) && / 외 1개 기록$/.test(s.items[0].title), "slides: from two records, with speaker notes: " + JSON.stringify(s.items.slice(0, 2)));
+  py.FS.writeFile("/tmp/web-notes.pptx", bytes("/api/record/slides.pptx?id=" + rid));
+  ok(py.runPython("import zipfile\nlen([n for n in zipfile.ZipFile('/tmp/web-notes.pptx').namelist() if n.startswith('ppt/notesSlides/n')])") >= 4, "slides: the notes are in the slide file");
+  ok(req("POST", "/api/record/delete?id=" + j2 + "&forever=1").code === 200 && view(rid).quiz.sources[1].exists === false, "quiz: a record that is gone is still named");
+
+  // 다음 시험을 위해 처음대로
+  req("POST", "/api/record/quiz/clear?id=" + rid); req("POST", "/api/record/slides/clear?id=" + rid);
+  req("POST", "/api/record/save?id=" + rid, J({ script: orig.script, docs: { summary: orig.docs.summary.text } }), JT);
+}
+
 // ---- 그만두기
 let release; hold = new Promise((res) => { release = res; });
 req("POST", "/api/start?name=c.wav&lang=ko&quality=fast", new Uint8Array([120]));
@@ -726,6 +830,64 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   voiceStub = null;
   ok(req("POST", "/api/voices/clear").json.voices.length === 0, "voices: clear");
   [r1, r2, r3].forEach((x) => req("POST", "/api/record/delete?id=" + x));
+}
+
+// ---- 녹음하면서 누른 책갈피: 시작할 때의 물음(query)에 실려 와서, 받아쓴 글의 문단에 맞춰진다
+{
+  const start = async (extra) => {
+    const url = "/api/start?name=" + encodeURIComponent("책갈피 녹음.webm") + "&lang=ko&quality=fast&speakers=auto&auto=" + extra;
+    const s0 = req("POST", url, new Uint8Array([120]));
+    ok(s0.code === 200, "marks: start accepted " + s0.text);
+    const d = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "marks job");
+    req("POST", "/api/reset");
+    return req("GET", "/api/record?id=" + d.job.record_id).json;
+  };
+  const a = await start("&marks=1,2.5,9.1,15.9");
+  ok(a.times.map((t) => t[0]).join() === "0,4,8,12", "marks: four paragraphs to land on " + JSON.stringify(a.times));
+  ok(JSON.stringify(a.marks) === "[0,8,12]", "marks: pressed times land on the paragraph being spoken, two in one paragraph become one " + JSON.stringify(a.marks));
+  // 탭이 잠들었다 깨면 backend.js 는 적어 둔 물음을 그대로 다시 보낸다 → 책갈피도 그대로다 (물음이 그대로인지는 lib.test.js 가 본다)
+  const b = await start("&marks=1,2.5,9.1,15.9");
+  ok(b.id !== a.id && JSON.stringify(b.marks) === JSON.stringify(a.marks), "marks: starting again with the stashed query keeps the bookmarks");
+  const c = await start("");
+  ok(JSON.stringify(c.marks) === "[]", "marks: none without the setting");
+  for (const bad of ["x", "-3", "1;2", "nan"]) {
+    const r = req("POST", "/api/start?name=a.webm&marks=" + encodeURIComponent(bad), new Uint8Array([120]));
+    ok(r.code === 400 && /설정이 올바르지 않아요/.test(r.json.error), "marks: refused: " + bad + " " + r.text);
+  }
+  const off = req("POST", "/api/record/mark?id=" + a.id + "&t=8&on=0");
+  ok(off.code === 200 && JSON.stringify(off.json.marks) === "[0,12]", "marks: they are ordinary bookmarks afterwards");
+  [a, b, c].forEach((x) => req("POST", "/api/record/delete?id=" + x.id));
+}
+
+// ---- 이 줄만 다른 사람으로 바꾸기, 되돌리기
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (url, o) => req("POST", url, J(o), "application/json");
+  voiceStub = { voices: [[0.9, 0.1, 0, 0], [0, 0.1, 0.95, 0]], voice_model: "web/test/v1" };
+  ok(req("POST", "/api/start?name=line.m4a&lang=ko&quality=fast&speakers=auto", new Uint8Array([120])).code === 200, "line: start");
+  const d = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" ? s : null; }, "line job");
+  req("POST", "/api/reset"); voiceStub = null;
+  const id = d.job.record_id;
+  const onDisk = () => JSON.parse(new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + id + ".json")));
+  const srt = () => req("GET", "/api/record/srt?id=" + id).text;
+  const v0 = req("GET", "/api/record?id=" + id).json, srt0 = srt(), voices0 = JSON.stringify(onDisk().spk_voices);
+  const lines = v0.script.split("\n"), at = lines.findIndex((l) => l.startsWith("[00:04]"));
+  const from = +/참석자 (\d)/.exec(lines[at])[1], to = 3 - from;
+  let r = post("/api/record/line-speaker", { id, line: at, text: lines[at], n: to });
+  ok(r.code === 200 && r.json.line_speaker === to, "line: moved to the other speaker " + r.text.slice(0, 200));
+  const l1 = r.json.script.split("\n");
+  ok(l1[at] === lines[at].replace("참석자 " + from, "참석자 " + to) && l1.every((l, i) => i === at || l === lines[i]), "line: only that one line changed: " + l1[at]);
+  ok(srt() !== srt0 && srt().split("참석자 " + to).length === srt0.split("참석자 " + to).length + 1, "line: the subtitles follow for that one sentence only");
+  ok(JSON.stringify(onDisk().spk_voices) === voices0 && !/spk_undo|vecs/.test(r.text), "line: the remembered-voice data is untouched and nothing internal is sent");
+  r = post("/api/record/line-speaker/undo", { id });
+  ok(r.code === 200 && r.json.script === v0.script && srt() === srt0, "line: undo puts the script and the subtitles back");
+  ok(post("/api/record/line-speaker/undo", { id }).code === 400, "line: nothing more to undo");
+  r = post("/api/record/line-speaker", { id, line: at, text: lines[at], name: "한빛나" });
+  ok(r.code === 200 && r.json.line_speaker === 3 && r.json.script.split("\n")[at].startsWith("[00:04] 한빛나: ") && r.json.speakers === 3, "line: a new person can be made for one line " + r.text.slice(0, 200));
+  ok(req("GET", "/api/record/text?id=" + id + "&ts=1").text.includes("한빛나"), "line: the text export carries the new name");
+  ok(post("/api/record/line-speaker", { id, line: at, text: lines[at], n: to }).code === 400, "line: a line that has changed since is refused, not guessed");
+  ok(post("/api/record/line-speaker", { id: "20200101-000000-abcdef", line: 0, text: "x", n: 1 }).code === 404, "line: unknown record");
+  req("POST", "/api/record/delete?id=" + id);
 }
 
 // ---- 문서 기록 (문서 분석): /api/doc/start 도 같은 길로 들어오고, 소리 저장은 하지 않는다
@@ -814,6 +976,44 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   post("/api/ask/all/clear", { id: fol.id }); post("/api/ask/all/clear", { id: req("GET", "/api/ask/all").json.items[0].id });
   ok(post("/api/ask/all/clear", { id: free.id }).json.items.length === 2, "askall without records: cleared");
   ok(post("/api/ask/all/clear", { id: it.id }).json.items.length === 1 && post("/api/ask/all/clear", {}).json.items.length === 0, "askall: clear one, clear all");
+}
+
+// ---- 묻기 판의 대화: 기록 하나에 물은 것과 여러 기록에 물은 것이 한 대화로 이어지고, 이름·범위·지우기·되돌리기가 웹판의 뒷부분에서도 같다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (p, o) => req("POST", p, J(o), "application/json");
+  const done = async (what) => { const j = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, what); req("POST", "/api/ai/reset"); return j; };
+  const chats = () => req("GET", "/api/ask/chats").json.chats;
+  req("POST", "/api/ai/reset");
+  ok(chats().length === 0, "chats: none yet: " + JSON.stringify(chats()));
+  let r = post("/api/ask", { id: rid, q: "시안은 언제까지 주나요?", chat: "new" });
+  ok(r.code === 200 && !!r.json.chat, "chats: a new one starts with the first question");
+  const cid = r.json.chat;
+  let job = await done("chat: first answer");
+  ok(job.chat === cid && chats().length === 1 && chats()[0].scope.kind === "record" && chats()[0].scope.rid === rid && chats()[0].name === "시안은 언제까지 주나요?", "chats: named by its first question, remembers the record: " + JSON.stringify(chats()));
+  const nChat = calls.chat.length;
+  r = post("/api/ask/all", { q: "그럼 그건 누가 해요?", chat: cid, after: job.id, ids: [rid], pin: true });
+  ok(r.code === 200 && r.json.chat === cid, "chats: goes on over chosen records");
+  await done("chat: second answer");
+  ok(calls.chat.slice(nChat).some((c) => c.prompt.startsWith("[앞의 대화]\n물음: 시안은 언제까지 주나요?")), "chats: the earlier turn goes along although the scope changed");
+  const both = req("GET", "/api/ask/chat?id=" + encodeURIComponent(cid)).json;
+  ok(both.items.length === 2 && both.items[0].rid === rid && both.items[1].scope.kind === "ids" && both.chat.pin === true, "chats: both turns, oldest first");
+  // 사람: 그 사람이 참석자인 기록만
+  const who = post("/api/people/save", { name: "이하늘", org: "", email: "", note: "" }).json.person;
+  ok(post("/api/ask/all", { q: "시안", person: who.id, chat: "new" }).code === 400, "chats: a person who is in no record is refused");
+  post("/api/record/people?id=" + rid, { ids: [who.id], extra: "" });
+  r = post("/api/ask/all", { q: "시안은 언제까지 주나요?", person: who.id, chat: "new" });
+  ok(r.code === 200, "chats: records with one person: " + r.text);
+  job = await done("chat: person");
+  ok(job.scope.kind === "person" && job.scope.name === "이하늘" && job.scope.count === 1 && job.chat !== cid && chats().length === 2 && chats()[0].id === job.chat, "chats: person scope, newest first");
+  // 이름, 지우기, 되돌리기
+  ok(post("/api/ask/chats/save", { id: cid, name: "시안 이야기" }).json.chats.find((c) => c.id === cid).name === "시안 이야기", "chats: renamed");
+  ok(post("/api/ask/chats/delete", { id: cid }).json.chats.length === 1 && req("GET", "/api/record?id=" + rid).json.asks.length === 0 && req("GET", "/api/ask/chat?id=" + encodeURIComponent(cid)).code === 404, "chats: deleted together with its answers");
+  ok(post("/api/ask/chats/restore", { id: cid }).json.chats.find((c) => c.id === cid).name === "시안 이야기" && req("GET", "/api/ask/chat?id=" + encodeURIComponent(cid)).json.items.length === 2, "chats: undo brings back both kinds of answers");
+  ok(py.FS.readFile("/sorigul/기록/_askall.json", { encoding: "utf8" }).includes("시안 이야기"), "chats: kept in the same file as the answers");
+  chats().forEach((c) => post("/api/ask/chats/delete", { id: c.id }));
+  post("/api/ask/all/clear", {}); post("/api/record/people?id=" + rid, { ids: [], extra: "" }); post("/api/people/delete", { id: who.id });
+  ok(chats().length === 0 && req("GET", "/api/record?id=" + rid).json.asks.length === 0, "chats: all gone");
 }
 
 // ---- 공유용 파일과 기록 파일: 설치판과 같은 길로 나오고, 다시 가져오면 녹음 없는 새 기록이 된다
@@ -1011,6 +1211,38 @@ ok(req("POST", "/api/record/delete?id=" + imp + "&forever=1").code === 200 && !J
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
   ok(/"\/api\/record\/delete" \|\| name === "\/api\/trash\/empty"\) reconcileAudio\(\)/.test(src) && /trashPurged: function \(\) \{ setTimeout\(reconcileAudio, 0\); persistSoon\(\); \}/.test(src), "trash: backend.js frees sounds after destroy, empty and purge");
 }
+
+// ---- 내 기록에서 찾기, 여러 기록을 한꺼번에, 글 한꺼번에 받기: 설치판과 같은 길이고, zip 의 바이트가 그대로 나온다
+{
+  const post = (p, o) => req("POST", p, new TextEncoder().encode(JSON.stringify(o)), "application/json");
+  const find = (q) => req("GET", "/api/records/find?q=" + encodeURIComponent(q)).json.results;
+  const add = (title, more) => String(W.import_record(JSON.stringify({ title, duration: 60, segments: [{ start: 0, end: 5, text: "가지런한 첫 문장입니다." }, { start: 65, end: 70, text: more }] })));
+  const a = add("가", "물 주기 표는 지난 회의 록에 있어요."), b = add("나", "둥근 받침으로 정했어요.");
+  [a, b].forEach((x) => post("/api/record/save?id=" + x, { title: "화분/모임" }));
+  let r = find("회의록 표");
+  ok(r.length === 1 && r[0].id === a && r[0].hits[0].label === "받아쓴 글" && r[0].hits[0].t === 65 && r[0].hits[0].text.filter((x, i) => i % 2).join("|") === "표|회의 록", "find: script hit with its time: " + JSON.stringify(r));
+  ok(find("화분").filter((x) => [a, b].includes(x.id)).length === 2 && find("화분")[0].hits[0].label === "제목" && req("GET", "/api/records/find?q=").code === 400, "find: titles, and nothing to look for is refused");
+  post("/api/record/save?id=" + b, { memo: "보랏빛 리본" });
+  ok(find("보랏빛리본").map((x) => x.id).join() === b, "find: sees an edit at once");
+  const gone = "20991231-000000-ffffff";
+  let p0 = calls.persist;
+  r = post("/api/records/batch", { action: "star", ids: [a, gone, b], star: true });
+  ok(r.code === 200 && r.json.ok === false && r.json.done.join() === a + "," + b && r.json.failed[0].id === gone && r.json.briefs.every((x) => x.star), "batch: star, and which one failed: " + r.text);
+  ok(post("/api/records/batch", { action: "folder", ids: [a], folder: "없는 폴더" }).code === 400, "batch: unknown folder refused");
+  const raw = W.handle("POST", "/api/records/zip", new TextEncoder().encode(JSON.stringify({ ids: [a, b] })), "application/json").toJs();
+  py.globals.set("zip_ids", JSON.stringify([a, b]));
+  const wantProxy = py.runPython("import json, sorigul\nsorigul.records_zip(json.loads(zip_ids))"), want = wantProxy.toJs(); wantProxy.destroy();
+  ok(raw[0] === 200 && raw[1] === "application/zip" && raw[2].length === want.length && raw[2].every((x, i) => x === want[i]) && raw[2].some((x) => x > 127), "zip: bytes come through intact (" + raw[2].length + " bytes)");
+  py.FS.writeFile("/tmp/web-records.zip", raw[2]);
+  ok(py.runPython("import zipfile\nz = zipfile.ZipFile('/tmp/web-records.zip')\nz.testzip() is None and z.namelist() == ['화분_모임_스크립트.txt', '화분_모임 (2)_스크립트.txt'] and '둥근 받침' in z.read(z.namelist()[1]).decode('utf-8-sig')"),
+    "zip: opens, safe and different names, the text is in it");
+  ok(post("/api/records/zip", { ids: Array.from({ length: 201 }, (_, i) => gone + i) }).code === 400, "zip: at most 200 records");
+  r = post("/api/records/batch", { action: "trash", ids: [a, b] });
+  ok(r.json.ok && find("화분").every((x) => ![a, b].includes(x.id)), "batch: trash, and the trash is not searched");
+  ok(post("/api/records/batch", { action: "restore", ids: [a, b] }).json.done.length === 2 && find("보랏빛 리본").length === 1, "batch: back from the trash");
+  ok(calls.persist === p0, "batch: python leaves saving to backend.js (after every POST)");
+  [a, b].forEach((x) => req("POST", "/api/record/delete?id=" + x + "&forever=1"));
+}
 ok(req("GET", "/api/settings").json.keep_audio === true, "settings read");
 ok(req("POST", "/api/settings", new TextEncoder().encode(JSON.stringify({ keep_audio: false })), "application/json").code === 200 && req("GET", "/api/settings").json.keep_audio === false, "settings write to the records folder");
 ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file sits where it is saved with the records");
@@ -1098,6 +1330,899 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   ok(post("/api/cloud/key", { key: "" }).json.cloud.has_key === false && !req("GET", "/api/state?ai=1").json.ai.choices.some((c) => c.tag === "cloud") && !new TextDecoder().decode(py.FS.readFile(dir + "_settings.json")).includes(KEY), "cloud: removing the key hides the choice");
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
   ok(/L\.cloudBase\(window\.location, SEARCH\.get\("cloud_base"\)\) \+ path/.test(src) && /redirect: "error"/.test(src) && /name === "\/api\/cloud\/test"/.test(src) && /chat: chat,\n {4}cloud: cloud/.test(src), "cloud: backend.js sends only where lib.js allows");
+}
+
+// ---- 다시 받아쓰기: 새 소리를 받지 않고 기록에 딸린 녹음으로, 다 받아쓴 뒤에만 기록을 바꾼다
+{
+  const post = (url, o) => req("POST", url, o === undefined ? undefined : new TextEncoder().encode(JSON.stringify(o)), "application/json");
+  const jobEnd = () => until(() => { const j = req("GET", "/api/state").json.job; return j && ["done", "error", "cancelled"].includes(j.status) ? j : null; }, "again: job end");
+  const file = (id) => new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + id + ".json"));
+  const kept0 = req("GET", "/api/settings").json.keep_audio;
+  post("/api/reset"); post("/api/ai/reset"); post("/api/settings", { keep_audio: true });
+  ok(req("POST", "/api/start?name=" + encodeURIComponent("화분 회의.m4a") + "&lang=ko&quality=fast&auto=none&marks=5", new Uint8Array([120])).code === 200, "again: first transcription");
+  const id = (await jobEnd()).record_id, had = blobs.has(id);
+  let rv = req("GET", "/api/record?id=" + id).json;
+  const mine = rv.script.replace("알겠습니다.", "분갈이는 봄에 합니다.");
+  post("/api/record/save?id=" + id, { title: "화분 고르기", memo: "흙은 따로", script: mine });
+  ok(post("/api/ai/start?id=" + id + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX")).code === 200, "again: a summary is made first");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "again: summary");
+  post("/api/ai/reset"); post("/api/reset");
+  const sum = req("GET", "/api/record?id=" + id).json.docs.summary, name = String(W.audio_name(id)), k0 = calls.keep.length, e0 = calls.ended;
+  ok(had && name.endsWith(".m4a") && !("stale" in sum) && sum.form_name === "회의", "again: the sound is kept and the summary is fresh");
+  const url = "/api/start?again=" + id + "&lang=ja&quality=cohere&speakers=2&vocab=1&auto=summary&title=x";
+  let a = post(url);
+  ok(a.code === 200, "again: starts without a body: " + a.text);
+  let jb = await jobEnd();
+  const t = calls.transcribe.at(-1);
+  ok(jb.status === "done" && jb.record_id === id && jb.again === id && jb.filename === "화분 고르기" && t.quality === "cohere" && t.lang === "ja" && calls.diarize.at(-1).rid === "", "again: the choices reach the engine: " + JSON.stringify(t));
+  rv = req("GET", "/api/record?id=" + id).json;
+  ok(rv.title === "화분 고르기" && rv.memo === "흙은 따로" && rv.lang === "ja" && rv.quality === "cohere" && rv.speakers === 2 && /참석자 1/.test(rv.script) && !/분갈이/.test(rv.script), "again: only the script is replaced");
+  ok(rv.docs.summary.text === sum.text && rv.docs.summary.stale === true && rv.prev && rv.prev.lang === "ko" && rv.prev.undone === false && rv.marks.length === 1, "again: the summary is kept and marked, the old script can come back");
+  ok(rv.has_audio && String(W.audio_name(id)) === name && calls.keep.slice(k0).every((k) => k[1] === false) && blobs.has(id) && calls.ended === e0 + 1, "again: the kept sound is neither moved nor stored twice");
+  ok(!req("GET", "/api/state").json.ai_job, "again: no document is made by itself");
+  a = post("/api/record/again/undo?id=" + id);
+  ok(a.code === 200 && a.json.script === mine && a.json.prev.undone === true && !("stale" in a.json.docs.summary), "again: the old script comes back exactly");
+  ok(post("/api/record/again/drop?id=" + id).json.prev === null && post("/api/record/again/undo?id=" + id).code === 400, "again: dropped");
+  // 멈추면 기록은 글자 하나 바뀌지 않는다
+  post("/api/reset");
+  const before = file(id);
+  let go; hold = new Promise((res) => { go = res; });
+  ok(post(url).code === 200 && post("/api/record/again/undo?id=" + id).code === 409, "again: running");
+  post("/api/cancel"); go(); hold = null;
+  ok((await jobEnd()).status === "cancelled" && file(id) === before && String(W.audio_name(id)) === name, "again: a cancelled run leaves the record as it was");
+  post("/api/reset");
+  // 녹음을 보관하지 않은 기록
+  post("/api/settings", { keep_audio: false });
+  req("POST", "/api/start?name=b.m4a&lang=ko&quality=fast&auto=none", new Uint8Array([120]));
+  const bare = (await jobEnd()).record_id;
+  post("/api/settings", { keep_audio: true }); post("/api/reset");
+  a = post("/api/start?again=" + bare + "&lang=ko&quality=fast");
+  ok(a.code === 400 && /보관한 녹음 파일이 없어서/.test(a.json.error) && post("/api/start?again=20260101-000000-aaaaaa").code === 404, "again: refused without a kept sound");
+  // 웹의 Whisper 는 말하는 언어를 스스로 알아내지 못한다: Cohere 로 바꾸고 알린다. Cohere 가 모르는 말이면 반대로
+  const langs = req("GET", "/api/state").json.langs;
+  ok(!langs.accurate.includes("auto") && !langs.fast.includes("auto") && langs.cohere.includes("auto") && langs.fast.includes("th") && !langs.cohere.includes("th"), "languages: the web engines' lists");
+  for (const [lang, q0, q1, note] of [["auto", "fast", "cohere", "‘빠르게’는 말하는 언어를 스스로 알아내지 못해서 Cohere로 받아써요."], ["th", "cohere", "accurate", "Cohere는 태국어를 알아듣지 못해서 ‘정확하게’로 받아써요."], ["vi", "cohere", "cohere", ""]]) {
+    ok(req("POST", "/api/start?name=c.m4a&lang=" + lang + "&quality=" + q0 + "&auto=none", new Uint8Array([120])).code === 200, "languages: start " + lang);
+    jb = await jobEnd();
+    ok(jb.quality === q1 && jb.engine_note === note && calls.transcribe.at(-1).lang === lang && calls.transcribe.at(-1).quality === q1, "languages: " + lang + " goes to " + q1 + ": " + jb.engine_note);
+    post("/api/record/delete?id=" + jb.record_id + "&forever=1"); post("/api/reset");
+  }
+  for (const x of [id, bare]) post("/api/record/delete?id=" + x + "&forever=1");
+  post("/api/settings", { keep_audio: kept0 });
+}
+
+// ---- 끝내지 못한 글 만들기: 쌍둥이도 시작할 때 적고 끝나면 지우며, 그때마다 브라우저 저장소에 옮긴다
+const LONG = Array.from({ length: 140 }, (_, i) => "[" + String(Math.floor(i / 3)).padStart(2, "0") + ":" + String(i % 3 * 20).padStart(2, "0") + "] 참석자 " + (i % 2 + 1) + ": 달빛보드 시안 " + i + "번을 다시 그리고 예산을 확인하기로 했습니다.").join("\n\n");
+const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
+{
+  const file = "/sorigul/기록/" + DOCS_NOTE, has = () => py.FS.analyzePath(file).exists;
+  const id = String(W.import_record(JSON.stringify({ title: "끊긴 회의", duration: 60, segments: [{ start: 0, end: 5, text: "달빛보드 시안을 화요일까지 다시 그리기로 했습니다." }] })));
+  const url = "/api/ai/start?id=" + id + "&kinds=summary&form=lecture&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const ended = (what) => until(() => { const j = req("GET", "/api/state").json.ai_job; return j && ["done", "error", "cancelled"].includes(j.status) && j; }, what);
+  req("POST", "/api/ai/reset");
+  let go;
+  for (const how of ["done", "cancelled", "error"]) {
+    chatHold = new Promise((r) => { go = r; });
+    calls.over.length = 0;
+    const p0 = calls.persist;
+    ok(req("POST", url).code === 200, "docs note: start (" + how + ")");
+    await until(has, "docs note written");
+    const n = JSON.parse(py.FS.readFile(file, { encoding: "utf8" })).jobs[0];
+    ok(n.rid === id && n.kinds.join() === "summary" && n.form === "lecture" && n.model === "onnx-community/test-model-ONNX" && calls.persist > p0, "docs note: written and stored when the job starts (" + how + ")");
+    ok(req("GET", "/api/unfinished").json.docs.length === 0, "docs note: a running job is not an unfinished one");
+    if (how === "cancelled") req("POST", "/api/ai/cancel");
+    if (how === "error") chatFail = true;
+    const p1 = calls.persist;
+    go(); chatHold = null;
+    const j = await ended(how);
+    chatFail = false;
+    ok((j.status === how || how === "error") && !has() && calls.persist > p1 && calls.over.join() === n.id && req("GET", "/api/unfinished").json.docs.length === 0, "docs note: gone after " + how + ", other tabs are told: " + j.status);
+    req("POST", "/api/ai/reset");
+  }
+  req("POST", "/api/record/delete?id=" + id + "&forever=1");
+}
+
+// ---- 탭을 흉내 내어 backend.js 를 통째로 돌린다. 같은 브라우저의 탭들은 저장소(기록, localStorage)와 잠금을 함께 쓰고 파이썬은 따로 돈다.
+// 탭을 닫거나 브라우저가 꺼진 것은 kill: 그 탭의 일은 거기서 멈추고(끝내지 못한 저장은 없던 일이 됨) 잠금만 풀린다.
+// 잠금, 저장소(fake-idb.js), 탭 사이의 알림(BroadcastChannel, storage 이벤트), sessionStorage 는 모두 진짜가 아니라 같은 약속을 흉내 낸 것이다.
+{
+  const PULL = 'return import(PYODIDE_URL + "pyodide.mjs");';
+  const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
+  ok(src.split(PULL).length === 2, "tabs: the place where Pyodide is loaded");
+  const names = ["window", "document", "navigator", "Worker", "Notification", "console", "Date", "setTimeout", "setInterval"];
+  const run = new Function(...names, src.replace(PULL, "return window.pyodideModule;"));
+  const lib = createRequire(import.meta.url)(path.join(root, "web/lib.js"));
+  // 예전 판(2026-12-26 에 올라가 있던 것): 새 판이 옮긴 뒤에도 한동안 어딘가에서 계속 돈다 (낡은 탭, 휴대폰 앱에 든 것, 되돌림). 깃에서 꺼내 그대로 돌리고 지운다
+  const OLD_BUILD = "fa0160d27c1ffb79bb67dde3683bea5f9d716ed9", OLD_DIR = path.join(root, "tmp-backend", "old-build");
+  let oldBuild = null;
+  const theOldBuild = () => {
+    if (oldBuild) return oldBuild;
+    mkdirSync(OLD_DIR, { recursive: true });
+    const names_ = { "backend.js": "web/backend.js", "lib.js": "web/lib.js", "sorigul_web.py": "web/sorigul_web.py", "sorigul.py": "pkg/Sorigul/app/sorigul.py" };
+    Object.keys(names_).forEach((n) => writeFileSync(path.join(OLD_DIR, n), execFileSync("git", ["-C", root, "show", OLD_BUILD + ":" + names_[n]], { maxBuffer: 1 << 26 })));
+    const js = readFileSync(path.join(OLD_DIR, "backend.js"), "utf8");
+    if (js.split(PULL).length !== 2 || !/filesystems\.IDBFS/.test(js)) throw new Error("not the old build");
+    oldBuild = { run: new Function(...names, js.replace(PULL, "return window.pyodideModule;")), lib: createRequire(import.meta.url)(path.join(OLD_DIR, "lib.js")),
+      py: readFileSync(path.join(OLD_DIR, "sorigul.py")), web: readFileSync(path.join(OLD_DIR, "sorigul_web.py")) };
+    rmSync(OLD_DIR, { recursive: true, force: true });
+    return oldBuild;
+  };
+  const AUDIO = (/var AUDIO_DB = "([^"]+)"/.exec(src) || [0, "sorigul-web-audio"])[1], OLD_AUDIO = "sorigul-web-audio";
+  const RID = "20261226-101010-cccccc";
+  const record = JSON.stringify({ id: RID, title: "긴 시안 회의", filename: "가.m4a", created: Date.now() / 1000, date: "2026-12-26", people: "", duration: 2800, script: LONG, segments: [{ start: 0, end: 1, text: "가" }], docs: {} });
+  const FILES = "sorigul-web-files", OLD_DB = "/sorigul/기록";
+  // 저장소에 있는 기록 파일을 이름으로 보고 고치는 것 (고치면 다른 탭이 저장한 것과 같다)
+  const diskOf = (idb) => {
+    const at = (name) => { let db = idb.dbs.get(FILES); if (!db) idb.dbs.set(FILES, db = { name: FILES, version: 1, txs: [], conns: [], stores: new Map(["meta", "data"].map((n) => [n, { data: new Map(), indexes: new Set() }])) }); return db.stores.get(name).data; };
+    const put = (name, m, bytes) => {
+      at("meta").set(name, Object.assign({ rev: ((at("meta").get(name) || {}).rev || 0) + 1, t: Date.now() }, m)); at("meta").set("#", Object.assign({}, at("meta").get("#"), { rev: ((at("meta").get("#") || {}).rev || 0) + 1 }));
+      if (bytes) at("data").set(name, bytes); else at("data").delete(name);
+    };
+    return { meta: (n) => at("meta").get(n), has: (n) => at("data").has(n), get: (n) => at("data").get(n), set: (n, bytes) => put(n, { size: bytes.length }, bytes), delete: (n) => put(n, { gone: true }), names: () => [...at("data").keys()].sort() };
+  };
+  const browser = (locks = true) => {
+    const idb = new Storage(), sounds = new Storage(), br = { ls: new Map([["sorigul.web.migrated", "true"]]), idb, sounds, disk: diskOf(idb), held: new Map(), locks, tabs: [], hears: true, said: [], estimate: null };
+    // 녹음 소리의 데이터베이스들: 새 판의 것이 br.audio, 예전 판의 것이 br.oldAudio (기록 id → { blob, name }). 넣으면 그 데이터베이스가 생긴다
+    const shelf = (name) => ({ enumerable: true, get: () => { const db = sounds.dbs.get(name); return db && db.stores.get("audio").data; },
+      set: (map) => { sounds.dbs.set(name, { name, version: 1, txs: [], conns: (sounds.dbs.get(name) || { conns: [] }).conns, stores: new Map([["audio", { data: map, indexes: new Set() }]]) }); } });
+    Object.defineProperties(br, { audio: shelf(AUDIO), oldAudio: shelf(OLD_AUDIO) });
+    br.disk.set(RID + ".json", new TextEncoder().encode(record));
+    return br;
+  };
+  async function open(br, o = {}) {
+    const tab = { dead: false, skew: 0, left: Infinity, chats: [], heard: [], mute: !!o.mute, told: [], logs: [], on: { window: {}, document: {} } };
+    const alive = (f) => (...a) => { if (!tab.dead) f(...a); };
+    const listen = (what) => (type, f) => { (tab.on[what][type] = tab.on[what][type] || []).push(f); };
+    const fire = (what, type, ev) => (tab.on[what][type] || []).forEach((f) => alive(f)(ev || {}));
+    const others = () => br.tabs.filter((t) => t !== tab && !t.dead);
+    // 탭 사이의 알림. o.deaf 면 이 탭은 보내지도 듣지도 못하고, br.hears 가 "storage" 면 BroadcastChannel 이 없는 브라우저
+    class FakeChannel {
+      constructor(name) { this.name = name; (tab.channels = tab.channels || []).push(this); }
+      postMessage(data) { br.said.push(data); others().forEach((t) => (t.channels || []).forEach((c) => { if (c.name === this.name) setTimeout(() => { if (!t.dead && c.onmessage) c.onmessage({ data }); }, 1); })); }
+    }
+    const store = (map, tell) => ({
+      getItem: (k) => map.has(k) ? map.get(k) : null, key: (i) => [...map.keys()][i], get length() { return map.size; },
+      setItem: alive((k, v) => { const was = map.get(k); map.set(k, String(v)); if (tell && !o.deaf && was !== String(v)) others().forEach((t) => setTimeout(() => t.fire("window", "storage", { key: k, newValue: String(v) }), 1)); }),
+      removeItem: alive((k) => { map.delete(k); }),
+    });
+    const locks = {
+      request(name, opts, cb) {
+        if (typeof opts === "function") { cb = opts; opts = {}; }
+        if (opts.mode === "shared") return new Promise(() => {});      // 탭을 멈추지 않게 쥐는 잠금 (holdBusy) 은 여기서 보지 않는다
+        if (br.held.has(name)) return opts.ifAvailable ? Promise.resolve(cb(null)) : new Promise(() => {});
+        br.held.set(name, tab);
+        return Promise.resolve().then(() => cb({ name, mode: "exclusive" })).finally(() => { if (br.held.get(name) === tab) br.held.delete(name); });
+      },
+      query: () => Promise.resolve({ held: [...br.held.keys()].map((name) => ({ name, mode: "exclusive", clientId: "x" })), pending: [] }),
+    };
+    class FakeWorker {      // 글을 쓰는 일꾼. left 번까지만 답하고, 그 뒤로는 오래 걸리는 것처럼 답이 없다
+      postMessage(m) {
+        if (m.type === "start") {      // 받아쓰는 일꾼: mute 면 답하지 않고 끝없이 받아쓴다
+          tab.heard.push({ language: m.language, engine: m.engine, n: m.audio.length });
+          if (tab.mute) return;
+          const tell = alive((data) => { if (this.onmessage) this.onmessage({ data }); });
+          if (tab.noModel) { setTimeout(() => tell({ type: "error", stage: "download", detail: "offline" }), 5); return; }      // 모델을 내려받지 못함
+          setTimeout(() => {
+            tell({ type: "ready", device: "webgpu", dtype: "" });
+            tell({ type: "window", chunks: [{ start: 0, end: 2, text: "Neue Pflanzen kommen im Frühling." }], startSec: 0, durSec: 3, end: m.audio.length });
+            tell({ type: "done" });
+          }, 5);
+          return;
+        }
+        if (m.type !== "chat") return;
+        tab.chats.push(m.prompt);
+        if (tab.left-- <= 0) return;
+        const say = alive((data) => { if (this.onmessage) this.onmessage({ data }); });
+        say({ type: "ready", device: "webgpu", dtype: "" });
+        bridge.chat(m.model, m.system, m.prompt, m.maxTokens, (kind, text) => { if (kind === "piece") say({ type: "piece", text }); }).then(() => say({ type: "done", tokens: 1, ms: 1, text: "" }));
+      }
+      terminate() { this.onmessage = null; }
+    }
+    const files = br.idb.factory(tab), sounds = br.sounds.factory(tab), old = o.old ? theOldBuild() : null;      // o.old: 예전 판의 페이지
+    const document = { body: null, addEventListener: listen("document"), visibilityState: "visible", hidden: false, wasDiscarded: !!o.discarded };
+    const window = {
+      SorigulLib: old ? old.lib : lib, location: new URL("http://localhost/"),
+      indexedDB: { open: (name, v) => (name.startsWith("sorigul-web-audio") ? sounds : files).open(name, v) },
+      addEventListener: listen("window"), dispatchEvent: (ev) => { if (ev.type === "sorigul-files") tab.told.push(...ev.detail); },
+      BroadcastChannel: o.deaf || br.hears === "storage" ? undefined : FakeChannel,
+      sessionStorage: o.session ? store(o.session) : undefined,
+      AudioContext: class { decodeAudioData() { const sr = 16000, x = Float32Array.from({ length: sr * 3 }, (_, i) => Math.sin(i / 8) * 0.3); return Promise.resolve({ sampleRate: sr, numberOfChannels: 1, getChannelData: () => x }); } close() {} },
+      localStorage: store(br.ls, true),
+      fetch: (u) => Promise.resolve(new Response(old ? (String(u).startsWith("app/") ? old.py : old.web) : readFileSync(path.join(root, String(u).startsWith("app/") ? "pkg/Sorigul/app/sorigul.py" : "web/sorigul_web.py")))),
+      pyodideModule: { loadPyodide: async () => {
+        globalThis.indexedDB = files;        // 예전 판의 backend.js 를 이 시험으로 돌려 볼 때 진짜 IDBFS 가 쓴다
+        return tab.py = await loadPyodide();
+      } },
+    };
+    class TabDate extends Date { static now() { return Date.now() + tab.skew; } }
+    br.tabs.push(tab);
+    (old ? old.run : run)(window, document,
+      { locks: br.locks ? locks : undefined, storage: br.estimate ? { estimate: async () => br.estimate() } : undefined, gpu: { requestAdapter: async () => ({ features: { has: () => true } }) } },
+      FakeWorker, undefined, { debug(...a) { tab.logs.push(a.join(" ")); } }, TabDate, (f, ms) => setTimeout(alive(f), ms), (f, ms) => setInterval(alive(f), ms));
+    tab.left = o.left === undefined ? Infinity : o.left;
+    tab.send = async (method, url) => { const r = await window.fetch(url, { method }); return { code: r.status, json: await r.json() }; };
+    tab.fetch = (url, o) => window.fetch(url, o);
+    tab.docs = async () => (await tab.send("GET", "/api/unfinished")).json.docs;
+    tab.ai = async () => (await tab.send("GET", "/api/state")).json.ai_job;
+    tab.start = (x) => tab.send("POST", "/api/ai/start?id=" + x.rid + "&kinds=" + x.kinds.join(",") + "&model=" + encodeURIComponent(x.model) + "&form=" + x.form + "&doc_lang=" + x.doc_lang);
+    tab.done = async () => { for (let i = 0; i < 400; i++) { const j = await tab.ai(); if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(25); } throw new Error("timeout: tab job"); };
+    tab.fire = fire; tab.web = window.SORIGUL_WEB;
+    tab.see = (on) => { document.visibilityState = on ? "visible" : "hidden"; document.hidden = !on; fire("document", "visibilitychange"); };
+    tab.post = async (url, body) => { const r = await window.fetch(url, { method: "POST", body: JSON.stringify(body || {}), headers: { "Content-Type": "application/json" } }); return { code: r.status, json: await r.json() }; };
+    tab.file = (name) => { const f = OLD_DB + "/" + name; return tab.py.FS.analyzePath(f).exists ? new TextDecoder().decode(tab.py.FS.readFile(f)) : null; };
+    tab.kill = () => { tab.dead = true; br.idb.dbs.forEach((db) => br.idb._pump(db)); [...br.held].forEach(([name, who]) => { if (who === tab) br.held.delete(name); }); };
+    tab.first = tab.docs();     // 화면이 열리자마자 묻는 것
+    tab.first.catch(() => {});  // 시작하지 못한 탭
+    await window.SORIGUL_WEB.ready;
+    return tab;
+  }
+  const ALL = { rid: RID, kinds: ["summary", "minutes", "tasks"], model: TAG, form: "meeting", doc_lang: "ko" };
+  const onDisk = (br, name) => br.disk.has(name) ? JSON.parse(new TextDecoder().decode(br.disk.get(name))) : null;
+  const saved = (br, n = 1) => until(() => ((onDisk(br, RID + ".json").notes_part || {}).parts || []).length === n, "tabs: " + n + " pieces are stored");
+  const mark = (br) => JSON.parse(br.ls.get("sorigul.web.ai_inflight") || "null");
+
+  // 탭을 닫았거나 브라우저가 꺼졌을 때, 그리고 탭이 둘일 때
+  let br = browser(), a = await open(br, { left: 1 });
+  ok((await a.first).length === 0 && (await a.start(ALL)).code === 200, "tabs: a long job starts");
+  await saved(br);
+  const note = onDisk(br, DOCS_NOTE).jobs[0];
+  ok(note.rid === RID && (await a.docs()).length === 0 && br.held.size === 1, "tabs: the note is in browser storage, and the tab holds a lock");
+  let b = await open(br, { discarded: true });
+  ok(b.py.FS.analyzePath("/sorigul/기록/" + DOCS_NOTE).exists && (await b.first).length === 0 && (await b.docs()).length === 0, "tabs: a second tab does not offer what the first one is still making");
+  let r = await b.start(ALL);
+  ok(r.code === 409 && r.json.error.includes("다른 탭") && b.chats.length === 0 && await b.ai() === null, "tabs: nor does it start a second copy, by hand or by itself: " + r.code);
+  ok((mark(br) || {}).rid === RID, "tabs: the mark of the running tab is left alone");
+  a.kill();
+  let x = (await b.docs())[0];
+  ok(x && x.id === note.id && x.done === 1 && x.total >= 6 && x.title === "긴 시안 회의" && x.kinds.length === 3, "tabs: offered once the running tab is gone: " + JSON.stringify(x));
+  let c = await open(br, { left: 1 });
+  x = (await c.first)[0];
+  ok(x && x.done === 1 && await c.ai() === null && c.chats.length === 0, "tabs: after a crash the next visit asks and starts nothing by itself");
+  ok((await c.start(x)).code === 200, "tabs: continued");
+  await until(() => c.chats.length === 2, "tabs: continuing");
+  ok(c.chats[0] === a.chats[1] && !c.chats.includes(a.chats[0]), "tabs: goes on with the next piece");
+  ok((await b.docs()).length === 0 && (await b.start(ALL)).code === 409, "tabs: hidden in the other tab again while it is being continued");
+  await saved(br, 2);
+  c.kill();
+  x = await b.docs();
+  ok(x.length === 1 && x[0].id !== note.id && x[0].done === 2, "tabs: the old note is over for good, and the other tab, which reads what was saved since, offers the new one: " + JSON.stringify(x));
+  c = await open(br);
+  x = (await c.first)[0];
+  ok(x && x.done === 2 && (await c.start(x)).code === 200 && (await c.done()).status === "done", "tabs: cut off twice, finished on the third visit");
+  await until(() => !br.disk.has(DOCS_NOTE) && onDisk(br, RID + ".json").docs.tasks, "tabs: finished work is stored");
+  ok((await c.docs()).length === 0 && (await b.docs()).length === 0 && br.held.size === 0 && mark(br) === null, "tabs: nothing is offered anywhere after the end, and the lock is free");
+  ok((await b.start(Object.assign({}, ALL, { kinds: ["summary"] }))).code === 200 && (await b.done()).status === "done", "tabs: the other tab can make documents again");
+  // 받아쓴 뒤 저절로 시작한 일(요청을 거치지 않음)도 자리를 잡는다. 멈추면 묻지 않는다
+  await b.send("POST", "/api/ai/reset"); b.left = 0;
+  b.py.runPython("import sorigul as S\nS._ai_job = S.AiJob('" + RID + "', ['summary'], '" + TAG + "')\nS.threading.Thread(target=S.run_ai_job, args=(S._ai_job,)).start()");
+  await until(() => br.held.size === 1, "tabs: lock of a job that started by itself");
+  ok((await c.start(ALL)).code === 409, "tabs: a job that started by itself holds the lock too");
+  await b.send("POST", "/api/ai/cancel");
+  await until(() => br.held.size === 0, "tabs: cancelled", 9000);
+  ok((await b.docs()).length === 0 && (await b.done()).status === "cancelled", "tabs: a cancelled job is not offered");
+  await until(() => !br.disk.has(DOCS_NOTE), "tabs: cancelled note is gone from storage");
+  {      // 화면과 똑같이 fetch 로: 여러 기록에 한꺼번에 한 일은 저장소에 남고, zip 은 화면이 Blob 으로 만들 바이트 그대로 온다
+    const body = (o) => ({ method: "POST", cache: "no-store", body: JSON.stringify(o), headers: { "Content-Type": "application/json" } });
+    const hit = await (await b.fetch("/api/records/find?q=" + encodeURIComponent("긴 시안"))).json();
+    ok(hit.results.length === 1 && hit.results[0].id === RID, "fetch: find goes through backend.js");
+    ok((await (await b.fetch("/api/records/batch", body({ action: "star", star: true, ids: [RID] }))).json()).ok, "fetch: batch goes through backend.js");
+    await until(() => onDisk(br, RID + ".json").star === true, "fetch: batch change reaches browser storage");
+    const res = await b.fetch("/api/records/zip", body({ ids: [RID] })), bytes = new Uint8Array(await res.arrayBuffer());
+    ok(res.ok && res.headers.get("Content-Type") === "application/zip" && bytes[0] === 0x50 && bytes[1] === 0x4b, "fetch: zip comes back as a zip (" + bytes.length + " bytes)");
+    b.py.FS.writeFile("/tmp/fetched.zip", bytes);
+    ok(b.py.runPython("import zipfile, sorigul\nz = zipfile.ZipFile('/tmp/fetched.zip')\nz.testzip() is None and z.namelist()[0] == '긴 시안 회의_스크립트.txt' and z.read(z.namelist()[0]).decode('utf-8-sig').replace('\\r\\n', '\\n') == sorigul.load_record('" + RID + "')['script']"),
+      "fetch: the bytes of the zip are intact");
+    const no = await b.fetch("/api/records/zip", body({ ids: [] }));
+    ok(no.status === 400 && (await no.json()).error === "기록을 먼저 골라 주세요.", "fetch: a refusal is still JSON");
+  }
+  b.kill(); c.kill();
+
+  // 브라우저가 탭을 재웠다가 다시 열었을 때: 예전처럼 알아서 다시 시작하고, 묻지 않는다
+  br = browser(); a = await open(br, { left: 1 });
+  await a.start(ALL); await saved(br);
+  a.kill();
+  b = await open(br, { discarded: true, left: 1 });
+  ok((await b.first).length === 0, "sleep: not offered while the tab decides and starts by itself");
+  await until(() => b.chats.length === 2, "sleep: running again");
+  const j = await b.ai();
+  ok(j.rid === RID && j.kinds.length === 3 && j.model === TAG && b.chats[0] === a.chats[1] && (await b.docs()).length === 0, "sleep: the job was started again by itself from the next piece, no offer");
+  ok(JSON.parse(br.ls.get("sorigul.web.resumes")).length === 1, "sleep: counted");
+  await saved(br, 2);
+  b.kill();
+  // 한 시간에 세 번을 넘기면 스스로 다시 시작하지 않는다: 그때는 묻는다
+  br.ls.set("sorigul.web.resumes", JSON.stringify([Date.now(), Date.now(), Date.now()]));
+  c = await open(br, { discarded: true });
+  x = (await c.first)[0];
+  ok(x && x.done === 2 && await c.ai() === null && mark(br) === null, "sleep: asks instead when it has restarted too often");
+  await c.send("POST", "/api/unfinished/docs/drop?id=" + x.id);
+  await until(() => !br.disk.has(DOCS_NOTE), "sleep: dropped");
+  ok((await c.docs()).length === 0, "sleep: dropped for good");
+  c.kill();
+
+  // 잠금이 없는 브라우저: 만들던 탭이 살아 있다는 표시가 2분 넘게 오래됐을 때만 묻는다
+  br = browser(false); a = await open(br, { left: 1 });
+  await a.start(ALL); await saved(br);
+  b = await open(br);
+  ok((await b.first).length === 0 && JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] > Date.now() - 60000, "no locks: hidden while the other tab was alive a moment ago");
+  a.kill(); b.skew = 200000;
+  x = (await b.docs())[0];
+  ok(x && x.done === 1, "no locks: offered when the sign of life is old");
+  ok((await b.start(x)).code === 200 && (await b.done()).status === "done" && !JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] && (await b.docs()).length === 0, "no locks: continued to the end");
+  b.kill();
+
+  // 다시 받아쓰기: 화면은 소리를 보내지 않고, backend.js 가 저장소에서 꺼내 받아쓰는 일꾼에 넘긴다
+  {
+    const kept = JSON.stringify(Object.assign(JSON.parse(record), { audio: RID + ".m4a", lang: "ko", quality: "accurate" }));
+    const sound = new Blob([new Uint8Array(3000)]);
+    br = browser();
+    br.disk.set(RID + ".json", new TextEncoder().encode(kept)); br.disk.set(RID + ".m4a", new Uint8Array(0));
+    br.audio = new Map([[RID, { blob: sound, name: "가.m4a" }]]);
+    const job = async (t) => (await t.send("GET", "/api/state")).json.job, URL_ = "/api/start?name=x&lang=de&quality=fast&vocab=0&auto=none&again=" + RID;
+    const end = async (t) => { for (let i = 0; i < 400; i++) { const j = await job(t); if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(25); } throw new Error("timeout: again"); };
+    a = await open(br);
+    r = await a.send("POST", URL_);
+    ok(r.code === 200, "again (tab): starts without sending the sound: " + JSON.stringify(r.json));
+    let j1 = await end(a);
+    ok(j1.status === "done" && a.heard.length === 1 && a.heard[0].language === "de" && a.heard[0].n === 48000, "again (tab): the kept sound went to the worker: " + JSON.stringify([j1.status, j1.error, a.heard]));
+    await until(() => /Neue Pflanzen/.test(onDisk(br, RID + ".json").script), "again (tab): stored");
+    ok(onDisk(br, RID + ".json").prev.script === LONG && br.audio.size === 1 && br.audio.get(RID).blob === sound && !JSON.parse(br.ls.get("sorigul.web.job_inflight") || "null"), "again (tab): old script kept, sound untouched, no mark left");
+    await a.send("POST", "/api/reset");
+    ok((await a.send("POST", URL_.replace(RID, "20260101-000000-aaaaaa"))).code === 404, "again (tab): an unknown record is a 404");
+    a.kill();
+    // 탭이 잠들었다 깨면 기록의 소리로 처음부터 다시 받아쓴다. 그동안 기록은 그대로다
+    br.disk.set(RID + ".json", new TextEncoder().encode(kept));
+    a = await open(br, { mute: true });
+    await a.send("POST", URL_);
+    await until(() => a.heard.length === 1, "again (sleep): running");
+    const mk = JSON.parse(br.ls.get("sorigul.web.job_inflight"));
+    ok(/&again=/.test(mk.q) && br.audio.size === 1, "again (sleep): only a mark is left, the sound is not stored a second time");
+    a.kill();
+    b = await open(br, { discarded: true });
+    ok(onDisk(br, RID + ".json").script === LONG, "again (sleep): the record is as it was");
+    await until(() => b.heard.length === 1, "again (sleep): started again by itself");
+    ok((await end(b)).status === "done" && b.heard[0].language === "de", "again (sleep): finished with the same choices");
+    await b.send("POST", "/api/reset");
+    // 브라우저가 소리를 지웠으면 시작하지 않는다
+    br.audio.clear();
+    r = await b.send("POST", URL_);
+    ok(r.code === 400 && /찾지 못해서/.test(r.json.error) && await job(b) === null, "again (tab): refused when the browser has lost the sound");
+    b.kill();
+  }
+
+  // ---- 탭이 여럿일 때의 기록 저장. 저장소는 늘 예전 모양(진짜 IDBFS 가 적은 것)에서 시작하고, 남은 것은 새로 연 탭에서 본다.
+  {
+    const A = "20261226-110000-aaaaaa", B = "20261226-120000-bbbbbb", C = "20261226-130000-cccccc", T0 = Date.now() - 3600000;
+    const J = JSON.stringify, enc = encodeURIComponent;
+    const make = (id, title, more) => J(Object.assign({ id, title, filename: "가.m4a", created: T0 / 1000, date: "2026-12-26", people: "", duration: 60, script: "[00:00] 화분을 옮겨요.\n\n[00:30] 물은 월요일에 줘요.",
+      segments: [{ start: 0, end: 5, text: "화분을 옮겨요." }, { start: 30, end: 35, text: "물은 월요일에 줘요." }], docs: {}, folder: "", star: false, memo: "", audio: "" }, more));
+    // 예전 판의 탭 하나: 진짜 IDBFS 로 읽고, save 하면 메모리에 있는 것을 통째로 적는다
+    const oldTab = async (br) => {
+      const p = await loadPyodide(), sync = (up) => new Promise((res, rej) => p.FS.syncfs(up, (e) => (e ? rej(e) : res())));
+      globalThis.indexedDB = br.idb.factory({});
+      p.FS.mkdirTree(OLD_DB); p.FS.mount(p.FS.filesystems.IDBFS, {}, OLD_DB); await sync(true);
+      return { write(name, text, t) { p.FS.writeFile(OLD_DB + "/" + name, text); if (t) p.FS.utime(OLD_DB + "/" + name, t, t); }, remove: (name) => p.FS.unlink(OLD_DB + "/" + name), save: () => sync(false) };
+    };
+    const oldStore = (br) => { const db = br.idb.dbs.get(OLD_DB); return db ? [...db.stores.get("FILE_DATA").data.keys()].map((k) => k.slice(OLD_DB.length + 1)).sort() : []; };
+    const start = async (files, o) => {
+      const br = Object.assign(browser(), o); br.idb.dbs.delete(FILES);      // 새 저장소는 아직 없다
+      const old = await oldTab(br);
+      Object.keys(files).forEach((n) => old.write(n, files[n], T0)); await old.save();
+      return { br, old };
+    };
+    const look = async (br, f) => { const t = await open(br, { deaf: true }), out = await f(t); t.kill(); return out; };      // 새로 연 탭에서 본다
+    const get = async (t, id) => (await t.send("GET", "/api/record?id=" + id)).json;
+    const list = async (t) => (await t.send("GET", "/api/records")).json;
+    const save = (t, id, o) => t.post("/api/record/save?id=" + id, o);
+    const calm = () => sleep(400);        // 미뤄 둔 저장과 알림이 모두 끝날 때까지
+    const three = () => ({ [A + ".json"]: make(A, "가 회의"), [B + ".json"]: make(B, "나 회의"), "_folders.json": J({ folders: ["화분"] }) });
+
+    // ---- 예전 판(OLD_BUILD)이 어딘가에서 계속 돌 때: 낡은 탭, 휴대폰 앱에 든 예전 웹판, 되돌림. 새 판의 것은 아무것도 다치지 않아야 한다
+    const oldSnap = (br) => { const db = br.idb.dbs.get(OLD_DB); return db ? J([...db.stores.get("FILE_DATA").data].map(([k, v]) => [k, v.timestamp && new Date(v.timestamp).getTime(), v.mode, v.contents && Buffer.from(v.contents).toString("base64")]).sort()) : ""; };
+    const bytesOf = async (map) => { const out = {}; for (const [k, v] of map || []) out[k] = Buffer.from(await v.blob.arrayBuffer()).toString("base64"); return out; };
+    const head = (br) => { const db = br.idb.dbs.get(FILES); return (db && db.stores.get("meta").data.get("#")) || {}; };
+    const text = (br, n) => br.disk.has(n) ? new TextDecoder().decode(br.disk.get(n)) : null;
+    const tone = (seed, n = 5000) => new Blob([Uint8Array.from({ length: n }, (_, i) => (i * seed + (i >> 3)) & 255)], { type: "audio/webm" });
+    const tell = (t) => (t.web.notices ? t.web.notices() : {});
+    const D = "20261224-090000-dddddd";
+    // 진짜 쓰는 것처럼 채운 예전 저장소: 녹음이 딸린 기록 둘, 소리 없는 기록, 휴지통의 기록, 그리고 함께 쓰는 파일 모두
+    const full = async (o) => {
+      const files = Object.assign(three(), { [A + ".json"]: make(A, "가 회의", { audio: A + ".m4a", folder: "화분" }), [A + ".m4a"]: "", [D + ".json"]: make(D, "라 회의", { audio: D + ".webm", folder: "화분" }), [D + ".webm"]: "",
+        [C + ".trash.json"]: make(C, "버린 회의", { audio: C + ".m4a", trashed: Date.now() / 1000 - 86400 }), [C + ".m4a"]: "",
+        "_settings.json": J({ cloud_key: "test-key-0123456789", doc_lang: "en", ai_title: false, minutes_style: "# 회의록\n- 안건" }), "_vocab.json": J({ words: ["달빛보드", "화분"] }),
+        "_people.json": J({ people: [{ id: "p1", name: "김하늘", org: "달빛", email: "", memo: "" }] }), "_askall.json": J({ items: [] }), "_events.json": J({ events: [] }), "_voices.json": J({ voices: [] }) });
+      const s = await start(files, o);
+      s.files = files; s.names = Object.keys(files).sort();
+      s.br.oldAudio = new Map([[A, { blob: tone(3), name: "가.m4a" }], [D, { blob: tone(7, 9000), name: "라.webm" }], [C, { blob: tone(11, 700), name: "다.m4a" }], ["__inflight__", { blob: tone(5, 100), name: "x" }]]);
+      s.sound = await bytesOf(s.br.oldAudio); delete s.sound.__inflight__;
+      return s;
+    };
+    const settled = (br) => until(() => head(br).moved && head(br).moved.sounds, "old build: files and sounds are moved", 20000);
+    const rec1 = async (t, title, blob) => {      // 새로 녹음한 것 하나
+      ok((await t.fetch("/api/start?name=" + enc(title) + ".webm&lang=de&quality=fast&vocab=0&auto=none", { method: "POST", body: blob })).status === 200, title + ": starts");
+      let j; for (let i = 0; i < 400; i++) { j = (await t.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) break; await sleep(20); }
+      ok(j.status === "done", title + ": transcribed: " + J([j.status, j.error])); await t.send("POST", "/api/reset"); await calm();
+      return j.record_id;
+    };
+    const run_old = {
+      // 되돌림이나 낡은 페이지: 옮긴 뒤에 예전 판이 새로 열려서 지우고, 비우고, 고치고, 설정을 바꾼다
+      async after() {
+        const { br, files, names, sound } = await full();
+        const was = oldSnap(br);
+        let a = await open(br); await settled(br);
+        ok(J(br.disk.names()) === J(names) && names.every((n) => text(br, n) === files[n]), "old build: every file is moved, letter for letter");
+        ok(isDeepStrictEqual(await bytesOf(br.audio), sound), "old build: every kept sound is copied, byte for byte: " + J(Object.keys(await bytesOf(br.audio))));
+        ok(head(br).moved.files === names.length && head(br).moved.sounds.n === 3 && head(br).moved.sounds.bytes === 14700, "old build: the finished marker counts what was moved: " + J(head(br).moved));
+        const N = await rec1(a, "새 녹음", tone(13, 4000)), bytesN = Buffer.from(await br.audio.get(N).blob.arrayBuffer()).toString("base64");
+        ok(!br.oldAudio.has(N), "old build: a new recording is not in the old sound store, where the old build could delete it");
+        await save(a, B, { memo: "새 판에서 적은 메모" }); await calm(); a.kill();
+        a = await open(br); await calm();
+        ok(oldSnap(br) === was && br.oldAudio.size === 4, "old build: the old store is left exactly as it was, also after the second visit");
+        ok(!tell(a).old && !tell(a).storage, "old build: nothing to tell yet: " + J(tell(a))); a.kill();
+        const mine = {}; br.disk.names().forEach((n) => { mine[n] = text(br, n); });
+
+        // 예전 판이 새로 열린다. 예전 저장소가 그대로라 예전 기록이 모두 보인다
+        let old = await open(br, { old: true });
+        ok((await list(old)).records.map((x) => x.id).sort().join() === [D, A, B].sort().join() && (await list(old)).trash === 1, "old build: it still opens with the records it had");
+        await old.post("/api/record/delete?id=" + A); await old.post("/api/record/delete?id=" + D + "&forever=1"); await old.post("/api/trash/empty"); await calm();
+        await old.post("/api/settings", { ai_title: true }); await old.post("/api/vocab", { words: ["딴 낱말"] }); await old.post("/api/folders", { folders: [] }); await old.post("/api/cloud/key", { key: "" });
+        await save(old, B, { memo: "예전 판에서 적은 메모" }); await sleep(900); old.kill();
+        ok(!br.oldAudio.has(A) && !br.oldAudio.has(C) && !br.oldAudio.has(D) && oldSnap(br) !== was, "old build: it has deleted sounds and changed its own store: " + J([...br.oldAudio.keys()]));
+
+        a = await open(br); await calm();
+        ok(J(br.disk.names()) === J(Object.keys(mine).sort()) && Object.keys(mine).every((n) => text(br, n) === mine[n]), "old build: records, settings with the cloud key, folders, words, people, conversations, events and voices are all as the new build left them: " +
+          J(Object.keys(mine).filter((n) => text(br, n) !== mine[n])));
+        ok((await a.send("GET", "/api/settings")).json.cloud.has_key && (await a.send("GET", "/api/folders")).json.folders.join() === "화분" && (await get(a, A)).folder === "화분" && (await get(a, B)).memo === "새 판에서 적은 메모", "old build: and they are what the app shows");
+        ok(isDeepStrictEqual(await bytesOf(br.audio), Object.assign({}, sound, { [N]: bytesN })), "old build: every kept sound is still there, byte for byte, the new recording's too");
+        await until(() => tell(a).old, "old build: the notice");
+        ok(/예전 소리글 페이지/.test(tell(a).old) && /옮겨지지 않아요/.test(tell(a).old), "old build: says once that changes made there are not carried over: " + tell(a).old);
+        a.web.closeNotice("old"); a.kill();
+        a = await open(br); await calm();
+        ok(!tell(a).old, "old build: only once"); a.kill();
+        old = await open(br, { old: true }); await save(old, B, { memo: "또 고침" }); await sleep(900); old.kill();
+        a = await open(br); await until(() => tell(a).old, "old build: again after new changes there");
+        ok((await get(a, B)).memo === "새 판에서 적은 메모", "old build: later changes are not taken either");
+        a.web.closeNotice("old"); a.kill();
+        // (b) 예전 판이 비운 저장소에 새로 적은, 설정 하나뿐인 파일도 가져오지 않는다. 파일이 아무리 새 것이어도
+        const raw = await oldTab(br); raw.write("_settings.json", J({ theme: "dark" })); raw.write("_folders.json", J({ folders: ["딴 폴더"] })); raw.write("20270101-000000-ffffff.json", make("20270101-000000-ffffff", "예전 판의 새 기록")); await raw.save();
+        a = await open(br); await calm();
+        ok(text(br, "_settings.json") === mine["_settings.json"] && text(br, "_folders.json") === mine["_folders.json"] && !br.disk.has("20270101-000000-ffffff.json"), "old build: a newer file there is never taken, neither lists nor records"); a.kill();
+      },
+      // 새 판이 올라오는 동안 열려 있던 낡은 탭
+      async during() {
+        const { br, sound } = await full();
+        const old = await open(br, { old: true });
+        const a = await open(br); await settled(br);
+        const N = await rec1(a, "새 녹음", tone(17, 3000)); await save(a, A, { memo: "새 글" });
+        const made = (await a.post("/api/doc/start", { name: "새 문서", pages: [{ n: 1, text: "새로 넣은 글이에요." }] })).json.id; await calm();
+        ok(!tell(a).old, "old tab: open, but nothing was changed there yet");
+        await old.post("/api/record/delete?id=" + B); await old.post("/api/trash/empty"); await save(old, A, { memo: "낡은 탭의 글" }); await old.post("/api/settings", { theme: "dark" }); await sleep(900);
+        a.see(true); await until(() => tell(a).old, "old tab: noticed while both are open");
+        ok(J(Object.keys(await bytesOf(br.audio)).sort()) === J([A, C, D, N].sort()) && (await bytesOf(br.audio))[A] === sound[A], "old tab: trashing there deletes no sound here: " + J([...br.audio.keys()]));
+        const r = await look(br, async (t) => [(await get(t, A)).memo, (await get(t, B)).title, (await get(t, made)).title, (await get(t, N)).has_audio, (await t.send("GET", "/api/settings")).json.cloud.has_key]);
+        ok(J(r) === J(["새 글", "나 회의", "새 문서", true, true]), "old tab: and replaces or removes no record here: " + J(r));
+        old.kill(); a.kill();
+        // 예전 판이 막 열린 것도 안다 (하던 일의 표시를 "null" 로 적는 것은 예전 판뿐이다)
+        const b = await open(br); await calm(); b.web.closeNotice("old"); b.kill();
+        const s2 = await full(), c = await open(s2.br); await settled(s2.br);
+        const o2 = await open(s2.br, { old: true }); await until(() => tell(c).old, "old tab: noticed as soon as it opens"); o2.kill(); c.kill();
+      },
+      // 옮기는 도중에 탭이 닫히거나 자리가 모자랄 때: 예전 것은 그대로, 다음에 열면 끝까지
+      async cut() {
+        for (const steps of [3, 12, 30, 60, 120]) {
+          const { br, names, files, sound } = await full(), was = oldSnap(br), opening = open(br).catch(() => {});
+          await until(() => br.idb.dbs.has(FILES), "cut: opened"); for (let i = 0; i < steps; i++) await new Promise((res) => setImmediate(res));
+          br.tabs[0].kill(); await Promise.race([opening, sleep(50)]);
+          const half = br.disk.names().length;
+          ok((half === 0 || half === names.length) && oldSnap(br) === was, "cut (" + steps + "): the copy is there whole or not at all, and the old store untouched: " + half);
+          const a = await open(br); await settled(br);
+          ok(J(br.disk.names()) === J(names) && names.every((n) => text(br, n) === files[n]) && isDeepStrictEqual(await bytesOf(br.audio), sound) && oldSnap(br) === was, "cut (" + steps + "): the next visit finishes it"); a.kill();
+        }
+        // 다 옮겼다는 표시를 적기 전에 끊기면, 그사이 예전 탭에서 고친 것까지 옮긴다 (아직 새 판에서 고치지 않은 것만)
+        {
+          const { br, files, old } = await full();
+          let a = await open(br); await settled(br); await save(a, B, { memo: "새 판의 글" }); await calm(); a.kill();
+          const m = br.idb.dbs.get(FILES).stores.get("meta").data; m.set("#", { rev: m.get("#").rev }); m.set(A + ".json", Object.assign({}, m.get(A + ".json"), { old: true }));
+          old.write(A + ".json", files[A + ".json"].replace("가 회의", "가 회의 (고침)")); old.write(B + ".json", files[B + ".json"].replace("나 회의", "딴 제목")); await old.save();
+          a = await open(br); await settled(br);
+          ok((await get(a, A)).title === "가 회의 (고침)" && (await get(a, B)).memo === "새 판의 글" && (await get(a, B)).title === "나 회의", "cut before the marker: untouched copies follow the old store, what was edited here stays"); a.kill();
+        }
+        // 옮긴 것을 다시 읽어 보니 다르면: 다시 옮기고, 그래도 다르면 표시를 적지 않는다
+        {
+          const { br, files } = await full(), put = br.idb.dbs, spoil = (on) => { br.idb.refuse = (store, k, v) => { if (on && store === "data" && k === B + ".json") { v[3] ^= 1; } return false; }; };
+          spoil(true); let a = await open(br); await calm();
+          ok(!head(br).moved && a.file(B + ".json") === files[B + ".json"], "spoiled copy: no marker, and the page works from the old store: " + J(head(br))); a.kill();
+          spoil(false); a = await open(br); await settled(br);
+          ok(text(br, B + ".json") === files[B + ".json"], "spoiled copy: put right on the next visit"); a.kill(); void put;
+        }
+        // 자리가 모자라 하나도 옮기지 못할 때: 예전 것으로 돌아가고, 작은 고침은 저장되고, 지운 것은 되살아나지 않는다
+        for (const how of ["refuse", "full"]) {
+          const { br, names, files, sound } = await full(), was = oldSnap(br);
+          if (how === "refuse") br.idb.refuse = (store, k) => store === "data" && k === A + ".json";
+          else br.idb.full = (tx) => tx.view.get("data") && tx.view.get("data").has(A + ".json");
+          let a = await open(br); await calm();
+          ok((await list(a)).records.length === 3 && oldSnap(br) === was && !head(br).moved && /예전 기록을 새 자리에 저장하지 못했어요/.test(tell(a).storage || ""), "no room (" + how + "): runs from the old store and says so: " + J(tell(a)));
+          await save(a, B, { memo: "자리가 없을 때 적음" }); await a.post("/api/record/delete?id=" + D + "&forever=1"); await calm();
+          ok(J(br.disk.names()) === J([B + ".json"]) && JSON.parse(text(br, B + ".json")).memo === "자리가 없을 때 적음", "no room (" + how + "): a small edit still lands: " + br.disk.names()); a.kill();
+          a = await open(br); await calm();
+          ok((await get(a, B)).memo === "자리가 없을 때 적음" && (await a.send("GET", "/api/record?id=" + D)).code === 404 && (await list(a)).records.length === 2, "no room (" + how + "): the next visit has the edit, and the destroyed record stays away"); a.kill();
+          br.idb.refuse = br.idb.full = null; a = await open(br); await settled(br); await calm();
+          const left = names.filter((n) => !n.startsWith(D));
+          ok(J(br.disk.names()) === J(left) && left.every((n) => n === B + ".json" || text(br, n) === files[n]) && !tell(a).storage && oldSnap(br) === was, "no room (" + how + "): finished once there is room: " + br.disk.names());
+          delete sound[D]; ok(isDeepStrictEqual(await bytesOf(br.audio), sound), "no room (" + how + "): sounds follow, not the destroyed record's"); a.kill();
+        }
+        // 소리를 옮기다가 자리가 모자랄 때, 끊길 때, 남은 자리가 적을 때: 남은 것은 예전 데이터베이스에서 읽는다
+        for (const how of ["quota", "killed", "spare"]) {
+          const { br, sound } = await full();
+          if (how === "quota") br.sounds.refuse = (store, k) => k === C;
+          if (how === "killed") br.sounds.full = () => { br.tabs[0].kill(); return true; };
+          if (how === "spare") br.estimate = () => ({ quota: 200e6, usage: 150e6 });
+          let a = await open(br).catch(() => null); await sleep(700);
+          const n = br.audio ? br.audio.size : 0;
+          ok(head(br).moved && !head(br).moved.sounds && n < 3 && br.oldAudio.size === 4, "sounds (" + how + "): not finished: " + J([n, head(br).moved]));
+          if (how !== "killed") {
+            ok(!tell(a).storage, "sounds (" + how + "): nothing is lost, so there is no warning");
+            for (const id of [A, C, D]) ok(Buffer.from(await (await a.web.sound(id)).blob.arrayBuffer()).toString("base64") === sound[id], "sounds (" + how + "): still played: " + id);
+          }
+          if (a) a.kill(); br.sounds.refuse = br.sounds.full = br.estimate = null;
+          a = await open(br); await settled(br);
+          ok(isDeepStrictEqual(await bytesOf(br.audio), sound) && br.oldAudio.size === 4, "sounds (" + how + "): the next visit finishes it"); a.kill();
+        }
+        // 두 탭이 처음에 함께 열릴 때
+        {
+          const { br, names, files, sound } = await full(), both = await Promise.all([open(br), open(br)]); await settled(br); await calm();
+          ok(names.every((n) => text(br, n) === files[n] && both.every((t) => t.file(n) === files[n])) && isDeepStrictEqual(await bytesOf(br.audio), sound), "two tabs at once: moved once, nothing lost"); both.forEach((t) => t.kill());
+        }
+      },
+      // 예전 데이터베이스가 열리지 않을 때: 다 옮긴 뒤라면 그냥 쓴다. 아직이면 빈 목록을 보이지 않고 멈춘다
+      async broken() {
+        const { br } = await full();
+        br.idb.broken.add(OLD_DB); let t = null;
+        await open(br).then((x) => { t = x; }, () => {});
+        ok(t === null, "unreadable old store, nothing moved yet: does not start with an empty list"); br.tabs.forEach((x) => x.kill());
+        br.idb.broken.clear(); let a = await open(br); await settled(br); a.kill();
+        br.idb.broken.add(OLD_DB); br.sounds.broken.add(OLD_AUDIO); a = await open(br); await calm();
+        ok((await list(a)).records.length === 3 && !tell(a).storage && !tell(a).old, "unreadable old store after the move: the app starts as always");
+        await save(a, B, { memo: "저장됨" }); ok((await look(br, (x) => get(x, B))).memo === "저장됨", "unreadable old store after the move: and saves"); a.kill();
+      },
+      // 키 지우기: 예전 저장소에 남은 키도 지운다. 그 밖에는 예전 저장소를 고치지 않고, 바뀌었다고 알리지도 않는다
+      async key() {
+        const { br, files } = await full(), oldSet = () => JSON.parse(new TextDecoder().decode(br.idb.dbs.get(OLD_DB).stores.get("FILE_DATA").data.get(OLD_DB + "/_settings.json").contents));
+        let a = await open(br); await settled(br); const was = oldSnap(br);
+        ok((await a.post("/api/cloud/key", { key: "test-key-9876543210" })).code === 200, "key: replaced"); await calm();
+        ok(oldSnap(br) === was, "key: another key touches nothing there");
+        ok((await a.post("/api/cloud/key", { key: "" })).code === 200, "key: removed"); await calm();
+        const want = JSON.parse(files["_settings.json"]); delete want.cloud_key;
+        ok(J(oldSet()) === J(want) && !oldSnap(br).includes(Buffer.from("test-key").toString("base64").slice(0, 8)), "key: gone from the old store too, the other settings stay: " + J(oldSet())); a.kill();
+        a = await open(br); await calm(); ok(!tell(a).old && !(await a.send("GET", "/api/settings")).json.cloud.has_key, "key: and that is not taken for a change by an old page"); a.kill();
+        // 그때 예전 저장소가 열리지 않으면 다음에 다시 한다
+        const s2 = await full(); a = await open(s2.br); await settled(s2.br); s2.br.idb.broken.add(OLD_DB); await a.post("/api/cloud/key", { key: "" }); await calm(); a.kill(); s2.br.idb.broken.clear();
+        ok(oldSnap(s2.br).length > 0, "key: old store could not be opened"); a = await open(s2.br); await calm();
+        ok(!new TextDecoder().decode(s2.br.idb.dbs.get(OLD_DB).stores.get("FILE_DATA").data.get(OLD_DB + "/_settings.json").contents).includes("test-key"), "key: tried again on the next visit"); a.kill();
+      },
+      // 자리가 모자랄 때의 보통 저장: 큰 것 하나에 막히지 않고, 저장하지 못했다고 말하고, 자리가 생기면 저장한다
+      async room() {
+        for (const how of ["refuse", "full"]) {
+          const { br } = await start(three()); const a = await open(br); await calm();
+          const big = "x".repeat(6000), tooBig = (v) => v && v.length > 5000;
+          if (how === "refuse") br.idb.refuse = (store, k, v) => store === "data" && tooBig(v); else br.idb.full = (tx) => [...((tx.view.get("data") || new Map()).values())].some(tooBig);
+          ok(!tell(a).storage && await a.web.stored(A), "room (" + how + "): all is saved at first");
+          await save(a, A, { memo: big + "큰 글" }); await calm();
+          ok(!(await a.web.stored(A)) && /저장 공간이 모자라서/.test(tell(a).storage || "") && /저장하지 못했어요/.test(tell(a).storage), "room (" + how + "): said so: " + J(tell(a)));
+          await save(a, B, { memo: "작은 고침" }); await a.post("/api/folders", { folders: ["화분", "새 폴더"] }); await a.post("/api/record/delete?id=" + B); await a.post("/api/trash/restore?id=" + B); await calm();
+          ok(await a.web.stored(B) && await a.web.stored("_folders.json") && !(await a.web.stored(A)), "room (" + how + "): the page can tell what is saved and what is not");
+          let r = await look(br, async (t) => [(await get(t, A)).memo, (await get(t, B)).memo, (await t.send("GET", "/api/folders")).json.folders.length, (await list(t)).trash]);
+          ok(J(r) === J(["", "작은 고침", 2, 0]), "room (" + how + "): small edits land though the big one cannot: " + J(r));
+          a.web.closeNotice("storage"); a.see(false); await calm();
+          ok(!tell(a).storage, "room (" + how + "): closed, and not shown again for the same text");
+          await save(a, A, { memo: big + "큰 글 둘" }); await calm();
+          ok(tell(a).storage, "room (" + how + "): shown again when another edit cannot be saved");
+          br.idb.refuse = br.idb.full = null; a.see(false); await calm();
+          ok(!tell(a).storage && await a.web.stored(A), "room (" + how + "): cleared once it is saved");
+          r = await look(br, async (t) => (await get(t, A)).memo); ok(r === big + "큰 글 둘", "room (" + how + "): and the text is there"); a.kill();
+        }
+        // 휴지통으로 옮기기는 파일 둘이다: 자리가 모자라 절반만 적히는 일은 없다
+        const { br } = await start(three()); const a = await open(br); await calm();
+        br.idb.refuse = (store, k) => store === "data" && k.endsWith(".trash.json"); await a.post("/api/record/delete?id=" + A); await calm();
+        ok(br.disk.names().includes(A + ".json") && tell(a).storage, "room: a record that could not go to the trash is still there"); br.idb.refuse = null; a.see(false); await calm();
+        ok(!br.disk.names().includes(A + ".json") && br.disk.names().includes(A + ".trash.json") && !tell(a).storage, "room: and goes there later"); a.kill();
+        // 탭 사이에는 '저장했다'는 말만 오간다: 글도 이름도 키도 없다
+        const s2 = await full(); const b = await open(s2.br), c = await open(s2.br); await save(b, A, { memo: "비밀 이야기" }); await b.post("/api/cloud/key", { key: "test-key-9876543210" }); await calm();
+        ok(s2.br.said.length > 0 && s2.br.said.every((x) => J(x) === '{"saved":1}') && ![...s2.br.ls.values()].some((v) => /비밀|test-key|가 회의/.test(v)), "news: messages between tabs carry nothing but the news: " + J(s2.br.said.slice(0, 3))); b.kill(); c.kill();
+      },
+      // 마이크로 녹음한 것(live=1)은 받아쓰지 못해도 남는다: 다시 받아쓰거나, 저장하거나, 버릴 때까지. 가장 새것 하나만
+      async kept() {
+        const { br } = await start(three()); br.audio = new Map();
+        const marks = () => [...br.ls.entries()].filter(([k, v]) => /job_inflight/.test(k) && v !== "null").map(([k, v]) => [k.slice(12), JSON.parse(v)]);
+        const stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__"));
+        const b64 = async (b) => Buffer.from(await b.arrayBuffer()).toString("base64");
+        const go = (t, name, blob, more) => t.fetch("/api/start?name=" + enc(name) + "&lang=de&quality=fast&vocab=0&auto=none" + (more === undefined ? "&live=1" : more), { method: "POST", body: blob });
+        const over = async (t) => { for (let i = 0; i < 400; i++) { const j = (await t.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(20); } throw new Error("timeout: job over"); };
+        const recs = async (t) => (await t.send("GET", "/api/unfinished")).json.recs, sound = async (t, id) => { const r = await t.fetch("/api/unfinished/sound?id=" + id); return r.ok ? b64(await r.blob()) : r.status; };
+        const S = new Map(); let a = await open(br, { session: S }); a.noModel = true;
+        ok((await go(a, "첫 녹음.webm", tone(3), "&live=1&memo=" + enc("챙길 것") + "&folder=" + enc("화분"))).status === 200, "kept: starts");
+        let j = await over(a), r = await recs(a);
+        ok(j.status === "error" && j.kept === true && r.length === 1 && r[0].name === "첫 녹음.webm" && /내려받거나/.test(r[0].why) && r[0].created > 1.7e9, "kept: a recording whose model could not be downloaded is still there, with the reason: " + J([j.status, r]));
+        ok(await sound(a, r[0].id) === await b64(tone(3)) && stash().length === 1 && marks().length === 1, "kept: byte for byte, once");
+        await a.send("POST", "/api/reset"); a.noModel = false;
+        ok((await go(a, "파일.m4a", tone(5), "")).status === 200 && (await over(a)).status === "done", "kept: another transcription in the same tab"); await a.send("POST", "/api/reset"); await calm();
+        ok((await recs(a)).length === 1 && stash().length === 1 && await sound(a, r[0].id) === await b64(tone(3)), "kept: leaves it alone"); a.kill();
+        const first = r[0].id;
+        a = await open(br, { session: S, discarded: true }); await calm();
+        ok((await recs(a))[0].id === first && a.heard.length === 0, "kept: still offered on the next visit, and not started by itself");
+        // 새로 안 된 것이 생기면 그것만 남는다. 파일로 넣은 것은 남기지 않는다
+        a.noModel = true; await go(a, "둘째 녹음.webm", tone(7)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
+        ok(r.length === 1 && r[0].name === "둘째 녹음.webm" && stash().length === 1 && await sound(a, first) === 404, "kept: only the latest one: " + J([r.map((x) => x.name), stash()]));
+        await go(a, "안 된 파일.m4a", tone(9), ""); j = await over(a); await a.send("POST", "/api/reset"); await calm();
+        ok(j.kept === false && (await recs(a)).length === 1 && stash().length === 1, "kept: a file the user still has is not kept");
+        // 다른 탭에서 다시 받아쓰기: 같은 설정으로, 끝나면 기록에 소리가 딸리고 맡아 둔 것은 없어진다
+        const b = await open(br, { session: new Map() });
+        ok((await b.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200, "kept: tried again from another tab"); j = await over(b); await b.send("POST", "/api/reset"); await calm();
+        ok(j.status === "done" && b.heard[0].language === "de" && await b64(br.audio.get(j.record_id).blob) === await b64(tone(7)) && (await recs(b)).length === 0 && (await recs(a)).length === 0 && stash().length === 0 && marks().length === 0, "kept: then it is a record with its sound, and nothing is left: " + J([j.status, stash(), marks()]));
+        ok((await b.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 404, "kept: not twice");
+        // 멈춘 것도 남는다. 또 안 되면 또 남는다. 버리면 없어진다
+        a.noModel = false; a.mute = true; await go(a, "멈춘 녹음.webm", tone(11), "&live=1&folder=" + enc("화분")); await until(() => a.heard.length > 0 && marks().length === 1, "kept: running");
+        ok((await recs(a)).length === 0 && (await recs(b)).length === 0, "kept: nothing is offered while it is being transcribed");
+        await a.send("POST", "/api/cancel"); j = await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
+        ok(j.status === "cancelled" && j.kept && r.length === 1 && r[0].name === "멈춘 녹음.webm", "kept: a stopped one stays too: " + J(r));
+        await b.post("/api/folders", { folders: [] }); await calm(); a.mute = false; a.noModel = true;
+        ok((await a.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200 && (await over(a)).status === "error", "kept: tried again without its folder, which was deleted, and failed again"); await a.send("POST", "/api/reset"); r = await recs(a);
+        ok(r.length === 1 && stash().length === 1 && await sound(a, r[0].id) === await b64(tone(11)), "kept: and is still there");
+        ok((await a.send("POST", "/api/unfinished/drop?id=" + r[0].id)).code === 200 && (await recs(a)).length === 0 && stash().length === 0 && marks().length === 0, "kept: thrown away when asked");
+        // 받아쓰는 중에 탭이 죽거나 새로 고침하면: 다시 연 탭이 묻는다. 재워졌다 깬 것이면 예전처럼 스스로 다시 시작한다
+        a.noModel = false; a.mute = true; await go(a, "끊긴 녹음.webm", tone(13)); await until(() => marks().length === 1 && stash().length === 1, "kept: running again"); a.kill();
+        r = await recs(b); ok(r.length === 1 && r[0].name === "끊긴 녹음.webm" && /닫혔/.test(r[0].why), "kept: offered by another tab after a crash: " + J(r));
+        a = await open(br, { session: S, discarded: true }); ok((await over(a)).status === "done" && (await recs(a)).length === 0, "kept: a tab that slept still goes on by itself"); await a.send("POST", "/api/reset"); await calm();
+        a.mute = true; await go(a, "새로 고침.webm", tone(17)); await until(() => marks().length === 1 && stash().length === 1, "kept: running once more"); a.kill();
+        a = await open(br, { session: S }); await calm(); r = await recs(a);
+        ok(r.length === 1 && r[0].name === "새로 고침.webm" && a.heard.length === 0 && await sound(a, r[0].id) === await b64(tone(17)), "kept: after a reload it asks and starts nothing: " + J(r));
+        // 여섯 시간이 지나도 녹음은 치우지 않는다 (하나만)
+        br.ls.set("sorigul.web.job_inflight:old1", J({ q: "name=x&live=1", name: "아주 옛 녹음.webm", t: Date.now() - 9 * 3600000 })); br.audio.set("__inflight__:old1", { blob: tone(2), t: Date.now() - 9 * 3600000 });
+        br.ls.set("sorigul.web.job_inflight:" + r[0].id, J(Object.assign(JSON.parse(br.ls.get("sorigul.web.job_inflight:" + r[0].id)), { t: Date.now() - 8 * 3600000 })));
+        const c = await open(br, { session: new Map() }); await calm();
+        ok((await recs(c)).map((x) => x.name).join() === "새로 고침.webm" && stash().length === 1, "kept: the latest one stays however old, and only that: " + J([await recs(c), stash()]));
+        await c.send("POST", "/api/unfinished/drop?id=" + r[0].id); c.kill(); b.kill();
+        // 자리가 모자라 맡기지도 못하면: 이 탭이 열려 있는 동안 메모리에 있고, 닫으려 하면 브라우저가 묻는다
+        br.sounds.refuse = () => true; a.noModel = true; await go(a, "맡기지 못한 녹음.webm", tone(19)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
+        let asked = 0; a.fire("window", "beforeunload", { preventDefault: () => { asked++; } });
+        ok(r.length === 1 && await sound(a, r[0].id) === await b64(tone(19)) && marks().length === 0 && asked === 1, "kept: with no room it is in this tab only, and closing asks first: " + J([r, asked]));
+        br.audio.set("__inflight__:old2", { blob: tone(23), t: Date.now() }); br.ls.set("sorigul.web.job_inflight:old2", J({ q: "live=1", name: "앞의 것", t: Date.now(), failed: "" }));
+        br.sounds.refuse = () => [...br.audio.keys()].some((k) => k.startsWith("__inflight__")); await go(a, "자리가 난 녹음.webm", tone(29)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
+        ok(r.length === 1 && r[0].name === "자리가 난 녹음.webm" && marks().length === 1 && await b64(br.audio.get("__inflight__:" + r[0].id).blob) === await b64(tone(29)), "kept: stored after all once the one before it has made room: " + J([r, stash()]));
+        // 받아쓰기는 됐는데 소리를 보관하지 못하면: 기록은 남고, 소리는 맡아 둔 채로 저장할 수 있다
+        br.sounds.refuse = (store, k) => !k.startsWith("__inflight__"); a.noModel = false; a.mute = false;
+        ok((await a.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200, "kept: tried again"); j = await over(a); await a.send("POST", "/api/reset"); await calm(); r = await recs(a);
+        ok(j.status === "done" && r.length === 1 && /소리는 저장 공간이 모자라서 보관하지 못했어요/.test(r[0].why) && await sound(a, r[0].id) === await b64(tone(29)) && /녹음 소리를 보관하지 못했어요/.test(tell(a).storage), "kept: a sound that could not go with its record can still be saved: " + J([j.status, r, tell(a)]));
+        br.sounds.refuse = null; a.web.closeNotice("storage"); a.see(false); await calm(); ok(!tell(a).storage, "kept: the notice about the sound goes when it is closed"); a.kill();
+        ok((await look(br, list)).records.filter((x) => /녹음$|새로 고침|파일/.test(x.title)).map((x) => x.title).sort().join() === ["파일", "둘째 녹음", "끊긴 녹음", "자리가 난 녹음"].sort().join(), "kept: each finished one is a record: " + J((await look(br, list)).records.map((x) => x.title)));
+      },
+    };
+    for (const k of Object.keys(run_old)) { try { await run_old[k](); } catch (e) { ok(false, "old build (" + k + "): " + (e && e.stack || e)); } }
+
+    // 처음 쓰는 브라우저: 새 저장소도 예전 저장소도 없다
+    {
+      const br = browser(); br.idb.dbs.clear();
+      const a = await open(br); await calm();
+      ok((await list(a)).records.length === 0 && [...br.idb.dbs.keys()].join() === FILES && !br.sounds.dbs.has(OLD_AUDIO) && a.logs.every((x) => !/failed/.test(x)), "first run: an empty list, and no old database is made: " + J([[...br.idb.dbs.keys()], a.logs.filter((x) => /failed/.test(x))]));
+      const made = await a.post("/api/doc/start", { name: "첫 문서", pages: [{ n: 1, text: "처음 넣은 글이에요." }] }); await calm(); a.kill();
+      ok(made.code === 200 && (await look(br, list)).records[0].title === "첫 문서", "first run: what is made is there on the next visit");
+    }
+
+    // 예전 모양에서 옮기기: 하나도 잃지 않고, 글자 그대로
+    {
+      const files = Object.assign(three(), { [A + ".m4a"]: "", [C + ".trash.json"]: make(C, "버린 회의", { trashed: Date.now() / 1000 - 86400 }), [C + ".m4a"]: "",
+        "_settings.json": J({ cloud_key: "test-key-0123456789", doc_lang: "en" }), "_askall.json": J({ items: [] }), "_vocab.json": J({ words: ["달빛보드"] }), "쓰다 만.json.tmp": "{" });
+      const { br, old } = await start(files), names = Object.keys(files).filter((n) => !n.endsWith(".tmp")).sort();
+      ok(oldStore(br).length === names.length + 1, "move: the old layout is there: " + oldStore(br));
+      let a = await open(br);
+      ok(names.every((n) => a.file(n) === files[n]), "move: every file of the old layout is in the new tab, letter for letter");
+      ok(J((await list(a)).records.map((x) => x.title)) === '["나 회의","가 회의"]' || J((await list(a)).records.map((x) => x.title)) === '["가 회의","나 회의"]', "move: records are listed");
+      ok((await list(a)).trash === 1 && (await a.send("GET", "/api/folders")).json.folders.join() === "화분" && (await a.send("GET", "/api/settings")).json.cloud.has_key && (await a.send("GET", "/api/vocab")).json.words.join() === "달빛보드", "move: trash, folders, settings and words too");
+      ok(J(br.disk.names()) === J(names) && names.every((n) => new TextDecoder().decode(br.disk.get(n)) === files[n] && br.disk.meta(n).t === T0), "move: the new store has them with their times: " + br.disk.names());
+      const wasOld = oldSnap(br);
+      ok(oldStore(br).length === names.length + 1, "move: the old copy stays as it was, the half-written temporary file too: " + oldStore(br));
+      await save(a, A, { memo: "옮긴 뒤에 적음" });
+      ok((await a.post("/api/record/delete?id=" + B + "&forever=1")).code === 200, "move: a record is destroyed right after"); await calm();
+      a.kill();
+      let b = await open(br); await calm();
+      ok((await get(b, A)).memo === "옮긴 뒤에 적음" && (await b.send("GET", "/api/record?id=" + B)).code === 404 && (await list(b)).records.length === 1, "move: the next visit keeps the edit, and the destroyed record stays away though its old copy was still there");
+      ok(oldSnap(br) === wasOld, "move: the old copy is never cleared, not on the second visit either: " + oldStore(br));
+      b.kill();
+      // 예전 판으로 열어 둔 탭이 그 뒤에 예전 자리에 적었을 때: 한 번 다 옮긴 뒤에는 더 새 것이어도 가져오지 않는다 (목록 파일을 통째로 덮어 설정을 잃은 적이 있음)
+      old.write("_vocab.json", J({ words: ["달빛보드", "새 낱말"] })); old.write(C + ".trash.json", make(C, "버린 회의", { trashed: 5, memo: "낡음" }), T0 - 1000); await old.save();
+      ok(oldStore(br).length === names.length + 1, "move: a tab of the old version writes there again");
+      b = await open(br); await calm();
+      ok((await b.send("GET", "/api/vocab")).json.words.length === 1 && (await get(b, A)).memo === "옮긴 뒤에 적음" && (await b.send("GET", "/api/record?id=" + B)).code === 404 && b.file(C + ".trash.json") === files[C + ".trash.json"], "move: nothing of that is taken any more, however new");
+      b.kill();
+      // 저장소가 거절하면 (자리가 모자람): 기록은 보이고, 예전 것은 그대로 있고, 나중에 다시 저장한다
+      const s2 = await start(three()); s2.br.idb.refuse = () => true;
+      a = await open(s2.br);
+      ok((await list(a)).records.length === 2 && oldStore(s2.br).length === 3 && s2.br.disk.names().length === 0, "move: with no room, the records are shown and the old copy is left alone");
+      ok(a.logs.some((x) => /save to browser storage failed: QuotaExceededError/.test(x)), "move: and the refusal is in the log");
+      s2.br.idb.refuse = null; a.see(false); await calm();
+      ok(s2.br.disk.names().length === 3, "move: saved once there is room"); a.kill();
+    }
+
+    // 낡은 탭: 다른 탭이 바꾼 것을 모르는 채로 가려진다 (알림을 못 듣는 탭)
+    {
+      const { br } = await start(three());
+      const a = await open(br), b = await open(br, { deaf: true });
+      await save(a, A, { title: "새 제목", memo: "방금 받아쓴 것" });
+      const made = await a.post("/api/doc/start", { name: "새 문서", pages: [{ n: 1, text: "새로 넣은 글이에요." }] });
+      ok(made.code === 200, "stale tab: another tab saves an edit and a new record: " + J(made.json)); await calm();
+      b.see(false); await calm();        // 아무것도 하지 않은 탭
+      let r = await look(br, async (t) => [await get(t, A), (await list(t)).records.length]);
+      ok(r[0].title === "새 제목" && r[0].memo === "방금 받아쓴 것" && r[1] === 3, "stale tab: hidden without a change, it overwrites and removes nothing: " + J([r[0].title, r[1]]));
+      ok(b.file(A + ".json").includes("새 제목") && b.told.includes(A + ".json"), "stale tab: and it has taken the newer files, and told the page");
+      // 저마다 다른 기록을 고친다
+      await save(a, A, { memo: "가에 적음" }); await save(b, B, { memo: "나에 적음" }); a.see(false); b.see(false); await calm();
+      r = await look(br, async (t) => [(await get(t, A)).memo, (await get(t, B)).memo, (await list(t)).records.length]);
+      ok(J(r) === '["가에 적음","나에 적음",3]', "two tabs: edits of different records are both kept: " + J(r));
+      // 같은 기록을 차례로 고친다: 낡은 탭도 먼저 새것을 읽고 그 위에 고친다
+      await save(a, A, { title: "가에서 바꾼 제목" }); await calm(); await save(b, A, { memo: "나에서 바꾼 메모" }); await calm();
+      r = await look(br, (t) => get(t, A));
+      ok(r.title === "가에서 바꾼 제목" && r.memo === "나에서 바꾼 메모", "two tabs: one after the other on the same record, both edits are there: " + J([r.title, r.memo]));
+      // 같은 기록을 서로 모르고 거의 동시에: 나중에 저장한 쪽이 남고, 다른 것은 아무것도 잃지 않는다
+      await Promise.all([save(a, A, { memo: "먼저" }), sleep(20).then(() => save(b, A, { memo: "나중" }))]); a.see(false); await sleep(5); b.see(false); await calm();
+      r = await look(br, async (t) => [(await get(t, A)).memo, (await get(t, B)).memo, (await list(t)).records.length, (await t.send("GET", "/api/folders")).json.folders.join()]);
+      ok(J(r) === '["나중","나에 적음",3,"화분"]', "two tabs: at the same moment, the later save wins and nothing else is lost: " + J(r));
+      await Promise.all([save(b, A, { memo: "처음" }), sleep(20).then(() => save(a, A, { memo: "마지막" }))]); b.see(false); await sleep(5); a.see(false); await calm();
+      a.see(true); b.see(true); await calm();
+      ok((await look(br, (t) => get(t, A))).memo === "마지막" && a.file(A + ".json") === b.file(A + ".json"), "two tabs: and the other way round; both tabs end up with the same file");
+      a.kill(); b.kill();
+    }
+
+    // 지우기: 다른 탭이 되살리지 않는다
+    {
+      const { br } = await start(Object.assign(three(), { [A + ".json"]: make(A, "가 회의", { audio: A + ".m4a" }), [A + ".m4a"]: "", [C + ".json"]: make(C, "다 회의", { audio: C + ".m4a" }), [C + ".m4a"]: "" }));
+      br.audio = new Map([A, C].map((id) => [id, { blob: new Blob(["소리"]), name: "가.m4a" }]));
+      const a = await open(br), b = await open(br, { deaf: true });
+      await a.post("/api/record/delete?id=" + A); await a.post("/api/record/delete?id=" + B + "&forever=1"); await a.post("/api/folders", { folders: [] }); await calm();
+      b.see(false); await calm();
+      let r = await look(br, async (t) => [(await list(t)).records.map((x) => x.id), (await list(t)).trash, (await t.send("GET", "/api/record?id=" + B)).code, (await t.send("GET", "/api/folders")).json.folders.length]);
+      ok(J(r) === J([[C], 1, 404, 0]), "delete: a tab that did not know brings nothing back: " + J(r));
+      // 되살린 뒤 아주 지우기. 그사이 다른 탭은 그 기록을 고치려던 참이다
+      await a.post("/api/trash/restore?id=" + A); await calm();
+      ok((await look(br, (t) => get(t, A))).title === "가 회의" && br.audio.has(A), "delete: a restored record is back for every tab, with its sound");
+      await get(b, A);
+      await Promise.all([a.post("/api/record/delete?id=" + A + "&forever=1"), save(b, A, { memo: "모르고 고침" })]); a.see(false); await sleep(5); b.see(false); await calm();
+      r = await look(br, async (t) => [(await t.send("GET", "/api/record?id=" + A)).code, (await list(t)).records.map((x) => x.id), (await list(t)).trash]);
+      ok(J(r) === J([404, [C], 0]) && b.file(A + ".json") === null, "delete: an edit made without knowing does not bring a destroyed record back: " + J(r));
+      ok(!br.audio.has(A), "delete: its sound is gone too");
+      // 지운 탭이 다른 탭의 새 글을 못 본 채였으면 지우기를 물린다: 새 글도 소리도 남고, 휴지통에 사본이 따로 생기지 않는다
+      for (const forever of ["", "&forever=1"]) {
+        await get(b, C); await save(a, C, { memo: "새로 적은 글" + forever });
+        b.py.runPython("import sorigul as S\n(S.destroy_record if '" + forever + "' else S.trash_record)('" + C + "')");       // 저장소를 보기 전에 파이썬이 먼저 지운 셈
+        a.see(false); await sleep(5); await b.post("/api/record/delete?id=" + A); await calm();       // 없는 기록을 지우는 요청이지만, 소리를 치우는 길은 지난다
+        r = await look(br, async (t) => [(await get(t, C)).memo, (await get(t, C)).has_audio, (await list(t)).trash]);
+        ok(J(r) === J(["새로 적은 글" + forever, true, 0]) && br.audio.has(C), "delete" + forever + ": a newer text the deleting tab had not seen is kept, with its sound: " + J(r));
+      }
+      a.kill(); b.kill();
+      // 녹음 소리: 다른 탭이 막 만든 기록을 모르는 탭이 기록을 지워도 그 소리는 남는다
+      const s2 = await start(three()); s2.br.audio = new Map();
+      const c = await open(s2.br, { deaf: true }), e = await open(s2.br, { deaf: true }), now = new Date(), two = (n) => String(n).padStart(2, "0"); await calm();
+      const N = now.getFullYear() + two(now.getMonth() + 1) + two(now.getDate()) + "-" + two(now.getHours()) + two(now.getMinutes()) + two(now.getSeconds()) + "-dddddd", LOST = "20250101-000000-eeeeee";
+      [N, LOST, "__inflight__", "__inflight__:other"].forEach((k) => s2.br.audio.set(k, { blob: new Blob(["소리"]), t: Date.now() }));       // N 은 다른 탭이 소리부터 맡긴 참이고 기록은 아직 저장되기 전
+      await c.post("/api/record/delete?id=" + A + "&forever=1"); await calm();
+      ok(s2.br.audio.has(N) && !s2.br.audio.has(LOST) && s2.br.audio.has("__inflight__") && s2.br.audio.has("__inflight__:other"), "sounds: only those that surely have no record are cleared: " + [...s2.br.audio.keys()]);
+      c.kill(); e.kill();
+    }
+
+    // 알림: 다른 탭이 저장하면 바로 읽어 온다. BroadcastChannel 이 없으면 storage 이벤트로
+    for (const hears of [true, "storage"]) {
+      const { br } = await start(three(), { hears }), a = await open(br), b = await open(br);
+      a.told.length = b.told.length = 0;
+      await save(a, A, { title: "알림으로 온 제목" });
+      await until(() => /알림으로 온 제목/.test(b.file(A + ".json")), "news (" + hears + ")");
+      ok(b.told.join() === A + ".json" && a.told.length === 0, "news (" + hears + "): the other tab reads the changed file and tells its page: " + b.told);
+      const n = br.idb.writes.length; await calm();
+      ok(br.idb.writes.length === n, "news (" + hears + "): and writes nothing back");
+      await b.post("/api/record/delete?id=" + B); await until(() => a.file(B + ".json") === null && a.file(B + ".trash.json"), "news: delete");
+      ok((await list(a)).trash === 1, "news (" + hears + "): a delete arrives too");
+      a.kill(); b.kill();
+    }
+
+    // 저장하다가 탭이 죽으면 예전 것이 그대로 있거나 새것이 있다. 저장소가 답하지 않아도 화면은 멈추지 않는다
+    {
+      const { br } = await start(three());
+      let a = await open(br); await calm();
+      for (const wait of [0, 1, 2]) {
+        const was = br.disk.get(A + ".json");
+        save(a, A, { memo: "죽기 전 " + wait }).catch(() => {}); await until(() => (a.file(A + ".json") || "").includes("죽기 전 " + wait), "crash: written in the tab");
+        a.see(false); for (let i = 0; i < wait; i++) await new Promise((res) => setImmediate(res));
+        a.kill(); await sleep(20);
+        const now = new TextDecoder().decode(br.disk.get(A + ".json"));
+        ok(JSON.parse(now) && (now === new TextDecoder().decode(was) || now.includes("죽기 전 " + wait)) && br.disk.names().length === 3, "crash: the old file or the new one, never half (" + wait + ")");
+        a = await open(br);
+      }
+      const pump = br.idb._pump; br.idb._pump = () => {};
+      const t0 = Date.now(); let r = await get(a, B), first = Date.now() - t0; await save(a, B, { memo: "저장소가 멈춤" }); await get(a, B);
+      ok(r.title === "나 회의" && first >= 1900 && Date.now() - t0 < first + 1500, "storage hangs: requests wait once, not every time: " + [first, Date.now() - t0]);
+      br.idb._pump = pump; br.idb.dbs.forEach((db) => br.idb._pump(db)); await calm();
+      ok((await look(br, (t) => get(t, B))).memo === "저장소가 멈춤", "storage hangs: saved when it answers again");
+      a.kill();
+    }
+
+    // 탭을 연 채로 저장소의 것이 지워졌을 때 (브라우저의 사이트 데이터 지우기): 지운 것이 아니라 잃은 것으로 보고, 탭에 있던 것을 다시 저장한다
+    {
+      const { br } = await start(three());
+      const a = await open(br); await calm();
+      ["meta", "data"].forEach((x) => br.idb.dbs.get(FILES).stores.get(x).data.clear()); const n = br.idb.writes.length;
+      a.see(false); await calm();
+      ok(br.disk.names().length === 3 && br.idb.writes.length - n === 7, "lost store: what the open tab has is stored again, once: " + J([br.disk.names(), br.idb.writes.length - n]));
+      ok((await look(br, async (t) => (await list(t)).records.length)) === 2, "lost store: and is there for the next visit"); a.kill();
+    }
+
+    // 끝내지 못한 글의 표시: 만들던 탭이 끝낸 뒤에, 그 표시를 읽어 둔 낡은 탭이 되돌려 놓지 않는다
+    {
+      const { br } = await start({ [RID + ".json"]: record });
+      const a = await open(br, { left: 1 });
+      await a.start(ALL); await until(() => br.disk.has(DOCS_NOTE), "note: written");
+      const b = await open(br, { deaf: true });
+      ok(b.file(DOCS_NOTE) !== null, "note: the second tab has read it");
+      await a.send("POST", "/api/ai/cancel"); await until(() => !br.disk.has(DOCS_NOTE), "note: over", 9000);
+      b.see(false); await calm();
+      ok(!br.disk.has(DOCS_NOTE) && b.file(DOCS_NOTE) === null && (await look(br, (t) => t.docs())).length === 0, "note: not written back by the tab that still had it");
+      a.kill(); b.kill();
+    }
+
+    // 하던 받아쓰기의 표시와 맡아 둔 녹음: 탭마다 따로라서 다른 탭을 열거나 거기서 받아써도 남는다
+    {
+      const { br } = await start(three()); br.audio = new Map();
+      const S1 = new Map(), S2 = new Map(), sound = (n) => new Blob([new Uint8Array(n)]);
+      const marks = () => [...br.ls.entries()].filter(([k, v]) => /job_inflight/.test(k) && v !== "null").map(([k, v]) => [k.slice(12), JSON.parse(v)]);
+      const stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__"));
+      const go = (t, name, n, lang) => t.fetch("/api/start?name=" + name + "&lang=" + (lang || "de") + "&quality=fast&vocab=0&auto=none", { method: "POST", body: sound(n) });
+      const over = async (t) => {
+        for (let i = 0; i < 400; i++) { const j = (await t.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(20); }
+        throw new Error("timeout: job over");
+      };
+      let a = await open(br, { mute: true, session: S1 });
+      ok((await go(a, "a.m4a", 100)).status === 200, "jobs: the first tab transcribes"); await until(() => marks().length === 1 && stash().length === 1, "jobs: mark and stash");
+      const mine = J(marks()), box = stash()[0];
+      const b = await open(br, { session: S2 }); await calm();
+      ok(J(marks()) === mine && stash().join() === box && b.heard.length === 0, "jobs: opening a second tab leaves them alone");
+      ok((await go(b, "b.m4a", 200)).status === 200 && (await over(b)).status === "done", "jobs: the second tab transcribes on its own"); await calm();
+      ok(J(marks()) === mine && stash().join() === box && (await br.audio.get(box).blob.arrayBuffer()).byteLength === 100, "jobs: and clears only its own mark and stash");
+      a.kill();
+      const c = await open(br, { discarded: true, session: S2 }); await calm();
+      ok(c.heard.length === 0 && J(marks()) === mine && stash().join() === box, "jobs: another tab that slept does not take over the first one's job"); c.kill();
+      a = await open(br, { discarded: true, session: S1 });
+      ok((await over(a)).status === "done" && a.heard.length === 1 && a.heard[0].language === "de", "jobs: the first tab, put to sleep and woken, starts again by itself"); await calm();
+      ok(marks().length === 0 && stash().length === 0, "jobs: then nothing is left: " + J([marks(), stash()]));
+      a.kill(); b.kill();
+      // '탭 복사'로 연 탭은 번호까지 같다: 원래 탭이 일하는 동안에는 새 번호를 쓴다
+      a = await open(br, { mute: true, session: S1 }); await go(a, "c.m4a", 100); await until(() => marks().length === 1 && stash().length === 1, "copy: running");
+      const twin = await open(br, { session: new Map(S1) }), kept = J(marks()); await calm();
+      ok(J(marks()) === kept && stash().length === 1, "copy: a duplicated tab leaves the running one's mark alone");
+      await go(twin, "d.m4a", 300); await over(twin); await calm();
+      ok(J(marks()) === kept && stash().length === 1, "copy: also after a job of its own"); a.kill(); twin.kill();
+      // 닫힌 탭이 남긴 것은 다시 이어 할 수 없는 때(여섯 시간)가 지나면 다음에 여는 탭이 치운다
+      const d = await open(br, { session: new Map() }); await calm();
+      ok(stash().length === 1 && marks().length === 1, "left behind: kept while that tab may still come back"); d.kill();
+      marks().forEach(([k, v]) => br.ls.set("sorigul.web." + k, J(Object.assign(v, { t: v.t - 7 * 3600000 })))); br.audio.forEach((v, k) => { if (stash().includes(k)) v.t -= 7 * 3600000; });
+      const f = await open(br, { session: new Map() }); await calm();
+      ok(stash().length === 0 && marks().length === 0, "left behind: cleared after six hours: " + J([stash(), marks()])); f.kill();
+      // 탭마다 칸을 두기 전의 판에서 재워진 탭: 그때의 칸(이름만 있는 것)을 이어받는다
+      br.ls.set("sorigul.web.job_inflight", J({ q: "name=e.m4a&lang=de&quality=fast&vocab=0&auto=none", name: "e.m4a", t: Date.now() - 60000 })); br.audio.set("__inflight__", { blob: sound(50), name: "e.m4a" });
+      const plain = await open(br, { session: new Map() }); await calm();
+      ok(plain.heard.length === 0 && stash().length === 1 && marks().length === 1, "older version: its mark is left for the tab that slept"); plain.kill();
+      const g = await open(br, { discarded: true, session: new Map() });
+      ok((await over(g)).status === "done" && g.heard.length === 1, "older version: which takes it up"); await calm();
+      ok(stash().length === 0 && marks().length === 0, "older version: and clears it"); g.kill();
+      // 재워진 사이에 폴더 이름을 바꾸거나 폴더를 지웠어도 맡아 둔 녹음을 잃지 않는다
+      for (const [say, name, body, want] of [["renamed", "/api/folders/rename", { from: "화분", to: "화분 & 물" }, "화분 & 물"], ["deleted", "/api/folders", { folders: [] }, ""]]) {
+        const S = new Map(), h = await open(br, { mute: true, session: S }), was = say === "renamed" ? "화분" : "화분 & 물";
+        await h.fetch("/api/start?name=" + say + ".m4a&folder=" + enc(was) + "&lang=de&quality=fast&vocab=0&auto=none", { method: "POST", body: sound(70) });
+        await until(() => marks().length === 1 && stash().length === 1, "folder " + say + ": running"); h.kill();
+        const w = await open(br, { session: new Map() }); ok((await w.post(name, body)).code === 200, "folder " + say + ": in another tab"); await calm(); w.kill();
+        br.ls.delete("sorigul.web.resumes");      // 한 시간에 세 번까지만 스스로 다시 시작한다 (위에서 이미 여러 번 깼다)
+        const i = await open(br, { discarded: true, session: S }); ok((await over(i)).status === "done", "folder " + say + ": the recording is taken up again"); await calm();
+        ok((await list(i)).records.find((x) => x.title === say).folder === want, "folder " + say + ": and goes to the right place: " + J((await list(i)).records.find((x) => x.title === say).folder)); i.kill();
+      }
+      // 녹음한 기록이 셋 (b, a, d, g): 어느 탭의 것도 없어지지 않았다
+      ok((await look(br, list)).records.filter((x) => /^[a-g]$/.test(x.title)).map((x) => x.title).sort().join() === "a,b,d,e", "jobs: every finished transcription is in the list");
+    }
+  }
 }
 
 console.log(pass + " passed, " + fail + " failed");

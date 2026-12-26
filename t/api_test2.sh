@@ -172,7 +172,7 @@ check "remade summary drops its copy" "$(C "$B/api/record?id=$RID" | J 'd["trans
 echo "== quiz (퀴즈)"
 QZ="$B/api/ai/start?id=$RID&kinds=quiz"
 check "quiz bad count 400" "$(code -X POST "$QZ&n=7&model=gemma3:4b")" "400"
-check "quiz bad count text" "$(body | J 'd["error"]')" "문제 수는 5나 10 가운데에서 골라 주세요."
+check "quiz bad count text" "$(body | J 'd["error"]')" "문제 수는 5나 10, 20 가운데에서 골라 주세요."
 check "quiz unknown record 404" "$(code -X POST "$B/api/ai/start?id=20991231-000000-ffffff&kinds=quiz&n=5")" "404"
 check "record has no quiz yet" "$(C "$B/api/record?id=$RID" | J 'd["quiz"]')" "null"
 QSCRIPT=$(C "$B/api/record?id=$RID" | J 'd["script"]')
@@ -380,6 +380,36 @@ TU=$($PY -I -B "$ROOT/t/test_unfinished.py" 2>&1)
 echo "$TU" | grep -E '(FAIL|ERROR)' | head -5
 check "test_unfinished.py all passed" "$(echo "$TU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== recordings that could not be transcribed (t/test_kept_recording.py)"
+TKR=$($PY -I -B "$ROOT/t/test_kept_recording.py" 2>&1)
+echo "$TKR" | grep '^RESULT:'
+check "test_kept_recording.py all passed" "$(echo "$TKR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== nothing of other records in the file of one (t/test_export_leaks.py)"
+TEL=$($PY -I -B "$ROOT/t/test_export_leaks.py" 2>&1)
+echo "$TEL" | grep '^RESULT:'
+check "test_export_leaks.py all passed" "$(echo "$TEL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== transcribing a record again (t/test_again.py, server killed and started again)"
+TG=$($PY -I -B "$ROOT/t/test_again.py" 2>&1)
+echo "$TG" | grep -E '(FAIL|ERROR)' | head -5
+check "test_again.py all passed" "$(echo "$TG" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== languages of the recording (t/test_languages.py)"
+TL=$($PY -I -B "$ROOT/t/test_languages.py" 2>&1)
+echo "$TL" | grep -E '(FAIL|ERROR)' | head -5
+check "test_languages.py all passed" "$(echo "$TL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== own summary forms (t/test_templates.py)"
+TT=$($PY -I -B "$ROOT/t/test_templates.py" 2>&1)
+echo "$TT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_templates.py all passed" "$(echo "$TT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== documents cut off by a crash (t/test_ai_unfinished.py, server killed and started again, fake AI)"
+TAU=$($PY -I -B "$ROOT/t/test_ai_unfinished.py" 2>&1)
+echo "$TAU" | grep -E '(FAIL|ERROR)' | head -5
+check "test_ai_unfinished.py all passed" "$(echo "$TAU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== one-button AI program install (t/test_install.py)"
 IT=$($PY -I "$ROOT/t/test_install.py" 2>&1)
 echo "$IT" | grep -E '(FAIL|ERROR)' | head -5
@@ -410,10 +440,40 @@ TQA=$($PY -I -B "$ROOT/t/test_askall.py" 2>&1)
 echo "$TQA" | grep -E '(FAIL|ERROR)' | head -5
 check "test_askall.py all passed" "$(echo "$TQA" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== which records a question is read from (t/test_askall_pick.py, no AI)"
+TQP=$($PY -I -B "$ROOT/t/test_askall_pick.py" 2>&1)
+echo "$TQP" | grep -E '(FAIL|ERROR)' | head -5
+check "test_askall_pick.py all passed" "$(echo "$TQP" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== conversations of the ask panel (t/test_chats.py, fake AI, fake cloud)"
+TCH=$($PY -I -B "$ROOT/t/test_chats.py" 2>&1)
+echo "$TCH" | grep -E '(FAIL|ERROR)' | head -5
+check "test_chats.py all passed" "$(echo "$TCH" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== bookmarks on script lines (t/test_marks.py)"
 TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
 check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== files are written whole or not at all (t/test_safe_write.py, killed in the middle of a write)"
+TSW=$($PY -I -B "$ROOT/t/test_safe_write.py" 2>&1)
+echo "$TSW" | grep -E '(FAIL|ERROR)' | head -5
+check "test_safe_write.py all passed" "$(echo "$TSW" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== renaming a folder is followed everywhere (t/test_folder_rename.py)"
+TFR=$($PY -I -B "$ROOT/t/test_folder_rename.py" 2>&1)
+echo "$TFR" | grep -E '(FAIL|ERROR)' | head -5
+check "test_folder_rename.py all passed" "$(echo "$TFR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== the list reads only what changed (t/test_list_cache.py)"
+TLC=$($PY -I -B "$ROOT/t/test_list_cache.py" 2>&1)
+echo "$TLC" | grep -E '(FAIL|ERROR)' | head -5
+check "test_list_cache.py all passed" "$(echo "$TLC" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== changing the speaker of one line (t/test_line_speaker.py)"
+TLS=$($PY -I -B "$ROOT/t/test_line_speaker.py" 2>&1)
+echo "$TLS" | grep -E '(FAIL|ERROR)' | head -5
+check "test_line_speaker.py all passed" "$(echo "$TLS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== remembering voices (t/test_voices.py, fake diarizer and made-up vectors)"
 TV=$($PY -I -B "$ROOT/t/test_voices.py" 2>&1)
@@ -445,6 +505,11 @@ TS=$($PY -I -B "$ROOT/t/test_slides.py" 2>&1)
 echo "$TS" | grep -E '(FAIL|ERROR)' | head -5
 check "test_slides.py all passed" "$(echo "$TS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== quiz levels, quiz and slides from several records, speaker notes (t/test_multi_made.py, fake AI)"
+TMM=$($PY -I -B "$ROOT/t/test_multi_made.py" 2>&1)
+echo "$TMM" | grep -E '(FAIL|ERROR)' | head -5
+check "test_multi_made.py all passed" "$(echo "$TMM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== share file + record export/import (t/test_share.py)"
 TSH=$($PY -I -B "$ROOT/t/test_share.py" 2>&1)
 echo "$TSH" | tail -20
@@ -454,6 +519,11 @@ echo "== markdown file + edited script into the timed segments (t/test_export_md
 TMD=$($PY -I -B "$ROOT/t/test_export_md.py" 2>&1)
 echo "$TMD" | tail -20
 check "test_export_md.py all passed" "$(echo "$TMD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== word files (t/test_docx.py)"
+TDX=$($PY -I -B "$ROOT/t/test_docx.py" 2>&1)
+echo "$TDX" | grep -E '(FAIL|ERROR)' | head -5
+check "test_docx.py all passed" "$(echo "$TDX" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== calendar files: events in, tasks out (t/test_events.py)"
 TEV=$($PY -I -B "$ROOT/t/test_events.py" 2>&1)
@@ -465,6 +535,16 @@ TPT=$($PY -I -B "$ROOT/t/test_people_trash.py" 2>&1)
 echo "$TPT" | grep -E '(FAIL|ERROR)' | head -5
 check "test_people_trash.py all passed" "$(echo "$TPT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== finding inside the records (t/test_find.py)"
+TFD=$($PY -I -B "$ROOT/t/test_find.py" 2>&1)
+echo "$TFD" | grep -E '(FAIL|ERROR)' | head -5
+check "test_find.py all passed" "$(echo "$TFD" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== several records at once: move, star, trash, zip (t/test_batch.py, fake AI)"
+TBT=$($PY -I -B "$ROOT/t/test_batch.py" 2>&1)
+echo "$TBT" | grep -E '(FAIL|ERROR)' | head -5
+check "test_batch.py all passed" "$(echo "$TBT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== summary forms (t/test_forms.py, fake AI)"
 TF=$($PY -I -B "$ROOT/t/test_forms.py" 2>&1)
 echo "$TF" | grep -E '(FAIL|ERROR)' | head -5
@@ -474,6 +554,11 @@ echo "== memo in the prompts + AI record titles (t/test_memo_title.py, fake AI)"
 TMT=$($PY -I -B "$ROOT/t/test_memo_title.py" 2>&1)
 echo "$TMT" | grep -E "^(FAIL|ERROR):|^RESULT:" | sed 's/^/  /'
 check "test_memo_title.py all passed" "$(echo "$TMT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== reference files read with the documents (t/test_refs.py, fake AI)"
+TRF=$($PY -I -B "$ROOT/t/test_refs.py" 2>&1)
+echo "$TRF" | grep -E '(FAIL|ERROR)' | head -5
+check "test_refs.py all passed" "$(echo "$TRF" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== language of the documents (t/test_doc_lang.py, fake AI)"
 TDL=$($PY -I -B "$ROOT/t/test_doc_lang.py" 2>&1)

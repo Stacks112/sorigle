@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """책갈피 시험: 스크립트 줄에 책갈피를 켜고 끄기 (POST /api/record/mark), GET /api/record 의 marks,
-글을 고친 뒤 맞는 줄이 없어진 책갈피 버리기, 개수 한도, 잘못된 요청.
+글을 고친 뒤 맞는 줄이 없어진 책갈피 버리기, 개수 한도, 잘못된 요청. 녹음하면서 꽂은 책갈피(/api/start 의 marks)가
+그때 말하던 문단의 책갈피가 되는지 (받아쓰기가 끊겼다가 이어서 했을 때는 t/test_unfinished.py).
 
 여기 나오는 회의 글은 모두 시험하려고 지어낸 것이다.
 sorigul.py 는 임시 폴더에 복사해서 쓰므로 pkg/ 에 아무것도 남기지 않는다.
 쓰는 법: venv/bin/python -I t/test_marks.py   (끝에 "RESULT: n passed, m failed")
 """
+import io
 import json
 import os
 import shutil
@@ -18,6 +20,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +52,52 @@ def new_record(script=SCRIPT):
     s.save_record({"id": rid, "title": "t", "filename": "a.m4a", "created": time.time(), "duration": 3800,
                    "segments": [], "script": script, "docs": {}})
     return rid
+
+
+class SplitAgain(unittest.TestCase):
+    """말한 사람을 다시 나누면 문단이 새로 나뉜다. 시작 시각이 없어진 문단의 책갈피는 그때 말하고 있던 문단으로 옮겨 간다."""
+    def split(self, segs, marks, turns):
+        rid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
+        s.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
+        (s.RECORDS_DIR / (rid + ".wav")).write_bytes(b"0")
+        s.save_record({"id": rid, "title": "t", "filename": "a.wav", "created": time.time(), "duration": segs[-1]["end"], "audio": rid + ".wav",
+                       "segments": segs, "script": s.to_text(segs, timestamps=True), "docs": {}, "marks": marks})
+        self.assertEqual(s.record_marks(s.load_record(rid)), marks)          # 나누기 전에는 모두 문단의 시작이다
+        keep, s.diarize = s.diarize, lambda audio, speakers, cancel, on_progress=None: turns
+        try:
+            job = s.SpkJob(rid, "auto")
+            s.run_spk_job(job)
+        finally:
+            s.diarize = keep
+        self.assertEqual((job.status, job.error), ("done", ""))
+        rec = s.load_record(rid)
+        starts = s.script_starts(rec["script"])
+        self.assertTrue(set(rec.get("marks") or []) <= set(starts))
+        return rec, starts
+
+    def segs(self, who, step=6.0):
+        return [{"start": i * step, "end": (i + 1) * step - 0.5, "text": "화분 이야기를 %d번째로 합니다." % i, "spk": w} for i, w in enumerate(who)]
+
+    def test_a_paragraph_that_disappears(self):
+        segs = self.segs([1, 2, 1, 2, 1, 2])         # 문단 여섯: 0, 6, 12, 18, 24, 30
+        rec, starts = self.split(segs, [6, 18, 30], [(0.0, 18.0, 0), (18.0, 36.0, 1)])
+        self.assertEqual(starts, [0, 18])
+        self.assertEqual(rec["marks"], [0, 18])       # 6초의 것은 0초 문단으로, 30초의 것은 18초 문단으로 (겹치면 하나)
+
+    def test_a_paragraph_that_moves_a_little(self):
+        segs = self.segs([1, 2, 1])
+        segs[1]["start"] = 6.9
+        rec, starts = self.split(segs, [6], [(0.0, 6.5, 0), (6.5, 12.0, 1), (12.0, 18.0, 0)])
+        self.assertEqual((starts, rec["marks"]), ([0, 6, 12], [6]))
+
+    def test_new_paragraphs_in_between(self):
+        segs = self.segs([1, 1, 1, 1])
+        rec, starts = self.split(segs, [0], [(0.0, 6.0, 0), (6.0, 12.0, 1), (12.0, 18.0, 0), (18.0, 24.0, 1)])
+        self.assertEqual((starts, rec["marks"]), ([0, 6, 12, 18], [0]))
+
+    def test_without_bookmarks(self):
+        rec, _ = self.split(self.segs([1, 2, 1]), [], [(0.0, 18.0, 0)])
+        self.assertFalse(rec.get("marks"))
 
 
 class Unit(unittest.TestCase):
@@ -106,6 +155,28 @@ class Unit(unittest.TestCase):
         s.set_mark(rid, 0, False)
         s.set_mark(rid, s.MAX_MARKS * 2, True)      # 하나 끄면 다시 켤 수 있다
         self.assertEqual(len(s.load_record(rid)["marks"]), s.MAX_MARKS)
+
+
+class WhileRecording(unittest.TestCase):
+    """녹음하면서 꽂은 때(초) -> 그때 말하고 있던 문단의 시작."""
+    SEGS = [{"start": 1.4, "end": 5.0, "text": " 화분을 고르고"}, {"start": 5.2, "end": 9.0, "text": " 흙을 담아요."},
+            {"start": 20.0, "end": 30.0, "text": " 물은 아침에 줘요."}, {"start": 40.7, "end": 41.0, "text": "  "}, {"start": 50.9, "end": 60.0, "text": " 끝이에요."}]
+
+    def test_parse(self):
+        self.assertEqual(s.parse_marks(None), [])
+        self.assertEqual(s.parse_marks("12.5,65, 7,"), [12.5, 65.0, 7.0])
+        for bad in ("가", "1,-2", "nan", "inf", "360001", "1;2", ",".join(["1"] * (s.MAX_MARKS + 1))):
+            self.assertIsNone(s.parse_marks(bad), bad[:20])
+        self.assertEqual(len(s.parse_marks(",".join(["1"] * s.MAX_MARKS))), s.MAX_MARKS)
+
+    def test_snap(self):
+        for t, want in ((0, 1), (1.4, 1), (7.9, 1), (9.5, 1), (14.0, 1), (15.0, 20), (20.0, 20), (29.9, 20), (40.0, 20), (41.0, 50), (59.0, 50), (99.0, 50)):
+            self.assertEqual(s.snap_marks([t], self.SEGS), [want], t)
+        self.assertEqual(s.snap_marks([58, 3, 7, 25], self.SEGS), [1, 20, 50])       # 한 문단에 여러 번 꽂은 것은 하나
+        self.assertEqual(s.snap_marks([3], []), [])
+        # 스크립트의 줄과 늘 맞는다
+        rec = {"script": s.to_text(self.SEGS, timestamps=True), "marks": s.snap_marks([3, 25, 58], self.SEGS)}
+        self.assertEqual(s.record_marks(rec), [1, 20, 50])
 
 
 # ---------------------------------------------------------------- API 시험
@@ -203,6 +274,32 @@ class Api(unittest.TestCase):
         self.assertEqual(srv.call("GET", "/api/record?id=" + rid)[1]["marks"], [12])
         on_disk = json.loads(srv.record_file(rid).read_text(encoding="utf-8"))
         self.assertEqual(on_disk["marks"], [12])
+
+    def test_marks_made_while_recording(self):
+        """가짜 받아쓰기는 3초짜리 문장 셋마다 2.5초를 쉬므로 문단은 0초, 11.9초, 23.8초에 시작한다."""
+        srv, f = self.srv, io.BytesIO()
+        with wave.open(f, "wb") as w:
+            w.setparams((1, 2, 8000, 0, "NONE", ""))
+            w.writeframes(b"\x00\x08\x00\xf8" * (30 * 4000))
+        name = urllib.parse.quote("화분 녹음.wav")
+        for bad in ("abc", "-1", "nan"):
+            self.assertEqual(srv.call("POST", "/api/start?name=%s&quality=fast&marks=%s" % (name, bad), f.getvalue()),
+                             (400, {"error": "설정이 올바르지 않아요."}), bad)
+        got = []
+        for marks in ("&marks=" + urllib.parse.quote("14.2,2,3.5,29"), ""):
+            code, j = srv.call("POST", "/api/start?name=%s&quality=fast%s" % (name, marks), f.getvalue())
+            self.assertEqual((code, j["ok"]), (200, True))
+            for _ in range(200):
+                job = srv.call("GET", "/api/state")[1]["job"]
+                if job["status"] in ("done", "error"):
+                    break
+                time.sleep(0.05)
+            self.assertEqual(job["status"], "done")
+            rec = srv.call("GET", "/api/record?id=" + job["record_id"])[1]
+            got.append((s.script_starts(rec["script"]), rec["marks"]))
+        self.assertEqual(got, [([0, 11, 23], [0, 11, 23]), ([0, 11, 23], [])])
+        # 보통 책갈피와 똑같이 끄고 켠다
+        self.assertEqual(self.mark(job["record_id"], 11, 1)[1]["marks"], [11])
 
     def test_validation(self):
         srv, rid = self.srv, self.make()

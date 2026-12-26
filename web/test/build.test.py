@@ -49,12 +49,19 @@ with tempfile.TemporaryDirectory() as d:
     check("SORIGUL_WEB.audioUrl(" in html, "audioUrl 로 바꿈")
     check("‘받아쓴 글’ 폴더" not in html, "받아쓴 글 폴더 글귀 없음")
     check('id: "btn-folder"' not in html, "저장 폴더 열기 메뉴 없음")
-    check('<option value="auto">' not in html, "자동 언어 없음")
+    check(html.count('<option value="auto">자동으로 알아내기</option>') == 1 and html.count('["auto", "자동으로 알아내기"]') == 1, "자동으로 알아내기는 웹에도 있음 (Cohere 로 받아쓴다: sorigul_web.py 의 WHISPER_AUTO)")
+    check("S.WHISPER_AUTO = False" in (out / "sorigul_web.py").read_text(encoding="utf-8"), "웹의 Whisper 는 말하는 언어를 스스로 알아내지 못한다고 알림")
+    check("#ro-level-field, #again-level-field { display: none !important; }" in html and html.count('id="again-level-field"') == 1, "다시 받아쓰기 창의 작은 소리 키우기도 웹에서 감춤")
+    check(html.count('id="dlg-again"') == html.count('id="dlg-forms"') == 1 and html.count('class="link js-forms"') == 4, "다시 받아쓰기와 틀 관리는 설치판과 같은 창")
     check('href="/icon.ico"' not in html, "아이콘 주소")
     check("#btn-open-folder, #gone { display: none !important; }" in html, "설치판 전용 단추 감춤")
     check("#level-field, #unfinished, #set-done-sec { display: none !important; }" in html and all(html.count('id="%s"' % k) == 1 for k in ("level-field", "unfinished", "set-done-sec")),
           "작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드, 끝나면 알림 설정은 웹에서 감춤 (웹은 제 방식이 있음)")
+    check(html.count('id="kept-rec"') == html.count('id="rec-kept"') == 1 and "#kept-rec" not in html and "#rec-kept" not in html and '"&live=1"' in html, "받아쓰지 못한 녹음: 설치판과 같은 화면이 웹에서도 보임")
+    check('"sorigul-web-audio2"' in (out / "backend.js").read_text(encoding="utf-8") and 'W.stored(name)' in html, "녹음은 새 데이터베이스에, ‘저장됨’은 저장소에 들어간 뒤에")
     check("if (window.SORIGUL_WEB) return;" in html[html.index("function doneTick("):][:120], "끝났다는 알림은 웹에서 두 번 가지 않음")
+    check(html.count('id="unfinished-docs"') == html.count('id="doc-offer"') == 1 and "#unfinished-docs" not in html and "이 기기 안의 AI로 만들어요." in html,
+          "끝내지 못한 글을 이어서 만들지 묻는 곳은 웹에서도 보임")
     check((out / "app" / "sorigul.py").read_bytes() == (WEB.parent / "pkg/Sorigul/app/sorigul.py").read_bytes(), "뒷부분은 설치판 그대로")
     for name in ["index.html", "backend.js", "sorigul_web.py", "ai-worker.js", "spk-worker.js", "speakers.js",
                  "install.js", "manifest.webmanifest"]:
@@ -79,8 +86,19 @@ with tempfile.TemporaryDirectory() as d:
     check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,
           "일정 파일: 이 브라우저에만 있다고 알림")
 
+    # 묻기 판과 묶은 메뉴·창
+    check(html.count('id="ask-panel"') == html.count('id="nav-ask"') == html.count('id="btn-make-new"') == html.count('id="nav-make"') == 1, "묻기 판과 새로 만들기 메뉴가 그대로 실림")
+    note = html.split('id="run-stay">')[1].split("</span>")[0]
+    check("이 탭은 화면에 열어 두세요" in note and "창을 내려 두어도" not in html, "받아쓰는 화면: 웹에서는 탭을 열어 두어야 한다고 적음")
+    check('usual = window.SORIGUL_WEB.pickQuality({});' in html and 'usual = "accurate";' not in html, "‘기본과 다른 설정’은 웹의 기본 엔진과 견줌")
+    etc = html[html.index('{ text: "자막·기타"'):html.index('{ text: "공유", icon: "users"')]
+    check('id: "btn-srt"' in etc and "openResults" not in etc, "내보내기의 자막·기타에는 자막만 (저장 폴더가 없으므로)")
+    about = html[html.index('id="setgrp-about"'):]
+    check(about.index('id="set-install"') < about.index('id="set-about"') and html.count('id="set-install"') == 1, "휴대폰에서 앱처럼 쓰기는 설정의 화면·정보에")
+    check("body:has(> #web-work) .askp:not(.mini) .askp-foot" in html and "body:has(> .app.asking) #web-work" in html, "안내 막대가 묻기 판의 묻는 칸을 가리지 않음")
+
     # 클라우드 AI
-    check(v == "20261226a" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
+    check(v == "20261227a" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
     check(html.count('id="set-cloud"') == 1 and "키는 이 브라우저에만 저장돼요." in html and "녹음에는 브라우저 안의 AI를 쓰세요." in html and "키는 이 PC에만" not in html, "클라우드 AI: 설정과 알림의 말투")
     check('href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"' in html and 'type="password" id="cloud-key"' in html, "클라우드 AI: 키 만들기 주소와 가려진 입력 칸")
     check("generativelanguage" not in html and backend.count("cloud_base") == 1 and "generativelanguage.googleapis.com" in (out / "lib.js").read_text(encoding="utf-8"), "클라우드 AI: 보내는 곳은 lib.js 한 곳에서 정함")

@@ -2,6 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_rewrite.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-rewrite)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -64,7 +65,7 @@ function makeRecord(rid, title, extra) {
         if (/kinds=rewrite/.test(String(u))) started.push(String(u));
         return fetch(new URL(u, base), opts);
       };
-      w.confirm = () => { confirms++; return confirmAnswer; };
+      answerSure(w, () => { confirms++; return confirmAnswer; });
       w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
       Object.defineProperty(w.navigator, "clipboard", { value: { writeText: t => { w.__clip = t; return Promise.resolve(); } } });
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };

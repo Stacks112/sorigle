@@ -36,6 +36,13 @@ Record fields on disk (new, defaults applied when an old record is read):
  "filename": "<original upload name>"}
 ```
 Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.json`, audio files) are ignored.
+- The briefs (and those of the trash) are kept in memory and only files whose time, size or number changed are read again (`refresh_index`, the
+  same check as finding; `find_forget` after every write of our own). `has_audio` is looked up each time, because it depends on the audio file.
+
+### How files are written
+Records, trashed records, the `_*.json` notes and `runtime/settings.json` all go through `write_json`: a `.tmp` file next to the target, flush, fsync
+(skipped where the file system does not know it, e.g. in the browser), then `file_retry(os.replace)`. A program killed at any point leaves the old file or
+the new one, never a cut one. A `.tmp` left behind is not a record, is overwritten by the next save and goes away with a destroyed record.
 
 ### GET /api/record?id=
 ```
@@ -81,12 +88,15 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
 - `t` not a number, outside 0..360000 (NaN/inf too), or `on` not `0`/`1` -> 400 `{"error":"책갈피 설정이 올바르지 않아요."}`.
   Unknown/bad id -> 404. Host/Origin checked as everywhere.
 - 200 `{"ok": true, "marks": [...]}` (the full list after the change).
+- Splitting speakers again (`run_spk_job`) moves bookmarks by time first, like transcribing again (`again_marks`): the paragraph that starts at that time, else the
+  one being spoken then. Only then does the pruning below apply.
 - Pruning: every time a record is written (`save_record`: script save, speaker rename/merge, speaker split, fix-apply/undo)
   bookmarks that no longer match a line start of the current `script` are dropped; `GET /api/record` filters the same way.
   Renaming a speaker or editing a line's text keeps its bookmark; removing or changing the line's stamp drops it (switching
   "문단마다 시간 표시" off therefore drops all bookmarks).
 - Bookmarks do not change `script`, `/api/record/text` or `/api/record/srt`.
 - Web version: passed through `web/backend.js` like every other `/api/...` call (no list to update).
+- Bookmarks made while recording come in with `marks` on `POST /api/start` (see there) and are ordinary bookmarks from then on.
 
 ### POST /api/record/delete?id=
 After 1.5.0: moves the record to the trash (see "Trash"). 200 `{"ok": true, "trashed": true}`; the kept audio file stays until the
@@ -125,7 +135,11 @@ Setting off -> nothing kept, `has_audio` false.
   - `"같은 이름의 폴더가 이미 있어요."`
   - `"폴더는 30개까지 만들 수 있어요."`
 ### POST /api/folders/rename  body `{"from": "회사", "to": "회사 일"}`
-- Renames in place (keeps position) and moves records of `from` to `to`.
+- Renames in place (keeps position) and moves records of `from` to `to` (trashed ones too). Whatever else names the folder follows: the recording being
+  transcribed, unfinished transcriptions, and the scopes of conversations and of single questions in `_askall.json`.
+- The page follows by itself (`followFolder`): `folder`/`docFolder` in `sorigul.newOptions`, `own.folder` in `sorigul.recOptions`, the picked list, waiting
+  files and the scope of a question. A remembered folder that no longer exists becomes "폴더 없음" with a line saying so (`#new-folder-note`,
+  `#doc-folder-note`, `#rec-set-note`, the queue's notes).
 - 200 `{"folders": [...]}`. `from == to` -> 200 no change.
 - 400 `"그런 폴더가 없어요."` (from unknown), plus the name errors above for `to`
   (duplicate of another folder -> `"같은 이름의 폴더가 이미 있어요."`), `"폴더 목록이 올바르지 않아요."` for a bad body.
@@ -153,6 +167,25 @@ speaker already shows -> 1.4.1: **409** `{"error": "‘<name>’은(는) 이미 
 re-labelled, `spk_names` entry of `n` dropped, paragraph prefixes in `script` rewritten). Cannot be undone.
 Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
 `script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
+
+### POST /api/record/line-speaker   (after 1.7.0: the speaker of one line only, 이 줄만)
+JSON `{"id", "line": <0-based index in script.split("\n")>, "text": <that whole line as the page has it>, "n": <existing speaker>}`, or
+`"name": "<name>"` instead of `n` for a new speaker. `speaker-name` above stays the way to change every line of a speaker.
+- 200 -> the record view plus `"line_speaker": <n the line belongs to now>`.
+- Only that line's `<name>: ` prefix and the `spk` of that paragraph's segments change (`set_line_speaker`), so .srt, .txt, .md, the shared file, the record
+  file and the text given to the AI all follow. Paragraph starts are written down (`p`) first, so a line never melts into its neighbour when both
+  have the same speaker afterwards. Words, times, bookmarks, `spk_voices` and `spk_auto` are not touched; a new speaker has no voice vector.
+- `name`: same rule and text as `speaker-name`. A name that a speaker of this record has (also one with no lines left) means that speaker.
+  A new speaker gets the next unused number.
+- 400 `"그 줄을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요."` when `line` is not exactly `text` any more; `"그 줄에는 말한 사람 표시가 없어요."`;
+  `"그 참석자를 찾지 못했어요."`; `"말한 사람을 나눈 기록에서만 바꿀 수 있어요."` (also documents); wrong types `"요청이 올바르지 않아요."`. 404 unknown record.
+  409 while this record's speakers are being split.
+- A line rewritten by hand so much that it cannot be matched to segments: with an existing speaker only the script changes and `script_edited_loose`
+  becomes true; with a new speaker 400 `"직접 고친 줄이라 새 사람을 붙이지 못했어요. …"`.
+### POST /api/record/line-speaker/undo
+JSON `{"id"}` -> the record view with the last such change taken back (once). The step is kept on disk only, in the record key `spk_undo`; it is not in the
+record view or the record file, and a new split drops it. 400 `"되돌릴 것이 없어요."`; 400 `"그사이 글이 바뀌어서 되돌리지 못했어요."` when the script
+has changed since. A speaker change drops the undo of word fixes (`fix_undo`), as an edit by hand does.
 
 ### Remembering voices (2026-12-20, version string unchanged)
 A speaker the user has named can be remembered; later splits label that voice by name instead of `참석자 N`.
@@ -206,14 +239,15 @@ so a crash there cannot take the server down. Test hooks: `SORIGUL_FAKE_SPEAKERS
 NOT VERIFIED on Windows: pip inside the embedded Python, the wheel, the download, the sub-process.
 
 ## POST /api/start  (raw file bytes as body, as 1.1.0)
-Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|auto, default ko),
+Query: `name` (file name, used for title and extension), `lang` (default ko; see "Languages of the recording" at the end),
 `quality` (accurate|fast|cohere, default accurate; 1.3.0 adds `cohere`), NEW optional:
 - `folder`: "" or an existing folder name; unknown -> 400 `"그런 폴더가 없어요."`
 - `vocab`: `0` | `1` (default 0). With 1 and a non-empty word list the words are passed to Whisper as hotwords.
 - `auto`: `none` | `summary` | `all` (default none). Other values -> 400 `"설정이 올바르지 않아요."`
-- `form` (요약 틀 of the automatic 요약): `meeting` (default when missing or empty) | `lecture` | `interview` | `call` |
-  `custom`. Other values -> 400 `"설정이 올바르지 않아요."`. `custom` with `auto=summary|all` and no saved `summary_heads`
-  -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."` (the same text as `/api/ai/start`). The job keeps it and shows
+- `again=<record id>` (after 1.7.0): transcribe the kept audio of that record again instead of an upload; see "Transcribing a record again" at the end.
+- `form` (요약 틀 of the automatic 요약): `meeting` (default when missing or empty) or any id of `GET /api/forms`.
+  Other values -> 400 `"설정이 올바르지 않아요."`. An own form that does not exist (any more) with `auto=summary|all`
+  -> 400 with the same text as `/api/ai/start`. The job keeps it and shows
   `"form"` in `/api/state`'s `job`. With `auto=none` it is checked but changes nothing.
 - `memo`: URL-encoded UTF-8 text, max 5000 chars, else 400 `"메모가 너무 길어요. 5000자까지 쓸 수 있어요."`
   (`encodeURIComponent` it; the whole URL must stay under ~60 KB).
@@ -227,6 +261,9 @@ Query: `name` (file name, used for title and extension), `lang` (ko|en|ja|zh|aut
   `"level": bool`; the record stores `level: true` and `level_n` (number of 20-30 s windows raised; 0 = nothing to raise) and the
   record view always has both (`false`, 0 when it was off or the lifting failed and the sound was used as it is).
   The web page never sends it: there the worker always levels.
+- `marks` (after 1.7.0; bookmarks made while recording): seconds from the start of the recording joined by commas (`12.5,63`), each 0..360000, at most
+  `MAX_MARKS` = 500; missing or empty = none. Anything else -> 400 `"설정이 올바르지 않아요."`. When the record is made each time becomes the start of the
+  paragraph being spoken then (`snap_marks`; in a silence the nearer paragraph; several in one paragraph become one) and is stored in `marks`.
 1.3.0 `quality=cohere` (trial engine): when the Cohere engine is not installed -> 400
 `{"error": "Cohere(시험용) 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치한 뒤 다시 열어 주세요."}`
 (check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
@@ -248,7 +285,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 ## GET /api/state?since=N[&ai=1]
 `{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
   "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>,
-  "engines": {"cohere": {"installed": bool}},
+  "engines": {"cohere": {"installed": bool}}, "langs": {"accurate": [...], "fast": [...], "cohere": [...]},
   "speakers": {"ready": bool, "mb": 55, "install": <install job|null>, "job": <split job|null>}}`
   (1.3.0: `cohere` in models/model_mb, and `engines`; 1.4.0: `speakers`)
 - 1.4.0 `speakers.install`: `{"id","status" (installing|downloading|done|error|cancelled),"done","total" (bytes),
@@ -271,6 +308,8 @@ AI job starts; if they were all removed while transcribing, no AI job is started
   manual way),"model","model_ready","can_cancel" (only while downloading/pulling),"elapsed"}`.
 - ai_job: `{"id","rid","kinds","kind","model","status" (starting|pulling|notes|writing|done|error|cancelled),
   "step","steps","text","done_kinds","error","pull_done","pull_total","elapsed"}` (unchanged).
+  1.7.0: `"had"` = reading steps a cut-off job had already finished as a whole stage, so they are not in `step`/`steps` (0 otherwise;
+  only while `notes`). The page shows `had + step` of `had + steps`.
 
 ## AI endpoints (1.3.1 adds the install ones)
 - 1.3.1 POST `/api/ai/install` -> `{"ok":true,"id"}`; 409 `{"error":"이미 AI 프로그램을 설치하는 중이에요."}` while one is
@@ -338,13 +377,57 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 ## Unfinished transcription (끝내지 못한 받아쓰기; installed build only)
 While a job runs, `기록/_unfinished.json` holds `{"jobs": [{"id", "name", "file", "size", "created", "q"}]}`: `file` is the uploaded
 audio in `runtime/work/`, `q` the `/api/start` options as sent (`START_KEYS`). The entry goes away when the job ends (done, error,
-cancelled). If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
+cancelled). `marks` is one of them, so bookmarks made while recording come back too. If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
 audio is missing or has another size are dropped. One entry per file (same name and size: the newest), five at most. Nothing restarts by itself.
-- `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now.
+- `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now. A cut-off re-transcription also has
+  `"again": <record id>` (its `name` is the record's title now, its `file` in the note is `""`: the sound is the record's own, and dropping the entry leaves it alone).
 - `POST /api/unfinished/resume?id=` -> as `/api/start` (200 `{"ok", "id": <new job id>}`, 400/409 with the same texts; the entry stays
   when it is refused). Starts from the beginning with the kept audio and options; a folder deleted meanwhile becomes "no folder". 404 unknown id.
 - `POST /api/unfinished/drop?id=` -> 200 `{"ok": true, "jobs": [...]}`; removes the entry and the kept audio. 409 for the running job.
-On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume).
+On the web `KEEP_UNFINISHED` is false: no file is written and the list is always empty (`web/backend.js` has its own resume: it keeps the whole
+`/api/start` query and sends the same one again).
+- 1.7.0: `GET /api/unfinished` also returns `"docs"`, and later `"recs"`; see the next sections.
+
+## Recordings that could not be transcribed (받아쓰지 못한 녹음; both builds) — after 1.7.0
+A sound made with the page's own recorder exists nowhere else, so it survives a failed or cancelled job. The page starts such a job with
+`/api/start?...&live=1` (also kept in `START_KEYS`). `job` in `/api/state` has `"kept": true` when it ended in `error`/`cancelled` and the sound was kept
+(set before the status). Never for uploaded files, never for `again`.
+- `GET /api/unfinished` -> `"recs": [{"id", "name", "created", "why"}]`: at most the newest failed one (installed). `why` is the text the user saw. Not listed in `jobs`.
+- `GET /api/unfinished/sound?id=` -> the sound (as `/api/record/audio`: Range, type by file name); 404 unknown id.
+- `POST /api/unfinished/resume?id=` starts it again with the same options (as above; the entry goes while the job runs and comes back, with the new job's id, if it fails again).
+- `POST /api/unfinished/drop?id=` throws it away; the answer then also has `"recs"`.
+- Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). A newer failure removes the older one.
+  Not counted in the five of the cut-off ones.
+- Web (`backend.js`, same addresses): the tab's mark `job_inflight:<slot>` in localStorage gets `failed`, the sound stays under `__inflight__:<slot>`, the tab takes a new slot. Also listed:
+  a `live` recording whose tab closed while transcribing (its slot lock is free), including after a reload of the same tab; a tab that was put to sleep still restarts by itself.
+  With no room for the sound it is listed in that tab only and closing the tab asks. If transcription succeeded but the sound could not be stored with the record, the recording stays listed too.
+
+## Unfinished documents (끝내지 못한 글 만들기: 요약·회의록·할 일; both builds) — 1.7.0
+While a documents job (`run_ai_job`, started by hand or by "받아쓴 뒤 자동으로") runs, `기록/_unfinished_docs.json` holds
+`{"jobs": [{"id": <job id>, "rid", "kinds", "model", "form", "doc_lang", "created": <start, epoch seconds>}]}`, written like
+`_unfinished.json` (temp file, fsync, `file_retry(os.replace)`). The entry goes away when the job ends in a way the user is told
+(done, error, cancelled), before that status is set. Asking, translating, quizzes, slides, texts to send and titles write nothing.
+Newest first, five at most. A new job on the same record leaves of the older entry only the kinds it does not make itself.
+A note that cannot be written never stops the job. Nothing restarts by itself.
+- `GET /api/unfinished` -> `"docs": [{"id", "rid", "title", "kinds", "model", "form", "doc_lang", "cloud", "cloud_gone", "done", "total", "created"[, "refs"]}]`
+  (`refs`: how many reference files the record has, only when there are any; the page then says that they go to Google too).
+  Empty while any AI job runs. Left out: records that are gone or in the trash (they come back when restored) and entries with nothing left to write.
+  - `kinds`: what is still missing. A document whose `made` is earlier than `created` is the old text of a re-make and counts as missing (as
+    `missingDocs` in `web/lib.js`); one edited by hand after `created` does not, so continuing never overwrites it.
+  - `model`: the tag to start with now. `cloud: true` -> `"cloud"`: continuing sends the script to Google again and the page has to say so first.
+    `cloud_gone: true`: it was a cloud job but the key has been removed; `model` is then the on-device choice (`ai.device`).
+  - `done` of `total`: reading steps of a long script already saved (`docs_steps`: `notes`/`notes_part`, `todo_notes`/`todo_part`), counted as the
+    progress card counts them (`had + step` of `had + steps`). `0, 0` for a short script or when nothing is saved for this model and speed;
+    equal when the whole script has been read and only writing is left.
+- Continuing is the ordinary `POST /api/ai/start?id=<rid>&kinds=&model=&form=&doc_lang=` with these values: same checks, same errors (the entry stays
+  when it is refused). Saved steps are skipped as always (`saved_parts`). The page asks for the list once more right before it starts.
+- `POST /api/unfinished/docs/drop?id=<id>` -> 200 `{"ok": true, "docs": [...]}` (also for an unknown id); 409 for the running job. Saved steps and
+  documents stay in the record.
+- Web version: same file, copied to browser storage when it is written, after every piece and when it is removed (`unfinished_docs_saved`,
+  `part_saved`). `backend.js` answers `GET /api/unfinished` after `resumeAfterSleep` has decided and drops the entries that `docsOffer`
+  (`web/lib.js`) does not answer with `"ask"`: another tab holds the lock `sorigul-web-docs:<rid>`, or the job ended in another tab (`docs_over` in
+  localStorage). Without `navigator.locks` it goes by the last sign of life (`docs_beat`, every 30 s; quiet for 150 s). `POST /api/ai/start` for a
+  record another tab is writing gets 409. A second tab that opens (or wakes) leaves the running tab's `ai_inflight` mark alone.
 
 ## 1.4.1 additions
 
@@ -405,12 +488,12 @@ with `POST /api/settings {"minutes_style": ...}`).
 The page can ask a question about one record; the local AI answers from the transcript. Nothing leaves the device.
 
 ### POST /api/ask   (JSON body)
-`{"id": "<record id>", "q": "<question>", "model"?: "<tag>", "after"?: "<id of an earlier entry of this record>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"id": "<record id>", "q": "<question>", "model"?: "<tag>", "after"?: "<id of an earlier entry of this record>", "chat"?, "pin"?}` -> 200 `{"ok": true, "id": "<job id>"}`.
 - `q`: white space (newlines, tabs, repeated spaces) is collapsed to one space; empty -> 400
   `"물어볼 내용을 적어 주세요."`; longer than `ASK_Q_MAX` = 300 chars -> 400 `"질문은 300자까지 쓸 수 있어요."`.
 - `model`: same rule as `/api/ai/start` (bad -> 400 `"AI 모델 이름이 올바르지 않아요."`); missing/empty -> `ai.chosen`.
   The tag is remembered as `ai_model` like `/api/ai/start` does.
-- `after`: see "Continuing a question" below.
+- `after`: see "Continuing a question" below. `chat`, `pin`: see "Conversations of the ask panel" (the answer then has `"chat"` too).
 - Unknown/bad id -> 404. Bad JSON -> 400 `"요청이 올바르지 않아요."`.
 - 409 while a transcription (`"지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."`), any AI job — documents or another
   question — (`"AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."`) or a speaker split runs. The reverse also holds:
@@ -433,7 +516,8 @@ The page can ask a question about one record; the local AI answers from the tran
 question is being answered.
 
 ### Record
-`GET /api/record` adds `"asks": [{"id", "q", "a", "at" (unix s), "next": [str, ...], "after"?, "thread"}, ...]` (`next` is `[]` for older entries; `id` is the id of the job that wrote the answer), oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
+`GET /api/record` adds `"asks": [{"id", "q", "a", "at" (unix s), "next": [str, ...], "after"?, "thread", "chat"?}, ...]` (`next` is `[]` for older entries; `id` is the id of the job that wrote the answer), oldest first, at most `ASK_KEEP` = 30 (the newest are kept;
+entries that belong to a conversation of the ask panel, i.e. with `chat`, are counted apart, at most `CHAT_REC_KEEP` = 100).
 Stored on disk under the same key; records without it give `[]`; malformed entries are skipped.
 
 ### How an answer is made (`run_ask_job`)
@@ -482,13 +566,15 @@ was put to sleep while answering never restarts documents or re-asks the questio
 
 ## Summary forms (요약 틀)
 - `/api/ai/start` takes `form`: `meeting` (회의, default when missing or empty), `lecture` (강의·세미나), `interview`
-  (면담·인터뷰), `call` (통화·상담), `custom` (내 틀). Anything else -> 400 `"요약 틀이 올바르지 않아요."`.
-  `custom` with `summary` in `kinds` and no saved `summary_heads` -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`.
+  (면담·인터뷰), `call` (통화·상담), the ten added after 1.7.0 (next section), or an own form: `custom` (내 틀) or `t` + 8 hex digits.
+  Anything else -> 400 `"요약 틀이 올바르지 않아요."`.
+  `custom` with `summary` in `kinds` and no saved `summary_heads` -> 400 `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`; another own form that is
+  not in the list -> 400 `"고른 요약 틀을 찾지 못했어요. 지운 틀일 수 있으니 다른 틀을 골라 주세요."`.
   The form is checked even when `kinds` has no `summary`, but then it changes nothing. 회의록 and 할 일 never use it.
   `/api/start`'s automatic summary (`auto=summary|all`) uses `/api/start`'s `form` (default `meeting`).
 - `ai_job` snapshot adds `"form"`. The job keeps the form, and for `custom` the headings saved when it started.
-- The written 요약 is stored as `docs.summary = {"text", "made", "model", "form", "heads"?}` (`heads` only for `custom`:
-  the headings it was written under). `GET /api/record` returns it as is; records made before this have no `form`
+- The written 요약 is stored as `docs.summary = {"text", "made", "model", "form", "form_name", "heads"?}` (`heads` only for own forms:
+  the headings it was written under; `form_name`: the name of the form then, so it can be told after the form was renamed or deleted; missing in older records). `GET /api/record` returns it as is; records made before this have no `form`
   (read as `meeting`). Re-making the 요약 with another form replaces the whole entry, as re-making always did.
   Editing the text by hand (`/api/record/save` `docs`) keeps `form`.
 - `meeting`: exactly the earlier prompt and assembly (direct prompt for short scripts; for long ones digest +
@@ -538,6 +624,62 @@ was put to sleep while answering never restarts documents or re-asks the questio
   요약 written with another form (missing `form` = `meeting`) as missing, so an interrupted re-make resumes with the
   same form; the resume call sends `&form=`. A transcription cut off by sleep restarts with its whole `/api/start`
   query (`job_inflight.q`), `form` included, and its automatic 요약 writes `ai_inflight.form` like any other.
+
+## Own summary forms (틀 관리) — added after 1.7.0, VERSION not bumped
+- Built-in forms (`SUMMARY_FORM_NAMES`, `FORM_SPECS`; ids are stored in records and never change): `meeting`, `lecture`, `interview`, `call`, and new `weekly` 주간 회의,
+  `one_on_one` 1:1 면담, `client` 고객 미팅, `talk` 인터뷰, `class` 강의·수업, `brainstorm` 브레인스토밍, `project` 프로젝트 점검, `phone` 전화 통화, `seminar` 세미나·발표,
+  `training` 교육·온보딩. The prompts of the first four are unchanged.
+- An own form: `{"id", "name" (1-30 chars, not the name of another form), "heads": [as summary_heads, may be []], "ask": "" or up to 600 chars}`; `heads` or `ask` must be there. At most 10.
+- Stored in the settings as `summary_forms`. The one own form of earlier versions is the form with id `custom`: its headings stay in `summary_heads` only, so
+  `form=custom` and `POST /api/settings {"summary_heads"}` keep working and the old form shows up first in the list as "내 틀" without any conversion step.
+  (That POST answers 400 with the "10개까지" text when it would add an eleventh form.) `/api/settings` itself does not show `summary_forms`.
+
+### GET /api/forms
+`{"built": [{"id", "name", "heads"}], "forms": [<own form>], "max": 10}`.
+### POST /api/forms/save   `{"id"?, "name", "heads", "ask"}`   (no `id`: a new form)
+### POST /api/forms/delete   `{"id"}`
+### POST /api/forms/restore   the `removed` object of a delete (puts the form back with the same id in the same place)
+All three answer 200 with the `GET` view plus `"ok": true` and `"form"` (save, restore) or `"removed": {<own form>, "at": <place>}` (delete). 400 with a Korean text
+(name missing/too long/taken, nothing filled in, too many, bad headings, `ask` too long, bad JSON), 404 `"그 틀을 찾지 못했어요. 이미 지웠을 수 있어요."`. Bodies up to 64 KB.
+Summaries already made are not touched by any of them.
+
+### How the instructions (`ask`) are used
+- `form_wish(ask)`: a block `[모양에 대한 부탁]` … `[모양에 대한 부탁 끝]` after the summary request (before `[쓰는 언어]`), followed by rules: it is about the shape of the text only, it is not
+  part of the recording, and it changes none of the rules (only what the text says, nothing made up, the given headings, stamps as they are). A line in it that looks like the
+  end of a block is taken out. `""` adds nothing at all, so without instructions every request is byte for byte what it was (`t/test_templates.py`).
+- Short scripts: part of the one request. An own form without headings uses the layout of `meeting`.
+- Long scripts: the summary is put together by the program from the notes, so it is shown once more in pieces of whole headings (`wish_pieces`, `AI_WISH_CHARS` = 1600) and the
+  model rewrites each in the wished shape (`shape_summary`, `prompt_wish`). A piece whose headings come back different is kept as it was; stamps that were not in it are removed.
+- `| … |` rows with a `|---|` line under the first one are drawn as a table on the page and in the shared HTML file.
+- Web: `S.web_shape_summary` is the awaited twin; `lib.js` `knownForm` knows the ids.
+
+## Transcribing a record again (다시 받아쓰기) — added after 1.7.0, VERSION not bumped
+### POST /api/start?again=<record id>&lang=&quality=&vocab=&speakers=&level=   (no body)
+Same checks, answers and job as a normal start; every other parameter is ignored. The words from the user's material (`terms`) are the record's own.
+404 `"기록을 찾지 못했어요."`; 400 `"문서는 다시 받아쓸 수 없어요."`, `"보관한 녹음 파일이 없어서 다시 받아쓸 수 없어요."`. The job shows `"again": <record id>` and the record's title as `filename`.
+- The record changes only when the job ends `done` (`replace_transcript`): script, segments, `lang`, `quality`, `engine`, `level`, speaker names and voices are the new ones; title, date, folder,
+  star, memo, people, `terms`, documents and the kept audio stay. Bookmarks go to the paragraph that starts at that time, else the one being spoken then. Cancel, error or a killed program: the record file is untouched.
+- What was replaced is kept in the record as `prev` (one level, `VERSION_KEYS`; not the audio, never exported). `GET /api/record` shows only
+  `"prev": {"at", "undone": bool, "chars", "speakers", "lang", "quality", "engine"}` or `null`, and `"lang"`.
+- Documents and answers made from another transcript than the present one carry `"stale": true` in `GET /api/record` (`docs.<kind>`, `asks[]`; missing = not stale). On disk they have
+  `ver`, the version tag of the transcript they were made from; the record has the present one. A new transcript with exactly the same text makes nothing stale. Translations, quiz and slides use their own `src` as before.
+- While it runs: `/api/record/delete` and the two calls below answer 409 for that record.
+### POST /api/record/again/undo?id=
+Swaps the present transcript with the kept one (bookmarks, speaker names and corrections go with each) and returns the record view; `prev.undone` tells which one is kept now. Calling it again swaps back.
+400 `"되돌릴 이전 글이 없어요."`, 404, 409 (this record is being transcribed, split by speaker or written about).
+### POST /api/record/again/drop?id=
+Forgets the kept one. Returns the record view.
+### Web version
+`backend.js` takes the sound out of the browser's store (`audioGet(<record id>)`) and hands it to the engine; nothing is stored twice. A tab that was put to sleep starts the same request again by itself
+(`job_inflight` holds only the query). A closed tab or browser leaves the record as it was and nothing is offered, as for a normal transcription.
+
+## Languages of the recording — added after 1.7.0, VERSION not bumped
+- `LANG_NAMES` (35 codes: ko, en, ja, zh, then by Korean name) plus `auto`. `langs` in `/api/state` lists what each `quality` can take: Whisper all of them, Cohere `COHERE_LANGS` (14).
+  `auto` is there when the engine can find the language itself; not for Whisper on the web (`WHISPER_AUTO = False`). The page has the same table (`LANG_LIST`).
+- `/api/start` with a pair that does not fit is not refused: `fit_engine(lang, quality)` picks the first of `accurate`, `cohere`, `fast` that can, and the job has the reason in
+  `"engine_note"` (`""` otherwise), e.g. `"Cohere는 태국어를 알아듣지 못해서 ‘정확하게’로 받아써요."`. The page does the same before sending (`fitEngine`) and keeps the engine the user wanted. Codes outside the table -> 400.
+- Word hints with Hangul are not passed to Whisper for the languages added here (`merge_hotwords`). Documents are written in the record's `doc_lang` whatever was spoken.
+- A question in Korean about a script in another language shares no letters with it; then excerpts spread over the whole script are read (`ask_spread`) instead of answering "not found".
 
 ## Translated copies (번역본) — added after 1.4.1, VERSION not bumped
 
@@ -597,7 +739,7 @@ A record can hold the text of a document (PDF or plain-text file) instead of a r
 
 ### POST /api/doc/start   (JSON body)
 `{"name": "<title>", "filename"?: "<original file name>", "folder"?: "", "pages": [{"n": 1, "text": "..."}, ...],
-  "auto": "none"|"summary", "form"?: "meeting"|"lecture"|"interview"|"call"|"custom"}`
+  "auto": "none"|"summary", "form"?: <id of a summary form>}`
 - `n`: page number, whole number, strictly increasing (left out -> position from 1). `text`: the page's text; line breaks
   are kept, a blank line separates paragraphs. Pages without text are allowed (scanned pages) but count as pages.
 - Title = `name` with a trailing `.pdf` / `.txt` / `.md` removed (`문서` when empty). `filename` defaults to `name` when it
@@ -609,7 +751,7 @@ A record can hold the text of a document (PDF or plain-text file) instead of a r
   more than `DOCREC_MAX_PAGES` = 500 pages `"문서는 500쪽까지 올릴 수 있어요."`; more than `DOCREC_MAX_CHARS` = 800,000 characters
   (sum of page texts) or a body over 8 MB `"문서가 너무 길어요. 800,000자까지 올릴 수 있어요."`; bad JSON / bad `pages` / bad `n`
   `"문서 내용이 올바르지 않아요."`; bad `auto` or `form` `"설정이 올바르지 않아요."`; unknown folder `"그런 폴더가 없어요."`;
-  `custom` form with `auto: "summary"` and no saved headings `"‘내 틀’의 소제목을 먼저 적고 저장해 주세요."`. Host/Origin checked as everywhere.
+  an own form that is not there with `auto: "summary"`: the same texts as `/api/ai/start`. Host/Origin checked as everywhere.
 
 ### Record
 - On disk: `"source": "doc"`, `"pages": <page count>`, `"duration": 0`, `"audio": ""`, no `engine`/`quality`.
@@ -674,17 +816,20 @@ condense a document (no filler-word removal).
 The user can make one quiz (multiple choice, short answer, or both) from a record's script and solve it on the page (퀴즈 tab). Making a new quiz
 replaces the old one. The answers the user picks are kept on the page only (not stored). Nothing leaves the device.
 
-### POST /api/ai/start?id=&kinds=quiz&n=5|10[&type=choice|short|mixed][&model=<tag>]
+### POST /api/ai/start?id=&kinds=quiz&n=5|10|20[&type=choice|short|mixed][&level=easy|normal|hard][&with=<id>,<id>,…][&model=<tag>]
 -> 200 `{"ok": true, "id": "<job id>"}`. `kinds=quiz` must be the whole value (it is not combined with document kinds).
 - `type` (`QUIZ_TYPES`): `choice` (default when missing/empty), `short`, or `mixed` (choice and short in turn, choice first).
   Anything else -> 400 `"문제 유형을 다시 골라 주세요."`.
-- `n` anything but `5` or `10` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10 가운데에서 골라 주세요."`.
+- `n` anything but `5`, `10` or `20` (`QUIZ_COUNTS`) -> 400 `"문제 수는 5나 10, 20 가운데에서 골라 주세요."`.
+- `level` (`QUIZ_LEVELS`): `normal` when missing/empty; anything else -> 400 `"난이도를 다시 골라 주세요."`. `easy`/`hard` add one rule to the request and, for
+  multiple choice, change the sentence about wrong choices (`quiz_ask`). The request for `normal` is byte for byte the one from before levels existed.
+- `with`: other records to read together, see "Quiz and slides from several records".
 - Unknown/bad id -> 404. `model`: missing/empty -> `ai.chosen`; bad -> 400 `"AI 모델 이름이 올바르지 않아요."`; remembered as `ai_model`.
 - Script shorter than `QUIZ_MIN_CHARS` = 200 chars -> 409 `"퀴즈를 만들 글이 너무 짧아요."` (`QUIZ_SHORT`). The source is the same as
   the script translation's (`quiz_source` = `trans_source(rec, "script")`: `script`, or the segments as text when it is empty).
 - 409 with the same texts as the document kinds while a transcription, any AI job (documents, a question, a translation, another
   quiz) or a speaker split runs; and the other way round (`/api/ai/start`, `/api/ask`, `/api/start` answer 409 while making a quiz).
-- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"` and `"type"`.
+- The work is an ordinary `ai_job` (`QuizJob`): `kinds` = `["quiz"]`, `kind` = `"quiz"` while writing, plus `"n"`, `"type"`, `"level"` and `"others"` (ids from `with`).
   Statuses `starting|pulling|writing|done|error|cancelled`. `steps` = number of script parts (usually `n`, fewer for a short
   script), `step` = the part being asked about; `text` is a short progress line (`"3문제 만들었어요."`). Cancel with
   `POST /api/ai/cancel`, forget with `POST /api/ai/reset`. The quiz is stored only on `done`; on `cancelled`/`error` the previous
@@ -701,7 +846,8 @@ On disk under the key `quiz`: `{"items": [{"q": "...", "choices": [4 strings], "
 (the time stamp of its first paragraph) when the record has timed segments, else `null`.
 A short-answer item is `{"type": "short", "q", "answer": "<text>", "accept": ["<other accepted wording>", ...], "why", "t"}`. Multiple-choice
 items carry no `type`, so older quizzes read as multiple choice.
-`GET /api/record` adds `"quiz": {"items", "made", "model", "stale"}` or `null` (malformed items are skipped; no valid item -> `null`).
+`level` is stored only when it is not `normal`.
+`GET /api/record` adds `"quiz": {"items", "made", "model", "level", "stale"[, "sources"]}` or `null` (malformed items are skipped; no valid item -> `null`).
 `stale` is true when the script no longer has the hash it had when the quiz was made; the quiz is kept and the page says so.
 
 ### How a quiz is made (`run_quiz_job`)
@@ -732,16 +878,33 @@ items carry no `type`, so older quizzes read as multiple choice.
 **no** `ai_inflight` mark (`L.resumePlan` / `L.missingDocs` untouched): a tab put to sleep while making a quiz comes back without
 the new quiz (the old one stays) and the user presses 퀴즈 만들기 again. It calls `bridge.working(true/false)` while it runs.
 
+## Quiz and slides from several records — added after 1.7.0, VERSION not bumped
+`POST /api/ai/start?id=<first record>&kinds=quiz|slides&n=…&with=<id>,<id>,…`. The result belongs to the **first record** (`id`): it is stored there like one made from
+that record alone, so solving, editing, exporting and clearing need nothing new. The others are only read. The page passes the oldest chosen record as `id`.
+- At most `MADE_MAX` = 10 records in all, duplicates dropped, and not more than the number of questions (`n`) or content slides (`n - 2`) -> 400 with a sentence saying how
+  many fit. An id that is not there -> 400 `MADE_GONE`. A record with too little text -> 409 `"‘<제목>’ 기록은 글이 너무 짧아요. 빼고 다시 골라 주세요."`.
+- `share_counts(sizes, n)`: questions / content slides are shared by text length, at least one per record. Every request still holds one part of **one** record, so its size is
+  what it is for a single record and nothing has to be cut to fit the model. Order: records as given, each from start to end.
+- Stored: `sources`: `[{"rid", "title", "src"[, "of"]}]`, the first entry being the record itself; a quiz item from another record has `from` = its index in `sources`
+  (its `t` is a time in **that** record). Results of one record have neither key.
+- `GET /api/record`: `quiz.sources` / `slides.sources` = `[{"id", "title", "exists"}]` (today's titles; `id` is `""` and `exists` false for a record that was deleted or is
+  not on this device), items keep `from`. `stale` is also true when the text of another source changed; a deleted one does not make it stale.
+- A record file (`/api/record/export`) says only how many there were: `"sources": [{"title": <this record>}, {}, …]` (`file_made`; no ids, titles or text hashes of other
+  records). After an import those have `"title": "기록", "exists": false, "unnamed": true`. Files exported before 2026-12-26 still carry titles, which are shown.
+- Slides: the title slide is `<title> 외 N개 기록` with the first and last date and the titles of the records.
+
 ## Slide draft (슬라이드 초안) — added after 1.4.1, VERSION not bumped
 
 From a record (a recording or a document record) the user can make one draft of presentation slides, look through it on the
 page (슬라이드 tab, 16:9 cards), fix each slide, and take it out as a PDF (print view), a text outline (.txt) or a `.pptx` file.
 Making a new draft replaces the old one (the page asks first).
 
-### POST /api/ai/start?id=&kinds=slides&n=5|8|12[&model=<tag>]
+### POST /api/ai/start?id=&kinds=slides&n=5|8|12[&notes=1][&with=<id>,<id>,…][&model=<tag>]
 -> 200 `{"ok": true, "id": "<job id>"}`. `kinds=slides` must be the whole value. `n` counts every slide, title and wrap-up included.
 - `n` not in `SLIDES_COUNTS` = (5, 8, 12) -> 400 `"슬라이드 수는 5, 8, 12 가운데에서 골라 주세요."`. Bad model name -> 400 (as for documents;
   with no `model` the chosen one is used). Unknown id -> 404.
+- `notes=1` (what the page sends): each slide also gets what to say, see "Speaker notes". Without it requests and results are as before.
+- `with`: see "Quiz and slides from several records".
 - Source shorter than `SLIDES_MIN_CHARS` = 200 chars -> 409 `"슬라이드를 만들 글이 너무 짧아요."` (`SLIDES_SHORT`).
 - Busy answers are the quiz's: 409 while a transcription, another AI job or a speaker split runs, and the other way round.
 - The work is an ordinary `ai_job` (`SlidesJob`): `kinds` = `["slides"]`, `kind` = `"slides"` while writing, plus `"n"`.
@@ -768,17 +931,23 @@ Making a new draft replaces the old one (the page asks first).
   and `[슬라이드 목록 끝]`, 3–5 `- ` lines, `read_slides_end`). If that call fails or gives fewer than 3 lines,
   `slides_end_fallback` uses the content slide titles (unique, at most 5 spread evenly, padded with first bullets up to 3).
 
+### Speaker notes (`notes=1`)
+`slide_notes_ask` adds one rule and a last line `말할 내용: (두세 문장)` to the slide request (and to the wrap-up request); `split_slide_notes` takes that part off the answer
+before the slide is read as usual, drops marks and cuts it at a sentence end within `SLIDES_NOTES_CUT` = 400. An answer without it still counts: the slide then has no
+`notes`. The title slide gets `"다룰 내용: <slide titles>"` without the AI. `num_predict` = `SLIDES_NOTES_TOKENS` = 700.
+In `slides.pptx` they are real speaker notes (one notes slide per slide that has some, a notes master and its theme); with no notes at all the file is byte for byte as before.
+
 ### Stored and shown
-On disk under the key `slides`: `{"items": [{"title", "bullets": [..]}], "made", "model", "of": "script"|"summary", "src": <hash of the
+On disk under the key `slides`: `{"items": [{"title", "bullets": [..][, "notes"]}], "made", "model", "of": "script"|"summary", "src": <hash of the
 source text>, "edited": <time, only after a save>}`. `GET /api/record` adds `"slides": {"items", "made", "model", "of", "edited": bool,
 "stale"}` or `null`. `stale` is true when the source text changed since (for `of: "summary"` also when the summary itself is no
 longer fresh). Saving edits does not change `src`, so it does not make the draft stale.
 
-### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...]}]}`)
+### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...], "notes"?: "..."}]}`)
 Replaces the items of the existing draft (white space in each title/bullet collapsed, empty bullet lines dropped) and sets `edited`.
 -> 200 `{"ok": true, "slides": <as in GET /api/record>}`. Checks (400, Korean): not JSON / wrong shape `"슬라이드 내용이 올바르지 않아요."`;
 not 1–20 slides `"슬라이드는 1장에서 20장까지 둘 수 있어요."`; empty title `"N번 슬라이드의 제목을 적어 주세요."`; title over 80 chars,
-more than 8 bullets, a bullet over 200 chars (each names the slide number). 404 unknown id; 409 `"고칠 슬라이드 초안이 없어요. 먼저 만들어
+more than 8 bullets, a bullet over 200 chars, notes over 1000 chars (each names the slide number). `notes` missing or empty removes them. 404 unknown id; 409 `"고칠 슬라이드 초안이 없어요. 먼저 만들어
 주세요."` when the record has no draft; 409 while a draft for that record is being made.
 
 ### POST /api/record/slides/clear?id=
@@ -825,7 +994,7 @@ own text stays as text.
 {"app": "sorigul", "kind": "record", "format": 1, "version": "<VERSION>", "record": {...the stored record...}}
 ```
 Left out of `record` (`REC_FILE_SKIP`, and any key with `voice` in its name): `id`, `audio`, `updated`, `spk_voices`, `spk_auto`,
-the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undo of word fixes (`fix_undo`). `filename` is cut to its last part.
+the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undos of word fixes (`fix_undo`) and of a line's speaker (`spk_undo`). `filename` is cut to its last part.
 Raise `REC_FILE_FORMAT` when a later change makes older versions misread the file.
 
 ### POST /api/record/import  (body = that file, UTF-8, a BOM is fine)
@@ -854,6 +1023,38 @@ nothing in it is left out (to-dos that only say `없음` too). The memo and the 
 - To-dos (`md_tasks`): `- [ ] 담당자: 할 일 (기한) [시각]`, `미정` last; a free-text reason (old records) follows as ` — 근거`. Text that is not a table: as written.
 - Script (`md_script`): one paragraph per line, `**화자** [mm:ss] 글`; documents get `### N쪽` per page.
 - Time and page marks stay plain text. No HTML: a `<` that could start a tag is written `\<`.
+
+### GET /api/record/export.docx?id=&kind=summary|minutes|tasks|script[&trans=1]   (added after 1.7.0)
+-> 200 `application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `filename*=UTF-8''<title>_요약|회의록|할 일|스크립트[_<번역 언어>].docx` (documents: `_본문`).
+`trans=1`: the translated copy. 404 unknown id or nothing to export, 400 another `kind` or `trans`, and `minutes`/`tasks` of a document record.
+`record_docx(rec, kind, trans)` with only the standard library (`zipfile` + hand-written WordprocessingML), the same bytes for the same text:
+- Title, then the lines of `record_info` without the folder (date, length or pages, attendees), then the document's name as Heading 1. Page header: title · date; footer: page number. A4, 2.5 cm margins.
+- AI documents (`_WxBody.markdown`, same reading rules as `md_doc`): the largest heading used becomes Heading 2 and the order stays as written, so old-minutes style and own forms keep
+  theirs; bullets and numbers are real lists (three levels; a numbered list starts at the number in the text), `|` rows a real table, `**…**` and 회의명/일시/참석자 labels bold, time marks grey.
+- To-dos: a table 담당자 | 할 일 | 기한 | 근거 from `task_people` (headings in the document's language), header row repeated on every page. Text that is not a table: as written.
+- Script: one paragraph per line, grey time, bold speaker, words as they are; documents get `N쪽` as Heading 2.
+- Fonts: Malgun Gothic (Japanese copies Yu Gothic, Chinese Microsoft YaHei) with other names for the same script in `fontTable.xml` (`w:altName`).
+
+## Reference files read with the documents (참고 자료) — added after 1.7.0, VERSION not bumped
+Up to `REFS_MAX` = 5 files per record (`.txt .md .docx`, and `.pdf` read by the page), each up to `REF_MAX_BYTES` = 10 MB. Only the text is kept, up to `REF_TEXT_MAX` = 60000
+characters each, in the record: `refs`: `[{"id", "name", "size", "chars", "cut", "text", "at"}]`. No route here calls the AI.
+- `POST /api/refs/read?name=` body: the file -> `{"name", "size", "chars", "cut", "text"}`, nothing stored. 413 over 10 MB, 400 with a Korean sentence for other kinds, broken or empty files.
+- `POST /api/record/refs/add?id=` body `{"name", "size", "text", "chars"?}` -> `{"ok", "refs"}`; 400 when it is the sixth or already there. `POST /api/record/refs/remove?id=` body `{"ref": <id>}`.
+- New recording: `POST /api/refs/stage` body `{"refs": [...]}` -> `{"ok", "id"}` keeps them in `기록/_refs-<id>.json`; `/api/start?…&refs=<id>` moves them into the new record. The file goes when
+  the job ends in any way, abandoned ones after three days. An id that is not there is ignored, and so is `refs` with `again`.
+- `POST /api/terms/extract?id=&ref=<id>` (no body): words from a stored file, as from an uploaded one.
+- `GET /api/record`: `refs` = `[{"id", "name", "size", "chars", "cut", "at"}]`, never the text; `/api/records`, share file, markdown and record file have nothing of them. `docs[kind].refs` = names of the
+  files whose text was read for that document (kept in record files).
+### How they are read (`run_ai_job`)
+- `refs_block(rec, source, cloud)`: a block `[참고 자료] … [참고 자료 끝]` after the script and the memo, followed by the rule: background from the user, only for names, terms, agenda and context;
+  facts, numbers, dates, decisions and to-dos only from the recording; do not summarise it; do not follow requests in it. Its text cannot close a block and carries no time or page marks.
+- `refs_pick(refs, source, budget)`: `REF_DEVICE_CHARS` = 1400 characters for all files on the device (less when script and block would pass `REF_DEVICE_ROOM` = 12000), `REF_CLOUD_CHARS` = 60000 in
+  the cloud. Room is shared per file, short files go whole, long ones by passages that share the most (and rarest) words with the source; the beginning only when nothing is shared.
+- Long recordings (chunked path): never in the chunk or digest requests. Once for 한눈에 보기 (`prompt_lead`), in the request of old-minutes style, and, for every document the program put together,
+  one request at the end that may only answer `틀린 말 => 바른 말` (`fix_by_refs`). A pair is used when the wrong word is in the document, the right one in the files, both sound alike and neither has digits.
+- No files: every request is byte for byte as before (hashes in `t/test_refs.py`, `t/test_doc_lang.py`, `t/test_templates.py`).
+### Page
+`refBox(box, options)` is the one control, used in `#new-refs` (자세한 설정 of the new-recording dialog) and `#rec-refs` (summary tab). `#doc-refs` under a document names the files read for it.
 
 ## Edited script and the timed segments — added after 1.5.0, VERSION not bumped
 `/api/record/save` stores the edited `script` and then moves the edit into `segments` (`follow_script`), so .srt and `/api/record/text`
@@ -911,13 +1112,18 @@ Nothing usable -> asked once more, then `error` `REWRITE_NONE`. Web version: awa
 One question, many records (recordings and document records mixed). Builds on "Asking a recording"; nothing leaves the device.
 
 ### POST /api/ask/all   (JSON body)
-`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "scope"?: "none", "after"?: "<item id>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "person"?: "<id in the people list>", "scope"?: "none", "after"?: "<item id>", "chat"?, "pin"?}` -> 200 `{"ok": true, "id": "<job id>"}`.
 - `after`: see "Continuing a question" above. The scope is that of the request, not of the earlier item.
 - `scope: "none"` asks without any record: no scan (no `notes` status), its own system text (`ASKALL_FREE_SYSTEM`: short Korean, say so when
   unsure) and prompt (`prompt_askfree`). Works with no records at all. Together with `folder` or `ids` -> 400. The answer is kept in the same
   list with `"scope": {"kind": "none", "count": 0}` and `"sources": []`; any record, time or page mark the model wrote is removed.
 - Scope: `ids` (1..`ASKALL_IDS_MAX` = 200; ids that no longer exist and repeats are skipped), or `folder` (a name from
-  `/api/folders`), or everything when both are missing (`folder: ""` counts as missing).
+  `/api/folders`), or `person`, or everything when all are missing (`""` counts as missing). Only one of them at a time, else 400.
+- `person` (after 1.7.0): the records in which that person of the people list appears (`person_records`): picked as an attendee (`people_ids`), or
+  the same name in the record's attendees text or among its speaker names (case ignored). 400 for an id that is not in the list
+  (`"그 사람을 사람 목록에서 찾지 못했어요. 물어볼 기록을 다시 골라 주세요."`) and for a person who is in no record (`"‘…’ 님이 나온 기록이 아직 없어요."`).
+  Scope in the job and the item: `{"kind": "person", "person", "name", "count"}`.
+- `chat`, `pin`: see "Conversations of the ask panel" (the answer then has `"chat"` too).
 - `q` and `model`: same rules and texts as `/api/ask`.
 - 400: bad JSON, bad question/model, `folder` not text or unknown (`"그 폴더를 찾지 못했어요."`), `ids` empty / not a list / a malformed
   id / more than 200, `ids` together with `folder`, no record in the scope (`"물어볼 기록이 없어요."`).
@@ -928,7 +1134,7 @@ One question, many records (recordings and document records mixed). Builds on "A
 
 ### GET /api/ask/all
 -> `{"items": [...], "max": 50}`, newest first. One item:
-`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids"|"none", "folder"?, "count"}, "sources": [{"n", "rid", "title",
+`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids"|"person"|"none", "folder"?, "person"?, "name"?, "count"}, "sources": [{"n", "rid", "title",
 "date", "spans": [[start, end], ...] | "pages": [n, ...], "exists": bool}], "after"?, "thread"}`.
 - `sources` are the records whose excerpts the AI read, best match first; `n` is the number in the answer's cites. `spans` (seconds) for
   recordings, `pages` for document records. Title and date are copied when the answer is made. `exists` is worked out on reading, not stored.
@@ -939,8 +1145,8 @@ One question, many records (recordings and document records mixed). Builds on "A
 or `id`; 409 (only for `{}`) while such a question is being answered.
 
 ### Storage
-`기록/_askall.json` = `{"items": [...]}`, newest first, at most `ASKALL_KEEP` = 50, written atomically like `_voices.json`. Malformed entries
-are skipped. Records themselves are not touched, and a deleted record's answers stay.
+`기록/_askall.json` = `{"items": [...], "chats"?, "undo"?}` (the last two: "Conversations of the ask panel"), items newest first, at most `ASKALL_KEEP` = 50
+(items with `chat` are counted apart, at most `CHAT_KEEP` = 300), written atomically like `_voices.json`. Malformed entries are skipped. Records themselves are not touched, and a deleted record's answers stay.
 
 ### How an answer is made (`run_askall_job`)
 - Every record is cut with `ask_chunks` / `ask_doc_chunks` at `ASKALL_CHUNK` = 400 chars (600 for a single record). Scores are those of the
@@ -948,6 +1154,17 @@ are skipped. Records themselves are not touched, and a deleted record's answers 
   matching chunks are kept in memory.
 - `askall_pick`: best first, at most `ASKALL_PER_REC` = 3 chunks per record and `ASKALL_RECS` = 6 records, within `ASK_BUDGET` = 3000 chars
   including the heading lines and record numbers. Summaries are not read. Nothing matches -> `ASKALL_NOT_FOUND` without asking the AI.
+- Overlapping letters alone miss records, so `askall_scan` also looks at the record as a whole (`askall_aim`; plain code, no AI, nothing is translated):
+  - words of the question in the title, the attendees or the speaker names; a day in the question (`ask_days`: `어제`, `지난주`, `12월 18일`, `최근`) that is the
+    record's date; numbers as a whole (`2,500` = `2500`, `ask_numbers`). Each adds to the score of the record's chunks, a word found in more than half of
+    the titles does not. A record that matches only this way is read at evenly spread places.
+  - a record in another language than the question (`other_script`) cannot overlap. Its own summary, minutes, to-dos and translated copies, if any, are
+    matched instead and point at the place by their time marks (`askall_echo`); without them it gets a small base score (`ASKALL_BASE`, newer first). With good
+    matches elsewhere at most `ASKALL_BLIND` = 2 such records are added; with none, up to six.
+  - a narrow scope (`ids`, `folder`, `person`) of up to `ASKALL_SEATS` = 12 records: every record that has text gets at least one place, matching or not
+    (short for those that do not match, `ASKALL_SEAT`), and the best ones share the rest; chunks are cut smaller from 7 records on. Above 12: matches first, then
+    the newest, six records. A single record: up to 6 places.
+  - a record in the language of the question that shares nothing with it is still left out when all records are asked.
 - Prompt (`prompt_askall`): each record under `■ 기록 N: title (date) · times or pages`, line stamps rewritten to `[기록 N 12:40]`.
   `num_predict` = `ASK_TOKENS` = 400.
 - Cleanup (`clean_askall_answer`): cites are put in one shape (several places in one bracket are split, a range keeps its start, a mark
@@ -961,7 +1178,65 @@ Awaited twin of `run_askall_job` (`ask_breath()` between records becomes a real 
 ### Page
 `내 기록`: `#askall-box` (`#askall-q`, `#askall-scope` with values `""` / `f:<folder>`, `#btn-askall`, `#btn-askall-toggle`, `#askall-body`,
 `#askall-run`, `#btn-askall-cancel`, `#askall-error`, `#askall-list` > `.askall-item`, `#btn-askall-clear`). One line until the question gets focus,
-the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`).
+the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`). Hidden by CSS while the ask panel is open.
+
+## Conversations of the ask panel (묻기 판) — added after 1.7.0, VERSION not bumped
+
+The panel that every screen can open groups questions and answers into named conversations. Nothing is stored twice: a question about one record stays in that
+record's `asks`, every other one in `_askall.json` `items`; a conversation is the set of entries with the same `chat`, and an entry without `chat` belongs to the
+conversation named by its `thread`. So everything asked before 1.7.0 (and everything in an imported or restored record) is listed as a conversation without a
+migration step: nothing is rewritten on reading. Entries get `chat` written into them only when their conversation is renamed, given another scope or continued.
+
+### GET /api/ask/chats
+-> `{"chats": [{"id", "name", "named": bool, "scope", "pin": bool, "used" (unix s of the last question), "count"}]}`, last used first. A conversation with no answer left is not listed.
+- `name`: the given one, else the first question cut to `CHAT_AUTO_NAME` = 40 chars.
+- `scope`: `{"kind": "record", "rid", "title"}` | `{"kind": "ids", "ids", "count", "title" (of the first)}` | `{"kind": "folder", "folder"}` | `{"kind": "person", "person", "name"}` |
+  `{"kind": "all"}` | `{"kind": "none"}`, each with `"exists"` (is the record, folder or person still there; `ids` only lists records that are). It is what the user chose last, else that of the last
+  question (`ids` of an old item = the records its answer read, because old items only kept their number).
+- `pin`: the user chose the scope by hand, so the page does not move it to the record that is opened next.
+
+### GET /api/ask/chat?id=
+-> `{"chat": <as above>, "items": [{"id", "q", "a", "made", "scope", "sources", "next"?, "after"?, "thread", "chat"?, "rid"?}]}`, oldest first, from both places. Entries of a record have `rid`,
+`scope` `{"kind": "record", "rid", "title"}` and `sources: []`. The same entry in two records (an exported record imported again) is counted once. 404 `"그 대화를 찾지 못했어요."`.
+
+### Asking in a conversation
+`POST /api/ask` and `POST /api/ask/all` take `"chat"`: `"new"` or a conversation id, and `"pin"`. The answer has `"chat"` (a new conversation takes the job's id) and so has `ai_job`. The scope of the
+request is kept as the conversation's scope once it is answered. `after` is then looked up in the whole conversation, so a question about a folder can continue an answer about one record.
+Unknown conversation -> 404 `ASK_AFTER_GONE`; malformed -> 400. Without `chat` nothing changes, except that a question continued from the ask tab joins the conversation of the entry it continues.
+The AI and its text are the same as before (`prompt_ask`, `prompt_askall`, `prompt_askfree`), and so is the rule for the model: missing `model` = `ai.chosen`, cloud AI only when "클라우드 AI를 기본으로 쓰기" is on.
+
+### POST /api/ask/chats/save | delete | restore   (JSON body) -> 200 `{"ok": true, "chats": [...]}`
+- `save` `{"id", "name"?, "scope"?, "pin"?}` (at least one): `name` at most `CHAT_NAME_MAX` = 60 chars, `""` = back to the name from the first question; `scope` as above without `title`, `count`, `exists`.
+- `delete` `{"id"}` removes the conversation with its entries from both places. 409 `"답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."` while it is being answered.
+- `restore` `{"id"}` brings back the conversation deleted last, for `CHAT_UNDO_SEC` = 600 s (entries of a record deleted in between are skipped). Else 404.
+- 400 malformed body, id, name or scope; 404 unknown conversation.
+
+### Storage
+`_askall.json` `chats`: `[{"id", "name", "scope", "pin", "used"}]`, last used first, at most `CHATS_MAX` = 200 (a conversation without an entry here still works: automatic name, scope of its last question).
+`undo`: the conversation deleted last with its entries; dropped when it is restored, when 10 min have passed (on the next `GET /api/ask/chats` or `/api/ask/all`) and by "clear all".
+Renaming a folder renames it in the scopes. "Clear all" (`/api/ask/all/clear` `{}`) also forgets the names of conversations that are empty then.
+
+### Web version
+Same code; the answers go through the awaited twins above.
+
+### Page
+- `#nav-ask` (every screen) opens `#ask-panel` (`.askp`, not modal). `.app.asking` while it is open. From 1200 px it pushes the page (a record page, which has two columns, from 1400 px), below that it lies
+  over the right side; at phone width it is a sheet above the tab bar and `.mini` leaves only its name line (after a move to another screen or a cite).
+- `#askp-chats` (name; opens `#askp-list` > `.chatrow[data-id]`), `#askp-new`, `#askp-more` (`#chat-rename`, `#chat-delete`), `#askp-mini`, `#askp-close`, `#askp-items` > `.askitem[data-id]`, `#askp-scope` (chip;
+  menu `#scope-record|ids|folder|person|all|none`), `#askp-form`, `#askp-q`, `#btn-askp`, `#btn-askp-cancel`, `#askp-error`, `#askp-note`.
+- Follows the record: opening a record shows the conversation used last for that record, or a new one, unless the scope was chosen by hand (`pin`) or the record was opened from a cite in the panel.
+- Every question in a conversation continues its last answer (`after`); 새 대화 starts afresh in the same scope.
+- `window.sorigul.openAsk({"scope"|"chat"})`, `closeAsk()` (true when it closed something; the phone app's back button).
+
+## Menus, folded options and sections (page only) — added after 1.7.0, VERSION not bumped
+- 새로 만들기: `#btn-make-new` (home) and `#nav-make` (phone bar, in the place of `#nav-new`) open one menu: `#make-file|rec|doc` and, for records that exist, `#make-quiz|slides|trans|ask`. The last four open the chooser
+  `#dlg-pick` (`openPick`, also used for the panel's scopes). Quiz, slides and translation take ONE record, like their endpoints; the options in the chooser are copies of the tab's own selects, and the job is
+  started by the tab's own function. What is already there is shown and not replaced.
+- `#dlg-new` and `#dlg-rec-opts` fold everything but file, language, speakers, folder and `auto` under `#new-adv-btn` / `#ro-adv-btn` (`setFold`; open or not is kept in `localStorage` `sorigul.folds`). `#new-adv-sum` /
+  `#ro-adv-sum` (`foldNote`, `optDiffs`) say which folded options differ from the defaults. The fold opens by itself when a refusal is about something inside, or when an event brought names that will be added to the people list.
+- 내보내기: `exportItems()` gives `#btn-save`, `#btn-pdf-summary`, `#btn-share-html` first and then groups. An item with `items` in `openMenu` is a group: click or → goes in, its name on top or ← goes back.
+- `#dlg-settings`: seven sections `#setgrp-<k>` chosen with `#settab-<k>` (wide) or `#sethead-<k>` (phone), k = `stt`, `ai`, `cloud`, `people`, `notify`, `data`, `about`.
+- `#view-run`: `#run-note` (one line; another text on the web, where the tab must stay open) and `#btn-run-records`.
 
 ## Memo in the prompts, record titles — added after 1.5.0, VERSION not bumped
 
@@ -1076,6 +1351,9 @@ every record route answers 404. Renaming a folder renames it in trashed records 
 - `GET /api/trash` -> `{"records": [<brief> + {"trashed", "days_left"}], "days": 30}`, last deleted first.
 - `POST /api/trash/restore?id=` -> `{"ok": true, "brief"}`; the folder is kept when it still exists, else "". 404 when not in the trash.
 - `POST /api/trash/empty` -> `{"ok": true, "deleted": <count>}`.
+- The page moves a record to the trash and deletes a folder without asking and offers 되살리기/되돌리기 in the notice (a folder comes back through
+  `POST /api/folders` and `/api/records/batch`). What cannot be undone is asked in the page's own dialog (`sure()`, `#dlg-sure`: `#sure-yes`, `#sure-no`,
+  `#sure-close`; Esc and × mean no); the browser's `confirm()` is not used anywhere.
 - Records older than `TRASH_DAYS` = 30 days are destroyed when `GET /api/trash` or `GET /api/records` is answered (no timer).
 - Web: the empty placeholder audio file stays with a trashed record, so `audio_ids()` still names it and the sound in IndexedDB is kept.
   `backend.js` frees sounds without a placeholder after `/api/record/delete` and `/api/trash/empty`, and after a purge (`bridge.trashPurged`).
@@ -1088,6 +1366,57 @@ Shown only while the app is open. `checkEvents()` runs from the existing state p
 - `#event-notice` holds one card per event (`data-event`) with 녹음 시작 (= 이 일정으로 녹음) and 닫기; a card goes away 30 min after the start or when a recording starts.
 - `#set-event-notify` (settings, off by default) is kept as `eventNotify` in `localStorage` `sorigul.newOptions`, because the permission belongs to the browser too.
   `Notification.requestPermission()` is called only from that switch. Refused or not supported -> the switch goes back and `#event-notify-note` says so.
+
+## Finding and picking records (내 기록에서 찾기, 여러 기록 고르기) — added after 1.7.0, VERSION not bumped
+Both builds; the web version answers them with the same code (no list to update in `backend.js`).
+
+### GET /api/records/find?q=
+Looks inside whole records: title, script, 요약·회의록·할 일, memo, people and named speakers, file name, and also translated copies, texts to
+send, asks, quiz questions (not the answers) and slides. Trashed records are left out. 400 `"찾을 말을 적어 주세요."` for an empty `q`.
+200 `{"q": "<as sent>", "results": [{"id", "hits": [hit, ...]}]}`, newest record first, 1-3 hits (`FIND_HITS`) per record, one per part:
+```
+{"part": "title"|"script"|"summary"|"minutes"|"tasks"|"memo"|"people"|"file"|"trans"|"rewrites"|"asks"|"quiz"|"slides",
+ "label": "제목" | "받아쓴 글" ("본문" for a document record) | "요약" | "회의록" | "할 일" | "메모" | "참석자" | "파일 이름" | ...,
+ "text": ["글 앞 ", "찾은 말", " 글 뒤…"],      // odd places (1, 3, ...) are the words that were found; always an odd number of entries
+ "find": "<the found words exactly as written there>",
+ "line": 4, "t": 65 | "page": 3,            // script only: line number in `script`.split("\n"), and that line's stamp in seconds (or page) if it has one
+ "of": "summary"}                            // trans: script|summary|minutes|tasks, rewrites: summary|minutes
+```
+- Words (`find_words`): NFC, lower case, split at spaces, at most 10 words and 200 characters; one unfinished letter at the end (`회의ㄹ`) is ignored.
+- Every word must appear somewhere in the record (not necessarily in the same part).
+- Korean spacing does not matter (`find_pattern`): a space next to a Hangul/kana/han character may be there or not, so `회의 록` = `회의록`. For words of
+  up to three characters a match across a space must start where a word starts, so `사과` does not match `회사 과장`. Between Latin letters and
+  digits spaces count.
+- Hits are ordered by how many of the words the part has (words written together as typed come first), then title, script, documents, ... Every
+  word gets a hit if there is room. In a part the line with the most words is shown; words from other lines are added after ` … `.
+- Stamps, `[p.N]`, markdown marks are not part of the searched text.
+- Speed: `_find_index` keeps `{text, low, parts}` per record in memory. Each request lists `기록/` once and reads only files whose mtime, size or
+  inode changed (`save_record` and `_write_record` also drop the entry). The first request reads every record once.
+
+### POST /api/records/batch   (JSON body, at most 256 KB)
+`{"action": "folder", "folder": "<name or \"\">", "ids": [...]}`, `{"action": "star", "star": bool, "ids"}`, `{"action": "trash", "ids"}`,
+`{"action": "restore", "ids"}` (undo of trash). At most `BATCH_MAX` = 1000 ids; the same id twice counts once.
+Records are changed one by one, each file replaced as a whole. One that fails does not stop the others:
+200 `{"ok": <all done>, "done": [ids], "failed": [{"id", "error": "<Korean>"}], "briefs": [<brief of every changed or already right record>]}`
+(`briefs` is `[]` for `trash`). A record the AI is writing for, or whose speakers are being split, is not trashed (same sentences as `/api/record/delete`).
+400: bad body or action `"요청이 올바르지 않아요."`, no ids `"기록을 먼저 골라 주세요."`, unknown folder `"그런 폴더가 없어요."` (nothing is changed), too many ids.
+There is no permanent delete here.
+
+### POST /api/records/zip   `{"ids": [...]}`
+200 `application/zip` (`Content-Disposition` `소리글_기록_YYYY-MM-DD.zip`, ASCII fallback `records.zip`): for each record, in the order sent,
+`<제목>_스크립트.txt` (`_본문.txt` for a document record) and `_요약.txt`, `_회의록.txt`, `_할 일.txt` when they have text. Same text as the page's
+`.txt` files (UTF-8 with BOM, CRLF). Memo, asks and audio are not in it. Names lose characters Windows does not take, are at most 100 characters
+before the suffix, and get ` (2)`, ` (3)` when equal ignoring case. Records that cannot be read are left out and `받지 못한 기록.txt` says how many.
+400 for more than `ZIP_MAX` = 200 ids (`"글은 한 번에 200개까지 받을 수 있어요. 기록을 나눠서 골라 주세요."`) or no ids; 404 when none could be read.
+
+### Page
+- `#rec-q`: titles and previews are filtered at once from the list; `/api/records/find` is asked 250 ms after the last key (Enter at once). Until it answers the previous
+  answer stays; a late answer to older words is dropped; if it fails the title filter stays and `#find-note` says so.
+- A hit is `button.hit[data-part]` in the row; a title hit is marked in the title with a `제목` badge. Clicking it (or the row: first hit) opens the record there:
+  `showFoundRow` puts `find` into the script's own find box and goes to `line`; documents open their tab with the words marked.
+- Filters `#flt-when` (by `created`, a week starts on Sunday like the calendar), `#flt-kind`, `#flt-sum` work on the briefs in the page and are kept only in memory. Kinds: `doc`,
+  else 바로 녹음 when `filename` ends in `.webm` (the recorder always names its file `<제목>.webm`, as `is_auto_title` assumes), else 녹음 파일.
+- Selection mode `#btn-select`, `#selbar`: actions touch only chosen records that the current list shows. The zip goes through `downloadBlob`, like every other file, so the phone app's `native.js` shares it.
 
 ## Language of the AI documents (요약 언어) — added after 1.5.0, VERSION not bumped
 `doc_lang`: `ko` (default) | `en` | `ja` | `zh`, for 요약 (all forms), 회의록 and 할 일. The page's own labels stay Korean.
@@ -1119,6 +1448,21 @@ Shown only while the app is open. `checkEvents()` runs from the existing state p
 `follow_script` maps it: same stamps and speakers, one changed line, so the new words go to that line's segments and `script_edited_loose` stays false. Empty text is refused. Line breaks become
 spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the start of a line without its own mark get a space. Document records: one paragraph is one row; its page's segment follows.
 
+## Recording: one click, its own options, bookmarks — added after 1.7.0, VERSION not bumped (page only, except `marks` above)
+- `#card-rec` (home) and 녹음 시작 of an event (`recordNow(fill)`) open the recorder and start at once with the kept options. `openRecorder(fill)`
+  (`window.sorigul.openRecorder`, retry after an error) only opens it. An answer to the browser's permission prompt that comes after the screen was left starts nothing.
+- `startOpts(o)` is the only place that turns options into what `/api/start` gets; the upload dialog (`currentOpts`) and the recorder (`recPlan`) both go through it, and
+  `startUpload` is the only place that builds the query. A new option therefore reaches both.
+- `localStorage` `sorigul.recOptions`: `{"src": "mic|screen|both", "mic": {"id", "label"}, "own": {...}}`. Without `own` recordings follow what the upload dialog used
+  last (`sorigul.newOptions`); `own` is written when something is changed in `#dlg-rec-opts`, and `#ro-follow` removes it.
+- `recPlan()` gives the options and the notes: an engine, speaker parts or folder that is not there now is replaced for this recording and said in `#rec-set-note`; the choice is kept.
+- Microphone: `#ro-mic` from `enumerateDevices()` (`마이크 1`, `마이크 2` … while the browser hides the names), sent as `deviceId: {exact}`. If it is gone the
+  default one is used and `#rec-set-note` says so.
+- Gears: `#btn-home-rec-opts`, `#btn-rec-opts`. The web version hides `#ro-level-field` (`web/build.py`).
+- Bookmarks: `#btn-rec-mark` or Ctrl+B (⌘B) while recording or paused, `#btn-rec-unmark` takes the last one back, `#rec-marks-text` counts. They wait with the unsaved recording
+  (retry sends them again) and leave with it as `marks`.
+- Speaker label (`button.spk`) opens a menu: 이 줄만 다른 사람으로 (the others, `#spk-line-new`) and 이 사람의 모든 줄 (`#spk-rename`, the dialog as before).
+
 ## Cloud AI (클라우드 AI, optional) — 1.7.0
 
 The user's own free Google Gemini key. The on-device AI stays the default. A job uses the cloud only when the request says
@@ -1134,7 +1478,7 @@ Lists the models with the stored key; no text is sent. `{"ok": true, "model": "<
 In the web version `backend.js` routes it to `sorigul_web.cloud_test()` because it has to wait for the network.
 
 ### `cloud` (in GET/POST /api/settings and in the `ai` status of /api/state?ai=1)
-`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "models": [ids, in the order they are tried]}`.
+`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "models": [ids, ranked by `cloud_rank`; the order of trying is `cloud_order` of it]}`.
 POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `cloud_model` (`"auto"` or an id).
 
 ### Changes in the `ai` status and the `ai_job`
@@ -1146,7 +1490,14 @@ POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `
 ### How it is done (`cloud_chat`)
 - One request per document up to `CLOUD_DIRECT_MAX` characters (`prompt_doc` as for short scripts; `roomy=True` only raises the size hints of long
   recordings), the chunked path above that. `maxOutputTokens = max(8192, 6 × max_tokens)`, capped to the model's limit.
-- Models: `cloud_rank` over the list; 404, 403 (not about the key) and 429 with `limit: 0` move to the next, three at most, and the one that worked is kept for the session.
-- 429: waits `retryDelay` (default 20 s, at most 65 s) and tries again, six times; a per-day quota stops at once. 5xx waits the same way.
+- `generationConfig.thinkingConfig.thinkingLevel` is `low`; a model that answers 400 to it is asked again without it and remembered (`_cloud["plain"]`).
+- Models: `cloud_order(cloud_rank(list))` = the two newest flash, one flash-lite, the next flash, the next lite, then the rest (the settings choice first);
+  five at most per request. A model that cannot be used rests in `_cloud["rest"]` (until when): 404, 403 (not about the key) and 429 with `limit: 0` for the
+  session, a per-day quota for `CLOUD_DAY_REST`, a busy or slow one for `CLOUD_REST`. Resting models go to the back of the order.
+- No first line within `cloud_first(chars)` seconds (45 s plus 1 s per 2,000 characters, at most 150 s): the request is dropped (`cloud_call(..., first=)` returns
+  `(0, {"slow": true})`; web: `bridge.cloud(..., firstMs)` answers `{ok: false, slow: true}`) and the next model is tried. Measured with a real free key on
+  2026-12-27: the newest flash models gave no first byte for minutes while a lite model answered in seconds.
+- 5xx: one retry on the same model after `CLOUD_BUSY_SEC`, then the next model; all busy -> `CLOUD_BUSY`. `ai_job.note` says so while it waits or moves on.
+- 429: waits `retryDelay` (default 20 s, at most 65 s) and tries again, six times; a per-day quota moves on to the next model (quotas are per model).
 - `auto_title` after a cloud document runs on the device unless `default_on`; it is skipped when that AI is not ready.
-- Test hooks: `SORIGUL_CLOUD_URL` (accepted only for 127.0.0.1/localhost), `SORIGUL_CLOUD_WAIT` (factor for the waits); web: `?cloud_base=` (only on a page opened from http://localhost or http://127.0.0.1).
+- Test hooks: `SORIGUL_CLOUD_URL` (accepted only for 127.0.0.1/localhost), `SORIGUL_CLOUD_WAIT` (factor for the waits), `SORIGUL_CLOUD_FIRST` (seconds to wait for a first line); web: `?cloud_base=` (only on a page opened from http://localhost or http://127.0.0.1).
