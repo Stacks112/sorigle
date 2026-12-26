@@ -79,6 +79,14 @@ const FAKE_PAGES = [
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(100); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const progress = [];
@@ -176,12 +184,13 @@ const FAKE_PAGES = [
 
   // 내보내기: 자막, 회의록, 할 일은 없다
   $("btn-export").click();
-  const items = Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.id);
-  check("export menu without .srt, minutes, tasks", items.indexOf("btn-srt") < 0 && items.indexOf("btn-pdf-minutes") < 0 && items.indexOf("btn-pdf-tasks") < 0 && items.indexOf("btn-save") >= 0, items);
+  const items = Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.id), groups = d.querySelectorAll("#menu .mitem.sub").length;      // 첫 화면과 묶음 안의 것을 모두
+  for (let i = 0; i < groups; i++) { d.querySelectorAll("#menu .mitem.sub")[i].click(); items.push(...Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.id)); d.querySelector("#menu .mitem.up").click(); }
+  check("export menu without .srt, minutes, tasks", items.indexOf("btn-srt") < 0 && items.indexOf("btn-pdf-minutes") < 0 && items.indexOf("btn-pdf-tasks") < 0 && items.indexOf("btn-save") >= 0 && items.indexOf("btn-pdf-script") >= 0, items);
   check("text export named '본문'", /본문 글 파일/.test($("btn-save").textContent));
   $("btn-save").click(); await sleep(50);
   check(".txt export keeps page marks", saved.length === 1 && saved[0].name === "화단 안내_본문.txt" && /\[p\.2\] 물 주기/.test(await blobText(saved[0].blob)), saved.map(x => x.name));
-  $("btn-export").click(); $("btn-pdf-script").click();
+  exp("btn-pdf-script").click();
   check("PDF of the text: page column", await until(() => printed.length === 1, 3000) && printed[0].querySelector(".p-kind").textContent === "본문" &&
     Array.from(printed[0].querySelectorAll(".p-time")).map(x => x.textContent).filter(Boolean).join(",") === "1쪽,2쪽,3쪽");
   w.dispatchEvent(new w.Event("afterprint"));
@@ -254,7 +263,7 @@ const FAKE_PAGES = [
     vis("script-marks") && vis("rec-people-field") && d.querySelectorAll("#script-rows .stamp").length === 2 && !d.querySelector("#script-rows .pagehead") &&
     /이 녹음에 궁금한 것을/.test($("ask-empty-note").textContent) && $("sum-form").value === "meeting");
   $("btn-export").click();
-  check("recording export menu still has .srt and minutes", !!$("btn-srt") && !!$("btn-pdf-minutes"));
+  check("recording export menu still has .srt and minutes", !!exp("btn-srt") && !!exp("btn-pdf-minutes"));
   d.body.click(); w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
 
   // 새 받아쓰기 창에서도 문서 올리기로 갈 수 있다

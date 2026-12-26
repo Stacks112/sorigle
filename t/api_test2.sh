@@ -415,6 +415,11 @@ TQA=$($PY -I -B "$ROOT/t/test_askall.py" 2>&1)
 echo "$TQA" | grep -E '(FAIL|ERROR)' | head -5
 check "test_askall.py all passed" "$(echo "$TQA" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== conversations of the ask panel (t/test_chats.py, fake AI, fake cloud)"
+TCH=$($PY -I -B "$ROOT/t/test_chats.py" 2>&1)
+echo "$TCH" | grep -E '(FAIL|ERROR)' | head -5
+check "test_chats.py all passed" "$(echo "$TCH" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== bookmarks on script lines (t/test_marks.py)"
 TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5

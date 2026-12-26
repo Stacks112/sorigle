@@ -875,6 +875,44 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   ok(post("/api/ask/all/clear", { id: it.id }).json.items.length === 1 && post("/api/ask/all/clear", {}).json.items.length === 0, "askall: clear one, clear all");
 }
 
+// ---- 묻기 판의 대화: 기록 하나에 물은 것과 여러 기록에 물은 것이 한 대화로 이어지고, 이름·범위·지우기·되돌리기가 웹판의 뒷부분에서도 같다
+{
+  const J = (o) => new TextEncoder().encode(JSON.stringify(o));
+  const post = (p, o) => req("POST", p, J(o), "application/json");
+  const done = async (what) => { const j = await until(() => { const s = req("GET", "/api/state").json.ai_job; return s && s.status === "done" ? s : null; }, what); req("POST", "/api/ai/reset"); return j; };
+  const chats = () => req("GET", "/api/ask/chats").json.chats;
+  req("POST", "/api/ai/reset");
+  ok(chats().length === 0, "chats: none yet: " + JSON.stringify(chats()));
+  let r = post("/api/ask", { id: rid, q: "시안은 언제까지 주나요?", chat: "new" });
+  ok(r.code === 200 && !!r.json.chat, "chats: a new one starts with the first question");
+  const cid = r.json.chat;
+  let job = await done("chat: first answer");
+  ok(job.chat === cid && chats().length === 1 && chats()[0].scope.kind === "record" && chats()[0].scope.rid === rid && chats()[0].name === "시안은 언제까지 주나요?", "chats: named by its first question, remembers the record: " + JSON.stringify(chats()));
+  const nChat = calls.chat.length;
+  r = post("/api/ask/all", { q: "그럼 그건 누가 해요?", chat: cid, after: job.id, ids: [rid], pin: true });
+  ok(r.code === 200 && r.json.chat === cid, "chats: goes on over chosen records");
+  await done("chat: second answer");
+  ok(calls.chat.slice(nChat).some((c) => c.prompt.startsWith("[앞의 대화]\n물음: 시안은 언제까지 주나요?")), "chats: the earlier turn goes along although the scope changed");
+  const both = req("GET", "/api/ask/chat?id=" + encodeURIComponent(cid)).json;
+  ok(both.items.length === 2 && both.items[0].rid === rid && both.items[1].scope.kind === "ids" && both.chat.pin === true, "chats: both turns, oldest first");
+  // 사람: 그 사람이 참석자인 기록만
+  const who = post("/api/people/save", { name: "이하늘", org: "", email: "", note: "" }).json.person;
+  ok(post("/api/ask/all", { q: "시안", person: who.id, chat: "new" }).code === 400, "chats: a person who is in no record is refused");
+  post("/api/record/people?id=" + rid, { ids: [who.id], extra: "" });
+  r = post("/api/ask/all", { q: "시안은 언제까지 주나요?", person: who.id, chat: "new" });
+  ok(r.code === 200, "chats: records with one person: " + r.text);
+  job = await done("chat: person");
+  ok(job.scope.kind === "person" && job.scope.name === "이하늘" && job.scope.count === 1 && job.chat !== cid && chats().length === 2 && chats()[0].id === job.chat, "chats: person scope, newest first");
+  // 이름, 지우기, 되돌리기
+  ok(post("/api/ask/chats/save", { id: cid, name: "시안 이야기" }).json.chats.find((c) => c.id === cid).name === "시안 이야기", "chats: renamed");
+  ok(post("/api/ask/chats/delete", { id: cid }).json.chats.length === 1 && req("GET", "/api/record?id=" + rid).json.asks.length === 0 && req("GET", "/api/ask/chat?id=" + encodeURIComponent(cid)).code === 404, "chats: deleted together with its answers");
+  ok(post("/api/ask/chats/restore", { id: cid }).json.chats.find((c) => c.id === cid).name === "시안 이야기" && req("GET", "/api/ask/chat?id=" + encodeURIComponent(cid)).json.items.length === 2, "chats: undo brings back both kinds of answers");
+  ok(py.FS.readFile("/sorigul/기록/_askall.json", { encoding: "utf8" }).includes("시안 이야기"), "chats: kept in the same file as the answers");
+  chats().forEach((c) => post("/api/ask/chats/delete", { id: c.id }));
+  post("/api/ask/all/clear", {}); post("/api/record/people?id=" + rid, { ids: [], extra: "" }); post("/api/people/delete", { id: who.id });
+  ok(chats().length === 0 && req("GET", "/api/record?id=" + rid).json.asks.length === 0, "chats: all gone");
+}
+
 // ---- 공유용 파일과 기록 파일: 설치판과 같은 길로 나오고, 다시 가져오면 녹음 없는 새 기록이 된다
 {
   const J = (o) => new TextEncoder().encode(JSON.stringify(o));

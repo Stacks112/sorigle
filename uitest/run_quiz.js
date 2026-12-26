@@ -94,6 +94,14 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(100); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const cards = () => Array.from(d.querySelectorAll("#quiz-list .quizcard"));
@@ -159,10 +167,10 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("copy: questions, choices, then answer key", clip.indexOf("화분 회의 퀴즈") === 0 && clip.indexOf("1. " + z.items[0].q) > 0 && clip.indexOf("① " + z.items[0].choices[0]) > 0 &&
     clip.indexOf("정답과 해설") > clip.indexOf("5. " + z.items[4].q) && clip.indexOf(z.items[0].why) > clip.indexOf("정답과 해설"), clip.slice(0, 200));
   $("btn-export").click();
-  check("export menu has quiz items", !!$("btn-save-quiz") && !$("btn-save-quiz").disabled && !!$("btn-pdf-quiz") && !$("btn-pdf-quiz").disabled);
-  $("btn-save-quiz").click(); await sleep(50);
+  check("export menu has quiz items", !!exp("btn-save-quiz") && !$("btn-save-quiz").disabled && !!exp("btn-pdf-quiz") && !$("btn-pdf-quiz").disabled);
+  exp("btn-save-quiz").click(); await sleep(50);
   check(".txt export", saved.length === 1 && saved[0].name === "화분 회의_퀴즈.txt" && /정답과 해설/.test(await blobText(saved[0].blob)), saved.map(x => x.name));
-  $("btn-export").click(); $("btn-pdf-quiz").click();
+  exp("btn-pdf-quiz").click();
   check("PDF export: questions then answer key", await until(() => printed.length === 1, 3000) && printed[0].querySelector(".p-kind").textContent === "퀴즈" &&
     printed[0].querySelector("h3").textContent === "정답과 해설" && printed[0].querySelectorAll(".p-quiz > p").length === 5 && printed[0].textContent.indexOf(z.items[4].why) > 0);
   w.dispatchEvent(new w.Event("afterprint"));
@@ -242,7 +250,7 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   const clip2 = w.__clip || "", keyAt = clip2.indexOf("정답과 해설");
   check("copy: blank line for the answer, answers only in the key", clip2.indexOf("1. 채점 문제 0\n   답: ____") > 0 && clip2.indexOf("초록 받침") > keyAt && clip2.indexOf("6. 초록 받침 (또는 그린 받침) — 까닭 5 [00:05]") > keyAt && clip2.indexOf("③ 다", keyAt) > 0, clip2.slice(0, 200));
   const printed0 = printed.length;
-  $("btn-export").click(); $("btn-pdf-quiz").click();
+  exp("btn-pdf-quiz").click();
   await until(() => printed.length === printed0 + 1, 3000);
   const page = printed[printed0], lists = page ? page.querySelectorAll(".p-quiz ul") : [];
   check("PDF: short answers in the answer section", !!page && page.querySelectorAll(".p-quiz > p").length === GRADES.length + 1 && /^답: _+$/.test(lists[0].textContent) && lists[lists.length - 1].textContent.indexOf("금요일 — 까닭 0") > 0);

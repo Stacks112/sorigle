@@ -71,6 +71,14 @@ const RID = "20261222-150000-abcdef", RID2 = "20261222-150001-abcdee";
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(50); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const pick = (text, name) => {        // 파일 고르기 창에서 고른 것처럼
@@ -85,7 +93,7 @@ const RID = "20261222-150000-abcdef", RID2 = "20261222-150001-abcdee";
 
   // 내보내기 메뉴
   $("btn-export").click();
-  check("menu has both entries", $("btn-share-html") && $("btn-export-rec") && !$("btn-share-html").disabled && !$("btn-export-rec").disabled &&
+  check("menu has both entries", exp("btn-export-rec") && $("btn-share-html") && !$("btn-share-html").disabled && !$("btn-export-rec").disabled &&
     $("btn-share-html").textContent === "공유용 파일 (.html)" && $("btn-export-rec").textContent === "기록 파일 (.sorigul.json)");
   $("btn-share-html").click();
   check("share file saved", await until(() => saved.length === 1, 4000) && saved[0].name === "화분_ 회의.html" && /^text\/html/.test(saved[0].blob.type), saved);
@@ -100,7 +108,7 @@ const RID = "20261222-150000-abcdef", RID2 = "20261222-150001-abcdee";
   // 고치던 글이 먼저 저장된다
   calls.length = 0;
   $("rec-title").value = "고친 회의"; $("rec-title").dispatchEvent(new w.Event("input"));
-  $("btn-export").click(); $("btn-export-rec").click();
+  exp("btn-export-rec").click();
   check("record file saved", await until(() => saved.length === 2, 4000) && saved[1].name === "고친 회의.sorigul.json" && /^application\/json/.test(saved[1].blob.type), saved.map(x => x.name));
   check("pending edits are saved first", calls.map(c => c.m + c.url.split("?")[0]).join() === "POST/api/record/save,GET/api/record/export" && calls[1].url === "/api/record/export?id=" + RID, calls);
   const file = await blobText(saved[1].blob);
@@ -138,7 +146,7 @@ const RID = "20261222-150000-abcdef", RID2 = "20261222-150001-abcdee";
   // 문서 기록
   await w.sorigul.openRecord(RID2);
   $("btn-export").click();
-  check("document record: both entries stay", $("btn-share-html") && $("btn-export-rec"));
+  check("document record: both entries stay", exp("btn-export-rec") && $("btn-share-html"));
   $("btn-export-rec").click();
   await until(() => saved.length === 3, 4000);
   const docFile = await blobText(saved[2].blob);

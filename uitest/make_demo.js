@@ -269,7 +269,9 @@ const MOCK = `
     if (p.indexOf("/api/events/") === 0 || p.indexOf("/api/record/tasks") === 0) return json({ error: "데모 화면이라 일정 파일을 읽거나 만들지 않아요." }, 409);
     if (p === "/api/ask/all" && m === "GET") return json({ items: [], max: 50 });
     if (p === "/api/ask/all/clear") return json({ ok: true, items: [], max: 50 });
-    if (p === "/api/ask/all") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
+    if (p === "/api/ask/all" || p === "/api/ask") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
+    if (p === "/api/ask/chats" && m === "GET") return json({ chats: [] });
+    if (p === "/api/ask/chat" || p.indexOf("/api/ask/chats/") === 0) return json({ error: "그 대화를 찾지 못했어요." }, 404);
     if (p === "/api/ai/start") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
     return json({ ok: true });
   };

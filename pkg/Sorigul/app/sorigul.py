@@ -2485,12 +2485,16 @@ def _read_list(path, key):
     return []
 
 
-def _write_list(path, key, items):
+def _write_meta(path, data):
     RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({key: items}, f, ensure_ascii=False)
+        json.dump(data, f, ensure_ascii=False)
     file_retry(os.replace, tmp, path)
+
+
+def _write_list(path, key, items):
+    _write_meta(path, {key: items})
 
 
 def load_folders():
@@ -2579,6 +2583,7 @@ def rename_folder(old, new):
         names = [new if n == old else n for n in names]
         _write_list(FOLDERS_PATH, "folders", names)
         _move_records({old: new})
+        chats_rename_folder(old, new)
         return names
 
 
@@ -6340,6 +6345,7 @@ def auto_ai(job, rec):
 # ----------------------------------------------------------------------------
 ASK_Q_MAX = 300             # 질문 하나의 글자 수
 ASK_KEEP = 30               # 기록에 남겨 두는 질문과 답의 수 (새것부터)
+CHAT_REC_KEEP = 100         # 그 가운데 묻기 판의 대화에 든 것은 따로 이만큼까지 (한 번 묻고 만 질문에 밀려나지 않게)
 ASK_CHUNK = 600             # 조각 하나의 글자 수 (문단을 이어 붙여 이 안쪽으로)
 ASK_BUDGET = 3000           # 질문 하나에 읽히는 받아쓴 글의 글자 수 (요약과 합쳐도 AI_DIRECT_MAX 안쪽)
 ASK_SUMMARY_CHARS = 900     # 함께 읽히는 요약의 글자 수
@@ -6529,12 +6535,25 @@ def ask_old_id(q, at):
 
 
 def ask_link(entry, src):
-    """저장된 이어서 묻기 칸(after, thread)을 다듬어 entry 에 옮긴다. 없거나 모양이 이상하면 혼자인 대화."""
-    after, thread = src.get("after"), src.get("thread")
+    """저장된 이어서 묻기 칸(after, thread)을 다듬어 entry 에 옮긴다. 없거나 모양이 이상하면 혼자인 대화.
+    chat 은 묻기 판에서 물었을 때만 있는, 그 대화의 id 다 (아래 '묻기 판의 대화')."""
+    after, thread, chat = src.get("after"), src.get("thread"), src.get("chat")
+    if isinstance(chat, str) and _ASK_ID_RE.fullmatch(chat):
+        entry["chat"] = chat
     if isinstance(after, str) and _ASK_ID_RE.fullmatch(after) and after != entry["id"]:
         entry["after"] = after
     entry["thread"] = thread if isinstance(thread, str) and _ASK_ID_RE.fullmatch(thread) else entry["id"]
     return entry
+
+
+def ask_trim(items, keep, chat_keep):
+    """새것 keep 개까지 남긴다 (items 는 오래된 것부터). 묻기 판의 대화에 든 것(chat)은 따로 chat_keep 개까지."""
+    left, out = {False: keep, True: chat_keep}, []
+    for x in reversed(items):
+        if left["chat" in x] > 0:
+            left["chat" in x] -= 1
+            out.append(x)
+    return out[::-1]
 
 
 def ask_after(data, items):
@@ -6705,15 +6724,15 @@ def record_asks(rec):
             seen.add(aid)
             out.append(ask_link({"id": aid, "q": a["q"], "a": a["a"], "at": at,
                                  "next": [x for x in nxt if isinstance(x, str) and x.strip()][:ASK_NEXT_MAX]}, a))
-    return out[-ASK_KEEP:]
+    return ask_trim(out, ASK_KEEP, CHAT_REC_KEEP)
 
 
-def add_ask(rid, q, a, at=None, aid=None, after="", thread=""):
+def add_ask(rid, q, a, at=None, aid=None, after="", thread="", chat=""):
     at = time.time() if at is None else at
-    entry = ask_link({"id": aid or uuid.uuid4().hex, "q": q, "a": a, "at": at, "next": []}, {"after": after, "thread": thread})
+    entry = ask_link({"id": aid or uuid.uuid4().hex, "q": q, "a": a, "at": at, "next": []}, {"after": after, "thread": thread, "chat": chat})
 
     def change(rec):
-        rec["asks"] = (record_asks(rec) + [entry])[-ASK_KEEP:]
+        rec["asks"] = ask_trim(record_asks(rec) + [entry], ASK_KEEP, CHAT_REC_KEEP)
     return update_record(rid, change)
 
 
@@ -6786,18 +6805,21 @@ def clear_asks(rid):
     return update_record(rid, lambda rec: rec.__setitem__("asks", []))
 
 
-def ask_job_thread(job, prev, items):
-    """질문하는 일에 앞의 대화를 붙인다. prev 는 바로 앞의 질문(없으면 None), items 는 그 목록."""
+def ask_job_thread(job, prev, items, chat=None):
+    """질문하는 일에 앞의 대화를 붙인다. prev 는 바로 앞의 질문(없으면 None), items 는 그 목록.
+    chat 은 묻기 판에서 물었을 때의 대화 {"id"("new" 는 새 대화), "scope", "pin"}. 다른 곳에서 이어서 물은 것은 앞의 것이 든 대화를 따른다."""
     job.after = prev["id"] if prev else ""
     job.thread = prev["thread"] if prev else job.id
+    job.chat = (chat["id"] if chat["id"] != "new" else job.id) if chat else (prev or {}).get("chat") or ""
+    job.chat_scope, job.chat_pin = (chat["scope"], chat["pin"]) if chat else (None, False)
     job.turns = ask_turns(items, prev)       # 시작할 때 모아 두므로 답을 쓰는 사이에 앞의 것을 지워도 괜찮다
 
 
 class AskJob(AiJob):
     """질문 하나에 답을 쓰는 AI 일. 문서를 만드는 일과 같은 자리(_ai_job)를 쓰므로 둘이 같이 돌지 않는다."""
-    def __init__(self, rid, question, model, prev=None, items=()):
+    def __init__(self, rid, question, model, prev=None, items=(), chat=None):
         AiJob.__init__(self, rid, ["ask"], model)
-        ask_job_thread(self, prev, items)
+        ask_job_thread(self, prev, items, chat)
         self.question = question
         self.answer = ""
         self.next = []            # 이어서 물어볼 질문 (답을 쓴 뒤 고른다)
@@ -6810,6 +6832,7 @@ class AskJob(AiJob):
             d["next"] = list(self.next)
             d["after"] = self.after
             d["thread"] = self.thread
+            d["chat"] = self.chat
         return d
 
 
@@ -6833,7 +6856,8 @@ def run_ask_job(job):
             else:
                 answer = clean_ask_answer(reply, rec.get("duration"), ask_spans(ctx))
         at = time.time()
-        rec = add_ask(job.rid, job.question, answer, at, job.id, job.after, job.thread)
+        rec = add_ask(job.rid, job.question, answer, at, job.id, job.after, job.thread, job.chat)
+        chat_used(job)
         if answer == not_found:
             job.set(answer=answer, text=answer, done_kinds=["ask"], status="done", t_end=time.time())
             log("ask done:", job.rid, "%d excerpts" % len(ctx["chunks"]), "in %.0fs" % (job.t_end - job.t_start))
@@ -6879,6 +6903,7 @@ def run_ask_job(job):
 # ----------------------------------------------------------------------------
 ASKALL_PATH = RECORDS_DIR / "_askall.json"
 ASKALL_KEEP = 50            # 남겨 두는 질문과 답의 수 (새것부터)
+CHAT_KEEP = 300             # 그 가운데 묻기 판의 대화에 든 것은 따로 이만큼까지
 ASKALL_IDS_MAX = 200        # ids 로 고를 수 있는 기록의 수
 ASKALL_CHUNK = 400          # 조각 하나의 글자 수: 질문 탭(600)보다 잘게 나눠 여러 기록이 들어갈 자리를 만든다
 ASKALL_PER_REC = 3          # 한 기록에서 고르는 조각의 수
@@ -6906,10 +6931,16 @@ def ask_breath():
     """기록을 하나씩 읽는 사이의 숨. 설치판은 따로 도는 일이라 할 것이 없고, 웹판은 여기서 화면에 차례를 넘긴다."""
 
 
+def person_records(person):
+    """사람 목록의 한 사람이 나온 기록 [id, 새것부터]: 참석자로 골랐거나, 참석자 글이나 말한 사람의 이름이 같은 기록."""
+    name = person["name"].casefold()
+    return sorted((rid for rid, e in refresh_index(_ask_index, ask_entry) if person["id"] in e["pids"] or name in e["names"]), reverse=True)
+
+
 def askall_scope(data):
     """어느 기록에 묻는지: (scope, [기록 id, 새것부터]). 이상하면 UserError."""
-    folder, ids = data.get("folder"), data.get("ids")
-    if folder is not None and not isinstance(folder, str):
+    folder, ids, who = data.get("folder"), data.get("ids"), data.get("person")
+    if any(x is not None and not isinstance(x, str) for x in (folder, who)) or (who and (folder or ids is not None or data.get("scope") == "none")):
         raise UserError(ASKALL_BAD)
     if data.get("scope") == "none":         # 기록 없이 그냥 묻기
         if folder or ids is not None:
@@ -6927,6 +6958,14 @@ def askall_scope(data):
             raise UserError("그 폴더를 찾지 못했어요.")
         rids = [b["id"] for b in list_records() if b["folder"] == folder]
         scope = {"kind": "folder", "folder": folder}
+    elif who:
+        person = next((x for x in load_people() if x["id"] == who), None)
+        if person is None:
+            raise UserError("그 사람을 사람 목록에서 찾지 못했어요. 물어볼 기록을 다시 골라 주세요.")
+        rids = person_records(person)
+        scope = {"kind": "person", "person": who, "name": person["name"]}
+        if not rids:
+            raise UserError("‘%s’ 님이 나온 기록이 아직 없어요." % person["name"])
     else:
         rids = sorted((p.stem for p in record_files()), reverse=True)
         scope = {"kind": "all"}
@@ -7117,29 +7156,40 @@ def askall_source(src):
     return out
 
 
-def load_askall():
-    """모든 기록에 물어본 것과 답 (새것부터). 모양이 이상한 것은 뺀다."""
+def _askall_file():
+    """_askall.json 의 내용. 없거나 읽지 못하면 {}."""
     try:
         with open(ASKALL_PATH, "r", encoding="utf-8") as f:
             d = json.load(f)
     except FileNotFoundError:
-        return []
+        return {}
     except Exception:
         log("unreadable:", ASKALL_PATH.name)
-        return []
-    items = d.get("items") if isinstance(d, dict) else None
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _askall_write(**change):
+    """바꿀 칸만 바꿔 쓴다: items(질문과 답), chats(묻기 판의 대화), undo(방금 지운 대화). 비어 있는 칸은 적지 않는다."""
+    d = dict(_askall_file(), **change)
+    _write_meta(ASKALL_PATH, dict({"items": d.get("items") or []}, **{k: d[k] for k in ("chats", "undo") if d.get(k)}))
+
+
+def load_askall():
+    """모든 기록에 물어본 것과 답 (새것부터). 모양이 이상한 것은 뺀다."""
+    items = _askall_file().get("items")
     out = []
     for x in items if isinstance(items, list) else []:
         if (isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "q", "a"))
                 and isinstance(x.get("scope"), dict) and isinstance(x.get("sources"), list)
                 and all(isinstance(y, dict) and isinstance(y.get("rid"), str) and isinstance(y.get("n"), int) for y in x["sources"])):
-            out.append(ask_link({k: v for k, v in x.items() if k not in ("after", "thread")}, x))
-    return out[:ASKALL_KEEP]
+            out.append(ask_link({k: v for k, v in x.items() if k not in ("after", "thread", "chat")}, x))
+    return ask_trim(out[::-1], ASKALL_KEEP, CHAT_KEEP)[::-1]
 
 
 def add_askall(entry):
     with _askall_lock:
-        _write_list(ASKALL_PATH, "items", ([entry] + load_askall())[:ASKALL_KEEP])
+        _askall_write(items=ask_trim(load_askall()[::-1] + [entry], ASKALL_KEEP, CHAT_KEEP)[::-1])
 
 
 def clear_askall(eid=None):
@@ -7156,7 +7206,10 @@ def clear_askall(eid=None):
                 x.pop("after")
                 if gone.get("after"):
                     x["after"] = gone["after"]
-        _write_list(ASKALL_PATH, "items", left)
+        _askall_write(items=left)
+        if eid is None:         # 모두 지웠다: 답이 하나도 남지 않은 대화의 이름과, 방금 지운 대화도 함께 지운다
+            by = chat_entries()
+            _askall_write(chats=[c for c in load_chats() if c["id"] in by], undo=None)
 
 
 def askall_view():
@@ -7166,11 +7219,228 @@ def askall_view():
             "max": ASKALL_KEEP}
 
 
+# ----------------------------------------------------------------------------
+# 묻기 판의 대화: 어느 화면에서나 여는 묻기 판은 질문과 답을 대화로 묶어 보인다. 대화마다 이름과 물어볼 범위를 기억한다.
+# 질문과 답은 예전 그대로의 자리에 있다: 기록 하나에 물은 것은 그 기록의 asks, 여러 기록에 물은 것은 _askall.json 의 items.
+# 대화는 거기에 적힌 chat 으로 묶고, chat 이 없는 예전 것은 thread(이어서 물은 묶음)가 곧 대화다. 그래서 옮겨 적는 일 없이
+# 예전에 물은 것, 가져온 기록이나 휴지통에서 되살린 기록에 든 것까지 모두 대화 목록에 나온다.
+# 이름과 범위는 _askall.json 의 chats, 방금 지운 대화는 undo 한 칸에 잠깐 둔다.
+# ----------------------------------------------------------------------------
+CHATS_MAX = 200                 # 이름과 범위를 적어 두는 대화의 수
+CHAT_NAME_MAX = 60
+CHAT_AUTO_NAME = 40             # 이름을 짓지 않은 대화는 첫 질문의 앞부분으로 부른다
+CHAT_UNDO_SEC = 600             # 지운 대화를 되돌릴 수 있게 두는 시간
+CHAT_GONE = "그 대화를 찾지 못했어요."
+_ask_index = {}                 # 기록 id -> (파일의 표시, ask_entry 의 결과). refresh_index 가 바뀐 기록만 다시 읽는다
+
+
+def ask_entry(rec):
+    """대화 목록과 '사람' 범위에 쓰는 것만 추린다."""
+    text = rec.get("people") if isinstance(rec.get("people"), str) else ""
+    names = [re.sub(r"\([^()]*\)\s*$", "", x).strip() for x in re.split(r"[,，、;\n]", text)] + [x["name"] for x in speaker_names(rec)]
+    return {"title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "asks": record_asks(rec),
+            "pids": set(record_people_ids(rec)), "names": {x.casefold() for x in names if x}}
+
+
+def chat_of(x):
+    return x.get("chat") or x["thread"]
+
+
+def chat_entries():
+    """대화마다의 질문과 답 {대화 id: [오래된 것부터]}. 기록 하나에 물은 것에는 rid 가 붙는다.
+    기록 파일을 내보냈다가 다시 가져오면 같은 답이 두 기록에 있으므로 id 가 같은 것은 한 번만 센다."""
+    found = [dict({k: v for k, v in a.items() if k != "at"}, made=a["at"], rid=rid, scope={"kind": "record", "rid": rid, "title": e["title"]}, sources=[])
+             for rid, e in sorted(refresh_index(_ask_index, ask_entry), key=lambda x: x[0]) for a in e["asks"]]
+    found += [dict(x, made=x["made"] if isinstance(x.get("made"), (int, float)) else 0) for x in load_askall()[::-1]]
+    out, seen = {}, set()
+    for x in sorted(found, key=lambda x: x["made"]):
+        if x["id"] not in seen:
+            seen.add(x["id"])
+            out.setdefault(chat_of(x), []).append(x)
+    return out
+
+
+def clean_chat_scope(v):
+    """대화가 기억하는 범위의 모양만 본다. 그 기록이나 폴더가 아직 있는지는 물을 때 askall_scope 가 본다."""
+    v = v if isinstance(v, dict) else {}
+    kind, text = v.get("kind"), lambda k, limit: isinstance(v.get(k), str) and 0 < len(v[k]) <= limit
+    if kind in ("all", "none"):
+        return {"kind": kind}
+    if kind == "record" and isinstance(v.get("rid"), str) and REC_ID_RE.match(v["rid"]):
+        return {"kind": kind, "rid": v["rid"]}
+    if kind == "folder" and text("folder", 200):
+        return {"kind": kind, "folder": v["folder"]}
+    if kind == "person" and text("person", 64):
+        return {"kind": kind, "person": v["person"], "name": v["name"] if text("name", 200) else ""}
+    ids = v.get("ids")
+    if kind == "ids" and isinstance(ids, list) and 0 < len(ids) <= ASKALL_IDS_MAX and all(isinstance(x, str) and REC_ID_RE.match(x) for x in ids):
+        return {"kind": kind, "ids": list(dict.fromkeys(ids))}
+    raise UserError(ASKALL_BAD)
+
+
+def load_chats():
+    """이름이나 범위를 적어 둔 대화들. 모양이 이상한 것은 뺀다."""
+    out, items = [], _askall_file().get("chats")
+    for c in items if isinstance(items, list) else []:
+        if not isinstance(c, dict) or not isinstance(c.get("id"), str) or not _ASK_ID_RE.fullmatch(c["id"]):
+            continue
+        try:
+            scope = clean_chat_scope(c.get("scope"))
+        except UserError:
+            scope = None
+        out.append({"id": c["id"], "name": c["name"][:CHAT_NAME_MAX] if isinstance(c.get("name"), str) else "", "scope": scope,
+                    "pin": c.get("pin") is True, "used": c["used"] if isinstance(c.get("used"), (int, float)) else 0})
+    return out
+
+
+def chat_scope(c, items):
+    """대화의 범위: 적어 둔 것, 없으면(예전에 물은 것) 마지막 질문의 것."""
+    if c and c["scope"]:
+        return c["scope"]
+    last = items[-1]
+    if last["scope"].get("kind") == "ids":      # 예전에는 몇 개인지만 적었다: 답이 읽은 기록들로
+        last = dict(last, scope={"kind": "ids", "ids": [y["rid"] for y in last["sources"]]})
+    try:
+        return clean_chat_scope(last["scope"])
+    except UserError:
+        return {"kind": "all"}
+
+
+def chat_scope_view(scope, titles, folders, people):
+    """화면에 보낼 범위: 기록의 제목과, 아직 있는지(exists)를 붙인다."""
+    kind = scope["kind"]
+    if kind == "record":
+        return dict(scope, title=titles.get(scope["rid"]) or "", exists=scope["rid"] in titles)
+    if kind == "ids":
+        ids = [x for x in scope["ids"] if x in titles]
+        return dict(scope, ids=ids, count=len(ids), title=titles[ids[0]] if ids else "", exists=bool(ids))
+    if kind == "person":
+        return dict(scope, name=people.get(scope["person"]) or scope["name"], exists=scope["person"] in people)
+    return dict(scope, exists=kind != "folder" or scope["folder"] in folders)
+
+
+def chats_expire():
+    """되돌릴 때가 지난 대화를 아주 지운다. 대화 목록이나 내 기록을 볼 때마다 부른다."""
+    with _askall_lock:
+        undo = _askall_file().get("undo")
+        if undo and not (isinstance(undo, dict) and isinstance(undo.get("at"), (int, float)) and abs(time.time() - undo["at"]) < CHAT_UNDO_SEC):
+            _askall_write(undo=None)
+
+
+def chats_view():
+    """대화 목록 (마지막에 물은 것부터). 답이 하나도 남지 않은 대화는 보이지 않는다."""
+    chats_expire()
+    by, meta = chat_entries(), {c["id"]: c for c in load_chats()}
+    titles = {rid: e["title"] for rid, e in refresh_index(_ask_index, ask_entry)}
+    folders, people, out = load_folders(), {x["id"]: x["name"] for x in load_people()}, []
+    for cid, items in by.items():
+        c = meta.get(cid)
+        auto = " ".join(items[0]["q"].split())
+        out.append({"id": cid, "name": (c and c["name"]) or (auto if len(auto) <= CHAT_AUTO_NAME else auto[:CHAT_AUTO_NAME - 1].rstrip() + "…"),
+                    "named": bool(c and c["name"]), "scope": chat_scope_view(chat_scope(c, items), titles, folders, people),
+                    "pin": bool(c and c["pin"]), "used": items[-1]["made"], "count": len(items)})
+    return sorted(out, key=lambda c: c["used"], reverse=True)
+
+
+def chat_view(cid):
+    """대화 하나와 그 질문과 답 (오래된 것부터). 없으면 KeyError."""
+    items, have = chat_entries()[cid], {p.stem for p in record_files()}
+    return {"chat": next(c for c in chats_view() if c["id"] == cid),
+            "items": [dict(x, sources=[dict(y, exists=y["rid"] in have) for y in x["sources"]]) for x in items]}
+
+
+def _chat_put(cid, change):
+    """대화 하나의 이름이나 범위를 고쳐 적는다 (_askall_lock 을 쥐고 부른다). 예전에 물은 것이면 그 질문과 답에 대화의 id 를 적어,
+    한 번 묻고 만 질문들과 따로 세게 한다."""
+    chats = load_chats()
+    c = dict(next((x for x in chats if x["id"] == cid), {"id": cid, "name": "", "scope": None, "pin": False}), **change)
+    _askall_write(chats=[dict(c, used=time.time())] + [x for x in chats if x["id"] != cid][:CHATS_MAX - 1],
+                  items=[dict(x, chat=cid) if chat_of(x) == cid else x for x in load_askall()])
+    for rid, e in refresh_index(_ask_index, ask_entry):
+        if any(chat_of(a) == cid and "chat" not in a for a in e["asks"]):
+            update_record(rid, lambda rec: rec.__setitem__("asks", [dict(a, chat=cid) if chat_of(a) == cid else a for a in record_asks(rec)]))
+
+
+def chat_used(job):
+    """묻기 판에서 물은 답을 남긴 뒤: 그 대화가 마지막에 물은 범위를 기억한다. 여기서 문제가 생겨도 답은 이미 남아 있다."""
+    if not job.chat_scope:
+        return
+    try:
+        with _askall_lock:
+            _chat_put(job.chat, {"scope": job.chat_scope, "pin": job.chat_pin})
+    except Exception:
+        log("chat save failed:", traceback.format_exc())
+
+
+def save_chat(data):
+    """대화의 이름, 범위, 범위를 직접 골랐는지(pin)를 바꾼다. 없는 대화면 KeyError. 빈 이름은 저절로 붙는 이름(첫 질문)으로 되돌린다."""
+    change = {}
+    if "name" in data:
+        if not isinstance(data["name"], str):
+            raise UserError(ASKALL_BAD)
+        change["name"] = " ".join(CTRL_RE.sub(" ", data["name"]).split())
+        if len(change["name"]) > CHAT_NAME_MAX:
+            raise UserError("대화 이름은 %d자까지 쓸 수 있어요." % CHAT_NAME_MAX)
+    if "scope" in data:
+        change["scope"] = clean_chat_scope(data["scope"])
+    if "pin" in data:
+        change["pin"] = data["pin"] is True
+    if not change:
+        raise UserError(ASKALL_BAD)
+    with _askall_lock:
+        if data["id"] not in chat_entries():
+            raise KeyError(data["id"])
+        _chat_put(data["id"], change)
+
+
+def delete_chat(cid):
+    """대화를 지운다: 그 질문과 답을 제자리(기록과 _askall.json)에서 빼고, 잠깐 되돌릴 수 있게 undo 한 칸에 둔다."""
+    with _askall_lock:
+        items, chats = load_askall(), load_chats()
+        asks = {rid: [a for a in e["asks"] if chat_of(a) == cid] for rid, e in refresh_index(_ask_index, ask_entry)}
+        asks = {rid: x for rid, x in asks.items() if x}
+        mine = [x for x in items if chat_of(x) == cid]
+        if not asks and not mine:
+            raise KeyError(cid)
+        _askall_write(items=[x for x in items if chat_of(x) != cid], chats=[c for c in chats if c["id"] != cid],
+                      undo={"id": cid, "at": time.time(), "chat": next((c for c in chats if c["id"] == cid), None), "items": mine, "asks": asks})
+        for rid in asks:
+            update_record(rid, lambda rec: rec.__setitem__("asks", [a for a in record_asks(rec) if chat_of(a) != cid]))
+
+
+def restore_chat(cid):
+    """방금 지운 대화를 되돌린다. 그사이 지운 기록에 있던 것은 빼고 되돌린다. 되돌릴 것이 없으면 KeyError."""
+    with _askall_lock:
+        undo = _askall_file().get("undo")
+        if not isinstance(undo, dict) or undo.get("id") != cid:
+            raise KeyError(cid)
+        for rid, back in _in_dict(undo.get("asks")).items():
+            def change(rec, back=back):
+                now = record_asks(rec)
+                rec["asks"] = sorted(now + [a for a in record_asks({"asks": back}) if a["id"] not in {x["id"] for x in now}], key=lambda a: a["at"])
+            try:
+                update_record(rid, change)
+            except KeyError:
+                continue
+        now = load_askall()
+        back = [x for x in _in_list(undo.get("items"), CHAT_KEEP) if x["id"] not in {y["id"] for y in now}]
+        _askall_write(items=sorted(now + back, key=lambda x: x.get("made") or 0, reverse=True), undo=None,
+                      chats=([undo["chat"]] if undo.get("chat") else []) + load_chats())
+
+
+def chats_rename_folder(old, new):
+    """폴더 이름이 바뀌면 그 폴더에 묻던 대화의 범위도 따라간다."""
+    with _askall_lock:
+        chats = load_chats()
+        if any((c["scope"] or {}).get("folder") == old for c in chats):
+            _askall_write(chats=[dict(c, scope=dict(c["scope"], folder=new)) if (c["scope"] or {}).get("folder") == old else c for c in chats])
+
+
 class AskAllJob(AiJob):
     """여러 기록에 묻는 AI 일. 질문 탭과 같은 자리(_ai_job)를 쓴다. 한 기록에 딸린 일이 아니라 rid 는 비어 있다."""
-    def __init__(self, question, model, scope, rids, prev=None, items=()):
+    def __init__(self, question, model, scope, rids, prev=None, items=(), chat=None):
         AiJob.__init__(self, "", ["askall"], model)
-        ask_job_thread(self, prev, items)
+        ask_job_thread(self, prev, items, chat)
         self.keep = {x["rid"]: x for x in (prev or {}).get("sources") or [] if x["rid"] in rids}     # 앞의 답이 읽은 곳
         self.question = question
         self.scope = scope
@@ -7187,6 +7457,7 @@ class AskAllJob(AiJob):
             d["scope"] = dict(self.scope)
             d["after"] = self.after
             d["thread"] = self.thread
+            d["chat"] = self.chat
         return d
 
 
@@ -7219,7 +7490,8 @@ def run_askall_job(job):
             raise Cancelled()
         add_askall(ask_link({"id": job.id, "q": job.question, "a": answer, "made": time.time(), "model": made_model(job),
                              "scope": dict(job.scope), "sources": [askall_source(x) for x in picked]},
-                            {"after": job.after, "thread": job.thread}))
+                            {"after": job.after, "thread": job.thread, "chat": job.chat}))
+        chat_used(job)
         job.set(answer=answer, text=answer, done_kinds=["askall"], status="done", step=0, steps=0, t_end=time.time())
         log("askall done:", "%d records," % len(job.rids), "%d chunks," % pool["n"], "%d picked" % len(picked),
             "in %.0fs" % (job.t_end - job.t_start))
@@ -9118,7 +9390,7 @@ def read_record_file(data):
         rec["docs"][kind] = entry
     asks = [{"q": _in_str(a["q"], ASK_Q_MAX), "a": _in_str(a["a"], 20000), "at": _in_num(a.get("at")),
              "next": [_in_line(x, 200) for x in _in_list(a.get("next"), ASK_NEXT_MAX)],
-             "id": a.get("id"), "after": a.get("after"), "thread": a.get("thread")}          # 모양은 record_asks 가 본다
+             "id": a.get("id"), "after": a.get("after"), "thread": a.get("thread"), "chat": a.get("chat")}          # 모양은 record_asks 가 본다
             for a in _in_list(src.get("asks"), 1000)
             if isinstance(a, dict) and isinstance(a.get("q"), str) and isinstance(a.get("a"), str)]
     if asks:
@@ -9593,10 +9865,11 @@ def find_entry(rec):
 def find_forget(rid):
     """기록 파일을 새로 썼다: 다음에 찾을 때 다시 읽는다. (파일의 표시로도 알지만, 시계가 거친 곳에서도 놓치지 않게)"""
     _find_index.pop(rid, None)
+    _ask_index.pop(rid, None)
 
 
-def find_refresh():
-    """바뀐 기록만 다시 읽고 [(id, find_entry 의 결과)] 를 새것부터 돌려준다."""
+def refresh_index(index, make):
+    """기록마다 추려 둔 것(index: id -> (파일의 표시, make(기록)))에서 바뀐 기록만 다시 읽고 [(id, 추린 것)] 을 돌려준다."""
     with _rec_lock:
         seen = {}
         try:
@@ -9607,24 +9880,27 @@ def find_refresh():
                         seen[f.name[:-5]] = (st.st_mtime_ns, st.st_size, st.st_ino)
         except OSError:
             pass
-        for rid in [x for x in _find_index if x not in seen]:
-            del _find_index[rid]
+        for rid in [x for x in index if x not in seen]:
+            del index[rid]
         for rid, mark in seen.items():
-            if rid in _find_index and _find_index[rid][0] == mark:
+            if rid in index and index[rid][0] == mark:
                 continue
             try:
                 with open(RECORDS_DIR / (rid + ".json"), "r", encoding="utf-8") as f:
                     rec = json.load(f)
                 if not isinstance(rec, dict) or rec.get("id") != rid:
                     raise ValueError("bad record")
-                entry = find_entry(rec)
+                entry = make(rec)
             except Exception:
                 log("record unreadable:", rid)
                 entry = None
-            _find_index[rid] = (mark, entry)
-        out = [(rid, x[1]) for rid, x in _find_index.items() if x[1]]
-    out.sort(key=lambda x: x[1]["created"], reverse=True)
-    return out
+            index[rid] = (mark, entry)
+        return [(rid, x[1]) for rid, x in index.items() if x[1]]
+
+
+def find_refresh():
+    """바뀐 기록만 다시 읽고 [(id, find_entry 의 결과)] 를 새것부터 돌려준다."""
+    return sorted(refresh_index(_find_index, find_entry), key=lambda x: x[1]["created"], reverse=True)
 
 
 def find_words(q):
@@ -11809,7 +12085,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, voices_view())
             if path == "/api/ask/all":
                 touch()
+                chats_expire()
                 return self._send(200, askall_view())
+            if path == "/api/ask/chats":
+                touch()
+                return self._send(200, {"chats": chats_view()})
+            if path == "/api/ask/chat":
+                touch()
+                try:
+                    return self._send(200, chat_view(q.get("id", "")))
+                except KeyError:
+                    return self._send(404, {"error": CHAT_GONE})
             if path == "/api/events":
                 touch()
                 return self._events_get(q)
@@ -11898,6 +12184,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._askall_start()
             if path == "/api/ask/all/clear":
                 return self._askall_clear()
+            if path in ("/api/ask/chats/save", "/api/ask/chats/delete", "/api/ask/chats/restore"):
+                return self._chats_post(path)
             if path in ("/api/ask", "/api/ask/clear"):
                 return self._ask_post(path)
             if path == "/api/record/slides/save":
@@ -12595,9 +12883,12 @@ class Handler(BaseHTTPRequestHandler):
             return None
         try:
             question = clean_question(data.get("q"))
-            items = load_askall()
-            prev = ask_after(data, items)
             scope, rids = askall_scope(data)
+            chat, items = self._ask_chat(data, {"kind": "ids", "ids": rids} if scope["kind"] == "ids" else scope)
+            items = load_askall() if items is None else items
+            prev = ask_after(data, items)
+            if prev and prev.get("rid"):        # 앞에서는 기록 하나에 물었다: 그 기록을 읽은 것으로 친다
+                prev = dict(prev, sources=[{"rid": prev["rid"]}])
         except UserError as e:
             return self._send(400, {"error": str(e)})
         except KeyError:
@@ -12609,12 +12900,46 @@ class Handler(BaseHTTPRequestHandler):
             busy = self._ask_busy()
             if busy:
                 return self._send(409, {"error": busy})
-            job = AskAllJob(question, model, scope, rids, prev, items)
+            job = AskAllJob(question, model, scope, rids, prev, items, chat)
             _ai_job = job
         remember_ai_model(model)
         log("askall start:", scope["kind"], "%d records" % len(rids), model)
         threading.Thread(target=run_askall_job, args=(job,), daemon=True).start()
-        return self._send(200, {"ok": True, "id": job.id})
+        return self._send(200, dict({"ok": True, "id": job.id}, **({"chat": job.chat} if chat else {})))
+
+    @staticmethod
+    def _ask_chat(data, scope):
+        """묻기 판에서 온 질문이면 (그 대화, 그 대화의 질문과 답), 아니면 (None, None). 없는 대화면 KeyError."""
+        cid = data.get("chat")
+        if cid is None or cid == "":
+            return None, None
+        if not isinstance(cid, str) or not _ASK_ID_RE.fullmatch(cid):
+            raise UserError(ASKALL_BAD)
+        return {"id": cid, "scope": clean_chat_scope(scope), "pin": data.get("pin") is True}, [] if cid == "new" else chat_entries()[cid]
+
+    def _chats_post(self, path):
+        """묻기 판의 대화: 이름·범위 바꾸기(save), 지우기(delete), 방금 지운 것 되돌리기(restore)."""
+        data = self._read_json(64 * 1024, ASKALL_BAD)
+        if data is None:
+            return None
+        cid = data.get("id")
+        if not isinstance(cid, str) or not _ASK_ID_RE.fullmatch(cid):
+            return self._send(400, {"error": ASKALL_BAD})
+        try:
+            if path.endswith("/save"):
+                save_chat(data)
+            elif path.endswith("/restore"):
+                restore_chat(cid)
+            else:
+                with _state_lock:
+                    if _ai_job is not None and _ai_job.active and getattr(_ai_job, "chat", "") == cid:
+                        return self._send(409, {"error": "답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."})
+                    delete_chat(cid)
+        except UserError as e:
+            return self._send(400, {"error": str(e)})
+        except KeyError:
+            return self._send(404, {"error": CHAT_GONE})
+        return self._send(200, {"ok": True, "chats": chats_view()})
 
     def _askall_clear(self):
         """모든 기록에 물어본 답 하나({"id"}) 또는 모두({}) 지우기."""
@@ -12656,7 +12981,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"ok": True, "asks": []})
         try:
             question = clean_question(data.get("q"))
-            items = record_asks(rec)
+            chat, items = self._ask_chat(data, {"kind": "record", "rid": rid})
+            items = record_asks(rec) if items is None else items
             prev = ask_after(data, items)
         except UserError as e:
             return self._send(400, {"error": str(e)})
@@ -12669,12 +12995,12 @@ class Handler(BaseHTTPRequestHandler):
             busy = self._ask_busy()
             if busy:
                 return self._send(409, {"error": busy})
-            job = AskJob(rid, question, model, prev, items)
+            job = AskJob(rid, question, model, prev, items, chat)
             _ai_job = job
         remember_ai_model(model)
         log("ask start:", rid, model)
         threading.Thread(target=run_ask_job, args=(job,), daemon=True).start()
-        return self._send(200, {"ok": True, "id": job.id})
+        return self._send(200, dict({"ok": True, "id": job.id}, **({"chat": job.chat} if chat else {})))
 
     def _ai_start(self, q):
         global _ai_job

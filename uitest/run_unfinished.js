@@ -89,7 +89,7 @@ process.on("exit", () => { try { process.kill(server.pid, "SIGKILL"); } catch (e
 
   // ================================================================ 작은 소리 키우기 (시험)
   let P = await open();
-  P.$("card-file").click();
+  P.$("card-file").click(); P.$("new-adv-btn").click();      // ‘자세한 설정’ 안에 있다
   check("lifting: a switch in the dialog, off by default, says it is a trial", P.vis("use-level") && !P.$("use-level").checked &&
     P.d.querySelector('label[for="use-level"]').textContent === "작은 소리 키우기 (시험)" && P.$("level-note").textContent === "멀리서 작게 말한 대목을 키워서 받아써요. 잡음이 많은 녹음에서는 끄는 편이 나아요.");
   P.pick("짧은 하나.mp3"); P.$("auto").value = "none"; P.$("btn-start").click();
@@ -165,7 +165,7 @@ process.on("exit", () => { try { process.kill(server.pid, "SIGKILL"); } catch (e
     await until(async () => (await get("/api/state")).job === null && !P.w.sorigul.queueState().running, 30000);
     await sleep(200); P.st.skew += 6000; await sleep(4600);
   };
-  P.w.sorigul.openSettings();
+  P.w.sorigul.openSettings(); P.$("settab-notify").click();
   check("notice: a setting, off by default", P.vis("set-done-notify") && !P.$("set-done-notify").checked && P.d.querySelector('label[for="set-done-notify"]').textContent === "끝나면 알림 받기" && P.st.asked === 0);
   P.$("set-done").click();
   P.st.perm = "granted"; P.st.hidden = true;
@@ -186,7 +186,7 @@ process.on("exit", () => { try { process.kill(server.pid, "SIGKILL"); } catch (e
   await run("긴 여덟.wav", true);
   check("window open but another one in front: sent", P.st.notes.length === 2, P.st.notes);
   const denied = await open({ answer: "denied" });
-  denied.w.sorigul.openSettings(); denied.flip("set-done-notify", true); await sleep(50);
+  denied.w.sorigul.openSettings(); denied.$("settab-notify").click(); denied.flip("set-done-notify", true); await sleep(50);
   check("permission refused: stays off and says why", !denied.$("set-done-notify").checked && denied.vis("done-notify-note") && denied.$("done-notify-note").textContent.includes("막혀 있어서") && !denied.vis("event-notify-note"));
   denied.close();
   check("no script errors", errors.length === 0, errors);

@@ -1,6 +1,6 @@
 /* 소리글 휴대폰 앱에서만 쓰는 조각입니다. 앱 틀(Capacitor)이 없으면 아무 일도 하지 않습니다.
    - 파일로 저장하기: 앱 안에서는 내려받기가 되지 않으므로, 파일을 앱의 임시 폴더에 쓰고 공유 창을 엽니다.
-   - 뒤로 단추(안드로이드): 열린 창을 닫고, 기록 화면에서는 목록으로, 그 밖에는 홈으로, 홈에서는 앱을 뒤로 보냅니다.
+   - 뒤로 단추(안드로이드): 열린 메뉴·창·묻기 판을 닫고, 기록 화면에서는 목록으로, 그 밖에는 홈으로, 홈에서는 앱을 뒤로 보냅니다.
    - PDF 로 저장하기: 앱에는 인쇄 창이 없어서 안내만 합니다. */
 (function () {
   "use strict";
@@ -53,11 +53,10 @@
 
   function shown(id) { var el = $(id); return !!el && !el.classList.contains("hidden"); }
   function back() {
-    var menu = document.querySelector(".menu:not(.hidden)"), picking = document.querySelector(".view:not(.hidden) .selbar:not(.hidden)");      // picking: 내 기록에서 여러 기록을 고르는 중
-    if (menu || picking || document.querySelector(".modal:not(.hidden)")) {
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      return;
-    }
+    var esc = function () { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); };
+    if (document.querySelector(".menu:not(.hidden), .modal:not(.hidden)")) { esc(); return; }
+    if (window.sorigul && window.sorigul.closeAsk && window.sorigul.closeAsk()) return;                      // 화면 위에 겹쳐 있는 묻기 판
+    if (document.querySelector(".view:not(.hidden) .selbar:not(.hidden)")) { esc(); return; }              // 내 기록에서 여러 기록을 고르는 중
     if (shown("view-rec") && $("btn-back")) { $("btn-back").click(); return; }
     if (!shown("view-home") && window.sorigul && window.sorigul.home) { window.sorigul.home(); return; }
     cap.nativePromise("App", "minimizeApp", {}).catch(function () { /* 뒤로 보내지 못해도 그대로 둡니다 */ });

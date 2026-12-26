@@ -80,6 +80,14 @@ process.on("exit", stopAll);
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(120); } return false; };
   const type = (id, v, ev) => { const e = typeof id === "string" ? $(id) : id; e.value = v; e.dispatchEvent(new w.Event(ev || "input", { bubbles: true })); };
   const key = (e, k, extra) => e.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true }, extra || {})));
@@ -164,6 +172,7 @@ process.on("exit", stopAll);
   $("nav-home").click(); await sleep(50);
   $("card-file").click();
   check("new dialog opens", vis("dlg-new") && $("btn-start").disabled && $("lang").value === "ko");
+  $("new-adv-btn").click();      // 정확도·요약 틀·단어장·메모는 ‘자세한 설정’ 안에 있다. 펴 둔 것은 다음에 열 때도 펴져 있다
   check("auto defaults to none with note (AI missing)", $("auto").value === "none" && $("auto-note").textContent.includes("준비되지"), $("auto-note").textContent);
   await until(() => !$("use-vocab").disabled, 3000);
   check("vocab option shows count", !$("use-vocab").disabled && $("vocab-note").textContent.includes("1개"), $("vocab-note").textContent);
@@ -414,12 +423,12 @@ process.on("exit", stopAll);
 
   // 내보내기
   $("btn-export").click();
-  check("export menu", vis("menu") && $("btn-export").getAttribute("aria-expanded") === "true" && !!$("btn-srt"));
-  $("btn-save").click();
+  check("export menu", vis("menu") && $("btn-export").getAttribute("aria-expanded") === "true" && !!exp("btn-srt"));
+  exp("btn-save").click();
   check("script download name", w.__dl === "주간 회의_스크립트.txt" && !vis("menu"), w.__dl);
   $("btn-export").click(); key(d.activeElement || d.body, "Escape");
   check("Esc closes menu", !vis("menu"));
-  $("btn-export").click(); $("btn-srt").click(); await sleep(400);
+  exp("btn-srt").click(); await sleep(400);
   check("srt download name", w.__dl === "주간 회의_자막.srt", w.__dl);
   $("ts").checked = false; $("ts").dispatchEvent(new w.Event("change")); await sleep(500);
   check("timestamps off: rows without stamps", !d.querySelector("#script-rows .stamp") && d.querySelector("#script-rows .stext").textContent.startsWith("시험 문장 1번"));
@@ -468,7 +477,7 @@ process.on("exit", stopAll);
   const printed = [];
   w.print = () => printed.push($("print-view").cloneNode(true));
   $("btn-export").click();
-  check("PDF entries in export menu", ["script", "summary", "minutes", "tasks"].every(k => $("btn-pdf-" + k) && !$("btn-pdf-" + k).disabled) && $("btn-pdf-script").textContent === "스크립트를 PDF로 저장" && $("btn-pdf-tasks").textContent === "할 일을 PDF로 저장");
+  check("PDF entries in export menu", ["script", "summary", "minutes", "tasks"].every(k => exp("btn-pdf-" + k) && !$("btn-pdf-" + k).disabled) && $("btn-pdf-script").textContent === "스크립트를 PDF로 저장" && $("btn-pdf-tasks").textContent === "할 일을 PDF로 저장");
   $("btn-pdf-script").click();
   check("script PDF opens print with the view filled", await until(() => printed.length === 1, 3000) && printed[0].querySelector("h1").textContent === "주간 회의" && printed[0].querySelector(".p-kind").textContent === "스크립트" && printed[0].textContent.includes("참석자 김민지, 박준호") && printed[0].textContent.includes("날짜 2026.12.10"), printed[0] && printed[0].textContent.slice(0, 120));
   const pr = printed[0] ? Array.from(printed[0].querySelectorAll(".p-row")) : [];
@@ -476,10 +485,10 @@ process.on("exit", stopAll);
   check("print hint toast", $("toast-text").textContent.includes("PDF로 저장"));
   w.dispatchEvent(new w.Event("afterprint"));
   check("print view emptied after printing", $("print-view").children.length === 0);
-  $("btn-export").click(); $("btn-pdf-summary").click();
+  exp("btn-pdf-summary").click();
   check("summary PDF keeps headings and lists", await until(() => printed.length === 2, 3000) && printed[1].querySelector(".p-kind").textContent === "요약" && printed[1].querySelector("h4").textContent === "한눈에 보기" && printed[1].querySelectorAll("li").length >= 3);
   w.dispatchEvent(new w.Event("afterprint"));
-  $("btn-export").click(); $("btn-pdf-tasks").click();
+  exp("btn-pdf-tasks").click();
   check("tasks PDF per person", await until(() => printed.length === 3, 3000) && printed[2].querySelectorAll(".p-person").length === 4 && printed[2].querySelector(".p-person h4").textContent === "김민지 (2)");
   w.dispatchEvent(new w.Event("afterprint"));
   const css = Array.from(d.querySelectorAll("style")).map(x => x.textContent).join("\n");
@@ -489,7 +498,7 @@ process.on("exit", stopAll);
   const keepMin = $("doc").value;
   type("doc", ""); await savedOk(); $("btn-doc-edit").click();
   $("btn-export").click();
-  check("PDF entry disabled for a missing document", $("btn-pdf-minutes").disabled && !$("btn-pdf-summary").disabled);
+  check("PDF entry disabled for a missing document", exp("btn-pdf-minutes").disabled && !exp("btn-pdf-summary").disabled);
   key(d.activeElement || d.body, "Escape");
   $("btn-doc-edit").click(); type("doc", keepMin); await savedOk(); $("btn-doc-edit").click();
   $("tab-summary").click();
@@ -844,7 +853,7 @@ process.on("exit", stopAll);
   check("voice: undo restores 참석자 N in that record", await until(() => !vis4("voice-note") && !tags4().some(b => b.textContent === "한빛나") && tags4().some(b => b.textContent === "참석자 2"), 4000) &&
     !$4("text").value.includes("한빛나") && /되돌렸어요/.test($4("toast-text").textContent), [tags4().map(b => b.textContent), $4("toast-text").textContent]);
   // 설정: 기억한 목소리 목록, 지우기
-  w4.sorigul.openSettings();
+  w4.sorigul.openSettings(); $4("settab-people").click();
   const vitems4 = () => Array.from(d4.querySelectorAll("#voice-list li"));
   check("voice: settings list the remembered names with a delete button and the main switch", await until(() => vis4("dlg-settings") && vitems4().length === 1, 3000) &&
     vitems4()[0].querySelector("b").textContent === "한빛나" && vitems4()[0].querySelector("button").textContent === "지우기" && vis4("voice-switch-row") && $4("set-voice-match").checked &&
@@ -896,6 +905,7 @@ process.on("exit", stopAll);
   };
   $4("btn-back").click();
   w4.sorigul.openNew(new w4.File([new Uint8Array(10)], "기획 회의.m4a"));
+  $4("new-adv-btn").click();      // 자료 낱말과 예전 회의록은 ‘자세한 설정’ 안에 있다
   check("new dialog: materials and previous-minutes fields are there", vis4("terms-field") && vis4("style-field") && $4("btn-terms").textContent.trim() === "자료 넣기" && $4("btn-new-style").textContent.trim() === "회의록 넣기" && /기획서나 안건/.test($4("terms-note").textContent) && /넣어 두면/.test($4("new-style-note").textContent), [$4("terms-note").textContent, $4("new-style-note").textContent]);
   $4("btn-terms").click();
   check("terms: dialog opens empty", vis4("dlg-terms") && vis4("terms-empty") && $4("terms-count").textContent === "0 / 30" && $4("terms-ok").textContent === "이 낱말 쓰기");

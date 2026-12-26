@@ -81,6 +81,14 @@ function makeRecord(rid, title, script, extra) {
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(100); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const pressed = id => $(id).getAttribute("aria-pressed") === "true";
@@ -153,7 +161,7 @@ function makeRecord(rid, title, script, extra) {
   check("script copy button copies the translation", /^\[00:00\] 참석자 1: \[ZH\] /.test(w.__clip || ""), (w.__clip || "").slice(0, 80));
   $("btn-export").click(); d.getElementById("btn-save").click(); await sleep(50);
   check("script .txt is the translation", saved.length === 2 && saved[1].name === "화분 회의_스크립트_중국어.txt" && /\[ZH\]/.test(await blobText(saved[1].blob)), saved.map(x => x.name));
-  $("btn-export").click(); $("btn-pdf-script").click();
+  exp("btn-pdf-script").click();
   check("script PDF is the translation", await until(() => printed.length === 2, 3000) && printed[1].querySelector(".p-kind").textContent === "스크립트 (중국어 번역본)" && /\[ZH\]/.test(printed[1].textContent) && printed[1].querySelectorAll(".p-row").length === 30);
   w.dispatchEvent(new w.Event("afterprint"));
   $("trans-script-orig").click();

@@ -89,6 +89,14 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(100); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const blobBytes = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(new Uint8Array(r.result)); r.readAsArrayBuffer(b); });
@@ -150,18 +158,18 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   const clip = w.__clip || "";
   check("copy: outline of titles and bullets", clip.indexOf("화분 회의 슬라이드 초안") === 0 && clip.indexOf("2. 고친 제목 & <받침>\n   - 고친 요점 하나\n   - 둘째 줄") > 0 && clip.indexOf("8. 정리") > 0, clip.slice(0, 200));
   $("btn-export").click();
-  check("export menu has the slide items", ["btn-save-slides", "btn-pdf-slides", "btn-pptx-slides"].every(id => $(id) && !$(id).disabled) &&
-    $("btn-save-slides").textContent.indexOf("슬라이드 글 파일 (.txt)") >= 0 && $("btn-pdf-slides").textContent.indexOf("슬라이드를 PDF로 저장") >= 0 && $("btn-pptx-slides").textContent.indexOf("슬라이드 파일 (.pptx)") >= 0);
-  $("btn-save-slides").click(); await sleep(50);
+  check("export menu has the slide items", ["btn-save-slides", "btn-pdf-slides", "btn-pptx-slides"].every(id => exp(id) && !$(id).disabled) &&
+    exp("btn-save-slides").textContent.indexOf("슬라이드 글 파일 (.txt)") >= 0 && exp("btn-pdf-slides").textContent.indexOf("슬라이드를 PDF로 저장") >= 0 && $("btn-pptx-slides").textContent.indexOf("슬라이드 파일 (.pptx)") >= 0);
+  exp("btn-save-slides").click(); await sleep(50);
   check(".txt export", saved.length === 1 && saved[0].name === "화분 회의_슬라이드.txt" && /2\. 고친 제목 & <받침>/.test(await blobText(saved[0].blob)), saved.map(x => x.name));
-  $("btn-export").click(); $("btn-pdf-slides").click();
+  exp("btn-pdf-slides").click();
   check("PDF export: one page per slide, landscape", await until(() => printed.length === 1, 3000) && printed[0].view.querySelectorAll(".p-slide").length === 8 &&
     printed[0].view.querySelector(".p-slide.first h2").textContent === "화분 회의" && /size: A4 landscape/.test(printed[0].page) &&
     printed[0].view.querySelectorAll(".p-slide")[1].querySelector("h2").textContent === "고친 제목 & <받침>", printed[0] && printed[0].page);
   w.dispatchEvent(new w.Event("afterprint"));
   check("landscape page rule removed after printing", !$("print-slides-page") && !$("print-view").firstChild);
   check("print rules: a page break after each slide, large type", /#print-view \.p-slide \{[^}]*break-after: page/.test(html) && /#print-view \.p-slide h2 \{ font-size: 30pt/.test(html) && /#print-view \.p-slide ul \{ font-size: 20pt/.test(html));
-  $("btn-export").click(); $("btn-pptx-slides").click();
+  exp("btn-pptx-slides").click();
   check(".pptx export", await until(() => saved.length === 2, 3000) && saved[1].name === "화분 회의_슬라이드.pptx" && saved[1].blob.type === "application/vnd.openxmlformats-officedocument.presentationml.presentation", saved.map(x => x.name));
   const want = new Uint8Array(await (await fetch(base + "/api/record/slides.pptx?id=" + RID)).arrayBuffer());
   const got = await blobBytes(saved[1].blob);
@@ -191,7 +199,7 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   $("btn-slides-clear").click();
   check("clear removes it", await until(() => vis("slides-empty") && !vis("slides-main"), 3000) && (await server("/api/record?id=" + RID)).slides === null && !$("tab-slides").querySelector(".dot"));
   $("btn-export").click();
-  check("export items off without a draft", $("btn-save-slides").disabled && $("btn-pdf-slides").disabled && $("btn-pptx-slides").disabled);
+  check("export items off without a draft", exp("btn-save-slides").disabled && exp("btn-pdf-slides").disabled && exp("btn-pptx-slides").disabled);
   d.body.click();
 
   // 예전 초안 (스크립트가 바뀐 뒤): 바뀌었다는 안내
