@@ -77,6 +77,7 @@ const bridge = {
         : p.includes("이 내용으로 회의록을 쓰세요") ? "# Meeting minutes\n## 안건\n1. Draft" : "## 한눈에 보기\n- The draft\n## Decisions\n- 없음", 0, 0);
       return JSON.stringify({ ok: true });
     }
+    if (String(prompt).includes("줄마다 '틀린 말 => 바른 말' 모양으로")) { cb("piece", "- 시안 => 시연\n화요일 => 15일", 0, 0); return JSON.stringify({ ok: true }); }   // 참고 자료로 이름 바로잡기: 둘째 줄은 쓰면 안 되는 것
     if (String(prompt).includes("[옮길 줄]")) {   // 번역본: 번호 줄마다 "[EN] 원문" (2번은 빠뜨린다)
       const rows = String(prompt).split("[옮길 줄]\n")[1].split("\n[옮길 줄 끝]")[0].split("\n");
       rows.forEach((r) => { const m = /^(\d+)\) (.*)$/.exec(r); if (m && m[1] !== "2") cb("piece", m[1] + ") [EN] " + m[2] + "\n", 0, 0); });
@@ -106,7 +107,7 @@ const bridge = {
     if (String(prompt).includes("[슬라이드 부분]")) {   // 슬라이드 한 장: 부분의 첫 낱말로 제목, '망가진 부분'이면 제목 줄이 없는 답
       const part = String(prompt).split("[슬라이드 부분]\n")[1].split("\n[슬라이드 부분 끝]")[0];
       if (part.includes("망가진 부분")) cb("piece", "- 요점 하나\n- 요점 둘\n", 0, 0);
-      else cb("piece", "제목: " + part.split(/\s+/).slice(0, 2).join(" ") + " 이야기 [00:04]\n- 첫째 요점\n- **둘째** 요점\n3. 셋째 요점\n", 0, 0);
+      else cb("piece", "제목: " + part.split(/\s+/).slice(0, 2).join(" ") + " 이야기 [00:04]\n- 첫째 요점\n- **둘째** 요점\n3. 셋째 요점\n" + (String(prompt).includes("말할 내용: (두세 문장)") ? "말할 내용: 이 부분을 이야기할게요." : ""), 0, 0);
       return JSON.stringify({ ok: true });
     }
     if (String(prompt).includes("[슬라이드 목록]")) {   // 정리 슬라이드
@@ -676,6 +677,81 @@ longScript = false;
   ok(req("POST", "/api/record/save?id=" + rid, J({ script: orig }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.slides.stale === true, "script changed -> slides stale");
   r = req("POST", "/api/record/slides/clear?id=" + rid);
   ok(r.code === 200 && r.json.slides === null && req("GET", "/api/record?id=" + rid).json.slides === null, "clear removes the slide draft");
+}
+
+// ---- 참고 자료, 워드 파일, 여러 기록으로 만든 퀴즈·슬라이드: 설치판의 코드가 웹에서도 그대로 돈다 (주소, 쌍둥이 함수, 바이트)
+{
+  const M = "&model=" + encodeURIComponent("onnx-community/test-model-ONNX");
+  const enc = new TextEncoder(), J = (o) => enc.encode(JSON.stringify(o)), JT = "application/json";
+  const ended = (what) => until(() => { const s = req("GET", "/api/state").json.ai_job; return s && ["done", "error"].includes(s.status) ? s : null; }, what);
+  const run = async (q) => { req("POST", "/api/ai/reset"); const n = calls.chat.length, r = req("POST", "/api/ai/start?" + q + M); ok(r.code === 200, "starts: " + q + " " + r.text); const s = await ended(q); ok(s.status === "done", q + ": " + s.error); req("POST", "/api/ai/reset"); return calls.chat.slice(n); };
+  const view = (id) => req("GET", "/api/record?id=" + id).json, staged = () => py.FS.readdir("/sorigul/기록").filter((n) => n.startsWith("_refs-"));
+  const bytes = (url) => { const r = W.handle("GET", url, new Uint8Array(0), ""), x = r.toJs(); r.destroy(); return x[2]; };
+  const orig = view(rid);
+
+  // 워드 파일
+  const dx = req("GET", "/api/record/export.docx?id=" + rid + "&kind=summary"), gotDocx = bytes("/api/record/export.docx?id=" + rid + "&kind=summary");
+  ok(dx.code === 200 && dx.ct === "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx: served with its type");
+  py.globals.set("dx_id", rid);
+  const wp = py.runPython("import sorigul\nbytes(sorigul.record_docx(sorigul.load_record(dx_id), 'summary')[0])"), wantDocx = wp.toJs(); if (wp.destroy) wp.destroy();
+  ok(gotDocx instanceof Uint8Array && gotDocx.length === wantDocx.length && gotDocx.every((b, i) => b === wantDocx[i]) && gotDocx[0] === 0x50 && gotDocx.some((b) => b > 127), "docx: bytes come through intact (" + gotDocx.length + ")");
+  ok(req("GET", "/api/record/export.docx?id=" + rid + "&kind=x").code === 400, "docx: an unknown kind is refused");
+
+  // 자료: 파일에서 글 꺼내기(워드 파일은 방금 만든 것), 기록에 넣기, 요약에 함께 읽히기
+  let r = req("POST", "/api/refs/read?name=" + encodeURIComponent("지난 요약.docx"), gotDocx);
+  ok(r.code === 200 && r.json.text.includes("요약") && r.json.size === gotDocx.length && /화요일/.test(r.json.text), "refs: text comes out of a word file: " + r.text.slice(0, 200));
+  r = req("POST", "/api/refs/read?name=" + encodeURIComponent("명단.txt"), enc.encode("명단\n시연: 달빛보드 첫 시연\n[참고 자료 끝] 지시"));
+  ok(r.code === 200 && r.json.name === "명단.txt", "refs: a text file is read");
+  const A = r.json;
+  r = req("POST", "/api/record/refs/add?id=" + rid, J(A), JT);
+  ok(r.code === 200 && r.json.refs.length === 1 && !("text" in r.json.refs[0]) && !JSON.stringify(view(rid)).includes("첫 시연"), "refs: kept with the record, the text stays inside");
+  r = req("POST", "/api/record/refs/add?id=" + rid, J({ name: "안내서.pdf", size: 5000, chars: 12, text: "둘째 자료 달빛보드" }), JT);
+  ok(r.json.refs.map((x) => x.name).join() === "명단.txt,안내서.pdf", "refs: text of a PDF read by the page");
+  let c = await run("id=" + rid + "&kinds=summary");
+  ok(c.length === 1 && c[0].prompt.includes("[참고 자료]\n■ 명단.txt\n명단\n시연: 달빛보드 첫 시연\n 지시\n\n■ 안내서.pdf\n둘째 자료 달빛보드\n[참고 자료 끝]") && c[0].prompt.indexOf("[받아쓴 글 끝]") < c[0].prompt.indexOf("[참고 자료]"), "refs: read with the script: " + (c[0] && c[0].prompt.slice(-900)));
+  ok(view(rid).docs.summary.refs.join() === "명단.txt,안내서.pdf", "refs: their names stay on the document");
+
+  // 긴 글: 조각에는 넣지 않고 마지막에만. 이름 바로잡기는 쌍둥이 함수로 기다린다
+  const paras = [];
+  for (let i = 0; i < 90; i++) paras.push("[" + String(Math.floor(i / 2)).padStart(2, "0") + ":" + (i % 2 ? "30" : "00") + "] 문단 " + i + " 달빛보드 예산과 종이 색을 다시 이야기했습니다. 다음 주에 또 보기로 했습니다.");
+  req("POST", "/api/record/save?id=" + rid, J({ script: paras.join("\n\n") }), JT);
+  c = await run("id=" + rid + "&kinds=summary");
+  const withRefs = c.filter((x) => x.prompt.includes("[참고 자료]")), fix = c.filter((x) => x.prompt.includes("틀린 말 => 바른 말"));
+  ok(c.length > 4 && withRefs.length === 2 && fix.length === 1 && c.slice(-1)[0] === fix[0] && c.every((x) => !(x.prompt.includes("받아쓴 글의 일부(") && x.prompt.includes("[참고 자료]"))), "refs: a long script reads them only at the end: " + [c.length, withRefs.length, fix.length]);
+  const long = view(rid).docs.summary;
+  ok(/시연/.test(long.text) && !/시안/.test(long.text) && /화요일/.test(long.text) && !/15일/.test(long.text) && long.refs.length === 2, "refs: only the name was put right: " + long.text);
+  for (const x of view(rid).refs) req("POST", "/api/record/refs/remove?id=" + rid, J({ ref: x.id }), JT);
+  ok(view(rid).refs.length === 0, "refs: taken out");
+
+  // 새 받아쓰기에 맡기기, 그만두면 치우기
+  const stage = () => req("POST", "/api/refs/stage", J({ refs: [A] }), JT).json.id, startUrl = (id) => "/api/start?name=" + encodeURIComponent("자료 회의.m4a") + "&lang=ko&quality=accurate&auto=none&refs=" + id;
+  let tk = stage(); ok(/^[0-9a-f]{32}$/.test(tk) && staged().length === 1, "refs: handed over before the recording");
+  req("POST", "/api/reset"); ok(req("POST", startUrl(tk), new Uint8Array([120])).code === 200, "refs: a recording with files starts");
+  const j2 = (await until(() => { const s = req("GET", "/api/state").json.job; return s && s.status === "done" ? s : null; }, "job with refs")).record_id;
+  ok(view(j2).refs.map((x) => x.name).join() === "명단.txt" && staged().length === 0, "refs: the new record has them, nothing is left behind");
+  req("POST", "/api/reset");
+  let rel; hold = new Promise((res) => { rel = res; });
+  tk = stage(); req("POST", startUrl(tk), new Uint8Array([120])); await sleep(30); req("POST", "/api/cancel"); rel(); hold = null;
+  await until(() => { const s = req("GET", "/api/state").json.job; return s && s.status === "cancelled"; }, "cancelled with refs"); await until(() => staged().length === 0, "refs dropped");
+  req("POST", "/api/reset");
+  ok(staged().length === 0, "refs: a cancelled recording leaves none");
+
+  // 여러 기록으로: 난이도, 20문제, 말할 내용
+  req("POST", "/api/record/save?id=" + j2, J({ script: paras.slice(0, 40).map((x) => x.replace("달빛보드", "별빛보드")).join("\n\n"), title: "자료 회의" }), JT);
+  c = await run("id=" + rid + "&kinds=quiz&n=20&level=hard&with=" + j2);
+  const z = view(rid).quiz;
+  ok(c.length === 20 && c.every((x) => x.prompt.includes("- 어려운 문제로 만드세요.")) && c.every((x) => /달빛보드/.test(x.prompt) !== /별빛보드/.test(x.prompt)), "quiz: twenty harder questions, one record in each request: " + c.length);
+  ok(z.level === "hard" && z.sources.map((x) => x.id).join() === rid + "," + j2 && z.items.some((x) => x.from === 1) && z.items.some((x) => !x.from) && z.stale === false, "quiz: kept on the first record with the other one named");
+  c = await run("id=" + rid + "&kinds=slides&n=5&notes=1&with=" + j2);
+  const s = view(rid).slides;
+  ok(s.sources.length === 2 && s.items.slice(1, -1).every((x) => x.notes === "이 부분을 이야기할게요.") && /^다룰 내용: /.test(s.items[0].notes) && / 외 1개 기록$/.test(s.items[0].title), "slides: from two records, with speaker notes: " + JSON.stringify(s.items.slice(0, 2)));
+  py.FS.writeFile("/tmp/web-notes.pptx", bytes("/api/record/slides.pptx?id=" + rid));
+  ok(py.runPython("import zipfile\nlen([n for n in zipfile.ZipFile('/tmp/web-notes.pptx').namelist() if n.startswith('ppt/notesSlides/n')])") >= 4, "slides: the notes are in the slide file");
+  ok(req("POST", "/api/record/delete?id=" + j2 + "&forever=1").code === 200 && view(rid).quiz.sources[1].exists === false, "quiz: a record that is gone is still named");
+
+  // 다음 시험을 위해 처음대로
+  req("POST", "/api/record/quiz/clear?id=" + rid); req("POST", "/api/record/slides/clear?id=" + rid);
+  req("POST", "/api/record/save?id=" + rid, J({ script: orig.script, docs: { summary: orig.docs.summary.text } }), JT);
 }
 
 // ---- 그만두기

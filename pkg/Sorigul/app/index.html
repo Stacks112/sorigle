@@ -575,6 +575,9 @@
   .slide.first { justify-content: center; align-items: center; text-align: center; }
   .slide.first .slidetitle { font-size: clamp(17px, 5.4cqw, 38px); margin-bottom: 3cqw; }
   .slide.first ul { list-style: none; padding: 0; font-size: clamp(12px, 2.8cqw, 19px); color: #333; }
+  .slidenotes { font-size: 14px; color: var(--soft); padding: 0 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .slidenotes b { display: block; font-size: 12.5px; color: var(--muted); }
+  .slideedit textarea.js-slide-notes { min-height: 84px; }
   .slidefoot { gap: 8px; align-items: center; flex-wrap: wrap; }
   .slideedit { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--line); border-radius: 12px; padding: 12px; background: var(--surface); }
   .slideedit label { font-size: 13.5px; font-weight: 600; }
@@ -675,6 +678,12 @@
   .flist .nm { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .flist .sz { flex: none; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
   .flist .icon-btn { flex: none; width: 32px; min-height: 32px; }
+  .refbox .flist { margin-top: 8px; }
+  .refbox .flist .link { flex: none; font-size: 13px; }
+  .refbox .notice { margin-top: 8px; }
+  #rec-refs { margin-bottom: 14px; font-size: 13.5px; }
+  #rec-refs .toggle-row > span { font-weight: 600; color: var(--soft); }
+  #doc-refs { margin-top: 14px; }
   .flist.why li { display: block; padding: 8px 12px; overflow-wrap: anywhere; }
   .flist.why span { display: block; color: var(--clay-ink); font-size: 13px; }
   .queue { margin-top: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -767,6 +776,7 @@
   .pickrows .nm { display: block; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; }
   .pickrows .txt { min-width: 0; }
   .pick-extra { display: flex; flex-wrap: wrap; gap: 10px 14px; margin-top: 14px; }
+  .pick-extra .optnote { flex: 1 1 100%; }
   .pick-extra .field { flex: 1 1 150px; min-width: 0; }
 
   /* ---------- 문서 기록 (문서 분석) ---------- */
@@ -912,7 +922,7 @@
     .selhead b { flex: 1 1 auto; min-width: 0; }
     #sel-close { flex: none; order: 1; }
     .selhead .link { min-height: 40px; }
-    .selacts { flex: 1 1 100%; order: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-left: -4px; }
+    .selacts { flex: 1 1 100%; order: 2; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-left: -4px; }
     .selacts button { position: relative; flex-direction: column; gap: 2px; min-width: 0; min-height: 54px; padding: 4px 2px; font-size: 12px; line-height: 1.25; }
     .selacts .w { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     body:has(#view-records:not(.hidden) #selbar:not(.hidden)) .toast { bottom: calc(128px + var(--tab-h)); }
@@ -1229,6 +1239,7 @@
               <button type="button" id="sel-folder" aria-haspopup="menu" aria-expanded="false"><i data-icon="folder"></i><span>폴더<span class="w">로 옮기기</span></span></button>
               <button type="button" id="sel-star"><i data-icon="star"></i><span id="sel-star-text">중요 표시</span></button>
               <button type="button" id="sel-zip"><i data-icon="download"></i><span>글<span class="w"> 한꺼번에</span> 받기</span></button>
+              <button type="button" id="sel-make" aria-haspopup="menu" aria-expanded="false"><i data-icon="spark"></i><span>만들기</span></button>
               <button type="button" id="sel-trash" class="danger"><i data-icon="trash"></i><span>휴지통<span class="w">으로 옮기기</span></span></button>
             </div>
             <button type="button" class="icon-btn ghost" id="sel-close" aria-label="선택 끝내기" title="선택 끝내기 (Esc)"><i data-icon="close"></i></button>
@@ -1435,6 +1446,7 @@
               <p class="hint" id="ai-hint"></p>
               <p class="hint hidden" id="cloud-remind" role="status"><b>이 기록의 받아쓴 글이 구글 서버로 나가요.</b></p>
             </div>
+            <div id="rec-refs" class="refbox hidden" role="group" aria-label="참고 자료"></div>
             <div class="transbar hidden" id="trans-doc" role="group" aria-label="만든 글 번역본">
             <span class="tlabel">번역</span>
             <div class="tswitch hidden" id="trans-doc-switch" role="group" aria-label="원문과 번역본 바꿔 보기"><button type="button" id="trans-doc-orig" aria-pressed="true">원문</button><button type="button" id="trans-doc-copy" aria-pressed="false">번역본</button></div>
@@ -1452,6 +1464,7 @@
             </div>
             <div id="doc-view" class="docview"></div>
             <p id="doc-empty" class="empty hidden"></p>
+            <p id="doc-refs" class="note hidden"></p>
             <textarea id="doc" class="editor hidden" spellcheck="false" aria-label="만든 글 고치기"></textarea>
             <div id="rewrite-box" class="rewritebox hidden" role="region" aria-label="보낼 글">
               <div id="rewrite-list" class="quizlist"></div>
@@ -1485,21 +1498,28 @@
               </div>
               <div class="row quizmake" id="quiz-make-row">
                 <label for="quiz-n">문제 수</label>
-                <select id="quiz-n" title="문제 수"><option value="5">5문제</option><option value="10">10문제</option></select>
+                <select id="quiz-n" class="js-quiz-n" title="문제 수"><option value="5">5문제</option><option value="10">10문제</option><option value="20">20문제</option></select>
                 <label for="quiz-type">유형</label>
                 <select id="quiz-type" class="js-quiz-type" title="문제 유형"><option value="choice">객관식</option><option value="short">주관식(단답)</option><option value="mixed">섞어서</option></select>
+                <label for="quiz-level">난이도</label>
+                <select id="quiz-level" class="js-quiz-level" title="난이도"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">어려움</option></select>
                 <button type="button" id="btn-quiz-make" class="primary"><i data-icon="spark"></i><span>퀴즈 만들기</span></button>
                 <span class="note" id="quiz-make-note"></span>
               </div>
               <div id="quiz-main" class="quizbox hidden">
                 <div id="quiz-stale" class="notice hidden">스크립트가 바뀌었어요. ‘새로 만들기’를 누르면 바뀐 내용으로 문제를 내요.</div>
+                <p class="note hidden" id="quiz-src"></p>
                 <p class="quizscore" id="quiz-score" aria-live="polite"></p>
                 <div id="quiz-list" class="quizlist"></div>
                 <div class="row quizfoot">
                   <button type="button" id="btn-quiz-reset">다시 풀기</button>
                   <button type="button" id="btn-quiz-new">새로 만들기</button>
+                  <label class="sr-only" for="quiz-n-new">새로 만들 문제 수</label>
+                  <select id="quiz-n-new" class="js-quiz-n" title="새로 만들 문제 수"><option value="5">5문제</option><option value="10">10문제</option><option value="20">20문제</option></select>
                   <label class="sr-only" for="quiz-type-new">새로 만들 문제 유형</label>
                   <select id="quiz-type-new" class="js-quiz-type" title="새로 만들 문제 유형"><option value="choice">객관식</option><option value="short">주관식(단답)</option><option value="mixed">섞어서</option></select>
+                  <label class="sr-only" for="quiz-level-new">새로 만들 난이도</label>
+                  <select id="quiz-level-new" class="js-quiz-level" title="새로 만들 난이도"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">어려움</option></select>
                   <span class="spacer"></span>
                   <button type="button" id="btn-quiz-copy"><i data-icon="copy"></i>복사</button>
                   <button type="button" id="btn-quiz-clear" class="link">지우기</button>
@@ -1509,7 +1529,7 @@
             </div>
             <div id="slides-box" class="quizbox hidden">
               <div id="slides-empty" class="quizempty">
-                <p class="note" id="slides-empty-note">녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요. 요약이 있으면 요약을 바탕으로 만들어요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.</p>
+                <p class="note" id="slides-empty-note">녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요. 요약이 있으면 요약을 바탕으로 만들고, 슬라이드마다 발표할 때 말할 내용도 써요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.</p>
               </div>
               <div class="row quizmake" id="slides-make-row">
                 <label for="slides-n">슬라이드 수</label>
@@ -1520,6 +1540,7 @@
               <div id="slides-main" class="quizbox hidden">
                 <div id="slides-stale" class="notice hidden"></div>
                 <p class="quizscore" id="slides-count" aria-live="polite"></p>
+                <p class="note hidden" id="slides-src"></p>
                 <div id="slides-list" class="slidelist"></div>
                 <div class="row quizfoot">
                   <button type="button" id="btn-slides-new">새로 만들기</button>
@@ -1774,6 +1795,7 @@
             </div>
             <span class="optnote" id="terms-note"></span>
           </div>
+          <div class="field refbox" id="new-refs" role="group" aria-label="참고 자료"></div>
           <div class="field" id="style-field">
             <div class="toggle-row">
               <span>예전 회의록 넣기</span>
@@ -3135,7 +3157,7 @@
     var st = $("sel-star-text"); clear(st);
     if (starred) st.appendChild(el("span", "w", "중요 "));
     st.appendChild(document.createTextNode(starred ? "표시 끄기" : "중요 표시"));
-    ["sel-folder", "sel-star", "sel-zip", "sel-trash"].forEach(function (id) { $(id).disabled = !mine.length || sel.busy; });
+    ["sel-folder", "sel-star", "sel-zip", "sel-make", "sel-trash"].forEach(function (id) { $(id).disabled = !mine.length || sel.busy; });
   }
   function selBusy(on) { sel.busy = on; renderSel(); }
   // 서버에 한 번에 맡긴다. 도중에 안 된 것이 있으면 그것만 고른 채로 두고 까닭을 알린다
@@ -3191,6 +3213,12 @@
   $("sel-star").addEventListener("click", function () {
     var on = !picked().every(function (r) { return r.star; });
     selPost({ action: "star", star: on }, function (n) { return "기록 " + n + (on ? "개에 중요 표시를 했어요." : "개의 중요 표시를 껐어요."); });
+  });
+  $("sel-make").addEventListener("click", function () {
+    var ids = picked().map(function (r) { return r.id; });
+    openMenu($("sel-make"), [{ label: "고른 기록 " + ids.length + "개로" },
+      { text: "퀴즈 만들기", icon: "check", id: "sel-make-quiz", run: function () { makeQuiz(ids); } },
+      { text: "슬라이드 초안 만들기", icon: "copy", id: "sel-make-slides", run: function () { makeSlides(ids); } }]);
   });
   $("sel-trash").addEventListener("click", function () {
     selPost({ action: "trash" }, function (n) { return "기록 " + n + "개를 휴지통으로 옮겼어요. 30일 동안 되살릴 수 있어요."; }, function (ids) {
@@ -4023,14 +4051,14 @@
   function renderNewSum() {
     if (typeof newTerms === "undefined" || !newPicker) return;      // 시작하면서 한 번 불리는 때
     var n = newPicker.items().length, style = !!((settings && settings.minutes_style) || "").trim();
-    foldNote("new-adv", optDiffs(Object.assign(currentOpts(), { docLang: $("auto-lang").value })).concat([n && "참석자 " + n + "명", newTerms.length && "자료 낱말 " + newTerms.length + "개",
+    foldNote("new-adv", optDiffs(Object.assign(currentOpts(), { docLang: $("auto-lang").value })).concat([n && "참석자 " + n + "명", newTerms.length && "자료 낱말 " + newTerms.length + "개", newRefs.length && "참고 자료 " + newRefs.length + "개",
       style && "예전 회의록 따라 쓰기", $("new-memo").value.trim() && "메모 있음"].filter(Boolean)));
   }
   $("new-adv").addEventListener("change", renderNewSum); $("new-adv").addEventListener("input", renderNewSum);
   $("auto").addEventListener("change", renderAutoForm); $("auto").addEventListener("change", renderNewSum);
   $("auto-form").addEventListener("change", renderAutoForm);
   function openNew(f, keepTerms, fromEvent) {      // f: 없음, 파일 하나, 또는 파일 여러 개. fromEvent: 일정에서 채운 제목과 메모
-    if (!keepTerms) { newTerms = []; newEvent = null; }
+    if (!keepTerms) { newTerms = []; newRefs = []; newOpen++; newEvent = null; }
     if (!keepTerms || fromEvent) newPicker.names(fromEvent ? fromEvent.people : []);
     if (fromEvent) newEvent = fromEvent;
     var o = loadOpts();
@@ -4048,7 +4076,7 @@
     $("new-title").value = newEvent ? newEvent.title : "";
     $("new-title-note").textContent = newEvent ? "‘" + newEvent.name + "’ 일정으로 받아써요" : "";
     $("new-title-field").classList.toggle("hidden", !newEvent);
-    renderVocabOption(); renderAutoNote(); renderAutoForm(); renderSpkOption(); renderTermsOption(); renderNewStyle();
+    renderVocabOption(); renderAutoNote(); renderAutoForm(); renderSpkOption(); renderTermsOption(); renderNewStyle(); newRefBox.reset();
     setFold("new-adv", folds["new-adv"] === true || !$("new-attend-note").classList.contains("hidden"));      // 일정에서 온 새 이름은 사람 목록에 들어가므로 접힌 채로 두지 않는다
     renderNewSum();
     setFiles(!f ? [] : Array.isArray(f) ? f : [f]);
@@ -4127,13 +4155,14 @@
       setFold("new-adv", true);      // 바꿀 칸(정확도)이 보이게
       return;
     }
+    if (newRefBox.busy()) { setFold("new-adv", true); showNewError("참고 자료를 읽는 중이에요. 다 읽은 뒤에 다시 눌러 주세요."); return; }
     var kept = loadOpts();      // 기록 화면에서 고른 요약 틀(sumForm)처럼 이 창에 없는 값은 그대로 둔다
     Object.keys(o).forEach(function (k) { kept[k] = o[k]; });
     kept.quality = wantQuality || o.quality;      // 언어 때문에 잠깐 바뀐 방식은 기억하지 않는다
     saveOpts(kept);
     o = startOpts(Object.assign({ docLang: $("auto-lang").value }, o));
     o.memo = $("new-memo").value.trim();
-    o.terms = newTerms.slice();
+    o.terms = newTerms.slice(); o.refs = newRefs.slice();
     if (newEvent) {
       newEvent = { id: newEvent.id, name: newEvent.name, title: $("new-title").value.trim() || newEvent.title, memo: o.memo };   // 시작하지 못해 창을 다시 열면 고친 것 그대로
       o.title = newEvent.title; o.event = newEvent.id;
@@ -4394,7 +4423,8 @@
               (o.speakers ? "&speakers=" + enc(o.speakers) : "") + (o.level === true ? "&level=1" : "") + (o.titled ? "&titled=1" : "") + (o.title ? "&title=" + enc(o.title) : "") + (o.event ? "&event=" + enc(o.event) : "") + (o.memo ? "&memo=" + enc(o.memo) : "") +
               (o.attend && o.attend.length ? "&attend=" + enc(o.attend.join(",")) : "") + (o.people ? "&people=" + enc(o.people) : "") +
               (o.terms && o.terms.length ? "&terms=" + enc(o.terms.join("\n")) : "") + (o.marks && o.marks.length ? "&marks=" + enc(o.marks.join(",")) : "") + (o.again ? "&again=" + enc(o.again) : "");
-    api("POST", url, blob).then(function (r) {
+    // 참고 자료가 있으면 먼저 맡겨 두고 그 번호를 함께 보낸다 (기록이 만들어질 때 옮겨 담는다)
+    (o.refs && o.refs.length && !o.again ? stageRefs(o.refs).then(function (id) { return api("POST", url + "&refs=" + id, blob); }) : api("POST", url, blob)).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; });
     }).then(function (res) {
       uploading = false;
@@ -4403,14 +4433,14 @@
       eventStarted(o.event);
       if (onOk) onOk();
       if (!item) {
-        if (dlgStack.indexOf("dlg-new") < 0) newTerms = [];
+        if (dlgStack.indexOf("dlg-new") < 0) { newTerms = []; newRefs = []; }
         if (!qu.waiting.length) queueReset();      // 올리는 사이에 대기 목록에 넣은 파일은 그대로 둔다
         qu.cur = item = { name: name };
       }
       item.id = res.j.id; item.phase = "run"; item.blob = null;
       jobId = res.j.id; seenJob = jobId; poll();
-    }).catch(function () {
-      uploading = false; if (!item) show("home"); onFail("파일을 열지 못했어요. 다시 시도해 주세요.", 0);
+    }).catch(function (e) {
+      uploading = false; if (!item) show("home"); onFail((e && e.say) || "파일을 열지 못했어요. 다시 시도해 주세요.", 0);
     });
   }
 
@@ -4437,7 +4467,7 @@
       }
       qu.waiting.push({ key: ++quSeq, blob: f, name: f.name, size: f.size, o: mine });
     });
-    newTerms = [];
+    newTerms = []; newRefs = [];
     closeDialog("dlg-new");
     if (!busy) { show("run"); renderBetween(); }
     else if (qu.paused) { goHome(null); toast("대기 목록 끝에 넣었어요. ‘이어서 받아쓰기’를 누르면 시작해요."); }
@@ -4825,6 +4855,7 @@
   function exportItems() {
     var doc = isDocRec(), word = doc ? "본문" : FILE_NAME.script, quiz = quizItems().length > 0, slides = slideItems().length > 0;
     var pdf = function (kind, text, ok) { return { text: text, icon: "print", id: "btn-pdf-" + kind, disabled: !ok, run: function () { if (kind !== "slides" || slidesEditingCheck()) printDoc(kind); } }; };
+    var docx = function (kind, text, ok) { return { text: text, icon: "download", id: "btn-docx-" + kind, disabled: !ok, run: function () { exportDocx(kind); } }; };
     var text = { text: word + " 글 파일 (.txt)", icon: "download", id: "btn-save", run: function () { download(scriptShownText(), fileStem() + "_" + word + transSuffix("script") + ".txt"); } };
     var summary = pdf("summary", "요약을 PDF로 저장", docText("summary").trim());
     var share = { text: "공유용 파일 (.html)", icon: "download", id: "btn-share-html", run: shareHtml };
@@ -4837,7 +4868,12 @@
         !doc && pdf("minutes", "회의록을 PDF로 저장", docText("minutes").trim()),
         !doc && pdf("tasks", "할 일을 PDF로 저장", docText("tasks").trim()),
         pdf("quiz", "퀴즈를 PDF로 저장", quiz), pdf("slides", "슬라이드를 PDF로 저장", slides),
-        { text: "슬라이드 파일 (.pptx)", icon: "download", id: "btn-pptx-slides", disabled: !slides, run: slidesPptx }] },
+        { text: "슬라이드 파일 (.pptx)", icon: "download", id: "btn-pptx-slides", disabled: !slides, run: slidesPptx },
+        { sep: true }, { label: "고쳐 쓸 수 있는 워드 파일 (.docx)" },
+        docx("script", word + (doc ? "을" : "를") + " 워드 파일로 저장", rec && (rec.script || "").trim()),
+        docx("summary", "요약을 워드 파일로 저장", docText("summary").trim()),
+        !doc && docx("minutes", "회의록을 워드 파일로 저장", docText("minutes").trim()),
+        !doc && docx("tasks", "할 일을 워드 파일로 저장", docText("tasks").trim())] },
       { text: "자막·기타", icon: "folder", items: [!doc && { text: "자막 파일 (.srt)", icon: "download", id: "btn-srt", run: saveSrt },
         { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }] },
       { text: "공유", icon: "users", items: [{ label: "다른 사람에게 보내기 · 다른 기기로 옮기기" }, share,
@@ -4855,6 +4891,17 @@
         if (r0.script_edited_loose) toast("저장했어요. 고친 줄 가운데 시각과 맞지 않는 곳은 처음 받아쓴 글로 넣었어요.", "알겠어요", function () {});
       })
       .catch(function () { toast("자막 파일을 만들지 못했어요."); });
+  }
+  // 워드 파일: 지금 보고 있는 글 그대로 (번역본을 보고 있으면 번역본)
+  function exportDocx(kind) {
+    if (!rec) return;
+    var id = rec.id, trans = transShown(kind), name = fileStem() + "_" + (kind === "script" && isDocRec() ? "본문" : FILE_NAME[kind]) + transSuffix(kind) + ".docx";
+    flushSave().then(function () { return api("GET", "/api/record/export.docx?id=" + enc(id) + "&kind=" + kind + (trans ? "&trans=1" : "")); }).then(function (r) {
+      if (r.ok) return r.arrayBuffer();
+      return r.json().catch(function () { return {}; }).then(function (j) { throw { say: j.error }; });
+    }).then(function (b) {
+      downloadBlob(new Blob([b], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }), name);
+    }).catch(function (e) { toast((e && e.say) || "워드 파일을 만들지 못했어요."); });
   }
   // 공유용 파일과 기록 파일: 고치던 글을 먼저 저장하고 서버가 만든 파일을 내려받는다
   function saveRecFile(path, type, ext, msg, failMsg) {
@@ -4875,7 +4922,7 @@
   }
   function exportRec() {
     saveRecFile("/api/record/export", "application/json;charset=utf-8", ".sorigul.json",
-      "다운로드 폴더에 저장했어요. 녹음 소리는 들어 있지 않아요.", "기록 파일을 만들지 못했어요.");
+      "다운로드 폴더에 저장했어요. 녹음 소리" + (rec && (rec.refs || []).length ? "와 참고 자료" : "") + "는 들어 있지 않아요.", "기록 파일을 만들지 못했어요.");
   }
   // 기록 파일 가져오기: 늘 새 기록이 된다 (있던 기록은 그대로)
   function importRec(f) {
@@ -5978,6 +6025,7 @@
     if (!ai) return;
     var tag = chosenModel(), c = null, parts = [];
     $("cloud-remind").classList.toggle("hidden", $("ai-model").value !== "cloud");
+    $("cloud-remind").firstChild.textContent = "이 기록의 " + sentWords() + " 구글 서버로 나가요.";
     if (pickNeeded()) { $("ai-hint").textContent = "이 기기 안의 AI는 아직 준비되지 않았어요(홈 화면에서 준비할 수 있어요). 클라우드 AI로 만들려면 위에서 골라 주세요."; return; }
     (ai.choices || []).forEach(function (x) { if (x.tag === tag) c = x; });
     if (c && c.note) parts.push(c.note + ".");
@@ -5988,6 +6036,7 @@
     if (c && !c.ready) parts.push("처음 한 번은 모델을 내려받느라 인터넷이 필요해요.");
     $("ai-hint").textContent = parts.join(" ");
   }
+  function sentWords() { return rec && (rec.refs || []).length ? "받아쓴 글과 참고 자료가" : "받아쓴 글이"; }      // 클라우드 AI로 만들 때 나가는 것
   $("ai-model").addEventListener("change", function () {
     cloudPick = this.value === "cloud" && rec ? rec.id : "";       // 이 기록을 보는 동안만 기억한다
     renderAi(); renderHint();
@@ -6001,7 +6050,7 @@
   }
   // 요약이 느릴 때 왜 느린지, 무엇을 바꾸면 빨라지는지 알려 준다
   function aiRunNote() {
-    if (aiJob.model === "cloud") return "구글의 AI가 쓰고 있어요. 받아쓴 글이 구글 서버로 나가요.";
+    if (aiJob.model === "cloud") return "구글의 AI가 쓰고 있어요. " + (KINDS.indexOf(aiJob.kinds[0]) >= 0 && rec && rec.id === aiJob.rid ? sentWords() : "받아쓴 글이") + " 구글 서버로 나가요.";
     var parts = [], first = ai && ai.choices && ai.choices[0];
     if (aiJob.proc === "cpu" || aiJob.proc === "mixed") {
       parts.push(aiJob.proc === "cpu" ? "이 PC는 그래픽 카드 없이 AI를 돌리고 있어서 시간이 걸려요." : "AI 모델이 그래픽 카드 메모리에 다 들어가지 않아서 시간이 걸려요.");
@@ -6082,6 +6131,7 @@
     $("doc-stale").classList.toggle("hidden", writingThis || docEditing || KINDS.indexOf(docTab) < 0 || !docText(docTab) || !rec.docs[docTab].stale);
     $("btn-doc-stale").classList.toggle("hidden", !showing.ready || active);
     renderDocBody(writingThis, writingThis && aiJob.status === "writing" && aiJob.kind === docTab ? aiJob.text : "");
+    renderRefs(writingThis);
     renderAsk();
     renderQuiz();
     renderSlides();
@@ -6884,12 +6934,15 @@
   }
   function renderPicked() {
     var n = pick.on.length, most = 200;      // 서버가 한 번에 받는 수 (ASKALL_IDS_MAX)
-    $("pick-ok").disabled = !n || n > most;
-    $("pick-count").textContent = n > most ? most + "개까지 고를 수 있어요." : pick.o.many && n ? n + "개를 골랐어요" : "";
     if (pick.o.extra) pick.o.extra($("pick-extra"), pick.on);
+    var bad = n > most ? most + "개까지 고를 수 있어요." : (pick.o.check && pick.o.check(pick.on)) || "";      // 이대로는 할 수 없는 까닭
+    $("pick-ok").disabled = !n || !!bad;
+    $("pick-count").textContent = bad || (pick.o.many && n ? n + "개를 골랐어요" : "");
   }
+  $("pick-extra").addEventListener("change", function () { if (pick) renderPicked(); });
   function pickRecords(o, done) {
-    o.items = records.map(function (r) { return { id: r.id, name: r.title || "녹음", sub: [fmtDay(r.created), lenText(r), r.folder].filter(Boolean).join(" · ") }; });
+    var first = o.first || [], list = records.filter(function (r) { return first.indexOf(r.id) >= 0; }).concat(records.filter(function (r) { return first.indexOf(r.id) < 0; }));      // first: 맨 위에 둘 기록
+    o.items = list.map(function (r) { return { id: r.id, name: r.title || "녹음", sub: [fmtDay(r.created), lenText(r), r.folder].filter(Boolean).join(" · ") }; });
     o.find = "기록 이름이나 폴더로 찾기"; openPick(o, done);
   }
   $("pick-q").addEventListener("input", renderPick);
@@ -6905,28 +6958,50 @@
     return x;
   }
   function makeFrom(o) {
-    pickRecords({ title: o.title, lead: "어느 기록으로 만들지 하나 골라 주세요.", ok: o.title, extra: function (box, on) {
+    pickRecords({ title: o.title, lead: o.lead || "어느 기록으로 만들지 하나 골라 주세요.", ok: o.title, many: o.many, picked: o.picked, first: o.picked, check: o.check, extra: function (box, on) {
       if (!box.firstChild) o.fill(box);
-      if (o.look) o.look(records.filter(function (r) { return r.id === on[0]; })[0]);
-    } }, function (ids) { o.go(ids[0]); });
+      if (o.look) o.look(records.filter(function (r) { return r.id === on[0]; })[0], on);
+    } }, function (ids) { o.go(o.many ? madeOrder(ids) : ids[0]); });
   }
-  function makeQuiz() {
-    var n, type;
-    makeFrom({ title: "퀴즈 만들기", fill: function (box) { n = cloneSelect("quiz-n", "문제 수", box); type = cloneSelect("quiz-type", "유형", box); }, go: function (id) {
-      openRecord(id, { tab: "quiz" }).then(function () {
-        if (!rec || rec.id !== id) return;
-        if (quizItems().length) { toast("이미 만든 퀴즈가 있어요. ‘새로 만들기’를 누르면 새 퀴즈로 바꿔요."); return; }
-        $("quiz-n").value = n.value; quizSetType(type.value); quizMake(false);
+  // 퀴즈와 슬라이드 초안은 기록 여러 개를 함께 읽혀 하나로 만들 수 있다. 만든 것은 가장 먼저 만든 기록(첫 기록)에 남는다.
+  // ids: 기록 목록에서 골라 온 기록들 (없으면 창에서 고른다)
+  var MADE_MAX = 10;
+  function madeOrder(ids) {
+    return records.filter(function (r) { return ids.indexOf(r.id) >= 0; }).sort(function (a, b) { return (a.created || 0) - (b.created || 0); }).map(function (r) { return r.id; });
+  }
+  function madeNote(box, on, tab) {      // 여러 개를 골랐을 때: 어디에 남는지
+    var p = box.querySelector(".js-made-note"), home = on.length > 1 && records.filter(function (r) { return r.id === madeOrder(on)[0]; })[0];
+    if (!p) { p = el("p", "optnote js-made-note"); p.setAttribute("role", "status"); box.appendChild(p); }
+    p.textContent = home ? "기록 " + on.length + "개를 함께 읽어 하나로 만들어요. 만든 것은 ‘" + (home.title || "녹음") + "’ 기록의 " + tab + " 탭에 남아요." : "";
+    p.classList.toggle("hidden", !home);
+  }
+  function madeOver(on, most, what) { return on.length > MADE_MAX ? "기록은 " + MADE_MAX + "개까지 고를 수 있어요." : on.length > most ? what + "로는 기록을 " + most + "개까지 고를 수 있어요." : ""; }
+  // 고른 기록들의 첫 기록을 열고 만들기 시작한다. have: 이미 만든 것이 있는가, start: 만들기
+  function madeGo(ids, tab, have, one, many, start) {
+    var id = ids[0]; selStop();
+    openRecord(id, { tab: tab }).then(function () {
+      if (!rec || rec.id !== id) return;
+      if (!have()) { start(ids.slice(1)); return; }
+      if (ids.length < 2) { toast(one); return; }
+      toast("‘" + (rec.title || "녹음") + "’ 기록에 " + many + " 있어요.", "새것으로 바꾸기", function () { if (rec && rec.id === id) start(ids.slice(1)); });
+    });
+  }
+  function makeQuiz(ids) {
+    var n, type, level, box_;
+    makeFrom({ title: "퀴즈 만들기", lead: "읽을 기록을 골라 주세요. 여러 개를 고르면 함께 읽어 퀴즈 하나로 만들어요.", many: true, picked: ids, fill: function (box) {
+      box_ = box; n = cloneSelect("quiz-n", "문제 수", box); type = cloneSelect("quiz-type", "유형", box); level = cloneSelect("quiz-level", "난이도", box);
+    }, look: function (r, on) { madeNote(box_, on, "퀴즈"); }, check: function (on) { return madeOver(on, Number(n.value), n.value + "문제"); }, go: function (list) {
+      madeGo(list, "quiz", function () { return quizItems().length > 0; }, "이미 만든 퀴즈가 있어요. ‘새로 만들기’를 누르면 새 퀴즈로 바꿔요.", "이미 만든 퀴즈가", function (more) {
+        quizSet("n", n.value); quizSet("type", type.value); quizSet("level", level.value); quizMake(false, more);
       });
     } });
   }
-  function makeSlides() {
-    var n;
-    makeFrom({ title: "슬라이드 초안 만들기", fill: function (box) { n = cloneSelect("slides-n", "슬라이드 수", box); }, go: function (id) {
-      openRecord(id, { tab: "slides" }).then(function () {
-        if (!rec || rec.id !== id) return;
-        if (slideItems().length) { toast("이미 만든 초안이 있어요. ‘새로 만들기’를 누르면 새 초안으로 바꿔요."); return; }
-        $("slides-n").value = n.value; slidesMake(false);
+  function makeSlides(ids) {
+    var n, box_;
+    makeFrom({ title: "슬라이드 초안 만들기", lead: "읽을 기록을 골라 주세요. 여러 개를 고르면 함께 읽어 초안 하나로 만들어요.", many: true, picked: ids, fill: function (box) { box_ = box; n = cloneSelect("slides-n", "슬라이드 수", box); },
+      look: function (r, on) { madeNote(box_, on, "슬라이드"); }, check: function (on) { return madeOver(on, Number(n.value) - 2, n.value + "장으"); }, go: function (list) {
+      madeGo(list, "slides", function () { return slideItems().length > 0; }, "이미 만든 초안이 있어요. ‘새로 만들기’를 누르면 새 초안으로 바꿔요.", "이미 만든 슬라이드 초안이", function (more) {
+        $("slides-n").value = n.value; slidesMake(false, more);
       });
     } });
   }
@@ -6958,8 +7033,8 @@
       { text: "지금 녹음하기", icon: "mic", id: "make-rec", run: function () { recordNow(); } },
       { text: "문서(PDF) 올리기", icon: "book", id: "make-doc", run: function () { openDoc(null); } },
       { sep: true }, { label: "있는 기록으로" },
-      { text: "퀴즈 만들기", icon: "check", id: "make-quiz", disabled: none, run: makeQuiz },
-      { text: "슬라이드 초안 만들기", icon: "copy", id: "make-slides", disabled: none, run: makeSlides },
+      { text: "퀴즈 만들기", icon: "check", id: "make-quiz", disabled: none, run: function () { makeQuiz(); } },
+      { text: "슬라이드 초안 만들기", icon: "copy", id: "make-slides", disabled: none, run: function () { makeSlides(); } },
       { text: "번역하기", icon: "pencil", id: "make-trans", disabled: none, run: makeTrans },
       { text: "여러 기록에 묻기", icon: "chat", id: "make-ask", disabled: none, run: askMany }
     ]);
@@ -7007,8 +7082,24 @@
     items.forEach(function (it, i) { if (i in quizPicked) { done++; if (quizRight(it, i)) right++; } });
     return { n: items.length, done: done, right: right };
   }
+  // 여러 기록으로 만든 퀴즈·슬라이드: 읽은 기록들. 첫 칸은 지금 기록이다 (기록 하나로 만들었으면 빈 목록)
+  function madeSources(z) { return z && Array.isArray(z.sources) ? z.sources : []; }
+  function madeNames(z) { return madeSources(z).map(function (s) { return s.title; }).join(", "); }
+  function madeMore(z) { return madeSources(z).slice(1).filter(function (s) { return s.exists; }).map(function (s) { return s.id; }); }
+  function renderSources(box, z) {
+    var list = madeSources(z); clear(box); box.classList.toggle("hidden", !list.length);
+    if (list.length) box.appendChild(document.createTextNode("기록 " + list.length + "개로 만들었어요: "));
+    list.forEach(function (s, i) {
+      if (i) box.appendChild(document.createTextNode(", "));
+      if (!i || !s.exists) { box.appendChild(document.createTextNode(s.title + (s.exists ? "" : " (지금은 없는 기록)"))); return; }
+      var b = el("button", "link js-made-src", s.title); b.type = "button"; b.setAttribute("aria-label", "‘" + s.title + "’ 기록 열기");
+      b.addEventListener("click", function () { openRecord(s.id); }); box.appendChild(b);
+    });
+  }
+  function quizFrom(it) { return (it.from && madeSources(rec.quiz)[it.from]) || null; }      // 다른 기록에서 낸 문제면 그 기록
+  function quizAt(it) { var s = quizFrom(it); return it.t != null ? " [" + (s ? "‘" + s.title + "’ " : "") + fmtClock(it.t) + "]" : s ? " [‘" + s.title + "’]" : ""; }
   function quizText() {
-    var items = quizItems(), out = [((rec.title || "").trim() || "녹음") + " 퀴즈", ""];
+    var items = quizItems(), out = [((rec.title || "").trim() || "녹음") + " 퀴즈"].concat(madeSources(rec.quiz).length ? ["읽은 기록: " + madeNames(rec.quiz)] : [], [""]);
     items.forEach(function (it, i) {
       out.push((i + 1) + ". " + it.q);
       if (quizShort(it)) out.push("   답: ____________________");
@@ -7017,7 +7108,7 @@
     });
     out.push("정답과 해설");
     items.forEach(function (it, i) {
-      out.push((i + 1) + ". " + quizKeyText(it) + (it.why ? " — " + it.why : "") + (it.t != null ? " [" + fmtClock(it.t) + "]" : ""));
+      out.push((i + 1) + ". " + quizKeyText(it) + (it.why ? " — " + it.why : "") + quizAt(it));
     });
     return out.join("\n") + "\n";
   }
@@ -7025,6 +7116,7 @@
   function fillPrintQuiz(box) {
     box.appendChild(el("h1", null, (rec.title || "").trim() || "기록"));
     box.appendChild(el("h2", "p-kind", "퀴즈"));
+    if (madeSources(rec.quiz).length) box.appendChild(el("p", null, "읽은 기록: " + madeNames(rec.quiz)));
     var body = el("div", "p-body p-quiz"), items = quizItems(); box.appendChild(body);
     items.forEach(function (it, i) {
       body.appendChild(el("p", null, (i + 1) + ". " + it.q));
@@ -7036,7 +7128,7 @@
     body.appendChild(el("h3", null, "정답과 해설"));
     var ol = el("ul");
     items.forEach(function (it, i) {
-      ol.appendChild(el("li", null, (i + 1) + ". " + quizKeyText(it) + (it.why ? " — " + it.why : "") + (it.t != null ? " [" + fmtClock(it.t) + "]" : "")));
+      ol.appendChild(el("li", null, (i + 1) + ". " + quizKeyText(it) + (it.why ? " — " + it.why : "") + quizAt(it)));
     });
     body.appendChild(ol);
   }
@@ -7074,10 +7166,12 @@
     return card;
   }
   function quizSeek(res, it) {
-    if (typeof it.t !== "number") return;
-    var lb = el("button", "js-quiz-seek", "이 부분 듣기 (" + fmtClock(it.t) + ")"); lb.type = "button";
+    var from = quizFrom(it);
+    if (from) res.appendChild(el("span", "why", "‘" + from.title + "’ 기록에서 낸 문제예요."));
+    if (typeof it.t !== "number" || (from && !from.exists)) return;
+    var lb = el("button", "js-quiz-seek", (from ? "그 기록에서 듣기 (" : "이 부분 듣기 (") + fmtClock(it.t) + ")"); lb.type = "button";
     lb.setAttribute("data-t", String(it.t));
-    lb.addEventListener("click", function () { seekTo(it.t, true); });
+    lb.addEventListener("click", function () { if (from) askAllOpen({ rid: from.id }, fmtClock(it.t)); else seekTo(it.t, true); });
     res.appendChild(lb);
   }
   function quizCard(it, i) {
@@ -7122,7 +7216,7 @@
     $("doc-panel").classList.remove("editing");
     var items = quizItems(), has = items.length > 0, job = quizJobHere(), z = rec.quiz;
     var key = rec.id + "|" + (z ? z.made : ""), shorts = items.filter(quizShort).length;
-    if (key !== quizKey) { quizKey = key; quizReset(); if (has) { $("quiz-n").value = items.length > 5 ? "10" : "5"; quizSetType(shorts === items.length ? "short" : shorts ? "mixed" : "choice"); } }
+    if (key !== quizKey) { quizKey = key; quizReset(); if (has) { quizSet("n", items.length > 10 ? "20" : items.length > 5 ? "10" : "5"); quizSet("type", shorts === items.length ? "short" : shorts ? "mixed" : "choice"); quizSet("level", z.level || "normal"); } }
     $("quiz-empty").classList.toggle("hidden", has);
     $("quiz-main").classList.toggle("hidden", !has);
     $("quiz-make-row").classList.toggle("hidden", has && !job);
@@ -7130,33 +7224,38 @@
     $("btn-quiz-make").disabled = !can || !scriptOk;
     $("btn-quiz-new").disabled = !can || !scriptOk;
     $("quiz-make-note").textContent = job ? "퀴즈를 만드는 중이에요." : !scriptOk ? "받아쓴 글이 있어야 퀴즈를 만들 수 있어요." :
-      !aiReady() ? "AI가 준비되면 만들 수 있어요." : aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요." : "";
+      !aiReady() ? "AI가 준비되면 만들 수 있어요." : aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요." : $("quiz-n").value === "20" ? "짧은 녹음이면 20문제보다 적게 나올 수 있어요." : "";
     $("btn-quiz-clear").disabled = !has || !!job;
     if (!has) return;
     $("quiz-stale").classList.toggle("hidden", !z.stale);
+    $("quiz-stale").textContent = (madeSources(z).length ? "읽은 기록의 글이 바뀌었어요." : "스크립트가 바뀌었어요.") + " ‘새로 만들기’를 누르면 바뀐 내용으로 문제를 내요.";
     var sc = quizScore();
     $("quiz-score").textContent = sc.done === sc.n ? sc.n + "문제 중 " + sc.right + "문제 맞혔어요." :
       sc.done ? sc.n + "문제 중 " + sc.done + "문제를 풀었어요. 지금까지 " + sc.right + "문제 맞혔어요." : sc.n + "문제가 있어요. 답을 " + (!shorts ? "골라 " : shorts === sc.n ? "적어 " : "고르거나 적어 ") + "보세요.";
     $("btn-quiz-reset").disabled = !sc.done;
-    var sig = key + "|" + JSON.stringify(quizPicked);
+    var sig = key + "|" + JSON.stringify([quizPicked, madeSources(z)]);
     if (sig === quizSig) return;
     quizSig = sig;
+    renderSources($("quiz-src"), z);
     var list = $("quiz-list"); clear(list);
     items.forEach(function (it, i) { list.appendChild(quizCard(it, i)); });
     renderDots();
   }
-  function quizSetType(v) { Array.prototype.forEach.call(document.querySelectorAll(".js-quiz-type"), function (s) { s.value = v; }); }
-  Array.prototype.forEach.call(document.querySelectorAll(".js-quiz-type"), function (s) { s.addEventListener("change", function () { quizSetType(s.value); }); });
-  function quizMake(again, yes) {
+  // 문제 수, 유형, 난이도를 고르는 칸은 만들기 줄과 ‘새로 만들기’ 줄에 하나씩 있고 늘 같은 값이다. what: n, type, level
+  function quizSet(what, v) { eachEl(".js-quiz-" + what, function (s) { s.value = v; }); }
+  ["n", "type", "level"].forEach(function (what) { eachEl(".js-quiz-" + what, function (s) { s.addEventListener("change", function () { quizSet(what, s.value); renderQuiz(); }); }); });
+  function quizMake(again, more, yes) {      // more: 함께 읽을 다른 기록들. 주지 않으면 지금 퀴즈가 읽은 기록들 (새로 만들기)
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!aiReady()) { renderAi(); return; }
-    if (again && quizItems().length && !yes) { sure({ title: "퀴즈를 새로 만들까요?", text: "지금 있는 퀴즈를 새로 만든 퀴즈로 바꿔요.", yes: "새로 만들기" }, function () { quizMake(again, true); }); return; }
+    if (again && quizItems().length && !yes) { sure({ title: "퀴즈를 새로 만들까요?", text: "지금 있는 퀴즈를 새로 만든 퀴즈로 바꿔요.", yes: "새로 만들기" }, function () { quizMake(again, more, true); }); return; }
     flushSave();
     $("ai-error").classList.add("hidden");
     $("btn-quiz-make").disabled = true; $("btn-quiz-new").disabled = true;
-    var n = $("quiz-n").value === "10" ? 10 : 5;
-    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=quiz&n=" + n + "&model=" + enc(helperModel()) + "&type=" + ($("quiz-type").value || "choice")).then(function (res) {
+    var n = Number($("quiz-n").value) || 5, level = $("quiz-level").value || "normal";
+    more = more || madeMore(rec.quiz);
+    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=quiz&n=" + n + "&model=" + enc(helperModel()) + "&type=" + ($("quiz-type").value || "choice") +
+      (level !== "normal" ? "&level=" + level : "") + (more.length ? "&with=" + enc(more.join(",")) : "")).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
@@ -7184,10 +7283,11 @@
     return true;
   }
   function slidesText() {
-    var out = [((rec.title || "").trim() || (isDocRec() ? "문서" : "녹음")) + " 슬라이드 초안", ""];
+    var out = [((rec.title || "").trim() || (isDocRec() ? "문서" : "녹음")) + " 슬라이드 초안"].concat(madeSources(rec.slides).length ? ["읽은 기록: " + madeNames(rec.slides)] : [], [""]);
     slideItems().forEach(function (it, i) {
       out.push((i + 1) + ". " + it.title);
       it.bullets.forEach(function (b) { out.push("   - " + b); });
+      if (it.notes) out.push("   말할 내용: " + it.notes.replace(/\n+/g, " "));
       out.push("");
     });
     return out.join("\n");
@@ -7224,11 +7324,13 @@
       var ti = el("input", "js-slide-title"); ti.id = tid; ti.maxLength = 80; ti.value = it.title; form.appendChild(ti);
       var bl = el("label", null, "요점 (한 줄에 하나씩, 8줄까지)"); bl.htmlFor = bid; form.appendChild(bl);
       var ta = el("textarea", "js-slide-bullets"); ta.id = bid; ta.value = it.bullets.join("\n"); form.appendChild(ta);
+      var nl = el("label", null, "말할 내용 (발표할 때 볼 글, 1,000자까지)"); nl.htmlFor = "slide-notes-" + i; form.appendChild(nl);
+      var na = el("textarea", "js-slide-notes"); na.id = nl.htmlFor; na.maxLength = 1000; na.value = it.notes || ""; form.appendChild(na);
       var err = el("div", "slideerr hidden"); err.setAttribute("role", "alert"); form.appendChild(err);
       var row = el("div", "row slidefoot");
       var ok = el("button", "primary js-slide-save", "저장"); ok.type = "button";
       var no = el("button", "js-slide-cancel", "취소"); no.type = "button";
-      ok.addEventListener("click", function () { slideSave(i, ti.value, ta.value, err, ok); });
+      ok.addEventListener("click", function () { slideSave(i, ti.value, ta.value, na.value, err, ok); });
       no.addEventListener("click", function () { slideEditing = -1; slidesSig = ""; renderSlides(); });
       row.appendChild(ok); row.appendChild(no); form.appendChild(row);
       card.appendChild(form);
@@ -7244,6 +7346,7 @@
     }
     sl.appendChild(el("span", "slidenum", String(i + 1)));
     card.appendChild(sl);
+    if (it.notes) { var np = el("div", "slidenotes"); np.appendChild(el("b", null, "말할 내용")); np.appendChild(document.createTextNode(it.notes)); card.appendChild(np); }
     var foot = el("div", "row slidefoot");
     var eb = el("button", "js-slide-edit"); eb.type = "button";
     eb.appendChild(icon("pencil")); eb.appendChild(document.createTextNode("고치기"));
@@ -7258,15 +7361,15 @@
     card.appendChild(foot);
     return card;
   }
-  function slideSave(i, title, bulletsText, err, btn) {
+  function slideSave(i, title, bulletsText, notes, err, btn) {
     if (!rec || !rec.slides) return;
-    var items = slideItems().map(function (it) { return { title: it.title, bullets: it.bullets.slice() }; });
+    var items = slideItems().map(function (it) { return { title: it.title, bullets: it.bullets.slice(), notes: it.notes || "" }; });
     var t = title.replace(/\s+/g, " ").trim();
     var bs = bulletsText.split(/\r?\n/).map(function (b) { return b.replace(/^\s*[-*•·]\s+/, "").replace(/\s+/g, " ").trim(); }).filter(Boolean);
     var bad = !t ? "제목을 적어 주세요." : t.length > 80 ? "제목은 80자까지 쓸 수 있어요." : bs.length > 8 ? "요점은 8줄까지 쓸 수 있어요." :
       bs.some(function (b) { return b.length > 200; }) ? "요점 한 줄은 200자까지 쓸 수 있어요." : "";
     if (bad) { err.textContent = bad; err.classList.remove("hidden"); return; }
-    items[i] = { title: t, bullets: bs };
+    items[i] = { title: t, bullets: bs, notes: notes.trim() };
     btn.disabled = true;
     var id = rec.id;
     postJSON("/api/record/slides/save?id=" + enc(id), { items: items }).then(function (res) {
@@ -7287,7 +7390,7 @@
     if (key !== slidesKey) { slidesKey = key; slidesReset(); if (has) $("slides-n").value = items.length >= 12 ? "12" : items.length >= 8 ? "8" : "5"; }
     $("slides-empty-note").textContent = (doc ? "문서 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 문서를 처음부터 끝까지 고르게 나눠 한 장씩 만들어요."
       : "녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요.") +
-      " 요약이 있으면 요약을 바탕으로 만들어요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.";
+      " 요약이 있으면 요약을 바탕으로 만들고, 슬라이드마다 발표할 때 말할 내용도 써요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.";
     $("slides-empty").classList.toggle("hidden", has);
     $("slides-main").classList.toggle("hidden", !has);
     $("slides-make-row").classList.toggle("hidden", has && !job);
@@ -7300,28 +7403,30 @@
     $("btn-slides-copy").disabled = !has;
     if (!has) return;
     var st = $("slides-stale");
-    st.textContent = (z.of === "summary" ? "요약이 바뀌었어요." : doc ? "본문이 바뀌었어요." : "스크립트가 바뀌었어요.") + " ‘새로 만들기’를 누르면 바뀐 내용으로 다시 만들어요.";
+    st.textContent = (madeSources(z).length ? "읽은 기록의 글이 바뀌었어요." : z.of === "summary" ? "요약이 바뀌었어요." : doc ? "본문이 바뀌었어요." : "스크립트가 바뀌었어요.") + " ‘새로 만들기’를 누르면 바뀐 내용으로 다시 만들어요.";
     st.classList.toggle("hidden", !z.stale);
-    $("slides-count").textContent = "슬라이드 " + items.length + "장이에요. " + (z.of === "summary" ? "요약을 바탕으로 만들었어요." : doc ? "본문을 바탕으로 만들었어요." : "받아쓴 글을 바탕으로 만들었어요.") +
+    $("slides-count").textContent = "슬라이드 " + items.length + "장이에요. " + (madeSources(z).length ? "" : z.of === "summary" ? "요약을 바탕으로 만들었어요." : doc ? "본문을 바탕으로 만들었어요." : "받아쓴 글을 바탕으로 만들었어요.") +
       (z.edited ? " 고친 내용이 저장돼 있어요." : "");
-    var sig = key + "|" + slideEditing + "|" + !!job + "|" + JSON.stringify(items);
+    var sig = key + "|" + slideEditing + "|" + !!job + "|" + JSON.stringify([items, madeSources(z)]);
     if (sig === slidesSig) return;
     slidesSig = sig;
+    renderSources($("slides-src"), z);
     var list = $("slides-list"); clear(list);
     items.forEach(function (it, i) { list.appendChild(slideCard(it, i)); });
     renderDots();
   }
-  function slidesMake(again, yes) {
+  function slidesMake(again, more, yes) {      // more: quizMake 와 같다
     if (!rec) return;
     if (aiActive()) { toast("AI가 이미 글을 만드는 중이에요."); return; }
     if (!aiReady()) { renderAi(); return; }
     if (!slidesEditingCheck()) return;
-    if (again && slideItems().length && !yes) { sure({ title: "슬라이드 초안을 새로 만들까요?", text: "지금 있는 슬라이드 초안을 새로 만든 초안으로 바꿔요. 고친 내용도 없어져요.", yes: "새로 만들기" }, function () { slidesMake(again, true); }); return; }
+    if (again && slideItems().length && !yes) { sure({ title: "슬라이드 초안을 새로 만들까요?", text: "지금 있는 슬라이드 초안을 새로 만든 초안으로 바꿔요. 고친 내용도 없어져요.", yes: "새로 만들기" }, function () { slidesMake(again, more, true); }); return; }
     flushSave();
     $("ai-error").classList.add("hidden");
     $("btn-slides-make").disabled = true; $("btn-slides-new").disabled = true;
     var n = $("slides-n").value === "12" ? 12 : $("slides-n").value === "8" ? 8 : 5;
-    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=slides&n=" + n + "&model=" + enc(helperModel())).then(function (res) {
+    more = more || madeMore(rec.slides);
+    postJSON("/api/ai/start?id=" + enc(rec.id) + "&kinds=slides&n=" + n + "&model=" + enc(helperModel()) + "&notes=1" + (more.length ? "&with=" + enc(more.join(",")) : "")).then(function (res) {
       if (!res.ok) { var e = $("ai-error"); e.textContent = res.j.error || "시작하지 못했어요."; e.classList.remove("hidden"); }
       schedule(0);
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
@@ -8102,17 +8207,22 @@
     termsMode = mode;
     termsDraft = (mode === "rec" ? (rec && rec.terms) || [] : newTerms).slice();
     $("terms-text").value = ""; $("terms-input").value = ""; $("terms-state").textContent = ""; termsError("");
-    $("terms-ok").textContent = mode === "rec" ? "저장하고 다시 찾기" : "이 낱말 쓰기";
+    $("terms-ok").textContent = mode !== "rec" ? "이 낱말 쓰기" : dlgStack.indexOf("dlg-fix") >= 0 ? "저장하고 다시 찾기" : "기록에 저장";
     renderTermsDraft(); openDialog("dlg-terms");
+  }
+  // 넣어 둔 참고 자료에서 낱말 뽑기: 자료 낱말 창을 열고, 이미 꺼내 둔 글에서 뽑는다 (파일을 다시 넣지 않는다)
+  function termsFromRef(mode, x) {
+    openTerms(mode);
+    if (mode === "rec") extractTerms("", "", "/api/terms/extract?id=" + enc(rec.id) + "&ref=" + enc(x.id)); else extractTerms(x.text, "");
   }
   function setTermsBusy(on) {
     termsBusy = on;
     ["btn-terms-extract", "btn-terms-file", "terms-ok"].forEach(function (id) { $(id).disabled = on; });
   }
-  function extractTerms(body, name) {
+  function extractTerms(body, name, url) {
     if (termsBusy) return;
     setTermsBusy(true); termsError(""); $("terms-state").textContent = "낱말을 뽑는 중…";
-    api("POST", "/api/terms/extract" + (name ? "?name=" + enc(name) : ""), body).then(function (r) {
+    api("POST", url || "/api/terms/extract" + (name ? "?name=" + enc(name) : ""), body).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, j: j || {} }; });
     }).then(function (res) {
       setTermsBusy(false); $("terms-state").textContent = "";
@@ -8164,9 +8274,126 @@
       if (!res.ok) { termsError(res.j.error || "낱말을 저장하지 못했어요."); return; }
       if (rec && rec.id === id) rec.terms = list;
       closeDialog("dlg-terms");
-      if (dlgStack.indexOf("dlg-fix") >= 0) loadFix();
+      if (dlgStack.indexOf("dlg-fix") >= 0) loadFix(); else toast("낱말을 이 기록에 저장했어요. ‘낱말 바로잡기’에서 써요.");
     }).catch(function () { setTermsBusy(false); termsError("낱말을 저장하지 못했어요."); });
   });
+
+  // ---------------------------------------------------------------- 참고 자료: 요약·회의록·할 일을 만들 때 함께 읽히는 자료
+  // 새 받아쓰기 창(newRefs)과 기록 화면(rec.refs)이 같은 칸(refBox)을 쓴다. PDF는 문서 올리기처럼 이 화면에서 읽고(readPdf),
+  // 나머지는 서버가 글을 꺼낸다(/api/refs/read). 기록에는 파일이 아니라 꺼낸 글이 남는다.
+  var REFS_MAX = 5, REF_MAX_BYTES = 10 * 1048576, REF_TEXT_MAX = 60000, newRefs = [];
+  var REF_MSG = { kind: "참고 자료는 글 파일(.txt, .md), PDF, 워드(.docx) 파일만 넣을 수 있어요.", big: "파일이 너무 커요. 참고 자료는 파일 하나에 10MB까지 넣을 수 있어요.",
+    many: "참고 자료는 " + REFS_MAX + "개까지 넣을 수 있어요.", same: "이미 넣은 자료예요.", fail: "파일을 읽지 못했어요. 다시 골라 주세요." };
+  function readRef(f, onProgress) {      // Promise<{ name, size, chars, cut, text }>. 실패하면 한국어 문구가 든 Error
+    var ext = docExt(f.name);
+    if (["txt", "md", "pdf", "docx"].indexOf(ext) < 0) return Promise.reject(new Error(REF_MSG.kind));
+    if (f.size > REF_MAX_BYTES) return Promise.reject(new Error(REF_MSG.big));
+    if (ext === "pdf") return readPdf(f, onProgress).then(function (pages) {
+      var text = pages.map(function (p) { return p.text.trim(); }).filter(Boolean).join("\n\n");
+      return { name: f.name, size: f.size, chars: text.length, cut: text.length > REF_TEXT_MAX, text: text.slice(0, REF_TEXT_MAX) };
+    });
+    return api("POST", "/api/refs/read?name=" + enc(f.name), f).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (j) { if (!r.ok) throw new Error(j.error || REF_MSG.fail); return j; });
+    });
+  }
+  function refSent(x) { return { name: x.name, size: x.size, chars: x.chars, text: x.text }; }
+  function stageRefs(list) {      // 새 받아쓰기: 자료를 맡기고 번호를 받는다
+    return postJSON("/api/refs/stage", { refs: list.map(refSent) }).then(function (r) {
+      if (!r.ok || !r.j.id) throw { say: r.j.error || "참고 자료를 넣지 못했어요. 다시 시도해 주세요." };
+      return r.j.id;
+    });
+  }
+  // o: { list() 지금의 자료들, note(자료들) 설명 한 줄, key() 지금 보고 있는 기록, add(자료, key) 와 remove(자료): 끝나면 풀리는 약속, words(자료) }
+  function refBox(box, o) {
+    var busy = false, sig = "", row = el("div", "toggle-row"), add = el("button", "js-ref-add"), note = el("span", "optnote"), ul = el("ul", "flist hidden"),
+      state = el("span", "optnote hidden"), err = el("div", "notice hidden"), inp = el("input", "hidden js-ref-file");
+    add.type = "button"; add.appendChild(icon("upload")); add.appendChild(el("span", null, "파일 넣기")); add.setAttribute("aria-label", "참고 자료 파일 넣기");
+    inp.type = "file"; inp.multiple = true; inp.accept = ".txt,.md,.pdf,.docx,text/plain,application/pdf"; inp.tabIndex = -1; inp.setAttribute("aria-hidden", "true");
+    ul.setAttribute("aria-label", "넣은 참고 자료"); state.setAttribute("role", "status"); err.setAttribute("role", "alert");
+    row.appendChild(el("span", null, "참고 자료")); row.appendChild(add);
+    [row, note, ul, state, err, inp].forEach(function (n) { box.appendChild(n); });
+    function say(m) { state.textContent = m; state.classList.toggle("hidden", !m); }
+    function fail(m) { err.textContent = m; err.classList.toggle("hidden", !m); }
+    function draw() {
+      var list = o.list(), now = JSON.stringify([o.key(), busy, o.note(list), list.map(function (x) { return [x.id, x.name, x.size]; })]);
+      if (now === sig) return;
+      sig = now;
+      note.textContent = o.note(list); add.disabled = busy || list.length >= REFS_MAX;
+      clear(ul); ul.classList.toggle("hidden", !list.length);
+      list.forEach(function (x) {
+        var li = el("li"), nm = el("span", "nm", x.name), w = el("button", "link js-ref-words", "낱말도 뽑기"), del = el("button", "icon-btn ghost js-ref-del");
+        nm.title = x.name; w.type = del.type = "button"; w.title = "이 자료에서 낱말도 뽑기"; w.setAttribute("aria-label", "‘" + x.name + "’에서 낱말도 뽑기"); w.disabled = del.disabled = busy;
+        del.appendChild(icon("close")); del.title = "빼기"; del.setAttribute("aria-label", "‘" + x.name + "’ 빼기");
+        w.addEventListener("click", function () { o.words(x); });
+        del.addEventListener("click", function () {
+          fail(""); run(function (key) { return o.remove(x, key); }).then(function () { add.focus(); });
+        });
+        li.appendChild(nm); li.appendChild(el("span", "sz", fmtSize(x.size) + (x.cut ? " · 앞부분만" : ""))); li.appendChild(w); li.appendChild(del); ul.appendChild(li);
+      });
+    }
+    function run(job) {      // 한 번에 하나씩. 그 사이에 다른 기록을 열었으면 알림은 그 화면에 띄우지 않는다
+      var key = o.key(); busy = true; draw();
+      return Promise.resolve().then(function () { return job(key); }).then(function (m) { return m || ""; }, function (e) { return (e && e.message) || REF_MSG.fail; }).then(function (m) {
+        busy = false; say(""); if (o.key() === key) fail(m); sig = ""; draw();
+      });
+    }
+    function put(files) {
+      var list = Array.prototype.slice.call(files || []), bad = [];
+      if (busy || !list.length) return;
+      fail("");
+      run(function (key) {
+        return list.reduce(function (p, f) {
+          return p.then(function () {
+            if (o.key() !== key) return;
+            if (o.list().length >= REFS_MAX) { if (bad.indexOf(REF_MSG.many) < 0) bad.push(REF_MSG.many); return; }
+            say("‘" + f.name + "’에서 글을 읽는 중…");
+            return readRef(f, function (i, n) { say("‘" + f.name + "’에서 글을 읽는 중… " + i + "/" + n + "쪽"); }).then(function (x) { return o.add(x, key); }).then(draw)
+              .catch(function (e) { bad.push("‘" + f.name + "’: " + (e && /[가-힣]/.test(e.message || "") ? e.message : REF_MSG.fail)); });
+          });
+        }, Promise.resolve()).then(function () { return bad.join(" "); });
+      });
+    }
+    add.addEventListener("click", function () { inp.click(); });
+    inp.addEventListener("change", function () { var fs = Array.prototype.slice.call(inp.files || []); inp.value = ""; put(fs); });
+    return { draw: draw, busy: function () { return busy; }, reset: function () { fail(""); sig = ""; draw(); } };
+  }
+  var REF_NOTE = "안건이나 용어 목록 같은 자료를 넣으면 요약·회의록·할 일을 쓸 때 이름과 낱말, 배경을 참고해요. 내용은 받아쓴 글에서만 가져와요.",
+    REF_HOW = " 글 파일(.txt, .md), PDF, 워드(.docx)를 " + REFS_MAX + "개까지, 하나에 10MB까지 넣을 수 있어요. 글만 꺼내서 기록과 함께 둬요.", newOpen = 0;
+  var newRefBox = refBox($("new-refs"), {
+    list: function () { return newRefs; }, key: function () { return newOpen; },
+    note: function (list) { return (list.length ? REF_NOTE : REF_NOTE + REF_HOW) + (cloudOn() ? " 클라우드 AI로 만들 때는 자료의 글도 구글 서버로 가요." : ""); },
+    add: function (x, key) {
+      if (key !== newOpen) return;
+      if (newRefs.some(function (y) { return y.name === x.name && y.text === x.text; })) throw new Error(REF_MSG.same);
+      newRefs = newRefs.concat([x]); renderNewSum();
+    },
+    remove: function (x) { newRefs = newRefs.filter(function (y) { return y !== x; }); renderNewSum(); },
+    words: function (x) { termsFromRef("new", x); }
+  });
+  function refsPost(what, id, body) {
+    return postJSON("/api/record/refs/" + what + "?id=" + enc(id), body).then(function (r) {
+      if (!r.ok) throw new Error(r.j.error || "저장하지 못했어요. 다시 눌러 주세요.");
+      if (rec && rec.id === id) { rec.refs = r.j.refs || []; renderAi(); }
+    });
+  }
+  var recRefBox = refBox($("rec-refs"), {
+    list: function () { return (rec && rec.refs) || []; }, key: function () { return rec ? rec.id : ""; },
+    note: function (list) {
+      if (!list.length) return REF_NOTE + REF_HOW;
+      var made = (rec.docs.summary && rec.docs.summary.made) || 0, fresh = list.some(function (x) { return (x.at || 0) > made; });      // 요약을 만든 뒤에 넣은 자료
+      return docText("summary") && fresh ? "이미 만든 글에는 아직 담기지 않았어요. 다시 만들면 새로 넣은 자료도 참고해요." : "요약·회의록·할 일을 만들 때 이름과 낱말, 배경을 참고해요. 내용은 받아쓴 글에서만 가져와요.";
+    },
+    add: function (x, id) { return refsPost("add", id, refSent(x)); },
+    remove: function (x, id) { return refsPost("remove", id, { ref: x.id }); },
+    words: function (x) { termsFromRef("rec", x); }
+  });
+  function renderRefs(writingThis) {
+    $("rec-refs").classList.toggle("hidden", docTab !== "summary");
+    if (docTab === "summary") recRefBox.draw();
+    var d = KINDS.indexOf(docTab) >= 0 && !writingThis && !docEditing && docText(docTab).trim() ? rec.docs[docTab] : null, used = (d && d.refs) || [];
+    $("doc-refs").textContent = used.length ? "함께 읽은 참고 자료: " + used.join(", ") : "";
+    $("doc-refs").classList.toggle("hidden", !used.length);
+  }
 
   // ---------------------------------------------------------------- 새 받아쓰기 창에서 예전 회의록 넣기 (1.4.1)
   // 넣어 둔 회의록은 설정의 '회의록 말투 따라 쓰기'와 같은 것이다 (하나만 둔다). 낱말은 이번 녹음의 자료 낱말에 더할 수 있다.
