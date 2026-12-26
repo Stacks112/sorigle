@@ -460,12 +460,12 @@ with `POST /api/settings {"minutes_style": ...}`).
 The page can ask a question about one record; the local AI answers from the transcript. Nothing leaves the device.
 
 ### POST /api/ask   (JSON body)
-`{"id": "<record id>", "q": "<question>", "model"?: "<tag>", "after"?: "<id of an earlier entry of this record>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"id": "<record id>", "q": "<question>", "model"?: "<tag>", "after"?: "<id of an earlier entry of this record>", "chat"?, "pin"?}` -> 200 `{"ok": true, "id": "<job id>"}`.
 - `q`: white space (newlines, tabs, repeated spaces) is collapsed to one space; empty -> 400
   `"물어볼 내용을 적어 주세요."`; longer than `ASK_Q_MAX` = 300 chars -> 400 `"질문은 300자까지 쓸 수 있어요."`.
 - `model`: same rule as `/api/ai/start` (bad -> 400 `"AI 모델 이름이 올바르지 않아요."`); missing/empty -> `ai.chosen`.
   The tag is remembered as `ai_model` like `/api/ai/start` does.
-- `after`: see "Continuing a question" below.
+- `after`: see "Continuing a question" below. `chat`, `pin`: see "Conversations of the ask panel" (the answer then has `"chat"` too).
 - Unknown/bad id -> 404. Bad JSON -> 400 `"요청이 올바르지 않아요."`.
 - 409 while a transcription (`"지금 녹음을 받아쓰는 중이에요. 끝난 뒤에 물어봐 주세요."`), any AI job — documents or another
   question — (`"AI가 글을 만드는 중이에요. 끝난 뒤에 물어봐 주세요."`) or a speaker split runs. The reverse also holds:
@@ -488,7 +488,8 @@ The page can ask a question about one record; the local AI answers from the tran
 question is being answered.
 
 ### Record
-`GET /api/record` adds `"asks": [{"id", "q", "a", "at" (unix s), "next": [str, ...], "after"?, "thread"}, ...]` (`next` is `[]` for older entries; `id` is the id of the job that wrote the answer), oldest first, at most `ASK_KEEP` = 30 (the newest are kept).
+`GET /api/record` adds `"asks": [{"id", "q", "a", "at" (unix s), "next": [str, ...], "after"?, "thread", "chat"?}, ...]` (`next` is `[]` for older entries; `id` is the id of the job that wrote the answer), oldest first, at most `ASK_KEEP` = 30 (the newest are kept;
+entries that belong to a conversation of the ask panel, i.e. with `chat`, are counted apart, at most `CHAT_REC_KEEP` = 100).
 Stored on disk under the same key; records without it give `[]`; malformed entries are skipped.
 
 ### How an answer is made (`run_ask_job`)
@@ -1024,13 +1025,18 @@ Nothing usable -> asked once more, then `error` `REWRITE_NONE`. Web version: awa
 One question, many records (recordings and document records mixed). Builds on "Asking a recording"; nothing leaves the device.
 
 ### POST /api/ask/all   (JSON body)
-`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "scope"?: "none", "after"?: "<item id>"}` -> 200 `{"ok": true, "id": "<job id>"}`.
+`{"q": "<question>", "model"?: "<tag>", "folder"?: "<folder name>", "ids"?: ["<record id>", ...], "person"?: "<id in the people list>", "scope"?: "none", "after"?: "<item id>", "chat"?, "pin"?}` -> 200 `{"ok": true, "id": "<job id>"}`.
 - `after`: see "Continuing a question" above. The scope is that of the request, not of the earlier item.
 - `scope: "none"` asks without any record: no scan (no `notes` status), its own system text (`ASKALL_FREE_SYSTEM`: short Korean, say so when
   unsure) and prompt (`prompt_askfree`). Works with no records at all. Together with `folder` or `ids` -> 400. The answer is kept in the same
   list with `"scope": {"kind": "none", "count": 0}` and `"sources": []`; any record, time or page mark the model wrote is removed.
 - Scope: `ids` (1..`ASKALL_IDS_MAX` = 200; ids that no longer exist and repeats are skipped), or `folder` (a name from
-  `/api/folders`), or everything when both are missing (`folder: ""` counts as missing).
+  `/api/folders`), or `person`, or everything when all are missing (`""` counts as missing). Only one of them at a time, else 400.
+- `person` (after 1.7.0): the records in which that person of the people list appears (`person_records`): picked as an attendee (`people_ids`), or
+  the same name in the record's attendees text or among its speaker names (case ignored). 400 for an id that is not in the list
+  (`"그 사람을 사람 목록에서 찾지 못했어요. 물어볼 기록을 다시 골라 주세요."`) and for a person who is in no record (`"‘…’ 님이 나온 기록이 아직 없어요."`).
+  Scope in the job and the item: `{"kind": "person", "person", "name", "count"}`.
+- `chat`, `pin`: see "Conversations of the ask panel" (the answer then has `"chat"` too).
 - `q` and `model`: same rules and texts as `/api/ask`.
 - 400: bad JSON, bad question/model, `folder` not text or unknown (`"그 폴더를 찾지 못했어요."`), `ids` empty / not a list / a malformed
   id / more than 200, `ids` together with `folder`, no record in the scope (`"물어볼 기록이 없어요."`).
@@ -1041,7 +1047,7 @@ One question, many records (recordings and document records mixed). Builds on "A
 
 ### GET /api/ask/all
 -> `{"items": [...], "max": 50}`, newest first. One item:
-`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids"|"none", "folder"?, "count"}, "sources": [{"n", "rid", "title",
+`{"id", "q", "a", "made" (unix s), "model", "scope": {"kind": "all"|"folder"|"ids"|"person"|"none", "folder"?, "person"?, "name"?, "count"}, "sources": [{"n", "rid", "title",
 "date", "spans": [[start, end], ...] | "pages": [n, ...], "exists": bool}], "after"?, "thread"}`.
 - `sources` are the records whose excerpts the AI read, best match first; `n` is the number in the answer's cites. `spans` (seconds) for
   recordings, `pages` for document records. Title and date are copied when the answer is made. `exists` is worked out on reading, not stored.
@@ -1052,8 +1058,8 @@ One question, many records (recordings and document records mixed). Builds on "A
 or `id`; 409 (only for `{}`) while such a question is being answered.
 
 ### Storage
-`기록/_askall.json` = `{"items": [...]}`, newest first, at most `ASKALL_KEEP` = 50, written atomically like `_voices.json`. Malformed entries
-are skipped. Records themselves are not touched, and a deleted record's answers stay.
+`기록/_askall.json` = `{"items": [...], "chats"?, "undo"?}` (the last two: "Conversations of the ask panel"), items newest first, at most `ASKALL_KEEP` = 50
+(items with `chat` are counted apart, at most `CHAT_KEEP` = 300), written atomically like `_voices.json`. Malformed entries are skipped. Records themselves are not touched, and a deleted record's answers stay.
 
 ### How an answer is made (`run_askall_job`)
 - Every record is cut with `ask_chunks` / `ask_doc_chunks` at `ASKALL_CHUNK` = 400 chars (600 for a single record). Scores are those of the
@@ -1074,7 +1080,65 @@ Awaited twin of `run_askall_job` (`ask_breath()` between records becomes a real 
 ### Page
 `내 기록`: `#askall-box` (`#askall-q`, `#askall-scope` with values `""` / `f:<folder>`, `#btn-askall`, `#btn-askall-toggle`, `#askall-body`,
 `#askall-run`, `#btn-askall-cancel`, `#askall-error`, `#askall-list` > `.askall-item`, `#btn-askall-clear`). One line until the question gets focus,
-the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`).
+the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`). Hidden by CSS while the ask panel is open.
+
+## Conversations of the ask panel (묻기 판) — added after 1.7.0, VERSION not bumped
+
+The panel that every screen can open groups questions and answers into named conversations. Nothing is stored twice: a question about one record stays in that
+record's `asks`, every other one in `_askall.json` `items`; a conversation is the set of entries with the same `chat`, and an entry without `chat` belongs to the
+conversation named by its `thread`. So everything asked before 1.7.0 (and everything in an imported or restored record) is listed as a conversation without a
+migration step: nothing is rewritten on reading. Entries get `chat` written into them only when their conversation is renamed, given another scope or continued.
+
+### GET /api/ask/chats
+-> `{"chats": [{"id", "name", "named": bool, "scope", "pin": bool, "used" (unix s of the last question), "count"}]}`, last used first. A conversation with no answer left is not listed.
+- `name`: the given one, else the first question cut to `CHAT_AUTO_NAME` = 40 chars.
+- `scope`: `{"kind": "record", "rid", "title"}` | `{"kind": "ids", "ids", "count", "title" (of the first)}` | `{"kind": "folder", "folder"}` | `{"kind": "person", "person", "name"}` |
+  `{"kind": "all"}` | `{"kind": "none"}`, each with `"exists"` (is the record, folder or person still there; `ids` only lists records that are). It is what the user chose last, else that of the last
+  question (`ids` of an old item = the records its answer read, because old items only kept their number).
+- `pin`: the user chose the scope by hand, so the page does not move it to the record that is opened next.
+
+### GET /api/ask/chat?id=
+-> `{"chat": <as above>, "items": [{"id", "q", "a", "made", "scope", "sources", "next"?, "after"?, "thread", "chat"?, "rid"?}]}`, oldest first, from both places. Entries of a record have `rid`,
+`scope` `{"kind": "record", "rid", "title"}` and `sources: []`. The same entry in two records (an exported record imported again) is counted once. 404 `"그 대화를 찾지 못했어요."`.
+
+### Asking in a conversation
+`POST /api/ask` and `POST /api/ask/all` take `"chat"`: `"new"` or a conversation id, and `"pin"`. The answer has `"chat"` (a new conversation takes the job's id) and so has `ai_job`. The scope of the
+request is kept as the conversation's scope once it is answered. `after` is then looked up in the whole conversation, so a question about a folder can continue an answer about one record.
+Unknown conversation -> 404 `ASK_AFTER_GONE`; malformed -> 400. Without `chat` nothing changes, except that a question continued from the ask tab joins the conversation of the entry it continues.
+The AI and its text are the same as before (`prompt_ask`, `prompt_askall`, `prompt_askfree`), and so is the rule for the model: missing `model` = `ai.chosen`, cloud AI only when "클라우드 AI를 기본으로 쓰기" is on.
+
+### POST /api/ask/chats/save | delete | restore   (JSON body) -> 200 `{"ok": true, "chats": [...]}`
+- `save` `{"id", "name"?, "scope"?, "pin"?}` (at least one): `name` at most `CHAT_NAME_MAX` = 60 chars, `""` = back to the name from the first question; `scope` as above without `title`, `count`, `exists`.
+- `delete` `{"id"}` removes the conversation with its entries from both places. 409 `"답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."` while it is being answered.
+- `restore` `{"id"}` brings back the conversation deleted last, for `CHAT_UNDO_SEC` = 600 s (entries of a record deleted in between are skipped). Else 404.
+- 400 malformed body, id, name or scope; 404 unknown conversation.
+
+### Storage
+`_askall.json` `chats`: `[{"id", "name", "scope", "pin", "used"}]`, last used first, at most `CHATS_MAX` = 200 (a conversation without an entry here still works: automatic name, scope of its last question).
+`undo`: the conversation deleted last with its entries; dropped when it is restored, when 10 min have passed (on the next `GET /api/ask/chats` or `/api/ask/all`) and by "clear all".
+Renaming a folder renames it in the scopes. "Clear all" (`/api/ask/all/clear` `{}`) also forgets the names of conversations that are empty then.
+
+### Web version
+Same code; the answers go through the awaited twins above.
+
+### Page
+- `#nav-ask` (every screen) opens `#ask-panel` (`.askp`, not modal). `.app.asking` while it is open. From 1200 px it pushes the page (a record page, which has two columns, from 1400 px), below that it lies
+  over the right side; at phone width it is a sheet above the tab bar and `.mini` leaves only its name line (after a move to another screen or a cite).
+- `#askp-chats` (name; opens `#askp-list` > `.chatrow[data-id]`), `#askp-new`, `#askp-more` (`#chat-rename`, `#chat-delete`), `#askp-mini`, `#askp-close`, `#askp-items` > `.askitem[data-id]`, `#askp-scope` (chip;
+  menu `#scope-record|ids|folder|person|all|none`), `#askp-form`, `#askp-q`, `#btn-askp`, `#btn-askp-cancel`, `#askp-error`, `#askp-note`.
+- Follows the record: opening a record shows the conversation used last for that record, or a new one, unless the scope was chosen by hand (`pin`) or the record was opened from a cite in the panel.
+- Every question in a conversation continues its last answer (`after`); 새 대화 starts afresh in the same scope.
+- `window.sorigul.openAsk({"scope"|"chat"})`, `closeAsk()` (true when it closed something; the phone app's back button).
+
+## Menus, folded options and sections (page only) — added after 1.7.0, VERSION not bumped
+- 새로 만들기: `#btn-make-new` (home) and `#nav-make` (phone bar, in the place of `#nav-new`) open one menu: `#make-file|rec|doc` and, for records that exist, `#make-quiz|slides|trans|ask`. The last four open the chooser
+  `#dlg-pick` (`openPick`, also used for the panel's scopes). Quiz, slides and translation take ONE record, like their endpoints; the options in the chooser are copies of the tab's own selects, and the job is
+  started by the tab's own function. What is already there is shown and not replaced.
+- `#dlg-new` and `#dlg-rec-opts` fold everything but file, language, speakers, folder and `auto` under `#new-adv-btn` / `#ro-adv-btn` (`setFold`; open or not is kept in `localStorage` `sorigul.folds`). `#new-adv-sum` /
+  `#ro-adv-sum` (`foldNote`, `optDiffs`) say which folded options differ from the defaults. The fold opens by itself when a refusal is about something inside, or when an event brought names that will be added to the people list.
+- 내보내기: `exportItems()` gives `#btn-save`, `#btn-pdf-summary`, `#btn-share-html` first and then groups. An item with `items` in `openMenu` is a group: click or → goes in, its name on top or ← goes back.
+- `#dlg-settings`: seven sections `#setgrp-<k>` chosen with `#settab-<k>` (wide) or `#sethead-<k>` (phone), k = `stt`, `ai`, `cloud`, `people`, `notify`, `data`, `about`.
+- `#view-run`: `#run-note` (one line; another text on the web, where the tab must stay open) and `#btn-run-records`.
 
 ## Memo in the prompts, record titles — added after 1.5.0, VERSION not bumped
 

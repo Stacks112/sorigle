@@ -200,7 +200,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
   check("record remembers it, tasks keep theirs", r.doc_lang === "ja" && r.docs.summary.lang === "ja" && r.docs.tasks.lang === "en" && (await server("/api/settings")).doc_lang === "ja", [r.doc_lang, r.docs]);
   $("trans-doc-lang").value = "ja"; $("btn-trans-doc").click();
   check("translating into the same language: says so", await until(() => vis("ai-error") && $("ai-error").textContent.includes("이미 일본어로 쓰여"), 4000), $("ai-error").textContent);
-  w.sorigul.home(); $("card-file").click();
+  w.sorigul.home(); $("card-file").click(); $("new-adv-btn").click();      // 글의 언어는 ‘자세한 설정’ 안에 있다
   $("auto").value = "none"; $("auto").dispatchEvent(new w.Event("change"));
   check("new dialog: no language without automatic documents", !vis("auto-lang-field"));
   $("auto").value = "summary"; $("auto").dispatchEvent(new w.Event("change"));
@@ -246,7 +246,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
   check("all-day, tomorrow's and later events stay quiet", cards().length === 0, cards());
 
   // 설정: 허용을 묻는 창은 켤 때만
-  w.sorigul.openSettings();
+  w.sorigul.openSettings(); $("settab-notify").click();
   const toggle = on => { $("set-event-notify").checked = on; $("set-event-notify").dispatchEvent(new w.Event("change")); };
   check("setting: off at first, nothing asked", !$("set-event-notify").checked && st.asked === 0);
   st.answer = "denied"; toggle(true);
@@ -281,7 +281,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
 
   // 알림이 없는 창
   swap(await open({ perm: null }));
-  w.sorigul.openSettings(); toggle(true);
+  w.sorigul.openSettings(); $("settab-notify").click(); toggle(true);
   check("no notifications in this window: says so", !$("set-event-notify").checked && $("event-notify-note").textContent.includes("보낼 수 없어요"));
   P.close();
 

@@ -76,6 +76,14 @@ const TASKS = "담당자 | 할 일 | 기한 | 시각\n미정 | 창고 치우기 
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(50); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const copyAs = async id => { copied = null; $("btn-doc-copy-more").click(); $(id).click(); await until(() => copied !== null, 1000); return copied; };
@@ -87,7 +95,7 @@ const TASKS = "담당자 | 할 일 | 기한 | 시각\n미정 | 창고 치우기 
 
   // 마크다운 파일
   $("btn-export").click();
-  check("menu has the markdown item", $("btn-export-md") && $("btn-export-md").textContent === "마크다운 파일 (.md)" && !$("btn-export-md").disabled);
+  check("menu has the markdown item", exp("btn-export-md") && $("btn-export-md").textContent === "마크다운 파일 (.md)" && !$("btn-export-md").disabled);
   $("btn-export-md").click();
   check("markdown file saved", await until(() => saved.length === 1, 4000) && saved[0].name === "화분_ 회의.md" && /^text\/markdown/.test(saved[0].blob.type), saved);
   const md = await blobText(saved[0].blob);
@@ -125,16 +133,16 @@ const TASKS = "담당자 | 할 일 | 기한 | 시각\n미정 | 창고 치우기 
   $("btn-edit-script").click();
   type(S0.replace("월요일", "화요일"));
   calls.length = 0;
-  $("btn-export").click(); $("btn-srt").click();
+  exp("btn-srt").click();
   check("srt saved after the edit is saved", await until(() => saved.length === 2, 4000) && calls.map(c => c.m + c.url.split("?")[0]).join() === "POST/api/record/save,GET/api/record/srt", calls);
   check("srt has the edited words at their time", /00:00:30,000 --> 00:00:33,000\r\n참석자 2: 물은 화요일에 줍니다\./.test(await blobText(saved[1].blob)));
   check("no notice when every line matched", $("toast-text").textContent === "다운로드 폴더에 저장했어요.", $("toast-text").textContent);
   type("[00:00] 하늘: 초록 받침으로 정했어요.\n");
-  $("btn-export").click(); $("btn-srt").click();
+  exp("btn-srt").click();
   await until(() => saved.length === 3, 4000);
   check("a removed line: one-line notice", /시각과 맞지 않는 곳은 처음 받아쓴 글로 넣었어요/.test($("toast-text").textContent), $("toast-text").textContent);
   await w.sorigul.openRecord(RID);
-  $("btn-export").click(); $("btn-srt").click();
+  exp("btn-srt").click();
   await until(() => saved.length === 4, 4000);
   check("the notice is still there after opening it again", /처음 받아쓴 글로 넣었어요/.test($("toast-text").textContent));
 
@@ -150,7 +158,7 @@ const TASKS = "담당자 | 할 일 | 기한 | 시각\n미정 | 창고 치우기 
   // 문서 기록
   await w.sorigul.openRecord(RID2);
   $("btn-export").click();
-  check("document record: markdown item, no srt", $("btn-export-md") && !$("btn-srt"));
+  check("document record: markdown item, no srt", !exp("btn-srt") && exp("btn-export-md"));
   $("btn-export-md").click();
   await until(() => saved.length === 5, 4000);
   check("document file has page headings", (await blobText(saved[4].blob)).endsWith("## 요약\n\n### 화단\n\n- 초록 받침 [p.1]\n\n## 본문\n\n### 1쪽\n\n화단에는 초록 받침을 씁니다.\n"));

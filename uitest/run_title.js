@@ -76,10 +76,10 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
   await until(() => w.sorigul, 3000);
 
   // 새 받아쓰기 창과 설정
-  w.sorigul.openNew(null);
+  w.sorigul.openNew(null); $("new-adv-btn").click();      // 메모는 ‘자세한 설정’ 안에 있다
   check("new dialog: a line says the memo is used", vis("new-memo-hint") && /요약, 회의록, 할 일을 만들 때 반영돼요/.test($("new-memo-hint").textContent) && $("new-memo").getAttribute("aria-describedby") === "new-memo-hint");
   d.querySelector("#dlg-new .dlg-head button").click();
-  w.sorigul.openSettings();
+  w.sorigul.openSettings(); $("settab-ai").click();
   await sleep(300);
   check("settings: switch on by default with one line", vis("set-ai-title") && $("set-ai-title").checked && /직접 적은 제목은 바꾸지 않아요/.test($("dlg-settings").textContent));
   $("set-ai-title").click();
