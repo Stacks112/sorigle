@@ -659,6 +659,7 @@ def install(bridge):
     S.WORK_DIR = Path("/tmp/sorigul-work")
     S.RESULT_DIR = Path("/tmp/sorigul-results")
     S.SETTINGS_PATH = S.RECORDS_DIR / "_settings.json"     # 클라우드 AI의 키도 여기에만 있다. 이 파일은 어떤 내보내기에도 들어가지 않는다
+    S.CLOUD_REST_PATH = S.RECORDS_DIR / "_cloud_rest.json"     # 쉬게 둔 구글 모델. 새로 고쳐도 남게 설정처럼 기록 폴더에 둔다 (이것도 내보내지 않는다)
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
     S.part_saved = _persist         # 글 만들기의 조각 하나를 마칠 때마다 브라우저 저장소에 옮긴다 (탭이 잠들어도 거기까지는 남게)

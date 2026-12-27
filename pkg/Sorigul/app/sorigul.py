@@ -3780,6 +3780,8 @@ CLOUD_THINK = "low"         # 글 정리는 깊이 생각할 일이 아니다. �
 CLOUD_BUSY_SEC = 6.0        # 붐빈다는 답에 같은 모델로 한 번 더 해 보기 전에 쉬는 시간
 CLOUD_REST = 600            # 붐비거나 답이 늦었던 모델은 이만큼(초) 쉬게 둔다
 CLOUD_DAY_REST = 6 * 3600   # 하루 한도를 다 쓴 모델은 이만큼
+CLOUD_GONE_REST = 24 * 3600     # 이 키로는 못 쓴다고 한 모델은 이만큼. 나중에 쓸 수 있게 될 수도 있어 끝없이 두지는 않는다
+CLOUD_REST_PATH = RUNTIME_DIR / "cloud_rest.json"    # 쉬게 둔 모델 {"rest": {이름: 언제까지}}. 다시 켜도 느린 모델부터 기다리지 않게. 키는 적지 않는다
 CLOUD_FIRST_MAX = 150.0     # 글이 길수록 첫 글자가 늦게 나온다: 2,000자에 1초씩 더 기다리되 이만큼까지만
 CLOUD_WAITS = 6             # 무료 한도 때문에 기다렸다 다시 하는 횟수
 CLOUD_WAIT_SEC = 20.0       # 얼마나 기다릴지 알려 주지 않았을 때
@@ -3812,7 +3814,7 @@ CLOUD_WAIT_NOTE = "구글의 무료 한도 때문에 잠깐 기다리는 중이�
 CLOUD_BUSY_NOTE = "구글의 AI가 붐벼서 잠깐 기다리는 중이에요."
 CLOUD_SWAP_NOTE = "구글의 AI가 붐벼서 다른 모델로 다시 하는 중이에요."
 
-# 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 생각의 깊이를 못 정하는 모델, 쉬게 둔 모델(언제까지. 못 쓰는 모델은 끝없이)
+# 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 생각의 깊이를 못 정하는 모델, 파일(CLOUD_REST_PATH)에 적지 못한 쉬게 둔 모델
 _cloud = {"models": None, "limits": {}, "plain": set(), "rest": {}}
 
 
@@ -3859,7 +3861,42 @@ def save_cloud_key(key):
 
 
 def cloud_forget():
-    _cloud.update(models=None, limits={}, plain=set(), rest={})
+    """키가 바뀌면 모델에 대해 알던 것을 모두 잊는다: 키마다 쓸 수 있는 모델과 남은 한도가 다르다."""
+    with _settings_lock:
+        _cloud.update(models=None, limits={}, plain=set(), rest={})
+        try:
+            file_retry(os.remove, CLOUD_REST_PATH)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log("cloud rest file not removed:", type(e).__name__, e)
+
+
+def cloud_rests():
+    """쉬게 둔 모델 {이름: 언제까지}. 때가 지난 것과 이상한 것은 뺀다. 파일이 없거나 망가졌으면 쉬는 모델이 없는 것으로 친다."""
+    rest, now = {}, time.time()
+    try:
+        with open(CLOUD_REST_PATH, "r", encoding="utf-8") as f:
+            rest.update(json.load(f)["rest"])
+    except Exception:
+        pass
+    rest.update(_cloud["rest"])
+    return {m: t for m, t in rest.items() if CLOUD_ID_RE.match(str(m)) and isinstance(t, (int, float)) and now < t <= now + CLOUD_GONE_REST}
+
+
+def cloud_rest(model, sec, key):
+    """이 모델을 sec 초 동안 쉬게 둔다: 그동안은 다른 모델부터 해 본다. 묻는 사이에 키가 바뀌었으면(key 는 물을 때의 키) 적지 않는다."""
+    with _settings_lock:
+        if key != cloud_key():
+            return
+        rest = dict(cloud_rests(), **{model: int(time.time() + sec)})
+        try:
+            write_json(CLOUD_REST_PATH, {"rest": rest})
+            _cloud["rest"] = {}
+        except Exception as e:      # 적지 못하면 이번에 켜 둔 동안만 기억한다
+            log("cloud rest save failed:", type(e).__name__, e)
+            _cloud["rest"] = rest
+    part_saved()        # 웹판: 만드는 중에 새로 고쳐도 남게 바로 브라우저 저장소로
 
 
 def cloud_default(d=None):
@@ -4104,7 +4141,7 @@ def cloud_candidates(job):
                 raise
     fixed = cloud_view()["model"]
     ids = ["" if fixed == "auto" else fixed] + cloud_order(_cloud["models"] or [CLOUD_MODEL_FALLBACK])
-    ids, now, rest = list(dict.fromkeys(x for x in ids if x)), time.time(), _cloud["rest"]
+    ids, now, rest = list(dict.fromkeys(x for x in ids if x)), time.time(), cloud_rests()
     ready = [x for x in ids if rest.get(x, 0) <= now]
     return (ready + sorted((x for x in ids if x not in ready), key=lambda x: rest[x]))[:CLOUD_TRIES]
 
@@ -4144,6 +4181,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
         if think:
             gen["thinkingConfig"] = {"thinkingLevel": CLOUD_THINK}
         got.update(text=[], finish="", blocked=False, error=None)
+        key = cloud_key()
         status, data = cloud_call(job, "POST", "/v1beta/models/%s:streamGenerateContent?alt=sse" % model, {
             "system_instruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}, on_line, first=first)
         job.set(note="")
@@ -4162,7 +4200,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                 _cloud["plain"].add(model)
                 continue
             if why in ("next", "zero", "day"):      # 무료 한도는 모델마다 따로다
-                _cloud["rest"][model] = time.time() + CLOUD_DAY_REST if why == "day" else float("inf")
+                cloud_rest(model, CLOUD_DAY_REST if why == "day" else CLOUD_GONE_REST, key)
                 tried += 1
                 if tried >= len(models):
                     raise UserError(CLOUD_QUOTA if why == "day" else CLOUD_NO_MODEL)
@@ -4178,7 +4216,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                     job.set(note="")
                 continue
             if why in ("busy", "slow"):         # 계속 붐비거나 답이 시작되지 않는다: 다음 모델로
-                _cloud["rest"][model] = time.time() + CLOUD_REST
+                cloud_rest(model, CLOUD_REST, key)
                 tried, busy = tried + 1, 0
                 if tried >= len(models):
                     raise UserError(CLOUD_BUSY)

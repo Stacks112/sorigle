@@ -44,7 +44,7 @@ PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/b
 설명과 조심할 것은 맨 위 `README.md` 의 "클라우드 AI". 웹판에서 다른 점만 적습니다.
 
 - 파이썬(Pyodide)은 스스로 통신하지 못하므로 `backend.js` 의 `cloud` 가 `fetch` 로 부릅니다. 무엇을 보낼지, 어느 모델을 쓸지, 얼마나 기다릴지는 설치판 함수의 쌍둥이(`web_cloud_chat` …)가 정합니다.
-- 키는 설정과 같은 파일(`기록/_settings.json`, 브라우저 저장소)에 있습니다. 이 파일은 내보내기에 들어가지 않습니다.
+- 키는 설정과 같은 파일(`기록/_settings.json`, 브라우저 저장소)에 있습니다. 이 파일은 내보내기에 들어가지 않습니다. 붐비거나 못 써서 쉬게 둔 모델은 그 옆의 `_cloud_rest.json` 에 적어 새로 고쳐도 기억합니다(키는 없음, 키를 바꾸면 지움).
 - 그래픽 가속(WebGPU)이 없는 브라우저에서도 쓸 수 있습니다.
 - 시험용 주소 `?cloud_base=http://127.0.0.1:<포트>` 는 페이지가 `http://localhost` 나 `http://127.0.0.1` 에서 열렸을 때만 듣습니다 (`lib.js` 의 `cloudBase`). 올려 둔 페이지와 휴대폰 앱에서는 무시합니다.
 - 보안 정책(Content-Security-Policy)은 지금 없습니다. 넣게 되면 `connect-src` 에 위 주소 하나를 더해야 합니다.
