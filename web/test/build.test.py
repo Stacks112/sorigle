@@ -72,16 +72,16 @@ with tempfile.TemporaryDirectory() as d:
     backend = (out / "backend.js").read_text(encoding="utf-8")
     check('L.levelPlan("cohere", gpu, { tryGpu: SEARCH.get("cgpu") !== "0" })' in backend, "Cohere 는 그래픽 가속을 먼저 쓰고 cgpu=0 으로 끌 수 있음")
     check("(transcribedOnce && !cohere)" in worker, "Cohere 는 도중에 실패해도 CPU 로 바꿔 이어 감")
-    check("setQuality(window.SORIGUL_WEB.pickQuality(o));" in html and "setQuality(qualityOf(o.quality));" not in html, "새 받아쓰기 창의 기본 엔진은 웹이 고름")
+    check("setQuality(window.SORIGUL_WEB.pickQuality(o, cloudStt()));" in html and "setQuality(qualityOf(o.quality));" not in html, "새 받아쓰기 창의 기본 엔진은 웹이 고름")
     check("qset: window.SORIGUL_WEB.qualitySet," in html, "고른 엔진을 기억할 때 표시를 남김")
-    check('quality: window.SORIGUL_WEB.pickQuality(o), auto:' in html, "바로 녹음한 것도 같은 기본 엔진으로")
+    check('quality: window.SORIGUL_WEB.pickQuality(o, cloudStt()), auto:' in html, "바로 녹음한 것도 같은 기본 엔진으로")
     check("시험용" not in html.split('id="quality"')[1].split("</div>")[0] and html.index('value="cohere"') < html.index('value="accurate"'), "Cohere 가 첫 선택지이고 시험용 글귀가 없음")
     check('<input id="file" type="file" multiple ' in html and html.count("function startNext()") == 1 and html.count('id="queue"') == 1,
           "여러 파일 차례로 받아쓰기: 설치판과 같은 코드가 그대로 실림")
     fn = lambda page: page[page.index("function scriptWords("):page.index("function renderKeywords(")]
     check(fn(html) == fn(app_before.decode("utf-8")) and html.count("scriptWords(rec, 10)") == 1 and "topWords((rec" not in html,
           "자주 나온 낱말에서 사람 이름을 빼는 일은 설치판과 같은 코드")
-    check("pickQuality: function (opts) { return L.pickQuality(opts, gpu); }" in backend, "기본 엔진은 그래픽 가속을 보고 정함")
+    check("pickQuality: function (opts, cloud) { return L.pickQuality(opts, gpu, cloud); }" in backend, "기본 엔진은 그래픽 가속을 보고 정함")
 
     check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,
           "일정 파일: 이 브라우저에만 있다고 알림")
@@ -98,10 +98,13 @@ with tempfile.TemporaryDirectory() as d:
     check("body:has(> #web-work) .askp:not(.mini) .askp-foot" in html and "body:has(> .app.asking) #web-work" in html, "안내 막대가 묻기 판의 묻는 칸을 가리지 않음")
 
     # 클라우드 AI
-    check(v == "20261227a" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
+    check(v == "20261227b" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
     check(html.count('id="set-cloud"') == 1 and "키는 이 브라우저에만 저장돼요." in html and "녹음에는 브라우저 안의 AI를 쓰세요." in html and "키는 이 PC에만" not in html, "클라우드 AI: 설정과 알림의 말투")
     check('href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"' in html and 'type="password" id="cloud-key"' in html, "클라우드 AI: 키 만들기 주소와 가려진 입력 칸")
     check("generativelanguage" not in html and backend.count("cloud_base") == 1 and "generativelanguage.googleapis.com" in (out / "lib.js").read_text(encoding="utf-8"), "클라우드 AI: 보내는 곳은 lib.js 한 곳에서 정함")
+    check(html.count('id="quality-cloud"') == 1 and '<label class="trial hidden" id="quality-cloud"><input type="radio" name="quality" value="cloud" disabled>' in html
+          and html.index('value="fast"') < html.index('value="cloud" disabled'), "클라우드 AI로 받아쓰기: 처음에는 감춰 두고 고를 수 없게, 맨 뒤에")
+    check(html.count("녹음의 소리가 구글 서버로 나가요") >= 4 and "받아쓰기는 늘 이 기기 안에서 해요" not in html and all(k + ": " + k in backend for k in ("cloudOpen", "cloudUpload", "cloudClose")), "클라우드 AI로 받아쓰기: 소리가 나간다고 알리고, 소리는 backend.js 가 올림")
     check("Content-Security-Policy" not in html, "보안 정책 머리말은 없음 (넣게 되면 connect-src 에 구글 주소를 더할 것)")
 
     # 홈 화면에 추가

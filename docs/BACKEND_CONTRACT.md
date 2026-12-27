@@ -269,6 +269,8 @@ Query: `name` (file name, used for title and extension), `lang` (default ko; see
 (check `engines.cohere.installed` in `/api/state` first). When installed, `vocab` is ignored (forced off:
 the job shows `vocab: false`, no hotwords), `lang=auto` means the model detects the language. Model download
 on first use as for the other qualities (`downloading`, `dl_done`/`dl_total`, ~933 MB).
+1.7.0 `quality=cloud` sends the recording's sound to Google with the user's own key: 400 with `CLOUD_NO_KEY` when no key is stored (check
+`engines.cloud.ready` first). `vocab` is ignored as for `cohere`. See "Transcription by the cloud AI" at the end.
 Responses: 200 `{"ok": true, "id": "<job id>"}`; 400 `"빈 파일이에요."` / `"설정이 올바르지 않아요."`;
 413 `"파일이 너무 커요 (8GB까지)."`; 409 `"지금 다른 파일을 받아쓰는 중이에요."` or
 `"AI가 글을 만드는 중이에요. 끝난 뒤에 받아쓰기를 시작해 주세요."`; 500 upload failure.
@@ -285,7 +287,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 ## GET /api/state?since=N[&ai=1]
 `{"app", "version", "job": <job|null>, "models": {"accurate": bool, "fast": bool, "cohere": bool},
   "model_mb": {...}, "ai": <ai status|null, only with ai=1>, "ai_job": <ai job|null>,
-  "engines": {"cohere": {"installed": bool}}, "langs": {"accurate": [...], "fast": [...], "cohere": [...]},
+  "engines": {"cohere": {"installed": bool}, "cloud": {"ready": bool}}, "langs": {"accurate": [...], "fast": [...], "cohere": [...]},
   "speakers": {"ready": bool, "mb": 55, "install": <install job|null>, "job": <split job|null>}}`
   (1.3.0: `cohere` in models/model_mb, and `engines`; 1.4.0: `speakers`)
 - 1.4.0 `speakers.install`: `{"id","status" (installing|downloading|done|error|cancelled),"done","total" (bytes),
@@ -293,6 +295,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
   (decoding|speakers|done|error|cancelled),"progress" 0..1,"count","error","elapsed"}`.
 - 1.4.0 job: status may also be `speakers` (after `transcribing`), plus `"speakers"` (the request value, `""`
   when off), `"spk_progress"` 0..1, `"spk_count"` (0 when off or failed), `"spk_error"` (Korean text or `""`).
+- `engines.cloud.ready` (1.7.0): a Google key is stored, so `quality=cloud` may be offered. It is not in `models`, `model_mb` or `langs` (nothing to download, any language).
 - `engines.cohere.installed`: torch and transformers are importable (checked once with `importlib.util.find_spec`,
   nothing is imported at start). With `SORIGUL_FAKE=1` it is `SORIGUL_FAKE_COHERE == "1"` instead.
 - job: `{"id","filename","status" (preparing|downloading|loading|decoding|transcribing|done|error|cancelled),
@@ -393,8 +396,10 @@ A sound made with the page's own recorder exists nowhere else, so it survives a 
 `/api/start?...&live=1` (also kept in `START_KEYS`). `job` in `/api/state` has `"kept": true` when it ended in `error`/`cancelled` and the sound was kept
 (set before the status). Never for uploaded files, never for `again`.
 - `GET /api/unfinished` -> `"recs": [{"id", "name", "created", "why"}]`: at most the newest failed one (installed). `why` is the text the user saw. Not listed in `jobs`.
+  Items of `recs` and `jobs` that were `quality=cloud` also have `"cloud": true` (going on sends the sound to Google again; the page says so) or, with the key gone, `"cloud_gone": true`.
 - `GET /api/unfinished/sound?id=` -> the sound (as `/api/record/audio`: Range, type by file name); 404 unknown id.
 - `POST /api/unfinished/resume?id=` starts it again with the same options (as above; the entry goes while the job runs and comes back, with the new job's id, if it fails again).
+  A `quality=cloud` one is transcribed on the device instead (`accurate`; web: `pickQuality({})`) with `&device=1`, or when the key is gone (then the installed job says so in `engine_note`).
 - `POST /api/unfinished/drop?id=` throws it away; the answer then also has `"recs"`.
 - Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). A newer failure removes the older one.
   Not counted in the five of the cut-off ones.
@@ -994,7 +999,8 @@ own text stays as text.
 {"app": "sorigul", "kind": "record", "format": 1, "version": "<VERSION>", "record": {...the stored record...}}
 ```
 Left out of `record` (`REC_FILE_SKIP`, and any key with `voice` in its name): `id`, `audio`, `updated`, `spk_voices`, `spk_auto`,
-the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undos of word fixes (`fix_undo`) and of a line's speaker (`spk_undo`). `filename` is cut to its last part.
+the AI's re-makeable notes (`digest`, `notes`, `todo_notes` and their unfinished `digest_part`, `notes_part`, `todo_part`) and the one-step undos of word fixes (`fix_undo`) and of a line's speaker (`spk_undo`). `filename` is cut to its last part. In `segments`, `o` (the words before a correction) and `gspk` (Google's own speaker label, `quality=cloud`) are left out;
+the import reads neither.
 Raise `REC_FILE_FORMAT` when a later change makes older versions misread the file.
 
 ### POST /api/record/import  (body = that file, UTF-8, a BOM is fine)
@@ -1467,7 +1473,7 @@ spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the 
 
 The user's own free Google Gemini key. The on-device AI stays the default. A job uses the cloud only when the request says
 `model=cloud` (or `"model": "cloud"` in the ask bodies), or when `cloud_default` is on and the request names no model.
-Speech-to-text never uses it.
+Speech-to-text uses it only for `quality=cloud` (see the end of this section); `cloud_default` has no say in that.
 
 ### POST /api/cloud/key   (JSON body `{"key": "..."}`, `""` removes it)
 `{"ok": true, "cloud": <cloud>}`; 400 `"키의 모양이 올바르지 않아요. …"`. Removing the key also clears `cloud_default`, the fixed model and the
@@ -1501,3 +1507,29 @@ POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `
 - 429: waits `retryDelay` (default 20 s, at most 65 s) and tries again, six times; a per-day quota moves on to the next model (quotas are per model).
 - `auto_title` after a cloud document runs on the device unless `default_on`; it is skipped when that AI is not ready.
 - Test hooks: `SORIGUL_CLOUD_URL` (accepted only for 127.0.0.1/localhost), `SORIGUL_CLOUD_WAIT` (factor for the waits), `SORIGUL_CLOUD_FIRST` (seconds to wait for a first line); web: `?cloud_base=` (only on a page opened from http://localhost or http://127.0.0.1).
+
+### Transcription by the cloud AI (`quality=cloud`, `cloud_stt`)
+Never tried against the real service yet: the calls below follow Google's documentation and `stub/fake_gemini.py`.
+- Offered only while a key is stored; `/api/start` refuses it otherwise. `fit_engine` never changes another quality into it. The page may remember it as the user's last choice for new files (and
+  recordings, which follow that choice), says every time that the sound goes to Google (`qualityHint`), never preselects it for 다시 받아쓰기, and forgets it when the key is removed (`forgetCloudStt`).
+- The record is like any other: `segments` (`start`, `end`, `text`), `engine` and `quality` = `"cloud"`. Speakers, automatic documents, corrections, versions and exports work as for the other engines.
+  A segment may also have `gspk` = `"<number of the request, from 1>:<Google's label>"`, e.g. `"2:spk_1"`. Labels of different requests are not the same person. It is stored only: not in
+  `job.segments` of `/api/state`, not in `GET /api/record`, not in export files, not read by the import. The visible numbers (`spk`) come from the speaker splitting on the device.
+- `job.note`: what is going on now, `""` otherwise: `"2조각 가운데 1번째: 소리를 구글 서버로 올리는 중이에요."`, waiting for the free quota, busy. `progress` moves by pieces.
+- Pieces (`cloud_cuts`): at most `CLOUD_STT_PIECE` = 1500 s, cut in the middle of the longest pause of the last `CLOUD_STT_SEEK` = 60 s (loudness every 0.1 s, `frame_rms`), else at the quietest spot.
+  A piece whose loudest spot is under `LEVEL_SILENCE` is not sent. 작은 소리 키우기 applies before sending (installed).
+- Per piece: `POST /upload/v1beta/files` (resumable start, `display_name` is always `sound`) -> the address in `x-goog-upload-url`, checked by `cloud_upload_ok` / `L.cloudUploadOk`
+  (Google's host and `/upload/` only; the key is not sent there) -> the bytes (16 kHz mono 16-bit WAV) -> while `state` is `PROCESSING`, `GET /v1beta/files/<id>` for up to 60 s ->
+  `POST /v1beta/interactions` (`cloud_stt_ask`: `gemini-3.5-transcribe`, verbatim, speakers, word times, `store: false`) -> always `DELETE /v1beta/files/<id>`, also after a failure or a cancel,
+  with the key the upload was made with.
+- Languages: `CLOUD_STT_LANGS` (ko, en, ja); any other choice is left to Google to detect. A 400 with a language is asked again once without it.
+- Answers (`cloud_blocks`, `cloud_split`, `cloud_segments`): the words are looked up in the answer's `text` in order and that text is cut, so Google's spacing and punctuation stay. A new segment starts when
+  the label changes, after a pause of `CLOUD_SEG_GAP` = 0.8 s, at a sentence end once it has `CLOUD_SEG_SOFT` = 6 s or 50 characters, and at the latest at `CLOUD_SEG_HARD` = 30 s or 200 characters.
+  Text without word times is spread over the time around it by sentences.
+- Not a clean answer (`cloud_again`): 429 waits as `cloud_delay` says, six times per piece; a per-day quota ends the job; 5xx, `failed` and a lost connection are tried `CLOUD_STT_TRIES` = 3 times more after 6, 12, 24 s;
+  404/403/`limit: 0` = this key has no transcription (`CLOUD_STT_NO_MODEL`). `incomplete`, a 400/413 that says the sound is too long, or no answer twice, splits a piece longer than `CLOUD_STT_SPLIT` = 600 s in two. An empty answer to a piece with
+  30 s of sound is asked again once, then it is an error. `in_progress` is asked again every 3 s.
+- One piece that fails fails the job with its reason: nothing is saved, a re-transcription leaves the record as it was, a `live` recording is kept.
+- Web: `bridge.cloudOpen(cb)` decodes the sound and keeps it as 16-bit samples (`{ok, duration, rms}`), `cloudUpload(key, from, to, limitMs)` makes and sends one WAV, `cloudClose()` lets go. The rest are twins of the installed
+  functions. A tab that was put to sleep sends the recording again by itself, as it does with the other engines. A cancel in the moment between the last byte and Google's answer cannot learn the file's name, so
+  that upload is left to expire on Google's side (the installed app waits for the answer and deletes it).

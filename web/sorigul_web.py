@@ -7,6 +7,7 @@
 - 스레드가 없으므로, 오래 걸리는 일(받아쓰기, 말한 사람 나누기, AI 글 만들기)은 asyncio 작업으로 돌립니다.
 - 받아쓰기 / 말한 사람 나누기 / AI 는 브라우저 엔진(JS, backend.js 의 BRIDGE)이 합니다.
   클라우드 AI(사용자가 고른 때에만)의 통신은 backend.js 의 cloud 가 하고, 모델 고르기·기다리기·답 읽기는 설치판 함수의 쌍둥이가 한다.
+  클라우드 AI로 받아쓰기도 같다: 소리를 쥐고 조각마다 올리는 일만 backend.js(cloudOpen, cloudUpload)가 한다.
   엔진이 끝나면 마무리(기록 만들기, 글 다듬기, 참석자 붙이기)는 설치판 함수가 그대로 합니다.
 - AI 글 만들기(run_ai_job, make_notes)는 설치판 소스를 읽어 'await' 만 끼워 넣은 쌍둥이를 만들어 씁니다.
   그래서 설치판의 순서와 문구가 바뀌면 웹판도 같이 바뀝니다. (끼워 넣을 자리를 못 찾으면 바로 오류를 냅니다.)
@@ -149,7 +150,10 @@ async def web_run_job(job):
 
     cb = _proxy(on_event)
     try:
-        res = await _call("transcribe", job.quality, job.lang, job.hotwords, cb)
+        if job.quality == S.CLOUD:
+            res = await _cloud_hear_job(job, cb)
+        else:
+            res = await _call("transcribe", job.quality, job.lang, job.hotwords, cb)
         if job.cancel.is_set() or res.get("cancelled"):
             job.set(status="cancelled", t_end=time.time())
             return
@@ -208,6 +212,47 @@ async def web_run_job(job):
         _persist()
 
 
+class _WebSound:
+    """설치판의 CloudSound 자리: 소리는 JS 가 쥐고 있고, 파이썬은 길이와 0.1초마다의 크기만 안다."""
+    def __init__(self, res):
+        self.duration, self._rms = float(res.get("duration") or 0), res.get("rms") or []
+
+    def rms(self):
+        return self._rms
+
+
+async def _cloud_hear_job(job, cb):
+    """클라우드 AI로 받아쓰기. 다른 엔진의 답과 같은 모양({ok, duration, error, cancelled})으로 돌려준다."""
+    try:
+        res = await _call("cloudOpen", cb)
+        if res.get("ok") and not job.cancel.is_set():
+            await S.web_cloud_stt(job, _WebSound(res))
+        return {k: v for k, v in res.items() if k != "rms"}
+    except S.Cancelled:
+        return {"cancelled": True}
+    except S.UserError as e:
+        return {"ok": False, "error": str(e)}
+    finally:
+        BRIDGE.cloudClose()
+
+
+async def web_cloud_upload(job, sound, a, b):
+    """설치판 cloud_upload 와 같은 약속: (상태 코드, 답)."""
+    key = S.cloud_key()
+    if not key:
+        raise S.UserError(S.CLOUD_NO_KEY)
+    res = await _call("cloudUpload", key, a, b, int(S.cloud_up_limit((b - a) * S.SR * 2) * 1000))
+    if not res.get("ok"):
+        if job.cancel.is_set() or res.get("cancelled"):
+            raise S.Cancelled()
+        raise S.UserError(S.CLOUD_STT_FAILED if res.get("odd") else S.CLOUD_OFFLINE)
+    try:
+        data = json.loads(res.get("body") or "{}")
+    except ValueError:
+        data = {}
+    return int(res.get("status") or 0), data if isinstance(data, dict) else {}
+
+
 # ----------------------------------------------------------------------------
 # 이미 받아쓴 기록에 말한 사람 나누기
 # ----------------------------------------------------------------------------
@@ -246,9 +291,9 @@ async def web_run_spk_job(job):
 # ----------------------------------------------------------------------------
 # AI 글 만들기 (요약, 회의록, 할 일)
 # ----------------------------------------------------------------------------
-async def web_cloud_call(job, method, path, payload=None, on_line=None, first=None):
+async def web_cloud_call(job, method, path, payload=None, on_line=None, first=None, idle=None, key=None):
     """설치판 cloud_call 과 같은 약속: (상태 코드, 답). 통신은 브라우저의 fetch 가 한다 (backend.js 의 cloud)."""
-    key = S.cloud_key()
+    key = key or S.cloud_key()
     if not key:
         raise S.UserError(S.CLOUD_NO_KEY)
     began = []
@@ -261,7 +306,7 @@ async def web_cloud_call(job, method, path, payload=None, on_line=None, first=No
     cb = _proxy(on_text)
     try:
         res = await _call("cloud", method, path, key, "" if payload is None else json.dumps(payload, ensure_ascii=False),
-                          on_line is not None, cb, int((first or 0) * 1000))
+                          on_line is not None, cb, int((first or 0) * 1000), int((idle or 0) * 1000))
     finally:
         _unproxy(cb)
     if job is not None and job.cancel.is_set() or res.get("cancelled"):
@@ -687,6 +732,17 @@ def install(bridge):
         ("cloud_candidates(job)", "await web_cloud_candidates(job)"), ("cloud_call(job, ", "await web_cloud_call(job, "),
         ("cloud_wait(job, ", "await web_cloud_wait(job, ")])
     S.web_cloud_test = _async_twin(S.cloud_test, [("cloud_call(None, ", "await web_cloud_call(None, ")])
+    # 클라우드 AI로 받아쓰기: 올리기(cloud_upload)만 JS 로 바꿔 끼운다. 마무리 때 설치판의 run_job 이 다시 부르지만, 그때는 이미 받아썼다
+    S.web_cloud_upload = web_cloud_upload
+    S.web_cloud_drop = _async_twin(S.cloud_drop, [("cloud_call(None, ", "await web_cloud_call(None, ")])
+    S.web_cloud_put = _async_twin(S.cloud_put, [
+        ("cloud_upload(job, ", "await web_cloud_upload(job, "), ("cloud_call(job, ", "await web_cloud_call(job, "),
+        ("cloud_wait(job, ", "await web_cloud_wait(job, "), ("cloud_drop(held", "await web_cloud_drop(held")])
+    S.web_cloud_hear = _async_twin(S.cloud_hear, [("cloud_call(job, ", "await web_cloud_call(job, "), ("cloud_wait(job, ", "await web_cloud_wait(job, ")])
+    S.web_cloud_stt_piece = _async_twin(S.cloud_stt_piece, [
+        ("cloud_put(job, ", "await web_cloud_put(job, "), ("cloud_hear(job, ", "await web_cloud_hear(job, "), ("cloud_drop(held", "await web_cloud_drop(held")])
+    S.web_cloud_stt = _async_twin(S.cloud_stt, [("cloud_stt_piece(job, ", "await web_cloud_stt_piece(job, ")])
+    S.cloud_stt = lambda job, sound: None
     S.web_make_notes = _async_twin(S.make_notes, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_digest = _async_twin(S.make_digest, [("ai_chat(job, ", "await web_ai_chat(job, ")])
     S.web_make_todo = _async_twin(S.make_todo, [("ai_chat(job, ", "await web_ai_chat(job, ")])
