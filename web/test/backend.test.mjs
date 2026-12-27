@@ -1367,7 +1367,7 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   const spans = many(1790);
   j = await listen({ audio: beeps(1800, spans) });
   const segs = inFile(j.record_id).segments, fs2 = await sounds();
-  ok(j.status === "done" && fs2.length === 2 && fs2.every((f) => f.seconds <= 1500) && Math.abs(fs2[0].seconds + fs2[1].seconds - 1800) < 0.01 && await clean(), "cloud sound: a long one goes in pieces: " + JSON.stringify(fs2));
+  ok(j.status === "done" && fs2.length === 4 && fs2.every((f) => f.seconds <= 600) && Math.abs(fs2.reduce((n, f) => n + f.seconds, 0) - 1800) < 0.01 && await clean(), "cloud sound: a long one goes in pieces: " + JSON.stringify(fs2));
   ok(segs.reduce((n, x) => n + x.text.split(" ").length, 0) === spans.length && Math.abs(segs[segs.length - 1].end - spans[spans.length - 1][1]) < 0.07 && segs.some((x) => x.gspk.startsWith("2:")), "cloud sound: no word is lost at the cut and the times fit");
 
   // 그만하기: 답을 기다리는 중에 멈추고, 올린 소리는 지운다

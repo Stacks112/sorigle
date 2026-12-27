@@ -37,6 +37,9 @@ sys.path.insert(0, str(APP))
 import numpy as np  # noqa: E402
 import sorigul as s  # noqa: E402
 
+REAL_PIECE = s.CLOUD_STT_PIECE
+s.CLOUD_STT_PIECE, s.CLOUD_STT_SPLIT = 1500, 600      # 아래 시험은 자르고 나누는 법을 본다: 이 길이로 지어 둔 것이다 (실제로 쓰는 길이는 REAL_PIECE)
+
 KEY = "test-key-0123456789"
 SR = 16000
 SAID = ["달빛보드", "시안을", "다시", "그려요.", "예산은", "김하늘", "님이", "확인해요."]      # 가짜 구글이 삐 소리마다 붙이는 낱말
@@ -129,7 +132,7 @@ class Google:
 class Cuts(unittest.TestCase):
     def test_short_sound_is_one_piece(self):
         self.assertEqual(s.cloud_cuts([0.2] * 14999, 0.0, 1499.9, s.CLOUD_STT_PIECE), [(0.0, 1499.9)])
-        self.assertLessEqual(s.CLOUD_STT_PIECE, 1500)
+        self.assertLessEqual(REAL_PIECE, 900)        # 20분쯤부터 낱말 시각이 끊겼다
 
     def test_cut_goes_to_the_longest_pause_in_the_last_minute(self):
         rms = [0.2] * 40000
@@ -226,8 +229,8 @@ class Segments(unittest.TestCase):
     def test_times_that_stop_halfway(self):
         tail = " ".join("뒤에 남은 말 %d번입니다." % i for i in range(30))
         segs = s.cloud_segments(answer("앞의 말. " + tail, [("앞의", 0, 1, "spk_1"), ("말.", 1, 2, "spk_1")]), 1, 0, 100)
-        self.assertEqual((segs[0]["text"], segs[0]["end"], len(segs), segs[-1]["end"]), ("앞의 말.", 2, 31, 100))
-        self.assertEqual(" ".join(texts(segs)), "앞의 말. " + tail)
+        # 낱말 시각이 끊긴 뒤의 글은 버린다: 진짜 구글이 거기서부터 없는 말을 지어냈다. 그 자리의 소리는 다시 받아쓰게 한다 (test_answer_that_stops_early)
+        self.assertEqual((texts(segs), segs[-1]["end"]), (["앞의 말."], 2))
 
     def test_odd_answers(self):
         for data in ({}, {"steps": None}, {"steps": [None, 3, {"type": "model_output"}, {"type": "model_output", "content": [None, 5, {"type": "text"}, {"type": "image", "text": "x"}]}]}):
@@ -434,6 +437,35 @@ class Talk(unittest.TestCase):
         self.hear(tone(4, [(1, 2)]), "auto", want=s.CLOUD_STT_BLOCKED)
         self.g.set(stt_states=["failed"], stt_errors=[{"code": "RESOURCE_EXHAUSTED", "message": "limit: 0"}])
         self.hear(tone(4, [(1, 2)]), want=s.CLOUD_STT_NO_MODEL)
+
+    def test_answer_that_stops_early(self):
+        # 진짜 구글이 긴 조각에서 한 일: 끝났다고 하면서 낱말 시각은 도중까지만 주고, 그 뒤로는 시각 없는 글(없는 말까지)을 이어 붙였다
+        spans = [(t, t + 0.4) for t in range(1, 290)]
+        head = [[SAID[i % len(SAID)], a, b, "spk_1"] for i, (a, b) in enumerate(spans) if b <= 100]
+        made_up = " ".join("없는 말을 지어낸 문장 %d번입니다." % i for i in range(40))
+        self.g.set(stt_say=[[" ".join(w[0] for w in head) + " " + made_up, head]])
+        job = self.hear(tone(300, spans))
+        files = self.g.files()
+        self.assertEqual(len(files), 2)
+        self.assertAlmostEqual(files[1]["seconds"], 300 - 99.4, delta=0.1)      # 받아쓰지 못한 뒷부분만 다시 올린다
+        said = " ".join(x["text"] for x in job.segments)
+        self.assertNotIn("지어낸", said)
+        self.assertEqual(len(said.split()), len(spans))                         # 낱말 하나도 빠지거나 겹치지 않는다
+        self.assertAlmostEqual(job.segments[-1]["end"], spans[-1][1], delta=0.06)
+        self.assertEqual([x["start"] for x in job.segments], sorted(x["start"] for x in job.segments))
+
+    def test_quiet_tail_is_not_asked_again(self):
+        spans = [(t, t + 0.4) for t in range(1, 100)]
+        self.hear(tone(300, spans))                                             # 뒤 200초에는 소리가 없다
+        self.assertEqual(len(self.g.files()), 1)
+        # 소리는 있는데 말이 없는 뒷부분(음악, 소음): 한 번만 더 물어보고, 빈 답이면 그대로 둔다
+        noise = spans + [(t, t + 0.4) for t in range(150, 290)]
+        head = [[SAID[i % len(SAID)], a, b, "spk_1"] for i, (a, b) in enumerate(spans)]
+        self.g.set(stt_say=[[" ".join(w[0] for w in head), head]], stt_empty=0)
+        self.g.set(stt_say=[[" ".join(w[0] for w in head), head], ["", []]])
+        job = self.hear(tone(300, noise))
+        self.assertEqual(len(self.g.files()), 2)
+        self.assertEqual(sum(len(x["text"].split()) for x in job.segments), len(spans))
 
     def test_answer_cut_short_is_asked_in_halves(self):
         self.g.set(stt_states=["incomplete"])

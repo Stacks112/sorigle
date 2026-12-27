@@ -4303,9 +4303,11 @@ def cloud_test():
 #   그래서 이 다섯 함수에서는 통신과 기다리기를 cloud_call(job, … / cloud_wait(job, … 꼴로만 부른다. cloud_stt 는 numpy 도 쓰지 않는다.
 # ----------------------------------------------------------------------------
 CLOUD_STT_MODEL = "gemini-3.5-transcribe"
-CLOUD_STT_PIECE = 1500      # 한 번에 보내는 소리의 길이(초). 구글은 낱말 시각이나 사람 표시를 달라고 하면 30분까지만 받는다
+CLOUD_STT_PIECE = 600       # 한 번에 보내는 소리의 길이(초). 구글은 낱말 시각을 달라고 하면 30분까지 받지만, 실제로는 20분쯤부터 낱말 시각이 끊기고 없는 말을 지어냈다
+CLOUD_STT_TAIL = 30         # 조각의 끝에서 이만큼(초) 넘게 받아쓴 말이 없는데
+CLOUD_STT_TAIL_LOUD = 8     # 거기에 소리가 이만큼(초)은 있으면, 그 뒷부분만 한 번 더 받아쓰게 한다
 CLOUD_STT_SEEK = 60         # 조각의 끝에서 이만큼(초) 앞까지 쉬는 자리를 찾아 거기서 자른다
-CLOUD_STT_SPLIT = 600       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
+CLOUD_STT_SPLIT = 240       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
 CLOUD_STT_WAIT = 660        # 조각 하나의 답을 기다리는 시간(초)의 최대. 짧은 조각은 그만큼 덜 기다린다 (cloud_stt_wait)
 CLOUD_STT_TRIES = 3         # 붐비거나 연결이 끊겼을 때 조각마다 다시 해 보는 횟수 (6, 12, 24초 쉬고)
 CLOUD_STT_LOUD = 30         # 소리가 이만큼(초)은 있는 조각인데 답이 비었으면 받아쓰지 못한 것으로 본다
@@ -4630,7 +4632,7 @@ def cloud_stt(job, sound):
     if not cloud_key():
         raise UserError(CLOUD_NO_KEY)
     rms, total, done, t0 = sound.rms(), sound.duration, 0, time.time()
-    todo = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE)
+    todo, tails = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE), set()
     log("cloud transcription: %.0fs in %d pieces, lang %s" % (total, len(todo), job.lang))
     try:
         while todo:
@@ -4638,7 +4640,7 @@ def cloud_stt(job, sound):
                 raise Cancelled()
             a, b = todo[0]
             say = "%d조각 가운데 %d번째: " % (done + len(todo), done + 1) if done + len(todo) > 1 else ""
-            data = cloud_stt_piece(job, sound, a, b, say, cloud_loud(rms, a, b))
+            data = cloud_stt_piece(job, sound, a, b, say, 0 if (a, b) in tails else cloud_loud(rms, a, b))
             if data is None:
                 log("cloud transcription: a piece of %.0fs is split" % (b - a))
                 todo[:1] = cloud_todo(rms, a, b, (b - a) / 2.0 + CLOUD_STT_SEEK / 2.0)
@@ -4646,15 +4648,27 @@ def cloud_stt(job, sound):
             todo.pop(0)
             done += 1
             segs = cloud_segments(data, done, a, b)
-            log("cloud transcription: piece %d, %.0f-%.0fs, %d segments, last word at %.0fs" % (done, a, b, len(segs), segs[-1]["end"] if segs else a))
+            last = max(s["end"] for s in segs) if segs else a
+            log("cloud transcription: piece %d, %.0f-%.0fs, %d segments, last word at %.0fs, %s" % (done, a, b, len(segs), last, cloud_used(data)))
+            if (segs or (a, b) not in tails) and b - last > CLOUD_STT_TAIL and cloud_loud(rms, last, b) >= CLOUD_STT_TAIL_LOUD:
+                # 답이 조각의 끝까지 오지 않았다: 남은 뒷부분만 다시 부탁한다. 뒷부분만 보낸 것이 빈 답이면 말이 없는 것으로 본다
+                log("cloud transcription: the answer stopped %.0fs early, the rest is asked again" % (b - last))
+                tails.add((last, b))
+                todo.insert(0, (last, b))
             with job.lock:
                 job.segments.extend(segs)
-                job.progress = max(job.progress, min(0.999, b / total))
+                job.progress = max(job.progress, min(0.999, last / total))
     finally:
         job.set(note="")
     if not any(s["text"] for s in job.segments):
         raise UserError(CLOUD_STT_NOTHING)
     log("cloud transcription done: %d requests, %d segments, %.0fs" % (done, len(job.segments), time.time() - t0))
+
+
+def cloud_used(data):
+    """일지에 적을 것: 답의 상태와 쓴 토큰 수 (글은 적지 않는다)."""
+    u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    return "%s in=%s out=%s" % (str(data.get("status") or "")[:20], u.get("total_input_tokens"), u.get("total_output_tokens"))
 
 
 def cloud_sec(v):
@@ -4731,11 +4745,10 @@ def cloud_split(text, words):
         at, room = i + len(word), 40
     if cur is None:
         return [], text
-    rest = ""
-    if room == 40 and len(text) - at > CLOUD_SEG_HARD[1]:       # 낱말 시각이 도중에 끊긴 답: 남은 글은 시각을 어림해서 따로 둔다
-        rest, text = text[at:], text[:at]
+    if room == 40 and len(text) - at > CLOUD_SEG_HARD[1]:       # 낱말 시각이 도중에 끊긴 답: 시각 없는 뒷글은 버린다 (진짜 구글이 거기서부터 없는 말을 지어냈다). 그 자리의 소리는 cloud_stt 가 다시 받아쓰게 한다
+        text = text[:at + re.match(r"[.?!…。？！．\"'”’)\]」』》]*", text[at:]).end()]
     cur["text"] = text[cur["from"]:].strip()
-    return out + [cur], rest
+    return out + [cur], ""
 
 
 def cloud_segments(data, piece, a, b):
