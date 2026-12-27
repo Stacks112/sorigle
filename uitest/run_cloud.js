@@ -1,5 +1,5 @@
 // 클라우드 AI 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 구글 + 가짜 Ollama): 설정의 키 칸, 모델 고르기에 나오고 사라지는지,
-// 고르지 않으면 보내지 않는지, 고른 것을 기본으로 기억하지 않는지, 기기 안의 AI가 없는 PC. 받아쓰는 방식으로 고르기: 키가 있을 때만 나오는지, 고를 수 있는 곳마다
+// 붙여 넣으면 저장하고 확인까지 하는지, 고르지 않으면 보내지 않는지, 고른 것을 기본으로 기억하지 않는지, 기기 안의 AI가 없는 PC. 받아쓰는 방식으로 고르기: 키가 있을 때만 나오는지, 고를 수 있는 곳마다
 // 소리가 구글로 나간다고 알리는지, 키를 지우면 어디서도 사라지는지. 시험에 쓰는 글과 키는 모두 지어낸 것이고, 소리는 시험이 만든 것이다.
 // 쓰는 법: node uitest/run_cloud.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cloud*)
 const { JSDOM, VirtualConsole } = require("jsdom");
@@ -82,6 +82,12 @@ async function open(name, ollama, keep) {
   check("settings: the four cautions are always there", ["고른 때에만 받아쓴 글이 구글 서버로 나가요", "다 받아쓰면 올린 소리는 바로 지워요", "글과 소리는", "사람이 읽거나 들을 수도 있어요", "회사 기밀이나 개인 정보", "키는 이 PC에만 저장돼요"].every(x => care.includes(x)) && vis(t.d.querySelector(".cloud-care")));
   check("settings: link and hidden input", $("cloud-link").href === "https://aistudio.google.com/apikey" && $("cloud-link").rel === "noopener" && $("cloud-link").target === "_blank" && $("cloud-key").type === "password");
   check("settings: nothing to press without a key", ["btn-cloud-save", "btn-cloud-clear", "btn-cloud-test", "cloud-model", "set-cloud-default"].every(id => $(id).disabled));
+
+  const steps = Array.from(t.d.querySelectorAll("#cloud-steps > li")), after = (a, b) => !!(a.compareDocumentPosition(b) & 4);
+  check("settings: three steps above the field, the link in the first", steps.length === 3 && steps[0].contains($("cloud-link")) && /로그인/.test(steps[0].textContent) && /키를 복사해요/.test(steps[1].textContent) && /붙여 넣어요/.test(steps[2].textContent)
+    && after($("cloud-steps"), $("cloud-key")) && steps.every(x => /요\.$/.test(x.textContent)), steps.map(x => x.textContent));
+  check("settings: says once that it is free, without a card, one time per device", /무료이고 카드도 필요 없어요\..*한 번만/.test($("cloud-steps").previousElementSibling.textContent) && care.split("카드").length === 2);
+  check("settings: the state is right under the field", $("cloud-key").parentNode.nextElementSibling === $("cloud-state"));
 
   // 넣기
   t.type("cloud-key", "두 줄 이상한 키");
@@ -269,6 +275,47 @@ async function open(name, ollama, keep) {
   await key(""); await until(() => radio("cloud").disabled, 8000);
   check("batch: with the key gone the next one stays on the device, and it is said", await until(() => starts().length === m + 2, 20000) && /quality=accurate/.test(starts()[m + 1]) && await until(() => /클라우드 AI의 키를 지워서/.test($("queue-fails").textContent), 8000), [starts().slice(m), $("queue-fails").textContent]);
   check("sound: no alert, no confirm, no page errors", t.dialogs.length === 0 && t.errors.length === 0, [t.dialogs, t.errors]);
+  w.close();
+
+  // 붙여 넣으면 저장과 연결 확인까지
+  t = await open("run-cloud4", true); ({ $, vis, w } = t);
+  await until(() => vis("view-home"), 5000);
+  w.sorigul.openSettings(); $("settab-cloud").click();
+  await until(() => /아직 넣은 키가 없어요/.test($("cloud-state").textContent), 3000);
+  const states = []; new w.MutationObserver(() => states.push($("cloud-state").textContent)).observe($("cloud-state"), { childList: true });
+  const input = (v, o) => { $("cloud-key").value = v; $("cloud-key").dispatchEvent(new w.InputEvent("input", Object.assign({ bubbles: true, inputType: "insertFromPaste" }, o))); };
+  const sentCloud = () => t.posts.filter(x => x.startsWith("/api/cloud/")).map(x => x.split(" ")[0].split("/").pop()).join(), start = () => { t.posts.length = states.length = 0; };
+  const settle = async re => { const ok = await until(() => re.test($("cloud-state").textContent), 6000); await sleep(300); return ok; }, hidden = key => !t.d.documentElement.outerHTML.includes(key) && $("cloud-key").value === "";
+  for (let i = 1; i <= KEY.length; i++) input(KEY.slice(0, i), { inputType: "insertText", data: KEY[i - 1] });
+  t.type("cloud-key", KEY); await sleep(200);        // 브라우저가 암호 칸을 스스로 채운 것도 이렇게 온다
+  check("typed by hand: nothing goes until the button is pressed", sentCloud() === "" && $("cloud-key").value === KEY && !$("btn-cloud-save").disabled, t.posts);
+  input("두 줄 이상한 키"); await sleep(200);
+  check("pasted, but not a key: says so, sends nothing", sentCloud() === "" && /모양이 올바르지 않아요/.test($("cloud-state").textContent), t.posts);
+  $("btn-cloud-clear").click();
+  check("and it can be cleared", $("cloud-key").value === "" && /아직 넣은 키가 없어요/.test($("cloud-state").textContent), $("cloud-state").textContent);
+
+  start(); input(" " + KEY + " ");
+  check("pasted: the field is empty at once, busy", $("cloud-key").value === "" && /저장하는 중/.test($("cloud-state").textContent) && $("btn-cloud-test").disabled);
+  check("pasted: saved and checked without a button", await settle(/^연결됐어요\. gemini-3\.10-flash .*‘클라우드 AI’를 고를 수 있어요\.$/), $("cloud-state").textContent);
+  check("pasted: one save, one check", sentCloud() === "key,test" && JSON.parse(t.posts.find(x => x.startsWith("/api/cloud/key ")).slice(15)).key === KEY, t.posts);
+  check("pasted: the words on the way", states.join("|").startsWith("저장하는 중…|키를 저장했어요.|구글에 연결해 보는 중…|연결됐어요."), states);
+  check("pasted: the key is nowhere on the page", hidden(KEY) && $("cloud-key").placeholder === "저장돼 있어요");
+
+  const BAD = "test-key-refused-0001"; start(); input(BAD);
+  check("a refused key: a clear message", await settle(/구글이 이 키를 받아 주지 않았어요\. .*키를 다시 넣어 주세요/), $("cloud-state").textContent);
+  check("a refused key: one save, one check, not shown again", sentCloud() === "key,test" && hidden(BAD), t.posts);
+  check("a refused key: can be removed or replaced", !$("btn-cloud-clear").disabled && !$("btn-cloud-test").disabled && !$("cloud-key").disabled);
+  start(); input(KEY, { inputType: "insertText", data: KEY });        // 휴대폰 자판의 붙여넣기 단추
+  check("then the right one, from a phone keyboard's paste button", await settle(/^연결됐어요/) && sentCloud() === "key,test", [$("cloud-state").textContent, t.posts]);
+  start(); await t.knobs({ list_fail: 500 }); input(KEY);
+  check("google is busy: says so, the key stays", await settle(/지금 구글의 AI가 붐벼서/) && (await t.server("/api/settings")).cloud.has_key && sentCloud() === "key,test", $("cloud-state").textContent);
+  $("btn-cloud-clear").click();
+  check("a key put in by pasting can be removed", await settle(/키를 지웠어요/) && !(await t.server("/api/settings")).cloud.has_key);
+  // 웹판에서 브라우저 저장소가 거절하면 그 말을 남겨 둔다
+  start(); await t.knobs(); w.SORIGUL_WEB = { stored: () => Promise.resolve(false) }; input(KEY);
+  check("web, not stored: the warning is not covered by the check", await settle(/^이 브라우저에 저장하지 못했어요/) && sentCloud() === "key", [$("cloud-state").textContent, t.posts]);
+  delete w.SORIGUL_WEB;
+  check("no page errors (pasting)", t.errors.length === 0, t.errors);
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); process.exit(1); });

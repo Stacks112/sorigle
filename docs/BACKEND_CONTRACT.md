@@ -1498,8 +1498,10 @@ POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `
   recordings), the chunked path above that. `maxOutputTokens = max(8192, 6 × max_tokens)`, capped to the model's limit.
 - `generationConfig.thinkingConfig.thinkingLevel` is `low`; a model that answers 400 to it is asked again without it and remembered (`_cloud["plain"]`).
 - Models: `cloud_order(cloud_rank(list))` = the two newest flash, one flash-lite, the next flash, the next lite, then the rest (the settings choice first);
-  five at most per request. A model that cannot be used rests in `_cloud["rest"]` (until when): 404, 403 (not about the key) and 429 with `limit: 0` for the
-  session, a per-day quota for `CLOUD_DAY_REST`, a busy or slow one for `CLOUD_REST`. Resting models go to the back of the order.
+  five at most per request. A model that cannot be used rests: 404, 403 (not about the key) and 429 with `limit: 0` for `CLOUD_GONE_REST` (24 h),
+  a per-day quota for `CLOUD_DAY_REST`, a busy or slow one for `CLOUD_REST`. Resting models go to the back of the order.
+- The resting models are kept over a restart or reload in `runtime/cloud_rest.json` (web: `기록/_cloud_rest.json`): `{"rest": {"<model id>": <until, epoch s>}}`, never the key.
+  Written only when a model is put to rest; expired, odd or unreadable content is ignored; `POST /api/cloud/key` deletes it; it is in no export.
 - No first line within `cloud_first(chars)` seconds (45 s plus 1 s per 2,000 characters, at most 150 s): the request is dropped (`cloud_call(..., first=)` returns
   `(0, {"slow": true})`; web: `bridge.cloud(..., firstMs)` answers `{ok: false, slow: true}`) and the next model is tried. Measured with a real free key on
   2026-12-27: the newest flash models gave no first byte for minutes while a lite model answered in seconds.

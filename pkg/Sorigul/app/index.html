@@ -739,7 +739,8 @@
   .set-sec + .set-sec { border-top: 1px solid var(--line); padding-top: 18px; }
   .set-sec h3 { font-size: 15px; margin-bottom: 10px; }
   .cloud-care { margin: 10px 0 14px; padding: 10px 14px 10px 30px; border: 1px solid var(--line-strong); border-radius: 12px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
-  .cloud-care li + li { margin-top: 4px; }
+  .cloud-steps { margin: 6px 0 0; padding-left: 22px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
+  .cloud-care li + li, .cloud-steps li + li { margin-top: 4px; }
   .cloud-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
   .cloud-row input[type="password"], .cloud-row select { flex: 1 1 180px; width: auto; min-width: 0; max-width: 100%; }
   .cloud-row label { font-size: 13.5px; color: var(--soft); }
@@ -1991,19 +1992,24 @@
           <li>회사 기밀이나 개인 정보가 담긴 녹음에는 PC 안의 AI를 쓰세요.</li>
           <li>키는 이 PC에만 저장돼요.</li>
         </ul>
-        <a class="cloud-link" id="cloud-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 키 만들기</a>
+        <p class="optnote">키는 무료이고 카드도 필요 없어요. 쓰는 기기나 브라우저마다 한 번만 넣으면 돼요.</p>
+        <ol class="cloud-steps" id="cloud-steps">
+          <li><a class="cloud-link" id="cloud-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 키 만들기</a>를 눌러 구글 페이지를 열고, 구글 계정으로 로그인해요.</li>
+          <li>그 페이지에서 키를 만드는 단추를 누르고, 나온 키를 복사해요.</li>
+          <li>아래 칸에 붙여 넣어요. 그러면 저절로 저장하고 연결까지 확인해요.</li>
+        </ol>
         <div class="cloud-row">
           <label class="sr-only" for="cloud-key">구글 Gemini 키</label>
           <input type="password" id="cloud-key" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="만든 키를 여기에 붙여 넣으세요">
           <button type="button" class="primary" id="btn-cloud-save">저장</button>
           <button type="button" id="btn-cloud-clear">지우기</button>
         </div>
+        <p class="optnote" id="cloud-state" role="status" style="margin-top:8px"></p>
         <div class="cloud-row">
           <button type="button" id="btn-cloud-test">연결 확인</button>
           <label for="cloud-model">모델</label>
           <select id="cloud-model"></select>
         </div>
-        <p class="optnote" id="cloud-state" role="status" style="margin-top:8px"></p>
         <div class="toggle-row" style="margin-top:10px">
           <label for="set-cloud-default"><b>클라우드 AI를 기본으로 쓰기</b></label>
           <span class="switch"><input type="checkbox" id="set-cloud-default" role="switch" aria-describedby="cloud-default-note"><span></span></span>
@@ -8986,15 +8992,18 @@
   function cloudPost(url, body, busyText, done) {
     cloudBusy = true; renderCloud(busyText);
     return postJSON(url, body).then(function (res) {
-      cloudBusy = false;
       if (res.ok) {
         settings.cloud = res.j.cloud || cloudSet();
         if (engines) { engines.cloud = { ready: !!settings.cloud.has_key }; renderCloudStt(); }      // 다음 확인을 기다리지 않는다
       }
-      var text = res.ok ? done(res.j) : res.j.error || "저장하지 못했어요.";
-      if (res.ok && window.SORIGUL_WEB && url !== "/api/cloud/test") { renderCloud(busyText); stored("_settings.json", function (ok) { renderCloud(ok ? text : NOT_STORED); }); } else renderCloud(text);
       schedule(0);
-      return res.ok;
+      return new Promise(function (then) {      // 웹판: 저장소에 정말 들어간 다음에 말하고, 연결 확인도 그 뒤에 한다 (저장하지 못했다는 말을 덮지 않게)
+        if (res.ok && url !== "/api/cloud/test") stored("_settings.json", then); else then(true);
+      }).then(function (kept) {
+        cloudBusy = false;
+        renderCloud(!kept ? NOT_STORED : res.ok ? done(res.j) : res.j.error || "저장하지 못했어요.");
+        return res.ok && kept;
+      });
     }).catch(function () { cloudBusy = false; renderCloud("소리글에 연결하지 못했어요. 다시 해 주세요."); return false; });
   }
   function cloudTest() {
@@ -9004,12 +9013,20 @@
     $("cloud-key").value = "";
     return cloudPost("/api/cloud/key", { key: key }, "저장하는 중…", function () { return key ? "키를 저장했어요." : "키를 지웠어요. 이제 기기 안의 AI만 써요."; });
   }
-  $("cloud-key").addEventListener("input", function () { renderCloud(""); });
-  $("btn-cloud-save").addEventListener("click", function () {
+  function cloudTakeKey() {
     var key = $("cloud-key").value.trim();
-    if (key) cloudSaveKey(key).then(function (ok) { if (ok) cloudTest(); });      // 저장하고 바로 쓸 수 있는지 확인한다 (글은 보내지 않는다)
+    if (key && !cloudBusy) cloudSaveKey(key).then(function (ok) { if (ok) cloudTest(); });      // 저장하고 바로 쓸 수 있는지 확인한다 (글은 보내지 않는다)
+  }
+  var CLOUD_KEY_RE = /^[A-Za-z0-9._\-]{8,300}$/, CLOUD_KEY_ODD = "키의 모양이 올바르지 않아요. 구글에서 만든 키를 빠짐없이 그대로 붙여 넣어 주세요.";      // sorigul.py 와 같다
+  $("cloud-key").addEventListener("input", function (e) {
+    // 붙여 넣은 것이면 단추를 누르지 않아도 저장하고 확인한다. 휴대폰 자판의 붙여넣기 단추는 여러 글자를 한 번에 친 것으로 온다. 브라우저가 스스로 채운 암호는 여기에 들지 않는다
+    var key = this.value.trim(), pasted = e.inputType === "insertFromPaste" || (e.inputType === "insertText" && String(e.data || "").length >= 8);
+    if (!pasted || !key || cloudBusy) renderCloud("");
+    else if (CLOUD_KEY_RE.test(key)) cloudTakeKey();
+    else renderCloud(CLOUD_KEY_ODD);
   });
-  $("btn-cloud-clear").addEventListener("click", function () { if (cloudSet().has_key) cloudSaveKey(""); else { $("cloud-key").value = ""; renderCloud(""); } });
+  $("btn-cloud-save").addEventListener("click", cloudTakeKey);
+  $("btn-cloud-clear").addEventListener("click", function () { if (cloudSet().has_key) cloudSaveKey(""); else { $("cloud-key").value = $("cloud-state").textContent = ""; renderCloud(""); } });
   $("btn-cloud-test").addEventListener("click", cloudTest);
   $("cloud-model").addEventListener("change", function () { saveSetting({ cloud_model: $("cloud-model").value }); });
   $("set-cloud-default").addEventListener("change", function () { saveSetting({ cloud_default: $("set-cloud-default").checked }).then(function () { schedule(0); }); });

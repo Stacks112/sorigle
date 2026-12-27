@@ -1305,6 +1305,21 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   await knobs({ rate: 2, delay: "30s", gone: ["gemini-3.8-flash"] });
   j = await start(id, "summary");
   ok(j.status === "done" && (await writes()).length === 3, "cloud: waits for the free limit and tries again");
+
+  // 붐비던 모델은 새로 고친 뒤에도 쉬게 둔다 (기록 폴더의 파일. 키는 없다)
+  const names = async () => (await writes()).map((x) => x.path.split("/")[3].split(":")[0]).join(), rests = "/sorigul/기록/_cloud_rest.json";
+  ok(!py.FS.analyzePath(rests).exists, "cloud: no list of resting models while all is well");
+  await knobs({ busy_models: ["gemini-3.10-flash"] });
+  j = await start(id, "summary");
+  ok(j.status === "done" && await names() === "gemini-3.10-flash,gemini-3.10-flash,gemini-3.8-flash", "cloud: a busy model is left for the next one: " + await names());
+  const note = new TextDecoder().decode(py.FS.readFile(rests)), listed = Object.entries(JSON.parse(note).rest);
+  ok(listed.length === 1 && listed[0][0] === "gemini-3.10-flash" && Math.abs(listed[0][1] - Date.now() / 1000 - 600) < 60 && !note.includes(KEY), "cloud: it is noted with its time, without the key: " + note);
+  py.runPython("sorigul._cloud.update(models=None, limits={}, plain=set(), rest={})");       // 새로 고침: 파이썬의 기억은 사라지고 파일만 남는다
+  await knobs();
+  j = await start(id, "summary");
+  ok(j.status === "done" && await names() === "gemini-3.8-flash", "cloud: after a reload the busy model is not waited for again: " + await names());
+  post("/api/cloud/key", { key: KEY });
+  ok(!py.FS.analyzePath(rests).exists, "cloud: the list goes when a key is put in");
   py.runPython("sorigul.CLOUD_WAIT_SCALE = 1");
   await knobs({ rate: 9, delay: "60s" });
   req("POST", "/api/ai/start?id=" + id + "&kinds=summary&model=cloud");
@@ -1714,6 +1729,21 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
   ok(x && x.done === 1, "no locks: offered when the sign of life is old");
   ok((await b.start(x)).code === 200 && (await b.done()).status === "done" && !JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] && (await b.docs()).length === 0, "no locks: continued to the end");
   b.kill();
+
+  // 쉬게 둔 구글 모델: 만드는 도중에 새로 고쳐도 남고, 키를 바꾸면 다른 탭에서도 지워진다
+  {
+    const NOTE = "_cloud_rest.json", key = (t, k) => t.fetch("/api/cloud/key", { method: "POST", body: JSON.stringify({ key: k }), headers: { "Content-Type": "application/json" } }), rests = (t) => t.py.runPython("import sorigul\n','.join(sorigul.cloud_rests())");
+    br = browser(); a = await open(br); await key(a, "test-key-0123456789");
+    a.py.runPython("import sorigul\nsorigul.cloud_rest('gemini-3.8-flash', 600, 'test-key-0123456789')");
+    await until(() => br.disk.has(NOTE), "resting models reach browser storage by themselves");
+    a.kill(); b = await open(br); c = await open(br);
+    ok(rests(b) === "gemini-3.8-flash" && !new TextDecoder().decode(br.disk.get(NOTE)).includes("test-key"), "resting models: known in a new tab, without the key");
+    ok((await key(b, "test-key-9876543210")).ok, "resting models: another key");
+    await until(() => !br.disk.has(NOTE), "resting models are gone from storage");
+    await c.send("GET", "/api/settings");
+    ok(rests(b) === "" && rests(c) === "", "resting models: another key starts afresh in every tab");
+    b.kill(); c.kill();
+  }
 
   // 다시 받아쓰기: 화면은 소리를 보내지 않고, backend.js 가 저장소에서 꺼내 받아쓰는 일꾼에 넘긴다
   {
