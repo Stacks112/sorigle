@@ -4308,7 +4308,8 @@ CLOUD_STT_TAIL = 30         # 조각의 끝에서 이만큼(초) 넘게 받아�
 CLOUD_STT_TAIL_LOUD = 8     # 거기에 소리가 이만큼(초)은 있으면, 그 뒷부분만 한 번 더 받아쓰게 한다
 CLOUD_STT_THIN = 0.3        # 소리가 있는 시간에 견준 글의 양이 다른 조각들(가운뎃값)의 이만큼도 안 되는 조각은
 CLOUD_STT_THIN_LOUD = 60    # 소리가 이만큼(초)은 있을 때, 둘로 나눠 한 번 더 받아쓰게 한다 (진짜 구글이 10분 조각 하나를 거의 비워서 돌려준 일이 있다)
-CLOUD_STT_THIN_MAX = 3      # 녹음 하나에서 그렇게 다시 하는 조각 수
+CLOUD_STT_THIN_MAX = 4      # 녹음 하나에서 그렇게 다시 하는 횟수
+CLOUD_STT_THIN_SPAN = 120   # 나눈 반쪽이 이보다(초) 짧으면 더 나누지 않는다
 CLOUD_STT_AGAIN = "글이 적게 나온 곳을 다시: "
 CLOUD_STT_SEEK = 60         # 조각의 끝에서 이만큼(초) 앞까지 쉬는 자리를 찾아 거기서 자른다
 CLOUD_STT_SPLIT = 240       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
@@ -4666,16 +4667,20 @@ def cloud_stt(job, sound):
             with job.lock:
                 job.segments.extend(segs)
                 job.progress = max(job.progress, min(0.999, last / total))
-        # 글이 유난히 적게 나온 조각: 둘로 나눠 한 번 더 받아쓰게 하고, 글이 더 많이 나온 쪽을 쓴다. 다시 한 것이 안 되면 처음 것을 그대로 둔다
-        chars, loud = {}, {}
+        # 글이 유난히 적게 나온 곳: 둘로 나눠 한 번 더 받아쓰게 하고, 글이 더 많이 나온 쪽을 쓴다. 나눈 반쪽이 또 그러면 그 반쪽을 다시 나눈다.
+        # 다시 한 것이 안 되면 처음 것을 그대로 둔다
+        parts = {}
         for root, segs in made:
-            chars[root] = chars.get(root, 0) + sum(len(s["text"]) for s in segs)
-            loud[root] = cloud_loud(rms, root[0], root[1])
-        rates = sorted(chars[r] / loud[r] for r in chars if loud[r] >= CLOUD_STT_THIN_LOUD)
-        thin = [r for r in sorted(chars) if loud[r] >= CLOUD_STT_THIN_LOUD and chars[r] / loud[r] < CLOUD_STT_THIN * rates[len(rates) // 2]] if len(rates) >= 3 else []
-        for root in thin[:CLOUD_STT_THIN_MAX]:
-            new, whole = [], True
-            for x, y in cloud_todo(rms, root[0], root[1], (root[1] - root[0]) / 2.0 + CLOUD_STT_SEEK / 2.0):
+            parts.setdefault(root, []).extend(segs)
+        size = lambda span: sum(len(x["text"]) for x in parts[span])
+        rates = sorted(size(r) / cloud_loud(rms, r[0], r[1]) for r in parts if cloud_loud(rms, r[0], r[1]) >= CLOUD_STT_THIN_LOUD)
+        floor = CLOUD_STT_THIN * rates[len(rates) // 2] if len(rates) >= 3 else 0
+        thin = lambda span: cloud_loud(rms, span[0], span[1]) >= CLOUD_STT_THIN_LOUD and size(span) / cloud_loud(rms, span[0], span[1]) < floor
+        queue, asked = [r for r in sorted(parts) if thin(r)], 0
+        while queue and asked < CLOUD_STT_THIN_MAX:
+            span, new = queue.pop(0), {}
+            asked += 1
+            for x, y in cloud_todo(rms, span[0], span[1], (span[1] - span[0]) / 2.0 + CLOUD_STT_SEEK / 2.0):
                 if job.cancel.is_set():
                     raise Cancelled()
                 try:
@@ -4684,16 +4689,19 @@ def cloud_stt(job, sound):
                     log("cloud transcription: a thin piece could not be asked again:", str(e)[:80])
                     data = None
                 if data is None:
-                    whole = False
+                    new = None
                     break
                 done += 1
-                new += cloud_segments(data, done, x, y)
-            got = sum(len(s["text"]) for s in new)
-            log("cloud transcription: thin piece %.0f-%.0fs asked again, %d -> %d characters" % (root[0], root[1], chars[root], got))
-            if whole and got > chars[root] * 1.3:
-                made = [(r, segs) for r, segs in made if r != root] + [(root, new)]
+                new[(x, y)] = cloud_segments(data, done, x, y)
+                log("cloud transcription: again %d, %.0f-%.0fs, %d segments, %s" % (done, x, y, len(new[(x, y)]), cloud_used(data)))
+            old, got = size(span), sum(len(x["text"]) for segs in (new or {}).values() for x in segs)
+            log("cloud transcription: thin piece %.0f-%.0fs asked again, %d -> %d characters" % (span[0], span[1], old, got))
+            if new and got > old * 1.3:
+                del parts[span]
+                parts.update(new)
+                queue += [h for h in sorted(new) if h[1] - h[0] >= CLOUD_STT_THIN_SPAN and thin(h)]
                 with job.lock:
-                    job.segments[:] = sorted((s for _r, segs in made for s in segs), key=lambda s: s["start"])
+                    job.segments[:] = sorted((x for segs in parts.values() for x in segs), key=lambda x: x["start"])
     finally:
         job.set(note="")
     if not any(s["text"] for s in job.segments):
