@@ -4306,6 +4306,10 @@ CLOUD_STT_MODEL = "gemini-3.5-transcribe"
 CLOUD_STT_PIECE = 600       # 한 번에 보내는 소리의 길이(초). 구글은 낱말 시각을 달라고 하면 30분까지 받지만, 실제로는 20분쯤부터 낱말 시각이 끊기고 없는 말을 지어냈다
 CLOUD_STT_TAIL = 30         # 조각의 끝에서 이만큼(초) 넘게 받아쓴 말이 없는데
 CLOUD_STT_TAIL_LOUD = 8     # 거기에 소리가 이만큼(초)은 있으면, 그 뒷부분만 한 번 더 받아쓰게 한다
+CLOUD_STT_THIN = 0.3        # 소리가 있는 시간에 견준 글의 양이 다른 조각들(가운뎃값)의 이만큼도 안 되는 조각은
+CLOUD_STT_THIN_LOUD = 60    # 소리가 이만큼(초)은 있을 때, 둘로 나눠 한 번 더 받아쓰게 한다 (진짜 구글이 10분 조각 하나를 거의 비워서 돌려준 일이 있다)
+CLOUD_STT_THIN_MAX = 3      # 녹음 하나에서 그렇게 다시 하는 조각 수
+CLOUD_STT_AGAIN = "글이 적게 나온 곳을 다시: "
 CLOUD_STT_SEEK = 60         # 조각의 끝에서 이만큼(초) 앞까지 쉬는 자리를 찾아 거기서 자른다
 CLOUD_STT_SPLIT = 240       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
 CLOUD_STT_WAIT = 660        # 조각 하나의 답을 기다리는 시간(초)의 최대. 짧은 조각은 그만큼 덜 기다린다 (cloud_stt_wait)
@@ -4632,7 +4636,8 @@ def cloud_stt(job, sound):
     if not cloud_key():
         raise UserError(CLOUD_NO_KEY)
     rms, total, done, t0 = sound.rms(), sound.duration, 0, time.time()
-    todo, tails = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE), set()
+    todo, tails, made = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE), set(), []
+    roots = {x: x for x in todo}        # 나누거나 뒷부분만 다시 보낸 조각이 처음에 어느 조각이었는지
     log("cloud transcription: %.0fs in %d pieces, lang %s" % (total, len(todo), job.lang))
     try:
         while todo:
@@ -4644,6 +4649,7 @@ def cloud_stt(job, sound):
             if data is None:
                 log("cloud transcription: a piece of %.0fs is split" % (b - a))
                 todo[:1] = cloud_todo(rms, a, b, (b - a) / 2.0 + CLOUD_STT_SEEK / 2.0)
+                roots.update((x, roots[(a, b)]) for x in todo if x not in roots)
                 continue
             todo.pop(0)
             done += 1
@@ -4655,9 +4661,39 @@ def cloud_stt(job, sound):
                 log("cloud transcription: the answer stopped %.0fs early, the rest is asked again" % (b - last))
                 tails.add((last, b))
                 todo.insert(0, (last, b))
+                roots[(last, b)] = roots[(a, b)]
+            made.append((roots[(a, b)], segs))
             with job.lock:
                 job.segments.extend(segs)
                 job.progress = max(job.progress, min(0.999, last / total))
+        # 글이 유난히 적게 나온 조각: 둘로 나눠 한 번 더 받아쓰게 하고, 글이 더 많이 나온 쪽을 쓴다. 다시 한 것이 안 되면 처음 것을 그대로 둔다
+        chars, loud = {}, {}
+        for root, segs in made:
+            chars[root] = chars.get(root, 0) + sum(len(s["text"]) for s in segs)
+            loud[root] = cloud_loud(rms, root[0], root[1])
+        rates = sorted(chars[r] / loud[r] for r in chars if loud[r] >= CLOUD_STT_THIN_LOUD)
+        thin = [r for r in sorted(chars) if loud[r] >= CLOUD_STT_THIN_LOUD and chars[r] / loud[r] < CLOUD_STT_THIN * rates[len(rates) // 2]] if len(rates) >= 3 else []
+        for root in thin[:CLOUD_STT_THIN_MAX]:
+            new, whole = [], True
+            for x, y in cloud_todo(rms, root[0], root[1], (root[1] - root[0]) / 2.0 + CLOUD_STT_SEEK / 2.0):
+                if job.cancel.is_set():
+                    raise Cancelled()
+                try:
+                    data = cloud_stt_piece(job, sound, x, y, CLOUD_STT_AGAIN, 0)
+                except UserError as e:
+                    log("cloud transcription: a thin piece could not be asked again:", str(e)[:80])
+                    data = None
+                if data is None:
+                    whole = False
+                    break
+                done += 1
+                new += cloud_segments(data, done, x, y)
+            got = sum(len(s["text"]) for s in new)
+            log("cloud transcription: thin piece %.0f-%.0fs asked again, %d -> %d characters" % (root[0], root[1], chars[root], got))
+            if whole and got > chars[root] * 1.3:
+                made = [(r, segs) for r, segs in made if r != root] + [(root, new)]
+                with job.lock:
+                    job.segments[:] = sorted((s for _r, segs in made for s in segs), key=lambda s: s["start"])
     finally:
         job.set(note="")
     if not any(s["text"] for s in job.segments):
