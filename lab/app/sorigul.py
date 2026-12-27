@@ -3811,6 +3811,7 @@ CLOUD_FIRST_MAX = 150.0     # 글이 길수록 첫 글자가 늦게 나온다: 2
 CLOUD_WAITS = 6             # 무료 한도 때문에 기다렸다 다시 하는 횟수
 CLOUD_WAIT_SEC = 20.0       # 얼마나 기다릴지 알려 주지 않았을 때
 CLOUD_WAIT_MAX = 65.0
+CLOUD_DAY_WAIT = 900.0      # 이보다 오래 기다리라고 하면 잠깐의 한도가 아니라 하루 한도로 본다
 CLOUD_TIMEOUT = 300         # 답이 이만큼(초) 끊기면 그만둔다. 긴 글은 첫 글자가 나올 때까지 오래 걸린다
 CLOUD_KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{8,300}\Z")
 CLOUD_ID_RE = re.compile(r"^gemini-[a-z0-9.\-]{1,80}\Z")
@@ -4044,7 +4045,10 @@ def cloud_why(status, data):
         if re.search(r"limit:\s*0(?![\d.])", low) or re.search(r"free[ _-]?tier[^.]{0,40}not (?:available|supported)", low):
             return "zero"
         quota = " ".join(str(v.get("quotaId") or "") for x in details for v in (x.get("violations") or []) if isinstance(v, dict))
-        return "day" if "PerDay" in quota else "rate"
+        # 하루 한도는 표시(quotaId) 없이 글로만 알려 줄 때도 있다: "… 25 requests per day … Please retry in 17h30m45s"
+        waits = [float(m.group(1)) for x in details for m in [re.match(r"^(\d+(?:\.\d+)?)s$", str(x.get("retryDelay") or ""))] if m]
+        long_wait = any(w > CLOUD_DAY_WAIT for w in waits) or bool(re.search(r"retry in \d+h", low))
+        return "day" if "PerDay" in quota or re.search(r"per[ _-]?day|daily", low) or long_wait else "rate"
     return "busy" if status in (500, 502, 503, 504) else "other"
 
 
@@ -4311,7 +4315,6 @@ CLOUD_STT_THIN_LOUD = 60    # 소리가 이만큼(초)은 있을 때, 둘로 나
 CLOUD_STT_THIN_MAX = 4      # 녹음 하나에서 그렇게 다시 하는 횟수
 CLOUD_STT_THIN_SPAN = 120   # 나눈 반쪽이 이보다(초) 짧으면 더 나누지 않는다
 CLOUD_STT_AGAIN = "글이 적게 나온 곳을 다시: "
-CLOUD_STT_TRIAL = ""        # 시험용 (lab): "smart" | "plain" | ""
 CLOUD_STT_SEEK = 60         # 조각의 끝에서 이만큼(초) 앞까지 쉬는 자리를 찾아 거기서 자른다
 CLOUD_STT_SPLIT = 240       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
 CLOUD_STT_WAIT = 660        # 조각 하나의 답을 기다리는 시간(초)의 최대. 짧은 조각은 그만큼 덜 기다린다 (cloud_stt_wait)
@@ -4564,10 +4567,6 @@ def cloud_put(job, sound, a, b, say, held):
 def cloud_stt_ask(uri, lang):
     """받아쓰기 부탁의 몸통. 말한 그대로(verbatim) 받아써야 낱말 시각과 사람 표시가 온다. store=False: 구글에 부탁과 답을 남기지 않는다."""
     setup = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]}}
-    if CLOUD_STT_TRIAL == "smart":        # 시험: 말을 다듬어 적는 방식 (낱말 시각과 사람 표시가 없다)
-        setup = {"mode": "smart"}
-    elif CLOUD_STT_TRIAL == "plain":      # 시험: 말한 그대로, 낱말 시각과 사람 표시 없이
-        setup = {"mode": {"type": "verbatim"}}
     if lang:
         setup["language_codes"] = [lang]
     return {"model": CLOUD_STT_MODEL, "input": [{"type": "audio", "uri": uri, "mime_type": "audio/wav"}],
@@ -4641,10 +4640,6 @@ def cloud_stt(job, sound):
     """녹음의 소리를 구글의 AI로 받아써 job.segments 에 넣는다. 한 조각이라도 받아쓰지 못하면 UserError: 앞의 조각만으로 기록을 만들지 않는다."""
     if not cloud_key():
         raise UserError(CLOUD_NO_KEY)
-    global CLOUD_STT_TRIAL
-    name = str(getattr(job, "filename", "")) + " " + str(getattr(job, "title", ""))
-    CLOUD_STT_TRIAL = "smart" if "(smart)" in name else "plain" if "(plain)" in name else ""
-    log("cloud transcription trial mode: %r" % CLOUD_STT_TRIAL)
     rms, total, done, t0 = sound.rms(), sound.duration, 0, time.time()
     todo, tails, made = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE), set(), []
     roots = {x: x for x in todo}        # 나누거나 뒷부분만 다시 보낸 조각이 처음에 어느 조각이었는지
