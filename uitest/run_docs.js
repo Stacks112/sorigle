@@ -3,6 +3,7 @@
 // 글 파일(.txt)은 화면의 진짜 읽기 코드로 읽는다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_docs.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-docs)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -69,7 +70,7 @@ const FAKE_PAGES = [
         return fetch(new URL(u, base), opts);
       };
       w.TextDecoder = TextDecoder;
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.URL.createObjectURL = b => { lastBlob = b; return "blob:x"; }; w.URL.revokeObjectURL = () => {};
       w.HTMLAnchorElement.prototype.click = function () { if (this.download) saved.push({ name: this.download, blob: lastBlob }); };
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
@@ -79,6 +80,14 @@ const FAKE_PAGES = [
   });
   const w = dom.window, d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
+  // 내보내기 메뉴의 항목: 첫 화면에 없으면 묶음(글 받기·문서로 받기·자막·기타·공유)을 하나씩 열어 찾는다. 없으면 null
+  const exp = id => {
+    if (!vis("menu")) $("btn-export").click();
+    const up = () => { const b = d.querySelector("#menu .mitem.up"); if (b) b.click(); }, subs = () => d.querySelectorAll("#menu .mitem.sub");
+    up();
+    for (let i = 0; !$(id) && i < subs().length; i++) { subs()[i].click(); if (!$(id)) up(); }
+    return $(id);
+  };
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(100); } return false; };
   const blobText = b => new Promise(res => { const r = new w.FileReader(); r.onload = () => res(String(r.result)); r.readAsText(b); });
   const progress = [];
@@ -176,12 +185,13 @@ const FAKE_PAGES = [
 
   // 내보내기: 자막, 회의록, 할 일은 없다
   $("btn-export").click();
-  const items = Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.id);
-  check("export menu without .srt, minutes, tasks", items.indexOf("btn-srt") < 0 && items.indexOf("btn-pdf-minutes") < 0 && items.indexOf("btn-pdf-tasks") < 0 && items.indexOf("btn-save") >= 0, items);
+  const items = Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.id), groups = d.querySelectorAll("#menu .mitem.sub").length;      // 첫 화면과 묶음 안의 것을 모두
+  for (let i = 0; i < groups; i++) { d.querySelectorAll("#menu .mitem.sub")[i].click(); items.push(...Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.id)); d.querySelector("#menu .mitem.up").click(); }
+  check("export menu without .srt, minutes, tasks", items.indexOf("btn-srt") < 0 && items.indexOf("btn-pdf-minutes") < 0 && items.indexOf("btn-pdf-tasks") < 0 && items.indexOf("btn-save") >= 0 && items.indexOf("btn-pdf-script") >= 0, items);
   check("text export named '본문'", /본문 글 파일/.test($("btn-save").textContent));
   $("btn-save").click(); await sleep(50);
   check(".txt export keeps page marks", saved.length === 1 && saved[0].name === "화단 안내_본문.txt" && /\[p\.2\] 물 주기/.test(await blobText(saved[0].blob)), saved.map(x => x.name));
-  $("btn-export").click(); $("btn-pdf-script").click();
+  exp("btn-pdf-script").click();
   check("PDF of the text: page column", await until(() => printed.length === 1, 3000) && printed[0].querySelector(".p-kind").textContent === "본문" &&
     Array.from(printed[0].querySelectorAll(".p-time")).map(x => x.textContent).filter(Boolean).join(",") === "1쪽,2쪽,3쪽");
   w.dispatchEvent(new w.Event("afterprint"));
@@ -241,6 +251,22 @@ const FAKE_PAGES = [
   check("empty text file -> message", await until(() => vis("doc-error"), 3000) && $("doc-error").textContent === "파일에 글이 없어요. 글이 들어 있는 파일인지 확인해 주세요.");
   $("doc-cancel").click();
 
+  // 메모장에서 저장한 글 파일: 줄바꿈이 \r\n 이거나, UTF-8 이 아니거나(EUC-KR), 앞에 표시(BOM)가 붙어 있어도 같은 글이 된다
+  const readText = async (bytes, name) => { try { const r = await w.sorigul.readDocFile(new w.File([bytes], name || "글.txt")); return r.pages.map(p => p.text).join("|"); } catch (e) { return "오류: " + e.message; } };
+  const TWO = "첫 문단의 첫 줄\n첫 문단의 둘째 줄\n\n둘째 문단\n둘째 문단의 둘째 줄", CRLF = TWO.replace(/\n/g, "\r\n");
+  // "가나\r\n다라\r\n\r\n마바" 를 EUC-KR 로 적은 바이트
+  const EUC = new Uint8Array([0xb0, 0xa1, 0xb3, 0xaa, 13, 10, 0xb4, 0xd9, 0xb6, 0xf3, 13, 10, 13, 10, 0xb8, 0xb6, 0xb9, 0xd9]);
+  check("decodeText: Windows line ends keep the paragraphs, no stray \\r", await readText(CRLF) === TWO, await readText(CRLF));
+  check("decodeText: old line ends (\\r) too", await readText(TWO.replace(/\n/g, "\r")) === TWO);
+  check("decodeText: EUC-KR text", await readText(EUC) === "가나\n다라\n\n마바", await readText(EUC));
+  check("decodeText: the mark in front is not part of the text", await readText("\uFEFF" + CRLF) === TWO);
+  check("decodeText: only one definition in the page", html.split("function decodeText(").length === 2);
+  // 설정의 '글 파일에서 불러오기'도 같은 것을 쓴다
+  const giveStyle = f => { Object.defineProperty($("style-file"), "files", { value: [f], configurable: true }); $("style-file").dispatchEvent(new w.Event("change")); };
+  giveStyle(new w.File([EUC], "회의록.txt"));
+  check("decodeText: the style file is read the same way", await until(() => $("set-style").value === "가나\n다라\n\n마바", 3000), $("set-style").value);
+  $("btn-style-clear").click();
+
   // 나눠 읽기만 따로
   const pages = w.sorigul.splitTextPages("가".repeat(7000));
   check("one long paragraph is cut into pages", pages.length === 3 && pages[0].text.length === 3000 && pages[2].text.length === 1000);
@@ -254,7 +280,7 @@ const FAKE_PAGES = [
     vis("script-marks") && vis("rec-people-field") && d.querySelectorAll("#script-rows .stamp").length === 2 && !d.querySelector("#script-rows .pagehead") &&
     /이 녹음에 궁금한 것을/.test($("ask-empty-note").textContent) && $("sum-form").value === "meeting");
   $("btn-export").click();
-  check("recording export menu still has .srt and minutes", !!$("btn-srt") && !!$("btn-pdf-minutes"));
+  check("recording export menu still has .srt and minutes", !!exp("btn-srt") && !!exp("btn-pdf-minutes"));
   d.body.click(); w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
 
   // 새 받아쓰기 창에서도 문서 올리기로 갈 수 있다

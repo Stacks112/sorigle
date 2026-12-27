@@ -29,7 +29,7 @@ function open(opts) {
   if (opts.ios !== undefined) w.navigator.standalone = opts.ios;
   w.eval(script);
   const el = id => w.document.getElementById(id);
-  return { w, el, mq, shown: id => !el(id).closest(".hidden") || el(id).closest(".hidden").id === "dlg-settings" };
+  return { w, el, mq, shown: id => !el(id).closest(".hidden") || /^(dlg-settings|setgrp-about)$/.test(el(id).closest(".hidden").id) };      // 설정 창과 '화면·정보' 칸은 접혀 있어도 된다
 }
 function offer(p, fails) {
   const ev = new p.w.Event("beforeinstallprompt", { cancelable: true });
@@ -44,6 +44,7 @@ function offer(p, fails) {
   await tick();
   const sec = p.el("set-install");
   check(sec && sec.closest("#dlg-settings .dlg-body") && sec.classList.contains("set-sec"), "설정 창 안의 한 부분");
+  check(!!sec.closest("#setgrp-about") && !!p.w.document.getElementById("settab-about"), "‘화면·정보’ 칸 안에 있음");
   check(sec.querySelector("h3").textContent === "휴대폰에서 앱처럼 쓰기", "제목");
   check(/안드로이드 크롬.*메뉴\(⋮\).*홈 화면에 추가.*앱 설치/.test(sec.textContent), "안드로이드 안내");
   check(/아이폰 사파리.*공유 단추.*홈 화면에 추가/.test(sec.textContent), "아이폰 안내");

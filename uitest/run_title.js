@@ -2,6 +2,7 @@
 // 직접 고친 제목, ⋯ 메뉴의 'AI로 제목 짓기'. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_title.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-title)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -61,7 +62,7 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
         return fetch(new URL(u, base), opts);
       };
       w.TextDecoder = TextDecoder;
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w.HTMLMediaElement.prototype.pause = function () {};
     }
@@ -76,10 +77,10 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
   await until(() => w.sorigul, 3000);
 
   // 새 받아쓰기 창과 설정
-  w.sorigul.openNew(null);
+  w.sorigul.openNew(null); $("new-adv-btn").click();      // 메모는 ‘자세한 설정’ 안에 있다
   check("new dialog: a line says the memo is used", vis("new-memo-hint") && /요약, 회의록, 할 일을 만들 때 반영돼요/.test($("new-memo-hint").textContent) && $("new-memo").getAttribute("aria-describedby") === "new-memo-hint");
   d.querySelector("#dlg-new .dlg-head button").click();
-  w.sorigul.openSettings();
+  w.sorigul.openSettings(); $("settab-ai").click();
   await sleep(300);
   check("settings: switch on by default with one line", vis("set-ai-title") && $("set-ai-title").checked && /직접 적은 제목은 바꾸지 않아요/.test($("dlg-settings").textContent));
   $("set-ai-title").click();

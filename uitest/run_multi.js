@@ -2,6 +2,7 @@
 // 파일 이름에 '깨진'이 있으면 t/bad.m4a 를, '짧은'이 있으면 t/short.mp3 를, 나머지는 t/녹음_테스트.m4a 를 보낸다.
 // 쓰는 법: node uitest/run_multi.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-multi)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -60,7 +61,7 @@ process.on("exit", () => procs.forEach(p => { try { process.kill(p.pid); } catch
         starts.push(s);
         const r = await fetch(url, opts); s.status = r.status; return r;
       };
-      w.confirm = () => true;
+      answerSure(w, () => true);
       w.HTMLMediaElement.prototype.play = () => Promise.resolve();
       w.HTMLMediaElement.prototype.pause = () => {};
     }

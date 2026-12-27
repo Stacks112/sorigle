@@ -125,6 +125,16 @@ const DATA = {
   ]
 };
 
+// 기본 요약 틀의 이름과 소제목은 sorigul.py 에 적힌 것을 그대로 읽는다 (틀 관리 창)
+const FORMS = (() => {
+  const py = fs.readFileSync(path.join(ROOT, "pkg/Sorigul/app/sorigul.py"), "utf8");
+  const names = py.slice(py.indexOf("SUMMARY_FORM_NAMES = {")), specs = py.slice(py.indexOf("FORM_SPECS = {"), py.indexOf("\n}\n", py.indexOf("FORM_SPECS = {")));
+  return Array.from(names.slice(0, names.indexOf("\n}\n")).matchAll(/"(\w+)": "([^"]+)"/g)).map(m => {
+    const at = specs.indexOf('    "' + m[1] + '": ('), body = at < 0 ? "" : specs.slice(at, specs.indexOf("\n    ],", at));
+    return { id: m[1], name: m[2], heads: at < 0 ? ["한눈에 보기", "이야기한 내용", "결정된 것", "다음에 할 일"] : Array.from(body.matchAll(/\n        \("([^"]+)",/g)).map(x => x[1]) };
+  });
+})();
+
 const MOCK = `
 (function () {
   "use strict";
@@ -133,10 +143,11 @@ const MOCK = `
   var hash = (location.hash || "#home").slice(1).split("&");
   var start = hash[0] || "home", light = hash.indexOf("dark") < 0;
   document.documentElement.setAttribute("data-theme", light ? "light" : "dark");
-  try { localStorage.removeItem("sorigul.newOptions"); } catch (e) {}
+  try { localStorage.removeItem("sorigul.newOptions"); localStorage.removeItem("sorigul.recOptions"); } catch (e) {}
   var now = Date.now() / 1000;
   var settings = { theme: light ? "light" : "dark", keep_audio: true, minutes_style: "", ai_speed: "fast", summary_heads: [] };
   var vocab = D.words.slice(), folders = D.folders.slice();
+  var forms = [{ id: "t00000001", name: "주간 보고", heads: ["이번 주에 한 일", "다음 주에 할 일"], ask: "결정 사항은 표로, 숫자는 빠짐없이" }], builtForms = ${JSON.stringify(FORMS)};
   var KINDS = ["summary", "minutes", "tasks"];
   var recs = D.records.map(function (r) {
     var c = new Date(); c.setDate(c.getDate() - r.ago); c.setHours(r.hour, 12, 0, 0);
@@ -147,7 +158,7 @@ const MOCK = `
     if (!main && r.has[2]) docs.tasks = { text: "김민지 | 데모 할 일 | - | [00:00]" };
     return { id: r.id, title: r.title, filename: r.filename, created: c.getTime() / 1000, date: c.toISOString().slice(0, 10),
              people: r.people || "", duration: r.duration, script: script, docs: docs, has_segments: true,
-             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio,
+             folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio, lang: "ko", quality: "accurate", prev: null,
              speakers: main ? D.speakers.length : 0, speaker_names: main ? D.speakers.map(function (s) { return { n: s.n, name: s.name }; }) : [],
              marks: main ? (D.script.match(/^\\[[0-9:]+\\]/mg) || []).slice(1, 3).map(function (x) { return x.slice(1, -1).split(":").reduce(function (a, b) { return a * 60 + Number(b); }, 0); }) : [] };
   });
@@ -170,6 +181,32 @@ const MOCK = `
     var body = {}; try { body = typeof o.body === "string" ? JSON.parse(o.body) : {}; } catch (e) {}
     if (p === "/api/state") return json({ app: "sorigul", version: "1.7.0", job: null, speakers: { ready: true, mb: 55, install: null, job: null }, models: { accurate: true, fast: true, cohere: false }, model_mb: { accurate: 1600, fast: 500, cohere: 933 }, engines: { cohere: { installed: false } }, ai: q.get("ai") === "1" ? AI : null, ai_job: null });
     if (p === "/api/records") return json({ records: recs.map(brief).sort(function (a, b) { return b.created - a.created; }), trash: trash.length });
+    if (p === "/api/records/find") {      // 미리보기의 찾기: 적은 말이 그대로 나온 첫 줄만 (진짜 규칙은 sorigul.py 의 find_records)
+      var fq = (q.get("q") || "").trim().toLowerCase();
+      return json({ q: q.get("q"), results: recs.map(function (r) {
+        var hits = [];
+        [["title", "제목", r.title], ["script", "받아쓴 글", r.script], ["summary", "요약", r.docs.summary.text], ["minutes", "회의록", r.docs.minutes.text], ["tasks", "할 일", r.docs.tasks.text], ["memo", "메모", r.memo]].forEach(function (x) {
+          (x[2] || "").split("\\n").some(function (line, i) {
+            var st = /^\\[([0-9:]+)\\] ?/.exec(line), body = st ? line.slice(st[0].length) : line, a = body.toLowerCase().indexOf(fq);
+            if (a < 0) return false;
+            var h = { part: x[0], label: x[1], text: [body.slice(0, a), body.substr(a, fq.length), body.slice(a + fq.length)], find: body.substr(a, fq.length) };
+            if (x[0] === "script") { h.line = i; if (st) h.t = st[1].split(":").reduce(function (n, v) { return n * 60 + Number(v); }, 0); }
+            hits.push(h); return true;
+          });
+        });
+        return { id: r.id, hits: hits.slice(0, 3) };
+      }).filter(function (x) { return x.hits.length; }) });
+    }
+    if (p === "/api/records/batch") {
+      var here = body.action === "restore" ? trash : recs, some = here.filter(function (r) { return body.ids.indexOf(r.id) >= 0; });
+      some.forEach(function (r) {
+        if (body.action === "folder") r.folder = body.folder;
+        else if (body.action === "star") r.star = body.star;
+        else { here.splice(here.indexOf(r), 1); r.trashed = Date.now() / 1000; if (here === recs) trash.unshift(r); else recs.push(r); }
+      });
+      return json({ ok: true, done: some.map(function (r) { return r.id; }), failed: [], briefs: body.action === "trash" ? [] : some.map(brief) });
+    }
+    if (p === "/api/records/zip") return json({ error: "데모 화면이라 파일을 만들지 않아요." }, 409);
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
     if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
     if (p === "/api/folders/rename") { folders = folders.map(function (f) { return f === body.from ? body.to : f; }); recs.forEach(function (r) { if (r.folder === body.from) r.folder = body.to; }); return json({ folders: folders }); }
@@ -178,7 +215,18 @@ const MOCK = `
       if (bad !== undefined) return json({ error: "'" + bad + "' — 단어는 2자에서 24자 사이로 적어 주세요." }, 400);
       vocab = body.words; return json({ words: vocab, max: 50 }); }
     if (p === "/api/settings") { if (m === "POST") Object.keys(body).forEach(function (k) { settings[k] = body[k]; }); return json(settings); }
-    var r = find(q.get("id") || "");
+    if (p === "/api/forms/save") {
+      var fo = forms.filter(function (x) { return x.id === body.id; })[0], isNew = !fo;
+      if (forms.concat(builtForms).some(function (x) { return x !== fo && x.name === body.name; })) return json({ error: "같은 이름의 틀이 이미 있어요." }, 400);
+      if (!body.heads.length && !body.ask.trim()) return json({ error: "소제목이나 모양에 대한 부탁 가운데 하나는 적어 주세요." }, 400);
+      if (isNew) { fo = { id: "t" + ("0000000" + forms.length + Date.now().toString(16)).slice(-8) }; forms.push(fo); }
+      fo.name = body.name; fo.heads = body.heads; fo.ask = body.ask;
+      return json({ ok: true, form: fo, built: builtForms, forms: forms, max: 10 });
+    }
+    if (p === "/api/forms/delete") { var fx = forms.filter(function (x) { return x.id === body.id; })[0], fi = forms.indexOf(fx); forms.splice(fi, 1); return json({ ok: true, removed: Object.assign({ at: fi }, fx), built: builtForms, forms: forms, max: 10 }); }
+    if (p === "/api/forms/restore") { forms.splice(body.at, 0, { id: body.id, name: body.name, heads: body.heads, ask: body.ask }); return json({ ok: true, built: builtForms, forms: forms, max: 10 }); }
+    if (p === "/api/forms") return json({ built: builtForms, forms: forms, max: 10 });
+    var r = find(q.get("id") || (p.indexOf("/api/record/line-speaker") === 0 && body.id) || "");
     if (p === "/api/record") return r ? json(r) : json({ error: "기록을 찾지 못했어요." }, 404);
     if (p === "/api/record/save" && r) {
       Object.keys(body).forEach(function (k) { if (k === "docs") Object.keys(body.docs).forEach(function (d) { r.docs[d] = { text: body.docs[d] }; }); else r[k] = body[k]; });
@@ -194,6 +242,19 @@ const MOCK = `
         return line.slice(m.length).indexOf(who.name + ": ") === 0 ? m + nm + ": " + line.slice(m.length + who.name.length + 2) : line;
       }).join("\\n");
       who.name = nm; return json(r);
+    }
+    if (p === "/api/record/line-speaker" && r) {      // 한 줄의 말한 사람만 (되돌리기는 바로 앞의 한 번)
+      var ln = r.script.split("\\n"), had = r.speaker_names.filter(function (s) { return String(ln[body.line] || "").replace(/^\\[[0-9:]+\\] /, "").indexOf(s.name + ": ") === 0; })[0];
+      if (ln[body.line] !== body.text || !had) return json({ error: "그 줄을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요." }, 400);
+      var to = r.speaker_names.filter(function (s) { return body.n ? s.n === body.n : s.name === body.name; })[0];
+      r.lineUndo = { script: r.script, names: r.speaker_names.slice() };
+      if (!to) { to = { n: Math.max.apply(null, r.speaker_names.map(function (s) { return s.n; })) + 1, name: body.name }; r.speaker_names.push(to); }
+      ln[body.line] = body.text.replace(had.name + ": ", function () { return to.name + ": "; });
+      r.script = ln.join("\\n"); r.speakers = r.speaker_names.length;
+      return json(Object.assign({}, r, { line_speaker: to.n }));
+    }
+    if (p === "/api/record/line-speaker/undo" && r && r.lineUndo) {
+      r.script = r.lineUndo.script; r.speaker_names = r.lineUndo.names; r.speakers = r.speaker_names.length; r.lineUndo = null; return json(r);
     }
     if (p === "/api/record/mark" && r) {
       var mt = Number(q.get("t")), on = q.get("on") === "1";
@@ -230,7 +291,9 @@ const MOCK = `
     if (p.indexOf("/api/events/") === 0 || p.indexOf("/api/record/tasks") === 0) return json({ error: "데모 화면이라 일정 파일을 읽거나 만들지 않아요." }, 409);
     if (p === "/api/ask/all" && m === "GET") return json({ items: [], max: 50 });
     if (p === "/api/ask/all/clear") return json({ ok: true, items: [], max: 50 });
-    if (p === "/api/ask/all") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
+    if (p === "/api/ask/all" || p === "/api/ask") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
+    if (p === "/api/ask/chats" && m === "GET") return json({ chats: [] });
+    if (p === "/api/ask/chat" || p.indexOf("/api/ask/chats/") === 0) return json({ error: "그 대화를 찾지 못했어요." }, 404);
     if (p === "/api/ai/start") return json({ error: "데모 화면이라 AI를 쓰지 않아요." }, 409);
     return json({ ok: true });
   };

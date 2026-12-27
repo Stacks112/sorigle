@@ -4,6 +4,7 @@
 // 쓰는 법: node uitest/run_events.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-events)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -63,7 +64,7 @@ const ODD = ["UID:odd@test", "DTSTART;TZID=Moon/Crater:20261202T090000", "SUMMAR
         w.URL.createObjectURL = b => { st.blob = b; return "blob:x"; }; w.URL.revokeObjectURL = () => {};
         w.HTMLAnchorElement.prototype.click = function () { if (this.download) st.saved.push({ name: this.download, blob: st.blob }); };
         w.HTMLMediaElement.prototype.play = () => Promise.resolve(); w.HTMLMediaElement.prototype.pause = () => {};
-        w.confirm = t => { st.confirms.push(t); return st.yes; };
+        answerSure(w, t => { st.confirms.push(t); return st.yes; });
         const track = { stop() {}, addEventListener() {}, kind: "audio" };
         Object.defineProperty(w.navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => Promise.resolve({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
         w.MediaRecorder = class {

@@ -75,6 +75,10 @@ class Pick(unittest.TestCase):
         self.assertEqual(got, ["gemini-4-flash", "gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.8-flash-001", "gemini-2.5-flash", "gemini-flash-latest",
                                "gemini-3.8-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-pro"])
         self.assertEqual((s.cloud_rank(None), s.cloud_rank([])), ([], []))
+        self.assertEqual(s.cloud_order(got), ["gemini-4-flash", "gemini-3.10-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite",
+                                              "gemini-3.8-flash-001", "gemini-2.5-flash", "gemini-flash-latest", "gemini-3.8-pro"])      # 붐빌 때를 대비해 가벼운 모델을 사이에 둔다
+        self.assertEqual(s.cloud_order([]), [])
+        self.assertEqual((s.cloud_first(0), s.cloud_first(20000), s.cloud_first(10 ** 7)), (45.0, 55.0, 150.0))
 
     def test_limits_need_a_number(self):
         self.assertEqual(s.cloud_limits([{"name": "models/a", "outputTokenLimit": 9}, {"name": "models/b"}, None]), {"a": 9})
@@ -146,7 +150,7 @@ class Server:
         self.procs = [subprocess.Popen([sys.executable, str(ROOT / "stub" / "fake_gemini.py"), str(self.gport)], **quiet)]
         if ollama:
             self.procs.append(subprocess.Popen([sys.executable, str(ROOT / "stub" / "fake_ollama.py"), str(self.oport), "gemma3:4b"], **quiet))
-        env = dict(os.environ, SORIGUL_FAKE="1", SORIGUL_OLLAMA="http://127.0.0.1:%d" % self.oport, SORIGUL_CLOUD_URL=self.google, SORIGUL_CLOUD_WAIT=wait, PATH="/nonexistent")
+        env = dict(os.environ, SORIGUL_FAKE="1", SORIGUL_OLLAMA="http://127.0.0.1:%d" % self.oport, SORIGUL_CLOUD_URL=self.google, SORIGUL_CLOUD_WAIT=wait, SORIGUL_CLOUD_FIRST="3", PATH="/nonexistent")
         self.procs.append(subprocess.Popen([sys.executable, str(self.dir / "Sorigul" / "app" / "sorigul.py"), "--no-browser", "--port", str(self.port)],
                                            env=env, stdout=self.out, stderr=subprocess.STDOUT))
         for url in (self.google + "/_log", self.base + "/api/ping") + (("http://127.0.0.1:%d/api/version" % self.oport,) if ollama else ()):
@@ -253,7 +257,7 @@ class Flow(Base):
         for x in reqs:
             body = json.loads(x["body"])
             self.assertIn(whole, body["contents"][0]["parts"][0]["text"])
-            self.assertEqual(body["generationConfig"], {"maxOutputTokens": 20000})      # 목록이 알려 준 그 모델의 한도
+            self.assertEqual(body["generationConfig"], {"maxOutputTokens": 20000, "thinkingConfig": {"thinkingLevel": "low"}})      # 목록이 알려 준 그 모델의 한도
             self.assertIn("한국어 비서", body["system_instruction"]["parts"][0]["text"])
             self.assertTrue(x["path"].startswith("/v1beta/models/gemini-3.10-flash:"))
         self.assertIn("12개까지", reqs[0]["body"])
@@ -364,19 +368,53 @@ class Flow(Base):
         self.assertEqual(len(self.srv.writes()), 7)
         self.srv.knobs(day=True)
         self.assertEqual(self.srv.make(want="error")["error"], s.CLOUD_QUOTA)
-        self.assertEqual(len(self.srv.writes()), 1)         # 하루 한도는 기다려도 소용없다
+        self.assertEqual(len(set(x["path"] for x in self.srv.writes())), 5)
+        self.assertEqual(len(self.srv.writes()), 5)         # 하루 한도는 기다려도 소용없다. 한도는 모델마다 따로라서 다음 모델로 넘어간다
 
     def test_next_model_and_remembering_it(self):
         self.srv.knobs(gone=["gemini-3.10-flash"], zero=["gemini-3.8-flash"])
         self.srv.make(kinds="summary,minutes")
         self.assertEqual([x["path"].split("/")[3].split(":")[0] for x in self.srv.writes()],
-                         ["gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash"])
-        self.assertEqual(self.srv.get("/api/record?id=" + RID_DOC)["docs"]["minutes"]["model"], "cloud:gemini-3.5-flash")
+                         ["gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite", "gemini-3.8-flash-lite"])     # 새 flash 둘 다음은 가벼운 모델
+        self.assertEqual(self.srv.get("/api/record?id=" + RID_DOC)["docs"]["minutes"]["model"], "cloud:gemini-3.8-flash-lite")
         self.srv.post("/api/cloud/key", {"key": ""})
         self.srv.post("/api/cloud/key", {"key": KEY})
-        self.srv.knobs(gone=["gemini-3.10-flash", "gemini-3.5-flash"], forbidden=["gemini-3.8-flash"])
+        self.srv.knobs(gone=["gemini-3.10-flash", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-pro"], forbidden=["gemini-3.8-flash"])
         self.assertEqual(self.srv.make(want="error")["error"], s.CLOUD_NO_MODEL)
-        self.assertEqual(len(self.srv.writes()), 3)         # 많아야 세 모델
+        self.assertEqual(len(self.srv.writes()), 5)         # 많아야 다섯 모델
+
+    def names(self):
+        return [x["path"].split("/")[3].split(":")[0] for x in self.srv.writes()]
+
+    def test_thinking_is_kept_low(self):
+        self.srv.make()
+        self.assertEqual([json.loads(x["body"])["generationConfig"].get("thinkingConfig") for x in self.srv.writes()], [{"thinkingLevel": "low"}])
+        self.srv.knobs(plain=["gemini-3.10-flash"])       # 생각의 깊이를 못 정하는 모델: 그것만 빼고 한 번 더, 그 뒤로는 처음부터 뺀다
+        self.srv.make(kinds="summary,minutes")
+        self.assertEqual(self.names(), ["gemini-3.10-flash"] * 3)
+        self.assertEqual(["thinkingConfig" in json.loads(x["body"])["generationConfig"] for x in self.srv.writes()], [True, False, False])
+
+    def test_busy_model_is_left_for_the_next_one(self):
+        self.srv.knobs(busy_models=["gemini-3.10-flash"])
+        job = self.srv.make(kinds="summary,minutes")
+        self.assertEqual(self.names(), ["gemini-3.10-flash", "gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.8-flash"])
+        self.assertEqual(job["note"], "")
+        self.assertEqual(self.srv.get("/api/record?id=" + RID_DOC)["docs"]["minutes"]["model"], "cloud:gemini-3.8-flash")
+        self.srv.knobs(busy_models=["gemini-3.8-flash"])    # 잘 되던 모델이 붐비면: 방금 붐볐던 3.10 은 쉬게 두고 다음 것으로
+        self.srv.make()
+        self.assertEqual(self.names(), ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite"])
+        self.srv.knobs(busy_models=["gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-pro"])
+        self.assertEqual(self.srv.make(want="error")["error"], s.CLOUD_BUSY)
+        self.assertEqual(len(self.srv.writes()), 10)        # 모델마다 한 번씩만 더 해 본다
+
+    def test_answer_that_does_not_begin_moves_on(self):
+        self.srv.knobs(hold=8, hold_models=["gemini-3.10-flash"])      # 3초(SORIGUL_CLOUD_FIRST) 안에 답이 시작되지 않는다
+        t0 = time.time()
+        job = self.srv.make()
+        self.assertLess(time.time() - t0, 7)
+        self.assertEqual(self.names(), ["gemini-3.10-flash", "gemini-3.8-flash"])
+        self.assertEqual(job["note"], "")
+        self.assertEqual(self.srv.get("/api/record?id=" + RID_DOC)["docs"]["summary"]["model"], "cloud:gemini-3.8-flash")
 
     def test_fixed_model(self):
         self.assertEqual(self.srv.post("/api/settings", {"cloud_model": "https://evil.example"})[0], 400)

@@ -37,19 +37,16 @@ PATCHES = [
      '(function (id) { window.SORIGUL_WEB.audioUrl(id).then(function (u) { if (u && rec && rec.id === id) audio.src = u; }); })(rec.id);', 1),
     # 웹에는 '받아쓴 글' 폴더가 없다
     ('(job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "")', '""', 1),
-    (',\n      { sep: true },\n      { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }', '', 1),
+    (',\n        { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }', '', 1),
     ('<p class="optnote" style="margin-bottom:10px">받아쓴 글은 ‘받아쓴 글’ 폴더에도 글 파일로 저장돼요.</p>',
      '<p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니, '
      '남겨 둘 글은 기록 화면의 ‘내보내기’로 내려받아 두세요.</p>', 1),
-    # 설정 맨 아래에 홈 화면에 추가하는 법 (단추는 install.js 가 보이고 감춘다)
-    ('<i data-icon="folder"></i>저장 폴더 열기</button>\n      </div>\n',
-     '<i data-icon="folder"></i>저장 폴더 열기</button>\n      </div>\n@INSTALL@', 1),
+    # 설정의 '화면·정보'에 홈 화면에 추가하는 법 (단추는 install.js 가 보이고 감춘다)
+    ('      <div class="set-sec" id="set-about">\n', '@INSTALL@      <div class="set-sec" id="set-about">\n', 1),
     # 웹의 받아쓰기 모델은 낱말 힌트를 받지 못한다. 낱말은 받아쓴 뒤 바로잡기와 AI 글에 쓴다
     ('" · 자료 낱말 " + job.terms + "개를 썼어요"', '" · 자료 낱말 " + job.terms + "개로 받아쓴 글을 바로잡을 수 있어요"', 1),
     ('"단어장에 적어 둔 말 " + n + "개를 더 잘 알아듣게 해요."',
      '"웹판에서는 단어장의 말 " + n + "개를 받아쓴 뒤 ‘낱말 바로잡기’에서 써요."', 1),
-    # 웹의 받아쓰기 모델은 언어를 스스로 알아내지 못한다
-    ('<option value="zh">중국어</option><option value="auto">자동으로 알아내기</option>', '<option value="zh">중국어</option>', 1),
     # AI 모델 크기를 모를 때
     ('(c.ready ? "" : " · 처음에 약 " + c.gb + "GB 내려받기")',
      '(c.ready ? "" : c.gb ? " · 처음에 약 " + c.gb + "GB 내려받기" : " · 처음에 한 번 내려받기")', 1),
@@ -62,15 +59,18 @@ PATCHES = [
      '              <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>', 1),
     ('setQuality(qualityOf(o.quality));', 'setQuality(window.SORIGUL_WEB.pickQuality(o));', 1),
     ('return { lang: $("lang").value, quality: quality(),', 'return { lang: $("lang").value, quality: quality(), qset: window.SORIGUL_WEB.qualitySet,', 1),
-    ('lang: "ko", quality: o.quality === "fast" ? "fast" : "accurate", auto:', 'lang: "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto:', 1),
-    ('if (q === "cohere") h.textContent += " 시험용이라 단어장은 쓰지 않아요.";',
-     'if (q === "cohere") h.textContent += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";', 1),
+    ('usual = "accurate";', 'usual = window.SORIGUL_WEB.pickQuality({});', 1),      # ‘기본과 다른 설정’을 셀 때의 기본 엔진
+    ('lang: o.lang || "ko", quality: qualityOf(o.quality), auto:', 'lang: o.lang || "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto:', 1),
+    ('if (q === "cohere") hint += " 시험용이라 단어장은 쓰지 않아요.";',
+     'if (q === "cohere") hint += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";', 1),
     ('"시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."',
      '"단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요. 문장 시각은 어림값이에요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."', 1),
     ('return "Cohere(시험용)";', 'return "Cohere";', 1),
     ('" Cohere(시험용)는 받아쓰는 동안에는 낱말을 쓰지 못해요.', '" Cohere는 받아쓰는 동안에는 낱말을 쓰지 못해요.', 1),
     # 말투: PC 가 아니라 브라우저
     ('창을 닫아도 계속해요.', '끝날 때까지 이 창을 닫지 말아 주세요.', 1),
+    # 받아쓰는 동안: 소리글 안의 다른 화면은 봐도 되지만 탭은 열어 두어야 한다 (backend.js 의 안내 막대와 같은 말)
+    ('받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요.', '받아쓰는 동안 다른 기록을 봐도 계속해요. 끝날 때까지 이 탭은 화면에 열어 두세요.', 1),
     ('PC 안의 작은 AI가 답한 글이라', '브라우저 안의 작은 AI가 답한 글이라', 1),
     ('이 PC 안의 AI를 확인하는 중…', 'AI를 확인하는 중…', 1),
     ('이 PC 안에만 저장돼요', '이 브라우저 안에만 저장돼요', 2),
@@ -104,23 +104,29 @@ INSTALL = """      <div class="set-sec" id="set-install">
 """
 
 # 설치판에만 있는 단추와 알림은 감춘다.
-# #level-field: 웹판은 작은 소리 키우기를 늘 켜 둔다 (worker.js). #unfinished: 끊긴 일은 backend.js 가 알아서 다시 시작한다.
+# #level-field, #ro-level-field(녹음 설정), #again-level-field(다시 받아쓰기): 웹판은 작은 소리 키우기를 늘 켜 둔다 (worker.js). #unfinished: 끊긴 일은 backend.js 가 알아서 다시 시작한다.
 # #set-done-sec: 웹판의 '끝나면 알림 받기'는 일하는 동안의 안내 막대에 있다 (backend.js).
 # 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
+# 묻기 판이 열려 있으면 안내 막대가 묻는 칸이나 접힌 이름 줄을 가리지 않게 비켜 놓는다.
 # 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
 #level-field, #unfinished, #set-done-sec { display: none !important; }
+#ro-level-field, #again-level-field { display: none !important; }
 @media not all and (max-width: 640px) {
 .app { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 .modal { padding: calc(24px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) calc(24px + env(safe-area-inset-left, 0px)); }
 .dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
 #web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+body:has(> .app.asking) #web-work { left: calc(50% - 200px) !important; max-width: min(100vw - 448px, 560px) !important; }
 }
 @media (max-width: 640px) {
 #web-work { bottom: calc(8px + var(--tab-h)) !important; width: max-content; }
 body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
+body:has(> #web-work) .askp:not(.mini) .askp-foot { padding-bottom: 76px; }
+body:has(> .app > .askp.mini:not(.hidden)) #web-work { bottom: calc(60px + var(--tab-h)) !important; }
+body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: calc(128px + var(--tab-h)); }
 }
 </style>
 """

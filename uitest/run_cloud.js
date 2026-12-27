@@ -2,6 +2,7 @@
 // 고르지 않으면 보내지 않는지, 고른 것을 기본으로 기억하지 않는지, 기기 안의 AI가 없는 PC. 시험에 쓰는 글과 키는 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_cloud.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cloud*)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -46,7 +47,7 @@ async function open(name, ollama) {
     beforeParse(w) {
       w.fetch = (u, o = {}) => { if (o.method === "POST") posts.push(String(u) + " " + (o.body || "")); return fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined }); };
       w.TextDecoder = TextDecoder;
-      w.confirm = m => { dialogs.push(m); return true; };
+      answerSure(w, m => { dialogs.push(m); return true; });
       w.alert = m => { dialogs.push(m); };
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w.HTMLMediaElement.prototype.pause = function () {};
@@ -72,7 +73,7 @@ async function open(name, ollama) {
   await w.sorigul.openRecord(RID);
   check("AI ready", await until(() => vis("ai-ready"), 15000));
   check("no key: not in the list, no reminder, old privacy line", !t.tags().includes("cloud") && !vis("cloud-remind") && /요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요/.test(privacy()), t.tags());
-  w.sorigul.openSettings();
+  w.sorigul.openSettings(); $("settab-cloud").click();
   await until(() => /아직 넣은 키가 없어요/.test($("cloud-state").textContent), 3000);
   const care = $("set-cloud").textContent;
   check("settings: the four cautions are always there", ["고른 때에만 받아쓴 글이 구글 서버로 나가요", "사람이 읽을 수도 있어요", "회사 기밀이나 개인 정보", "키는 이 PC에만 저장돼요"].every(x => care.includes(x)) && vis(t.d.querySelector(".cloud-care")));
@@ -120,6 +121,13 @@ async function open(name, ollama) {
   $("ask-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
   check("ask: stays on the device", await until(async () => ((await t.server("/api/record?id=" + RID)).asks || []).length === 1, 15000) && (await t.writes()).length === 0);
   await until(async () => !(await t.server("/api/state")).ai_job, 8000);
+  // 묻기 판: 고를 곳이 없고, 요약에 클라우드를 골라 두었어도 기기 안의 AI로 묻는다
+  const askPanel = async q => { const n = t.d.querySelectorAll("#askp-items .askitem").length; t.type("askp-q", q); $("askp-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+    return await until(() => t.d.querySelectorAll("#askp-items .askitem").length === n + 1 && !t.d.querySelector("#askp-items .live"), 15000) && await until(async () => !(await t.server("/api/state")).ai_job, 8000); };
+  $("nav-ask").click();
+  check("ask panel: no AI to choose, no word of the cloud", vis("ask-panel") && !t.d.querySelector("#ask-panel select") && !/구글|클라우드/.test($("ask-panel").textContent), $("ask-panel").textContent);
+  check("ask panel: stays on the device, whatever the scope", await askPanel("언제까지 보내나요?") && ($("askp-scope").click(), $("scope-all").click(), await askPanel("누가 보내나요?")) && (await t.writes()).length === 0);
+  $("askp-close").click();
   t.d.querySelector('[data-tab="summary"]').click();
   check("back on the summary: the pick is still there, with the reminder", await until(() => $("ai-model").value === "cloud" && vis("cloud-remind"), 3000), $("ai-model").value);
   $("btn-trans-doc").click();
@@ -136,6 +144,9 @@ async function open(name, ollama) {
   $("set-done").click();
   t.d.querySelector('[data-tab="ask"]').click();
   check("default on: offered on the ask tab with the reminder", await until(() => $("ai-model").value === "cloud" && vis("cloud-remind"), 6000));
+  $("nav-ask").click();
+  check("default on: the ask panel says where the question goes, before it is asked", await until(() => /질문과 찾은 부분이 구글 서버로 나가요/.test($("askp-note").textContent), 3000), $("askp-note").textContent);
+  $("askp-close").click();
   w.sorigul.openSettings();
   await until(() => $("set-cloud-default").checked, 3000);
   $("set-cloud-default").click();

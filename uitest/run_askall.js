@@ -2,6 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askall.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askall)
 const { JSDOM, VirtualConsole } = require("jsdom");
+const { answerSure } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -65,7 +66,7 @@ function makeRecord(rid, title, script, duration, extra) {
         if (String(u).startsWith("/api/ask/") && o.method === "POST") asked.push([String(u), JSON.parse(o.body)]);
         return fetch(new URL(u, base), opts);
       };
-      w.confirm = () => confirmAnswer;
+      answerSure(w, () => confirmAnswer);
       w.URL.createObjectURL = () => "blob:x"; w.URL.revokeObjectURL = () => {};
       w.HTMLMediaElement.prototype.play = function () { return Promise.resolve(); };
       w.HTMLMediaElement.prototype.pause = function () {};

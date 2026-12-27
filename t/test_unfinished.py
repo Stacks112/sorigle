@@ -156,6 +156,21 @@ class Unfinished(unittest.TestCase):
                          ("화분 고르기", q["memo"], "회사", "이하늘", True, "en", True, 180.0))
         self.clean()
 
+    def test_bookmarks_made_while_recording_survive(self):
+        """녹음하면서 꽂은 책갈피: 받아쓰기가 끊겨도 적어 둔 것에 남아, 이어서 받아쓴 기록의 책갈피가 된다."""
+        jid = self.cut_off(marks="14.2,3.5,170")
+        self.assertEqual(json.loads(NOTE.read_text(encoding="utf-8"))["jobs"][0]["q"]["marks"], "14.2,3.5,170")
+        self.down()
+        self.up()                                   # 두 번 꺼져도
+        code, r = self.call("/api/unfinished/resume?id=" + jid, b"")
+        self.assertEqual(code, 200, r)
+        rid = self.wait("done", "error")["record_id"]
+        rec = self.call("/api/record?id=" + rid)[1]
+        self.assertEqual(rec["marks"][:2], [0, 11])
+        self.assertEqual(len(rec["marks"]), 3)
+        self.assertTrue(all("[%02d:%02d] " % (m // 60, m % 60) in rec["script"] for m in rec["marks"]) and 160 < rec["marks"][2] <= 170, rec["marks"])
+        self.clean()
+
     def test_drop(self):
         jid = self.cut_off()
         self.assertEqual(self.call("/api/unfinished/drop?id=" + jid, b""), (200, {"ok": True, "jobs": []}))
