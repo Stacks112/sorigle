@@ -467,6 +467,43 @@ class Talk(unittest.TestCase):
         self.assertEqual(len(self.g.files()), 2)
         self.assertEqual(sum(len(x["text"].split()) for x in job.segments), len(spans))
 
+    def test_thin_piece_is_asked_again_in_halves(self):
+        # 진짜 구글이 한 일: 10분 조각 하나를 "끝났다"면서 거의 비워서 돌려줬다. 다른 조각에 견줘 글이 유난히 적으면 둘로 나눠 다시 받아쓰게 한다
+        spans = [(t, t + 0.8) for t in range(1, 1199)]
+        keep, span = s.CLOUD_STT_PIECE, s.CLOUD_STT_THIN_SPAN
+        s.CLOUD_STT_PIECE, s.CLOUD_STT_THIN_SPAN = 300, 60
+        try:
+            sound = tone(1200, spans)
+            cuts = s.cloud_todo(s.CloudSound(sound).rms(), 0.0, 1200.0, 300)
+            a3, b3 = cuts[2]
+            inside = sum(1 for x, _y in spans if a3 <= x < b3)
+            end = b3 - a3 - 1.5
+            few = [[SAID[0], 1.0, 1.4, "spk_1"], [SAID[1], end, end + 0.4, "spk_1"]]      # 세 번째 조각: 처음과 끝의 두 낱말만
+            self.assertTrue(len(cuts) >= 4 and inside > 60)
+            self.g.set(stt_say=[None, None, [" ".join(w[0] for w in few), few]])
+            job = self.hear(sound)
+            files = self.g.files()
+            self.assertEqual(len(files), len(cuts) + 2)                         # 다시 한 두 조각이 더 올라간다
+            self.assertAlmostEqual(files[-2]["seconds"] + files[-1]["seconds"], b3 - a3, delta=0.5)
+            self.assertEqual(sum(len(x["text"].split()) for x in job.segments), len(spans))
+            self.assertEqual([x["start"] for x in job.segments], sorted(x["start"] for x in job.segments))
+            # 나눈 앞쪽 반이 또 거의 비어 오면 그 반쪽을 한 번 더 나눈다
+            self.g.set(stt_say=[None, None, [" ".join(w[0] for w in few), few]] + [None] * (len(cuts) - 3) + [[SAID[0], [[SAID[0], 1.0, 1.4, "spk_1"]]]])
+            job = self.hear(sound)
+            self.assertEqual(len(self.g.files()), len(cuts) + 4)
+            self.assertEqual(sum(len(x["text"].split()) for x in job.segments), len(spans))
+            self.assertEqual([x["start"] for x in job.segments], sorted(x["start"] for x in job.segments))
+            # 다시 해도 나아지지 않으면 처음 것을 둔다 (말이 정말 적은 곳)
+            self.g.set(stt_say=[None, None, [" ".join(w[0] for w in few), few]] + [None] * (len(cuts) - 3) + [["", []], ["", []]])
+            job = self.hear(sound)
+            self.assertEqual(sum(len(x["text"].split()) for x in job.segments), len(spans) - inside + 2)
+            # 다시 하는 것이 안 돼도 받아쓰기는 끝난다
+            self.g.set(stt_say=[None, None, [" ".join(w[0] for w in few), few]], stt_states=["completed"] * len(cuts) + ["failed"] * 9)
+            job = self.hear(sound)
+            self.assertEqual(sum(len(x["text"].split()) for x in job.segments), len(spans) - inside + 2)
+        finally:
+            s.CLOUD_STT_PIECE, s.CLOUD_STT_THIN_SPAN = keep, span
+
     def test_answer_cut_short_is_asked_in_halves(self):
         self.g.set(stt_states=["incomplete"])
         spans = talk(1190)
