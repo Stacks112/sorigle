@@ -3811,6 +3811,7 @@ CLOUD_FIRST_MAX = 150.0     # 글이 길수록 첫 글자가 늦게 나온다: 2
 CLOUD_WAITS = 6             # 무료 한도 때문에 기다렸다 다시 하는 횟수
 CLOUD_WAIT_SEC = 20.0       # 얼마나 기다릴지 알려 주지 않았을 때
 CLOUD_WAIT_MAX = 65.0
+CLOUD_DAY_WAIT = 900.0      # 이보다 오래 기다리라고 하면 잠깐의 한도가 아니라 하루 한도로 본다
 CLOUD_TIMEOUT = 300         # 답이 이만큼(초) 끊기면 그만둔다. 긴 글은 첫 글자가 나올 때까지 오래 걸린다
 CLOUD_KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{8,300}\Z")
 CLOUD_ID_RE = re.compile(r"^gemini-[a-z0-9.\-]{1,80}\Z")
@@ -4044,7 +4045,10 @@ def cloud_why(status, data):
         if re.search(r"limit:\s*0(?![\d.])", low) or re.search(r"free[ _-]?tier[^.]{0,40}not (?:available|supported)", low):
             return "zero"
         quota = " ".join(str(v.get("quotaId") or "") for x in details for v in (x.get("violations") or []) if isinstance(v, dict))
-        return "day" if "PerDay" in quota else "rate"
+        # 하루 한도는 표시(quotaId) 없이 글로만 알려 줄 때도 있다: "… 25 requests per day … Please retry in 17h30m45s"
+        waits = [float(m.group(1)) for x in details for m in [re.match(r"^(\d+(?:\.\d+)?)s$", str(x.get("retryDelay") or ""))] if m]
+        long_wait = any(w > CLOUD_DAY_WAIT for w in waits) or bool(re.search(r"retry in \d+h", low))
+        return "day" if "PerDay" in quota or re.search(r"per[ _-]?day|daily", low) or long_wait else "rate"
     return "busy" if status in (500, 502, 503, 504) else "other"
 
 

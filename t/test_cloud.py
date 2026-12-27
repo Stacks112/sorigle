@@ -103,7 +103,10 @@ class Pick(unittest.TestCase):
                                    (403, e("Your API key was reported"), "key"), (403, e("no access"), "next"), (404, {}, "next"), (429, e("x, limit: 0, model: y"), "zero"),
                                    (429, e("x, limit: 05"), "rate"), (429, e("x, limit: 0.5"), "rate"), (429, e("The free tier is not available for this model"), "zero"),
                                    (429, e("x, limit: 10"), "rate"), (429, {}, "rate"), (503, {}, "busy"), (418, {}, "other"),
-                                   (429, e("x", {"violations": [{"quotaId": "RequestsPerDayPerProject-FreeTier"}]}), "day")):
+                                   (429, e("x", {"violations": [{"quotaId": "RequestsPerDayPerProject-FreeTier"}]}), "day"),
+                                   (429, e("Rate limit exceeded for model m (limit: 25 requests per day on Free Tier). Please retry in 17h30m45s."), "day"),
+                                   (429, e("Rate limit exceeded for model m (limit: 10000 input tokens per minute on Free Tier). Please retry in 41s."), "rate"),
+                                   (429, e("x, limit: 10", {"retryDelay": "63045s"}), "day"), (429, e("x, limit: 10", {"retryDelay": "300s"}), "rate")):
             self.assertEqual(s.cloud_why(status, data), want, (status, data))
         for x, want in (("7s", 7), ("23.5s", 23.5), ("300s", 65), ("0s", 1), ("", 20), (None, 20), ("abc", 20)):
             self.assertEqual(s.cloud_delay(e("m", {"retryDelay": x})), want, x)
