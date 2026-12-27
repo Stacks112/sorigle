@@ -147,7 +147,7 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   const OLD_NEW = ["new-close", "btn-new-doc", "file", "new-title", "lang", "auto", "auto-form", "auto-lang", "new-folder", "use-vocab", "btn-go-vocab", "use-level", "btn-terms", "btn-new-style", "use-spk", "spk-count", "new-attend", "new-memo", "new-cancel", "btn-start"];
   w.sorigul.home(); $("card-file").click();
   check("dialog: only file, language, speakers, folder and what to make", ["drop", "lang", "use-spk", "new-folder", "auto", "new-adv-btn"].every(vis) && ["quality", "auto-form", "auto-lang", "use-vocab", "use-level", "btn-terms", "btn-new-style", "new-attend", "new-memo"].every(id => !vis(id)));
-  check("dialog: nothing that was there is gone", OLD_NEW.every(id => $("dlg-new").contains($(id))) && all('#dlg-new input[name="quality"]').length === 3, OLD_NEW.filter(id => !$("dlg-new").contains($(id))));
+  check("dialog: nothing that was there is gone", OLD_NEW.every(id => $("dlg-new").contains($(id))) && all('#dlg-new input[name="quality"]').length === 4 && all('#dlg-new input[name="quality"]:not([value="cloud"])').length === 3, OLD_NEW.filter(id => !$("dlg-new").contains($(id))));
   check("dialog: 'all as usual' next to the button", $("new-adv-btn").textContent === "자세한 설정" && $("new-adv-btn").getAttribute("aria-expanded") === "false" && $("new-adv-btn").getAttribute("aria-controls") === "new-adv" && $("new-adv-sum").textContent === "모두 기본 설정이에요.", $("new-adv-sum").textContent);
   $("new-adv-btn").click();
   check("dialog: one press unfolds the rest", $("new-adv-btn").getAttribute("aria-expanded") === "true" && ["quality", "use-vocab", "use-level", "btn-terms", "btn-new-style", "new-attend", "new-memo"].every(vis));
