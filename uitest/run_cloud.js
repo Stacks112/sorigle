@@ -3,7 +3,7 @@
 // 소리가 구글로 나간다고 알리는지, 키를 지우면 어디서도 사라지는지. 시험에 쓰는 글과 키는 모두 지어낸 것이고, 소리는 시험이 만든 것이다.
 // 쓰는 법: node uitest/run_cloud.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cloud*)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure, wav } = require("./kit.js");
+const { answerSure, wav, openPart, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -86,7 +86,7 @@ async function open(name, ollama, keep) {
   const steps = Array.from(t.d.querySelectorAll("#cloud-steps > li")), after = (a, b) => !!(a.compareDocumentPosition(b) & 4);
   check("settings: three steps above the field, the link in the first", steps.length === 3 && steps[0].contains($("cloud-link")) && /로그인/.test(steps[0].textContent) && /키를 복사해요/.test(steps[1].textContent) && /붙여 넣어요/.test(steps[2].textContent)
     && after($("cloud-steps"), $("cloud-key")) && steps.every(x => /요\.$/.test(x.textContent)), steps.map(x => x.textContent));
-  check("settings: says once that it is free, without a card, one time per device", /무료이고 카드도 필요 없어요\..*한 번만/.test($("cloud-steps").previousElementSibling.textContent) && care.split("카드").length === 2);
+  check("settings: says once that it is free, without a card, one time per device", /무료이고 카드도 필요 없어요\..*한 번만/.test(tipText(t.d, $("cloud-label").parentNode.querySelector(".tip"))) && care.split("카드").length === 2);
   check("settings: the state is right under the field", $("cloud-key").parentNode.nextElementSibling === $("cloud-state"));
 
   // 넣기
@@ -113,6 +113,8 @@ async function open(name, ollama, keep) {
   // 고르면 한 줄 알림이 나오고 구글로 간다
   t.pick("ai-model", "cloud");
   check("picked: reminder next to the button", vis("cloud-remind") && $("cloud-remind").textContent === "이 기록의 받아쓴 글이 구글 서버로 나가요." && !/메모리는/.test($("ai-hint").textContent), $("ai-hint").textContent);
+  openPart(t.d, "btn-doc-opts"); check("picked: what is said about it beside the choice is not folded away", vis("ai-hint") && /구글/.test($("ai-hint").textContent), $("ai-hint").textContent); $("btn-doc-opts").click();
+  check("picked: the reminder stays when the settings are folded", !vis("doc-opts") && vis("cloud-remind"));
   await t.knobs({ rate: 1, delay: "60s" });
   const said = new Set(), notes = new Set(), watch = setInterval(() => { said.add($("ai-status").textContent); notes.add($("ai-run-note").textContent); }, 40);
   $("btn-make").click();

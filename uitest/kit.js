@@ -36,6 +36,23 @@ function answerSure(w, fn) {
   });
 }
 
+// 단추가 여닫는 판(기록 정보, 보기 설정, ⋯ 메뉴)이나 접어 둔 설정을 사람이 하듯 그 단추로 연다. 이미 열려 있으면 그대로 둔다. 연 칸을 돌려준다
+function openPart(d, btnId) {
+  const b = d.getElementById(btnId);
+  if (b.getAttribute("aria-expanded") !== "true") b.click();
+  return d.getElementById(b.getAttribute("aria-controls"));
+}
+// ⓘ 안의 설명: 바로 앞의 단추를 눌러 뜬 글을 돌려주고 다시 닫는다. 단추가 없거나 감춰져 있거나 눌러도 뜨지 않으면 ""
+function tipText(d, box) {
+  if (typeof box === "string") box = d.getElementById(box);
+  const b = box && box.previousElementSibling;
+  if (!b || !b.classList.contains("tip-btn") || b.classList.contains("hidden") || !box.classList.contains("hidden")) return "";
+  b.click();
+  const text = !box.classList.contains("hidden") && b.getAttribute("aria-expanded") === "true" && box.getAttribute("role") === "tooltip" ? box.textContent : "";
+  b.click();
+  return box.classList.contains("hidden") ? text : "";
+}
+
 let pass = 0, fail = 0;
 const check = (name, ok, extra) => {
   if (ok) pass++; else fail++;
@@ -120,4 +137,4 @@ async function start(name, env, ai) {
   return S;
 }
 
-module.exports = { ROOT, sleep, until, wav, check, start, answerSure };
+module.exports = { ROOT, sleep, until, wav, check, start, answerSure, openPart, tipText };

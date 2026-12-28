@@ -4,7 +4,7 @@
 // 쓰는 법: node uitest/run_events.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-events)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -177,9 +177,10 @@ const ODD = ["UID:odd@test", "DTSTART;TZID=Moon/Crater:20261202T090000", "SUMMAR
   w.sorigul.setDocTab("summary");
   check("button only on the to-do tab", !vis("tasks-ics"));
   w.sorigul.setDocTab("tasks");
-  check("to-do tab shows the button", vis("tasks-ics") && $("btn-tasks-ics").textContent === "캘린더 파일로 저장 (.ics)");
+  check("to-do tab: the button is in the ⋯ menu", openPart(d, "btn-doc-more").contains($("tasks-ics")) && vis("tasks-ics") && $("btn-tasks-ics").textContent === "캘린더 파일로 저장 (.ics)");
   st.saved.length = 0;
   $("btn-tasks-ics").click();
+  check("the menu closes and the answer is said on the page", !vis("doc-more") && !$("doc-more").contains($("tasks-ics-note")) && vis("tasks-ics-note"));
   check("saved, and says how many were left out", await until(() => st.saved.length === 1, 3000) && st.saved[0].name === "화분_ 회의_할일.ics" && /^text\/calendar/.test(st.saved[0].blob.type) &&
     $("tasks-ics-note").textContent.includes("할 일 2개를 저장했어요. 날짜가 없는 1개는 뺐어요."), [st.saved.map(x => x.name), $("tasks-ics-note").textContent]);
   const text = await new Promise(res => { const r = new w.FileReader(); r.onload = () => res(r.result); r.readAsText(st.saved[0].blob); });
@@ -191,7 +192,7 @@ const ODD = ["UID:odd@test", "DTSTART;TZID=Moon/Crater:20261202T090000", "SUMMAR
   $("btn-tasks-ics").click();
   check("no dates at all: message, no file", await until(() => $("tasks-ics-note").textContent.includes("저장하지 않았어요"), 3000) && st.saved.length === 1, $("tasks-ics-note").textContent);
   w.sorigul.setDocTab("ask");
-  check("hidden on other tabs", !vis("tasks-ics"));
+  check("hidden on other tabs", !vis("tasks-ics") && !vis("doc-acts") && $("tasks-ics-note").textContent === "");
 
   // ================================================================ 모두 지우기
   w.sorigul.records(); $("cal-today").click();

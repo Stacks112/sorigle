@@ -3,7 +3,7 @@
 // 마이크와 MediaRecorder 는 흉내 낸 것이고, 보내는 소리는 시험용 파일로 바꾼다. 시험에 쓰는 이름은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_recorder.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-recorder*)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -171,13 +171,13 @@ const sent = q => { const o = {}; Array.from(q.entries()).sort().forEach(([k, v]
   $("btn-home-rec-opts").focus(); $("btn-home-rec-opts").click();
   check("gear on home opens the settings without recording", vis("dlg-rec-opts") && vis("view-home") && st.gum.length === n0);
   check("settings start as the dialog's last choice", $("ro-lang").value === "ja" && $("ro-quality").value === "accurate" && $("ro-folder").value === "우리 집" && $("ro-auto").value === "summary" && $("ro-doc-lang").value === "en" && !$("ro-spk").checked && !vis("ro-spk-count-row") &&
-    !vis("ro-follow") && /마지막으로 쓴 것을 따라가요/.test($("ro-own").textContent), $("ro-own").textContent);
+    !vis("ro-follow") && !vis("ro-own") && /마지막으로 쓴 것을 따라가요/.test(tipText(d, "ro-own-tip")), $("ro-own-tip").textContent);
   check("the same choices as in the dialog", ["lang:ro-lang", "auto:ro-auto", "auto-form:ro-form", "auto-lang:ro-doc-lang", "spk-count:ro-spk-count", "new-folder:ro-folder"].every(x => P.options(x.split(":")[0]).join() === P.options(x.split(":")[1]).join()) &&
     P.options("ro-quality").join() === "정확하게,빠르게,Cohere (시험용)", P.options("ro-quality"));
   P.set("ro-lang", "zh"); P.set("ro-quality", "cohere"); P.set("ro-folder", "회사"); P.set("ro-spk", true);
   check("speaker count appears when turned on", vis("ro-spk-count-row") && $("ro-spk-count").value === "auto");
   P.set("ro-spk-count", "2"); P.set("ro-auto", "none");
-  check("no documents: their form and language are hidden", !vis("ro-form-field") && !vis("ro-doc-lang-field") && vis("ro-follow") && /녹음에만 따로 기억하고/.test($("ro-own").textContent));
+  check("no documents: their form and language are hidden", !vis("ro-form-field") && !vis("ro-doc-lang-field") && vis("ro-follow") && vis("ro-own") && /녹음에만 따로 기억하고/.test($("ro-own").textContent));
   $("ro-done").click();
   check("settings closed, focus back on the gear", !vis("dlg-rec-opts") && d.activeElement === $("btn-home-rec-opts"));
   let q = await P.record();

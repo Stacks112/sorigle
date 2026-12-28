@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_ask.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-ask)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -84,7 +84,7 @@ function makeRecord(rid, title, script, duration, extra) {
   await until(() => vis("view-rec"), 4000);
   check("question tab sits next to the others", Array.from(d.querySelectorAll("#tabs .tab")).map(b => b.textContent.trim()).join(",") === "요약,회의록,할 일,질문,퀴즈,슬라이드,메모");
   $("tab-ask").click();
-  check("ask tab selected, doc foot hidden", $("tab-ask").getAttribute("aria-selected") === "true" && vis("doc-panel") && !vis("doc-foot") && vis("ask-box"));
+  check("ask tab selected, document buttons hidden", $("tab-ask").getAttribute("aria-selected") === "true" && vis("doc-panel") && !vis("doc-acts") && vis("ask-box"));
   check("doc view and empty doc text hidden in the ask tab", !vis("doc-view") && !vis("doc-empty") && !vis("people"));
   check("same setup prompt as the document tabs when AI is missing", await until(() => vis("ai-install"), 9000) && !vis("ai-ready"));
   const starts = Array.from(d.querySelectorAll(".js-ask-start")).map(b => b.textContent);
@@ -94,7 +94,7 @@ function makeRecord(rid, title, script, duration, extra) {
 
   const stub = spawn(PY, [ROOT + "/stub/fake_ollama.py", String(OPORT), "gemma3:4b", "--slow"], { stdio: "ignore" });
   procs.push(stub);
-  check("ready once AI runs: model select shown, make buttons hidden in the ask tab", await until(() => vis("ai-ready"), 15000) && !vis("btn-make") && !vis("btn-make-all") && vis("ai-model"));
+  check("ready once AI runs: model select shown, make buttons hidden in the ask tab", await until(() => vis("ai-ready"), 15000) && !vis("btn-make") && !vis("btn-make-all") && !vis("ai-model") && openPart(d, "btn-doc-opts").contains($("ai-model")) && vis("ai-model"));
   check("send on once AI is ready", await until(() => !$("btn-ask").disabled, 3000));
 
   // 시작 질문을 누르면 바로 묻는다
@@ -212,9 +212,9 @@ function makeRecord(rid, title, script, duration, extra) {
   d.querySelector("#ask-list .js-ask-more").click();
   check("an old entry can be continued too", vis("ask-after") && /예전 질문/.test($("ask-after").textContent));
 
-  // 문서 탭은 그대로: 질문 탭에서 돌아오면 글과 아래 단추가 다시 보인다
+  // 문서 탭은 그대로: 질문 탭에서 돌아오면 글과 그 위의 단추, ⋯ 메뉴 안의 만들기가 다시 보인다
   $("tab-summary").click();
-  check("summary tab back: doc view, foot and make buttons", vis("doc-view") && vis("doc-foot") && !vis("ask-box") && vis("btn-make") && $("doc-view").querySelector("h4").textContent === "한눈에 보기");
+  check("summary tab back: doc view, its buttons and the menu with make", vis("doc-view") && vis("doc-acts") && vis("btn-doc-copy") && !vis("ask-box") && openPart(d, "btn-doc-more").contains($("btn-make")) && vis("btn-make") && $("doc-view").querySelector("h4").textContent === "한눈에 보기");
   check("make label still names the document", $("btn-make-label").textContent === "요약 다시 만들기");
   $("tab-tasks").click();
   check("tasks tab still shows cards", vis("people") && d.querySelectorAll("#people .person").length === 1 && !vis("ask-box"));

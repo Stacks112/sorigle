@@ -3,7 +3,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글과 이름은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askpanel.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askpanel)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -214,7 +214,7 @@ function makeRecord(rid, title, script, duration, extra) {
   check("request: that person", await until(() => asked.length === 4, 2000) && asked[3][1].person === "p-sky" && !asked[3][1].ids && !asked[3][1].folder, asked[3]);
   check("answered from the records with that person", await until(() => items().length === 1 && !d.querySelector("#askp-items .live") && all(".js-askall-src", items()[0]).length > 0, 40000) && await idle() && all(".js-askall-src", items()[0]).length === 1 && /바깥 회의/.test(items()[0].textContent));
   menu("scope-none");
-  check("no record at all: says what it means", chip() === "기록 없이" && /기록을 읽지 않고/.test($("askp-note").textContent), $("askp-note").textContent);
+  check("no record at all: says what it means", chip() === "기록 없이" && /기록을 읽지 않고/.test(tipText(d, "askp-tip")), $("askp-tip").textContent);
 
   // ================================================================ 여러 대화
   $("askp-chats").click(); await until(() => rows().length === 4, 3000);

@@ -3,7 +3,7 @@
 // 글 파일(.txt)은 화면의 진짜 읽기 코드로 읽는다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_docs.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-docs)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -114,12 +114,14 @@ const FAKE_PAGES = [
   // AI 가 준비된 것을 화면이 알 때까지 (녹음 기록을 열어 본다)
   await w.sorigul.openRecord(RID);
   check("AI ready", await until(() => vis("ai-ready"), 15000));
-  check("recording: script title, minutes/tasks tabs, time toggle as before",
-    $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && vis("ts-field") && vis("rec-people-field") && /녹음 길이 20분/.test($("rec-sub").textContent));
+  const part = id => openPart(d, id);
+  check("recording: script title, minutes/tasks tabs, time toggle in its place",
+    $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && part("btn-script-view").contains($("ts-field")) && vis("ts-field") && part("btn-rec-info").contains($("rec-people-field")) && vis("rec-people-field") && vis("rec-sub") && /녹음 길이 20분/.test($("rec-sub").textContent));
 
   // 홈의 '문서 올리기'
   w.sorigul.home();
-  check("home: document card next to the file and recorder cards", vis("card-doc") && $("card-doc").parentNode === $("card-file").parentNode && /문서 올리기/.test($("card-doc").textContent));
+  check("home: document card next to the file and recorder cards", vis("card-doc") && $("card-doc").parentNode.parentNode === $("card-file").parentNode.parentNode && /문서 올리기/.test($("card-doc").textContent) &&
+    /PDF나 글 파일\(\.txt, \.md\)을 올리면/.test(tipText(d, $("card-doc").parentNode.querySelector("[data-tip]"))));
   $("card-doc").click();
   check("dialog opens, start disabled until a file is chosen", vis("dlg-doc") && $("btn-doc-start").disabled && $("doc-file").getAttribute("accept").indexOf(".pdf,.txt,.md") === 0);
   check("summary options: on when AI is ready, lecture form by default", $("doc-auto").checked && $("doc-form").value === "lecture" && vis("doc-form-field"));
@@ -167,10 +169,12 @@ const FAKE_PAGES = [
     Array.from(d.querySelectorAll("#script-rows .pagehead")).map(h => h.textContent).join(",") === "1쪽,2쪽,3쪽", Array.from(d.querySelectorAll("#script-rows .pagehead")).map(h => h.textContent));
   check("no time marks or bookmarks in the text", !d.querySelector("#script-rows .stamp") && !d.querySelector("#script-rows .mark-btn") && !/\[p\./.test($("script-rows").textContent));
   check("sub line shows pages, not a length", /문서 · 3쪽/.test($("rec-sub").textContent) && !/녹음 길이/.test($("rec-sub").textContent), $("rec-sub").textContent);
-  check("recording-only parts hidden", !vis("player") && !vis("ts-field") && !vis("script-marks") && !vis("btn-spk") && !vis("rec-people-field") && !vis("tab-minutes") && !vis("tab-tasks"));
+  part("btn-script-more"); check("recording-only menu items hidden", vis("btn-copy") && !vis("btn-spk") && !vis("btn-again"));
+  part("btn-rec-info"); check("the record's details without attendees", vis("rec-date") && !vis("rec-people-field"));
+  check("recording-only parts hidden", !vis("player") && !vis("btn-script-view") && !vis("rec-who") && !vis("tab-minutes") && !vis("tab-tasks"));
   check("summary written with page marks", await until(() => d.querySelectorAll("#doc-view .stamp.pg").length > 0 && !vis("ai-run"), 20000) &&
     !d.querySelector("#doc-view .stamp:not(.pg)") && !/9:59:59/.test($("doc-view").textContent), $("doc-view").textContent.slice(0, 300));
-  check("summary made in the lecture form, one-button make (no all-three)", /강의·세미나/.test($("doc-note").textContent) && vis("btn-make") && !vis("btn-make-all") && $("sum-form").value === "lecture", $("doc-note").textContent);
+  check("summary made in the lecture form, one-button make (no all-three)", /강의·세미나/.test($("doc-note").textContent) && part("btn-doc-more") && vis("btn-make") && !vis("btn-make-all") && $("sum-form").value === "lecture", $("doc-note").textContent);
   const pg = d.querySelector("#doc-view .stamp.pg");
   check("page mark reads 'N쪽'", /^\d+쪽$/.test(pg.textContent) && /쪽 본문 보기$/.test(pg.getAttribute("aria-label")));
   pg.click();
@@ -276,8 +280,8 @@ const FAKE_PAGES = [
   // 녹음 기록으로 돌아가면 예전 모습
   await w.sorigul.openRecord(RID);
   await until(() => vis("view-rec"), 3000);
-  check("back to a recording: everything as before", $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && vis("ts-field") &&
-    vis("script-marks") && vis("rec-people-field") && d.querySelectorAll("#script-rows .stamp").length === 2 && !d.querySelector("#script-rows .pagehead") &&
+  part("btn-script-view"); check("back to a recording: the view settings are there", vis("ts-field") && vis("script-marks"));
+  part("btn-rec-info"); check("back to a recording: everything as before", $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && vis("rec-people-field") && d.querySelectorAll("#script-rows .stamp").length === 2 && !d.querySelector("#script-rows .pagehead") &&
     /이 녹음에 궁금한 것을/.test($("ask-empty-note").textContent) && $("sum-form").value === "meeting");
   $("btn-export").click();
   check("recording export menu still has .srt and minutes", !!exp("btn-srt") && !!exp("btn-pdf-minutes"));

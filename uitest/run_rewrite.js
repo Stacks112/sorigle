@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_rewrite.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-rewrite)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -81,7 +81,7 @@ function makeRecord(rid, title, extra) {
   await w.sorigul.openRecord(RID);
   await until(() => vis("view-rec"), 4000);
   check("AI ready", await until(() => vis("ai-ready") && !$("btn-rewrite").disabled, 15000));
-  check("button in the foot of the summary, no panel yet", vis("btn-rewrite") && $("doc-foot").contains($("btn-rewrite")) && $("btn-rewrite").textContent === "보낼 글 만들기" && !vis("rewrite-box"));
+  check("button in the menu of the summary, no panel yet", openPart(d, "btn-doc-more").contains($("btn-rewrite")) && vis("btn-rewrite") && $("btn-rewrite").textContent === "보낼 글 만들기" && !vis("rewrite-box"));
   $("btn-rewrite").click();
   check("menu with two choices", $("btn-rewrite-messenger").textContent === "메신저용 짧은 글" && $("btn-rewrite-mail").textContent === "메일로 보낼 글" && $("btn-rewrite").getAttribute("aria-expanded") === "true");
 
@@ -104,11 +104,11 @@ function makeRecord(rid, title, extra) {
 
   // 회의록 탭: 메일
   $("tab-minutes").click();
-  check("minutes tab: button, but not the summary's text", vis("btn-rewrite") && !vis("rewrite-box"));
+  check("minutes tab: button, but not the summary's text", openPart(d, "btn-doc-more") && vis("btn-rewrite") && !vis("rewrite-box"));
   $("btn-rewrite").click(); $("btn-rewrite-mail").click();
   check("mail made from the minutes", await until(() => started.length === 2 && card("mail") && !card("mail").classList.contains("live"), 30000) && /of=minutes&to=mail/.test(started[1]) && /^제목: .+\n\n안녕하세요\./.test(card("mail").querySelector(".rwtext").textContent) && /회의록을 보고/.test($("rewrite-note").textContent));
   $("tab-tasks").click();
-  check("tasks tab: no button, no panel", !vis("btn-rewrite") && !vis("rewrite-box"));
+  check("tasks tab: no button, no panel", openPart(d, "btn-doc-more") && vis("btn-doc-edit") && !vis("btn-rewrite") && !vis("rewrite-box"));
   $("tab-ask").click();
   check("question tab: no panel", !vis("rewrite-box"));
   $("tab-summary").click();
@@ -139,13 +139,13 @@ function makeRecord(rid, title, extra) {
 
   // 만든 글이 없는 기록, 문서 기록
   await w.sorigul.openRecord(RID2);
-  check("no summary yet: button off", await until(() => $("rec-title").value === "만든 글 없음", 4000) && vis("btn-rewrite") && $("btn-rewrite").disabled && !vis("rewrite-box"));
+  check("no summary yet: no button, and it is off", await until(() => $("rec-title").value === "만든 글 없음", 4000) && openPart(d, "btn-doc-more") && vis("btn-doc-edit") && !vis("btn-rewrite") && $("btn-rewrite").disabled && !vis("rewrite-box"));
   await w.sorigul.openRecord(DOC);
   check("a document's summary can be used too", await until(() => $("rec-title").value === "문서" && !$("btn-rewrite").disabled, 8000));
 
   stub.kill();
   check("AI off: button off", await until(() => $("btn-rewrite").disabled, 20000));
-  check("phone width: rows wrap and long words break", /\.rewritecard \.row \{[^}]*flex-wrap: wrap/.test(html) && /\.rwtext \{[^}]*overflow-wrap: anywhere/.test(html) && /\.pane-foot \{[^}]*flex-wrap: wrap/.test(html));
+  check("phone width: rows wrap and long words break", /\.rewritecard \.row \{[^}]*flex-wrap: wrap/.test(html) && /\.rwtext \{[^}]*overflow-wrap: anywhere/.test(html) && /\.doc-bar \{[^}]*flex-wrap: wrap/.test(html));
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");

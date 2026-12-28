@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_trans.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-trans)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -100,10 +100,11 @@ function makeRecord(rid, title, script, extra) {
   check("AI ready", await until(() => vis("ai-ready"), 15000));
 
   // 처음: 번역 단추만 있고 바꿔 보기는 없다
-  check("summary tab: translate bar with language select and make button", vis("trans-doc") && vis("btn-trans-doc") && !vis("trans-doc-switch") && !vis("btn-trans-doc-clear"));
+  const tools = () => openPart(d, "btn-script-more"), more = () => openPart(d, "btn-doc-more");
+  more(); check("summary tab: language select and make button in the ⋯ menu, nothing above the text yet", vis("trans-doc-make") && vis("trans-doc-lang") && vis("btn-trans-doc") && !vis("trans-doc") && !vis("btn-trans-doc-clear") && !vis("trans-doc-off"));
   const langs = Array.from($("trans-doc-lang").options).map(o => o.value + "=" + o.textContent).join(",");
   check("four target languages with Korean names", langs === "en=영어,ja=일본어,zh=중국어,ko=한국어", langs);
-  check("script pane: translate bar too", vis("trans-script") && vis("btn-trans-script") && !vis("trans-script-switch") && $("btn-trans-script").textContent === "번역본 만들기");
+  tools(); check("script pane: the same in its ⋯ menu", vis("trans-script-make") && vis("btn-trans-script") && !vis("trans-script") && !vis("btn-trans-script-clear") && $("btn-trans-script").textContent === "번역본 만들기");
   check("make buttons on once AI is ready", await until(() => !$("btn-trans-doc").disabled && !$("btn-trans-script").disabled, 4000));
 
   // 요약을 영어로
@@ -111,7 +112,7 @@ function makeRecord(rid, title, script, extra) {
   $("btn-trans-doc").click();
   check("request: translate, summary, English, chosen model", await until(() => started.length === 1, 3000) && /of=summary/.test(started[0]) && /to=en/.test(started[0]) && /model=gemma3/.test(started[0]), started);
   check("translation done: switch appears with the copy shown", await until(() => vis("trans-doc-switch") && pressed("trans-doc-copy"), 20000));
-  check("switch labels", $("trans-doc-orig").textContent === "원문" && $("trans-doc-copy").textContent === "번역본(영어)" && vis("btn-trans-doc-clear"));
+  more(); check("switch labels, clearing is in the menu", $("trans-doc-orig").textContent === "원문" && $("trans-doc-copy").textContent === "번역본(영어)" && vis("btn-trans-doc-clear"));
   check("done toast", /번역본\(영어\)을 만들었어요/.test($("toast-text").textContent), $("toast-text").textContent);
   const h4 = $("doc-view").querySelector("h4");
   check("translated view: headings and bullets kept, sentences translated", h4 && h4.textContent === "[EN] 한눈에 보기" && /\[EN\] 화분 받침 견적/.test($("doc-view").textContent), $("doc-view").textContent.slice(0, 200));
@@ -138,7 +139,7 @@ function makeRecord(rid, title, script, extra) {
 
   // 할 일을 일본어로: 카드 모양은 그대로, 담당자 이름은 그대로
   $("tab-tasks").click();
-  check("tasks tab: own bar, no copy yet", vis("trans-doc") && !vis("trans-doc-switch"));
+  more(); check("tasks tab: can be translated, no copy yet", vis("trans-doc-make") && !vis("trans-doc") && !vis("trans-doc-switch"));
   $("trans-doc-lang").value = "ja";
   $("btn-trans-doc").click();
   check("tasks copy made", await until(() => vis("trans-doc-switch") && pressed("trans-doc-copy") && $("trans-doc-copy").textContent === "번역본(일본어)", 20000));
@@ -201,13 +202,14 @@ function makeRecord(rid, title, script, extra) {
   // 문서가 없는 탭에서는 번역 줄을 숨기고, 질문·메모 탭에도 없다
   await w.sorigul.openRecord(RID2);
   await until(() => vis("view-rec"), 3000);
-  check("no summary: no translate bar on that tab; script bar shown", !vis("trans-doc") && vis("trans-script"));
+  more(); check("no summary: nothing to translate on that tab", vis("btn-doc-edit") && !vis("trans-doc") && !vis("trans-doc-make"));
+  tools(); check("the script can be translated", vis("trans-script-make") && !vis("trans-script"));
   $("tab-ask").click();
-  check("ask tab has no translate bar", !vis("trans-doc"));
+  check("ask tab has no translate bar and no document menu", !vis("trans-doc") && !vis("doc-acts"));
   $("tab-summary").click();
 
   // 휴대폰 너비: 줄이 넘치면 다음 줄로
-  check("phone width rules for the translate bar", /\.transbar \{ display: flex; flex-wrap: wrap;/.test(html) && /@media \(max-width: 560px\) \{ \.transbar select/.test(html));
+  check("phone width rules for the translate bar", /\.transbar \{ display: flex; flex-wrap: wrap;/.test(html) && /@media \(max-width: 560px\) \{ \.transbar \.note/.test(html) && /\.poptrans \{ display: flex; flex-wrap: wrap;/.test(html));
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");

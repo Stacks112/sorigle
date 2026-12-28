@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_quiz.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-quiz)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -115,11 +115,11 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   // 탭과 빈 화면
   check("quiz tab next to the document tabs", $("tab-quiz") && $("tab-quiz").textContent === "퀴즈" && $("tab-ask").nextElementSibling === $("tab-quiz"));
   $("tab-quiz").click();
-  check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-foot") && !vis("ask-box") && !vis("trans-doc"));
+  check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-acts") && !vis("ask-box") && !vis("trans-doc"));
   check("empty state: explanation, count choice and make button", vis("quiz-empty") && /객관식 퀴즈/.test($("quiz-empty").textContent) && vis("quiz-make-row") && !vis("quiz-main"));
   const counts = Array.from($("quiz-n").options).map(o => o.value + "=" + o.textContent).join(",");
   check("5, 10 or 20 questions", counts === "5=5문제,10=10문제,20=20문제", counts);
-  check("make button on when AI is ready, model select shown, make-doc buttons hidden", await until(() => !$("btn-quiz-make").disabled, 3000) && vis("ai-model") && !vis("btn-make") && !vis("btn-make-all") && $("btn-quiz-make").textContent === "퀴즈 만들기");
+  check("make button on when AI is ready, model select behind the settings button, make-doc buttons hidden", await until(() => !$("btn-quiz-make").disabled, 3000) && !vis("ai-model") && openPart(d, "btn-doc-opts") && vis("ai-model") && !vis("form-row") && !vis("lang-row") && !vis("btn-make") && !vis("btn-make-all") && $("btn-quiz-make").textContent === "퀴즈 만들기");
 
   // 만들기 (5문제)
   $("btn-quiz-make").click();

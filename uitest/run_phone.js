@@ -149,7 +149,7 @@ async function partOne(base) {
 
   // 녹음: 톱니바퀴가 카드의 글을 가리지 않게 자리를 비우고, 단추 줄은 줄을 바꾸고, 긴 마이크 이름은 칸 안에서 잘린다
   for (const width of [360, 390, 640]) {
-    check(width + ": recording settings button has its own room on the home card", at(width, ".start-rec .rec-gear", "position") === "absolute" && at(width, ".start-rec .rec-gear", "right") === "8px" && at(width, ".start-rec .start-card", "padding-right") === "56px",
+    check(width + ": recording settings button has its own room on the home card", at(width, ".start-rec .rec-gear", "position") === "absolute" && at(width, ".start-rec .rec-gear", "right") === "8px" && at(width, ".start-rec .start-card", "padding-right") === "96px" && at(width, ".start-rec > .tip-btn", "right") === "48px" && at(width, ".start-wrap > .tip-btn", "position") === "absolute",
       [at(width, ".start-rec .rec-gear", "right"), at(width, ".start-rec .start-card", "padding-right")]);
     check(width + ": the recorder's buttons get a full row and may wrap", at(width, ".recbar", "flex-wrap") === "wrap" && at(width, ".recbtns", "flex") === "1 1 100%" && at(width, ".recbtns", "flex-wrap") === "wrap" && at(width, "#btn-rec-mark", "flex") === "1 1 auto" && at(width, ".recmarks", "flex-wrap") === "wrap",
       [at(width, ".recbtns", "flex"), at(width, "#btn-rec-mark", "flex")]);
@@ -202,13 +202,13 @@ async function phone(page, base, W, H) {
     const m = await js(() => {
       const shown = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden"; };
       const rail = document.querySelector(".rail").getBoundingClientRect(), wide = innerWidth;
-      const boxes = Array.from(document.querySelectorAll(".view, .askp, .askp-body, .askp-foot, .askp-head, .dialog, .dlg-body, .dlg-foot, .tabs, .rec-top, .dlg-head, .pane-foot, .pane-head, .player")).filter(shown);
+      const boxes = Array.from(document.querySelectorAll(".view, .askp, .askp-body, .askp-foot, .askp-head, .dialog, .dlg-body, .dlg-foot, .tabs, .rec-top, .dlg-head, .doc-bar, .doc-opts, .pane-head, .find, .player, .pop, .tip")).filter(shown);
       const who = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "." + e.className);
       return { doc: document.documentElement.scrollWidth, wide,
         side: boxes.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => who(e) + " " + e.scrollWidth + ">" + e.clientWidth),
         out: Array.from(document.querySelectorAll("button, input, select, textarea, h1, h2, h3, h4, p, b, li, .note")).filter(e => shown(e) && !e.closest(".fcol, .kw-chips, .sr-only, .toast, #print-view"))
           .filter(e => { const r = e.getBoundingClientRect(); return r.left < -1 || r.right > wide + 1; }).slice(0, 5).map(who),
-        over: Array.from(document.querySelectorAll("#player, #event-notice > *, .toast.show, .dialog, .menu, .askp, .view")).filter(shown).filter(e => {
+        over: Array.from(document.querySelectorAll("#player, #event-notice > *, .toast.show, .dialog, .menu, .pop, .tip, .askp, .view")).filter(shown).filter(e => {
           const r = e.getBoundingClientRect(); return r.bottom > rail.top + 1 && r.top < rail.bottom - 1; }).filter(e => !e.closest(".view") || e.classList.contains("view")).map(who) };
     });
     check(name(title + ": no sideways scrolling"), m.doc <= m.wide && !m.side.length && !m.out.length, m);
@@ -301,29 +301,36 @@ async function phone(page, base, W, H) {
   await tap("#vw-cal"); await tap("#cal-today"); await until(() => js(() => !!document.querySelector(".cal-ev")), 4000);
   const cells = await js(() => Array.from(document.querySelectorAll(".cal-cell")).map(c => c.getBoundingClientRect().width));
   check(name("calendar: wide cells with event marks"), Math.min(...cells) >= (W >= 390 ? 44 : 40) && await seen(".cal-ev"), Math.min(...cells));
-  await look("calendar", "calendar"); await toEnd("calendar", "#view-records", "#events-box p"); await look("calendar, end", "calendar-end"); await tap("#vw-list");
+  await look("calendar", "calendar"); await toEnd("calendar", "#view-records", "#events-box button"); await look("calendar, end", "calendar-end"); await tap("#vw-list");
 
   // 기록 화면
   await js(id => window.sorigul.openRecord(id), MAIN); await wait("#player"); await look("record", "record");
+  // 기록 정보, 보기 설정, ⋯ 메뉴와 ⓘ 설명: 화면 밖으로 나가지 않는다
+  for (const [btn, box, file] of [["#btn-rec-info", "#rec-info", "record-info"], ["#btn-script-view", "#script-view", "record-view"], ["#btn-script-more", "#script-tools", "record-tools"]]) {
+    await tap(btn); check(name("record: " + box + " opens"), await seen(box)); await look("record, " + box, file); await page.keyboard.press("Escape"); check(name("record: Escape closes " + box), !await seen(box));
+  }
+  await tap("#btn-rec-info"); await tap("#rec-people-field .tip-btn"); check(name("record: an ⓘ shows its words"), await js(() => { const t = document.querySelector("#rec-people-field .tip").getBoundingClientRect(); return t.height > 20 && t.left >= 0 && t.right <= innerWidth; }));
+  await look("record, a tip", "record-tip"); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
   check(name("record: script text has room"), await js(() => document.querySelector("#script-rows .stext").getBoundingClientRect().width >= innerWidth - 60));
   check(name("record: speaker, bookmark and pencil do not overlap the text"), await js(() => Array.from(document.querySelectorAll("#script-rows .srow")).slice(0, 8).every(r => {
     const t = r.querySelector(".stext").getBoundingClientRect(), k = r.querySelector(".spk").getBoundingClientRect(), b = r.querySelector(".line-btn").getBoundingClientRect(), m = r.querySelector(".mark-btn").getBoundingClientRect();
     return [k, b, m].every(x => x.bottom <= t.top + 3) && k.right <= b.left && b.right <= m.left + 1; })));
   await js(() => { document.getElementById("view-rec").scrollTop = 900; }); await look("record, further down", "record-script");
   check(name("record: switch and player stay in reach"), await js(() => { const s = document.getElementById("pane-sw").getBoundingClientRect(), p = document.getElementById("player").getBoundingClientRect(), v = document.getElementById("view-rec").getBoundingClientRect();
-    return Math.abs(s.top - v.top) < 2 && Math.abs(p.top - s.bottom) < 2; }));
+    return Math.abs(s.top - v.top) < 2 && Math.abs(p.bottom - v.bottom) < 2 && p.height > 60 && p.height < 130; }));
   await js(() => document.querySelectorAll("#script-rows .line-btn")[4].click()); await look("record, one line open", "record-line"); await page.keyboard.press("Escape");
   await js(() => document.querySelectorAll("#script-rows button.spk")[1].click()); await look("record, speaker menu", "record-speaker"); await page.keyboard.press("Escape");
-  await page.fill("#script-q", "천막"); await look("record, search", "record-search"); await page.fill("#script-q", "");
-  await toEnd("record script", "#view-rec", ".pane:first-child .pane-foot"); await look("record, end of script", "record-end"); await toTop("#view-rec");
+  await tap("#btn-script-find"); await page.fill("#script-q", "천막"); await look("record, search", "record-search"); await tap("#script-find-close");
+  await toEnd("record script", "#view-rec", "#player"); await look("record, end of script", "record-end"); await toTop("#view-rec");
   await tap("#btn-export"); await look("export menu", "record-export"); await js(() => document.querySelectorAll("#menu .mitem.sub")[1].click()); await look("export menu, one group", "record-export-group"); await page.keyboard.press("Escape");
   await tap("#pane-docs"); check(name("record: documents reachable"), await js(() => document.getElementById("tab-summary").getBoundingClientRect().height > 0 && document.getElementById("script-body").getBoundingClientRect().height === 0));
   await js(() => { document.getElementById("view-rec").scrollTop = document.querySelector(".rec-head").offsetHeight; }); await wait("#ai-ready", 12000);
   for (const t of ["summary", "minutes", "tasks", "ask", "quiz", "slides", "memo"]) {
     await tap("#tab-" + t); await look("tab " + t, "tab-" + t);
-    await toEnd("tab " + t, "#view-rec", t === "ask" ? ".askfoot" : t === "memo" ? "#memo" : t === "quiz" ? ".quizcard" : t === "slides" ? ".slidecard" : "#doc-foot"); await look("tab " + t + ", end", "tab-" + t + "-end");
+    await toEnd("tab " + t, "#view-rec", t === "ask" ? ".askfoot" : t === "memo" ? "#memo" : t === "quiz" ? ".quizcard" : t === "slides" ? ".slidecard" : "#doc-view > *, #people > *, #rewrite-box"); await look("tab " + t + ", end", "tab-" + t + "-end");
   }
-  await tap("#tab-summary"); await tap("#btn-doc-copy-more"); await look("copy menu", "record-copy"); await page.keyboard.press("Escape");
+  await tap("#tab-summary"); await tap("#btn-doc-opts"); await look("summary, settings open", "record-options"); await tap("#btn-doc-opts");
+  await tap("#btn-doc-more"); await look("document menu", "record-doc-menu"); await tap("#btn-doc-copy-more"); await look("copy menu", "record-copy"); await page.keyboard.press("Escape");
   await tap("#btn-rewrite"); await look("rewrite menu", "record-rewrite"); await page.keyboard.press("Escape");
   await js(() => document.querySelector("#doc-view .stamp").click()); await sleep(400);
   check(name("a time mark in the summary shows that line of the script"), await js(() => { const r = document.querySelector("#script-rows .srow.now"), b = r && r.getBoundingClientRect(); return !!b && b.height > 0 && b.top >= 0 && b.bottom <= document.querySelector(".rail").getBoundingClientRect().top; }));

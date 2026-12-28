@@ -1,7 +1,7 @@
 // 사람 목록·참석자 고르기와 휴지통 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1). 기록 파일은 직접 만들어 두고, 마이크는 흉내 낸다.
 // 이름과 글은 모두 지어낸 것이다. 쓰는 법: node uitest/run_people.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-people)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -107,7 +107,7 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
 
   // ---- 기록 화면
   check("record opens", await open(RID));
-  check("picker and the free text box", vis("rec-attend-add") && vis("rec-people") && $("rec-people").value === "" && chips("rec-attend").length === 0);
+  check("picker and the free text box", openPart(d, "btn-rec-info").contains($("rec-attend-add")) && vis("rec-attend-add") && vis("rec-people") && $("rec-people").value === "" && chips("rec-attend").length === 0);
   $("rec-attend-add").focus(); type("rec-attend-add", "하늘");
   check("type-ahead over the list, with a choice to add", JSON.stringify(opts("rec-attend")) === '["이하늘(초록상사)","‘하늘’ 새로 넣기"]' && $("rec-attend-add").getAttribute("aria-expanded") === "true", opts("rec-attend"));
   key($("rec-attend-add"), "Enter", { isComposing: true });

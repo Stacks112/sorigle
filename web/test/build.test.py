@@ -86,6 +86,10 @@ with tempfile.TemporaryDirectory() as d:
     check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,
           "일정 파일: 이 브라우저에만 있다고 알림")
 
+    check('<p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니' in html
+          and 'data-tip="저장 위치"' not in html, "브라우저 자료를 지우면 글도 지워진다는 알림은 ⓘ 뒤로 숨기지 않고 보임")
+    check("body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work" in html and html.count('id="player"') == 1, "안내 막대가 기록 화면의 재생 단추를 덮지 않게 비켜 놓음")
+
     # 묻기 판과 묶은 메뉴·창
     check(html.count('id="ask-panel"') == html.count('id="nav-ask"') == html.count('id="btn-make-new"') == html.count('id="nav-make"') == 1, "묻기 판과 새로 만들기 메뉴가 그대로 실림")
     note = html.split('id="run-stay">')[1].split("</span>")[0]
@@ -98,7 +102,7 @@ with tempfile.TemporaryDirectory() as d:
     check("body:has(> #web-work) .askp:not(.mini) .askp-foot" in html and "body:has(> .app.asking) #web-work" in html, "안내 막대가 묻기 판의 묻는 칸을 가리지 않음")
 
     # 클라우드 AI
-    check(v == "20261227g" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
+    check(v == "20261228d" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
     check(html.count('id="set-cloud"') == 1 and "키는 이 브라우저에만 저장돼요." in html and "녹음에는 브라우저 안의 AI를 쓰세요." in html and "키는 이 PC에만" not in html, "클라우드 AI: 설정과 알림의 말투")
     check('href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"' in html and 'type="password" id="cloud-key"' in html, "클라우드 AI: 키 만들기 주소와 가려진 입력 칸")
     check("generativelanguage" not in html and backend.count("cloud_base") == 1 and "generativelanguage.googleapis.com" in (out / "lib.js").read_text(encoding="utf-8"), "클라우드 AI: 보내는 곳은 lib.js 한 곳에서 정함")

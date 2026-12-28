@@ -4,7 +4,7 @@
 // 쓰는 법: node uitest/run_capture.js   (demo/index.html 을 먼저 새로 만든다)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, tipText } = require("./kit.js");
 const fs = require("fs"), path = require("path");
 const { execFileSync } = require("child_process");
 
@@ -186,9 +186,10 @@ const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < 
   w = await open("#recorder", x => fakeMedia(x, { display: true }));
   d = w.document;
   const src = v => { const r = d.querySelector('input[name="rec-src"][value="' + v + '"]'); r.checked = true; r.dispatchEvent(new w.Event("change", { bubbles: true })); };
-  check("getDisplayMedia: three choices shown, mic picked", vis("rec-src-wrap") && d.querySelectorAll('input[name="rec-src"]').length === 3 && d.querySelector('input[name="rec-src"]:checked').value === "mic" && !vis("rec-src-hint") && !vis("rec-src-tell"));
+  check("getDisplayMedia: three choices shown, mic picked", vis("rec-src-wrap") && d.querySelectorAll('input[name="rec-src"]').length === 3 && d.querySelector('input[name="rec-src"]:checked').value === "mic" && !vis("rec-src-must") && !vis("rec-src-tell"));
   src("screen");
-  check("screen picked: share hint and tell-others line", vis("rec-src-hint") && vis("rec-src-tell") && d.getElementById("rec-src-hint").textContent.includes("소리도 공유"));
+  check("screen picked: the one thing not to forget and the tell-others line", vis("rec-src-must") && vis("rec-src-tell") && d.getElementById("rec-src-must").textContent.includes("소리도 공유"));
+  check("how sharing works is behind the ⓘ", !vis("rec-src-hint") && /회의가 열린 곳을 고르고.*화면은 남기지 않고 소리만 녹음해요/.test(tipText(d, "rec-src-hint")), tipText(d, "rec-src-hint"));
 
   // 소리 없이 공유하면 시작하지 않는다
   w.__shareAudio = false;

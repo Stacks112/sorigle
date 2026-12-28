@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askall.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askall)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -163,8 +163,8 @@ function makeRecord(rid, title, script, duration, extra) {
   const last = asked[asked.length - 1][1];
   check("request carries the scope, no folder", JSON.stringify(last) === JSON.stringify({ q: "물은 몇 도에서 끓나요?", model: "gemma3:4b", scope: "none" }), last);
   check("while answering: no talk of searching records", await until(() => vis("askall-run") && d.querySelector("#askall-list .aska.live"), 8000) && !/기록에서/.test($("askall-status").textContent + items()[0].querySelector(".aska").textContent) && /기록 없이 답함/.test(items()[0].textContent));
-  check("answer with its label and a caution, no cites or sources", await until(() => items().length === 5 && !vis("askall-run"), 40000) && / · 기록 없이 답함$/.test(items()[0].querySelector(".askq").textContent) &&
-    items()[0].textContent.indexOf("PC 안의 작은 AI가 답한 글이라 틀릴 수 있어요.") > 0 && !items()[0].querySelector(".js-askall-cite, .js-askall-src, .stamp") && !/\[|기록 \d/.test(items()[0].textContent), items()[0].textContent);
+  check("answer with its label and a caution, no cites or sources", await until(() => items().length === 5 && !vis("askall-run"), 40000) && items()[0].querySelector(".askq .js-askall-free").textContent === " · 기록 없이 답함" &&
+    tipText(d, items()[0].querySelector(".askq .tip")) === "PC 안의 작은 AI가 답한 글이라 틀릴 수 있어요." && !items()[0].querySelector(".js-askall-cite, .js-askall-src, .stamp") && !/\[|기록 \d/.test(items()[0].textContent), items()[0].textContent);
   check("the other answers have no such label", items().slice(1).every(x => !x.querySelector(".js-askall-free")));
   check("the scope stays for the next question", $("askall-scope").value === "none");
   items()[0].querySelector(".js-askall-del").click();
