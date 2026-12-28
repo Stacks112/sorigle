@@ -4666,7 +4666,7 @@ def cloud_stt(job, sound):
     m, p = re.search(r"\(m=(gemini-[a-z0-9.\-]{1,60})\)", name), re.search(r"\(p=(\d)\)", name)
     CLOUD_STT_TRIAL.clear()
     CLOUD_STT_TRIAL.update({"model": m.group(1) if m else "", "prompt": p.group(1) if p else "", "smart": "(smart)" in name})
-    d = re.search(r"\(d=([0-9a-f]{4,40})\)", name)
+    d = re.search(r"\(d=(\d{8}-\d{6}-[0-9a-f]{6})\)", name)
     if d and CLOUD_STT_TRIAL["model"]:
         CLOUD_STT_TRIAL["draft"] = [(float(x.get("start") or 0), str(x.get("text") or "")) for x in load_record(d.group(1))["segments"]]
     log("cloud transcription trial:", json.dumps({k: (len(v) if k == "draft" else v) for k, v in CLOUD_STT_TRIAL.items()}))
