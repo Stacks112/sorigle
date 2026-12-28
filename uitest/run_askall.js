@@ -1,4 +1,5 @@
-// 모든 기록에 묻기(내 기록) 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama).
+// 여러 기록에 묻기의 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 내 기록의 표 위에 있던 칸이 하던 일을 이제 묻기 판이 한다:
+// 내 기록에서 고른 폴더를 따라가고, 표시와 출처로 기록에 가고, 앞의 답에 이어 묻고, 답 하나나 전부를 지운다.
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askall.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askall)
 const { JSDOM, VirtualConsole } = require("jsdom");
@@ -63,7 +64,7 @@ function makeRecord(rid, title, script, duration, extra) {
       w.fetch = (u, o = {}) => {
         const opts = { method: o.method || "GET", headers: o.headers };
         if (typeof o.body === "string") opts.body = o.body;
-        if (String(u).startsWith("/api/ask/") && o.method === "POST") asked.push([String(u), JSON.parse(o.body)]);
+        if (/^\/api\/ask(\/all)?$/.test(String(u)) && o.method === "POST") asked.push([String(u), JSON.parse(o.body)]);
         return fetch(new URL(u, base), opts);
       };
       answerSure(w, () => confirmAnswer);
@@ -77,43 +78,53 @@ function makeRecord(rid, title, script, duration, extra) {
   const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await fn()) return true; } catch (e) {} await sleep(100); } return false; };
 
   await until(() => w.sorigul, 3000);
-  const items = () => Array.from(d.querySelectorAll("#askall-list .askall-item"));
-  const submit = () => $("askall-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  const items = () => Array.from(d.querySelectorAll("#askp-items .askitem")), qOf = x => x.querySelector(".askq > span").textContent, asks = () => items().map(qOf);
+  const chip = () => $("askp-scope-text").textContent, note = () => $("askp-note").textContent, running = () => vis("askp-run"), rows = () => Array.from(d.querySelectorAll("#askp-list .chatrow"));
+  const submit = q => { if (q !== undefined) $("askp-q").value = q; $("askp-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); }, last = () => asked[asked.length - 1];
+  const idle = () => until(() => !running() && !$("btn-askp").disabled, 40000), done = n => until(() => items().length === n && !d.querySelector("#askp-items .live") && !running(), 40000);
+  const pick = async q => { if (!vis("askp-list")) $("askp-chats").click(); await until(() => rows().some(r => r.querySelector(".nm").textContent === q), 3000); rows().filter(r => r.querySelector(".nm").textContent === q)[0].querySelector(".pick").click(); await until(() => items().length, 3000); };
+  const folder = name => Array.from(d.querySelectorAll("#folder-list .pick")).filter(b => b.textContent.indexOf(name) >= 0)[0].click();
   w.sorigul.records();
-  check("panel sits above the list, folded to one line", await until(() => vis("askall-box") && d.querySelectorAll("#rec-rows tr").length === 3, 4000) && !vis("askall-body") &&
-    !!($("askall-box").compareDocumentPosition($("rec-table")) & w.Node.DOCUMENT_POSITION_FOLLOWING));
-  check("scope: all records, each folder, then no record at all", Array.from($("askall-scope").options).map(o => o.textContent).join("|") === "모든 기록|바깥일|기록 없이 그냥 묻기" && $("askall-scope").value === "");
-  check("earlier answers wait behind one link", await until(() => vis("btn-askall-toggle") && $("btn-askall-toggle").textContent === "지난 답 1개", 3000), $("btn-askall-toggle").textContent);
-  $("btn-askall-toggle").click();
-  check("the link opens the list", vis("askall-body") && items().length === 1 && $("btn-askall-toggle").getAttribute("aria-expanded") === "true");
-  check("a deleted record: greyed source and a dead cite", /없어진 회의 · 2026-01-01 · 지워진 기록/.test(items()[0].querySelector(".askall-src .gone").textContent) &&
+  check("no bar above the list any more: the table, and 묻기 on the left", await until(() => vis("rec-table") && d.querySelectorAll("#rec-rows tr").length === 3, 4000) && !$("askall-box") && vis("nav-ask"));
+  $("nav-ask").click();
+  check("the panel beside the list asks all records", vis("ask-panel") && vis("rec-table") && chip() === "모든 기록", chip());
+  $("askp-scope").click();
+  check("scope: this record, chosen ones, a folder, all, then no record at all", ["scope-record", "scope-ids", "scope-folder", "scope-person", "scope-all", "scope-none"].map(id => $(id) ? $(id).textContent : "").join("|") === "이 기록|고른 기록들|폴더|사람|모든 기록|기록 없이 그냥 묻기" && $("scope-all").getAttribute("aria-current") === "true",
+    Array.from(d.querySelectorAll("#menu .mitem")).map(b => b.outerHTML.slice(0, 120)));
+  $("scope-all").click();
+  check("nothing asked in this conversation yet, no older answer pushed in between", items().length === 0 && $("askp-title").textContent === "새 대화");
+  $("askp-chats").click();
+  check("earlier answers wait behind one button", await until(() => rows().length === 1, 3000) && rows()[0].querySelector(".nm").textContent === "예전 질문" && $("askp-chats").getAttribute("aria-expanded") === "true");
+  await pick("예전 질문");
+  check("a deleted record: greyed source and a dead cite", items().length === 1 && /없어진 회의 · 2026-01-01 · 지워진 기록/.test(items()[0].querySelector(".askall-src .gone").textContent) &&
     items()[0].querySelector(".js-askall-cite").disabled && !items()[0].querySelector(".js-askall-src"));
-  check("AI missing: the same setup guide as the question tab", await until(() => vis("askall-ai-install"), 9000) && !vis("askall-ai-wait") && !vis("askall-ai-off") &&
-    $("askall-ai-install").querySelector("h3").textContent === $("ai-install").querySelector("h3").textContent && !!$("askall-ai-install").querySelector(".js-ai-install"));
+  $("askp-new").click();
+  check("AI missing: the same setup guide as the document tabs", await until(() => vis("askp-ai-install"), 9000) && !vis("askp-ai-wait") && !vis("askp-ai-off") &&
+    $("askp-ai-install").querySelector("h3").textContent === $("ai-install").querySelector("h3").textContent && !!$("askp-ai-install").querySelector(".js-ai-install"));
   check("no id appears twice", (() => { const ids = Array.from(d.querySelectorAll("[id]")).map(e => e.id); return new Set(ids).size === ids.length; })());
-  $("askall-q").value = "견적서는 언제 보내나요?"; submit(); await sleep(200);
-  check("asking without AI sends nothing and keeps the question", asked.length === 0 && $("askall-q").value === "견적서는 언제 보내나요?");
+  submit("견적서는 언제 보내나요?"); await sleep(200);
+  check("asking without AI sends nothing and keeps the question", asked.length === 0 && $("askp-q").value === "견적서는 언제 보내나요?");
 
   procs.push(spawn(PY, [ROOT + "/stub/fake_ollama.py", String(OPORT), "gemma3:4b", "--slow"], { stdio: "ignore" }));
-  check("guide goes away once AI runs", await until(() => !vis("askall-ai-install") && !vis("askall-ai-off") && !vis("askall-ai-wait"), 20000));
-  $("askall-q").value = "   "; submit(); await sleep(150);
+  check("guide goes away once AI runs", await until(() => !vis("askp-ai-install") && !vis("askp-ai-off") && !vis("askp-ai-wait"), 20000) && await idle());
+  submit("   "); await sleep(150);
   check("an empty question does nothing", asked.length === 0);
 
   // 모든 기록에 묻기
-  $("askall-q").value = " 견적서는  언제 보내나요? "; submit();
-  check("request: question and model, no folder", asked.length === 1 && asked[0][0] === "/api/ask/all" && JSON.stringify(asked[0][1]) === JSON.stringify({ q: "견적서는 언제 보내나요?", model: "gemma3:4b" }), asked);
-  check("progress with a stop button", await until(() => vis("askall-run") && vis("btn-askall-cancel"), 5000) && $("askall-q").value === "" && $("btn-askall").disabled);
+  submit(" 견적서는  언제 보내나요? ");
+  check("request: question, model and a new conversation, no folder", await until(() => asked.length === 1, 3000) && asked[0][0] === "/api/ask/all" && JSON.stringify(asked[0][1]) === JSON.stringify({ q: "견적서는 언제 보내나요?", model: "gemma3:4b", chat: "new", pin: false }), asked);
+  check("progress with a stop button", await until(() => running() && vis("btn-askp-cancel"), 5000) && $("askp-q").value === "" && $("btn-askp").disabled);
   let live = false, status = false;
   const t0 = Date.now();
-  while (Date.now() - t0 < 40000 && items().length < 2 || d.querySelector("#askall-list .aska.live")) {
-    const l = d.querySelector("#askall-list .aska.live");
+  while (Date.now() - t0 < 40000 && (items().length < 1 || running())) {
+    const l = d.querySelector("#askp-items .aska.live");
     if (l && /견적서/.test(l.textContent) && !l.querySelector("button")) live = true;
-    if ($("askall-status").textContent === "답을 쓰는 중…") status = true;
-    if (Date.now() - t0 > 40000) break;
+    if ($("askp-status").textContent.indexOf("답을 쓰는 중…") === 0) status = true;
     await sleep(60);
   }
   check("the answer streams in as plain text", live && status);
-  check("newest answer first", await until(() => items().length === 2 && !vis("askall-run"), 6000) && /견적서는 언제 보내나요/.test(items()[0].querySelector(".askq").textContent) && /예전 질문/.test(items()[1].textContent));
+  check("answered in this conversation, the older one stays apart", await done(1) && asks()[0] === "견적서는 언제 보내나요?" && (await server("/api/ask/chats")).chats.length === 2, asks());
+  await until(() => items()[0].querySelectorAll(".js-askall-src").length > 0, 5000);
   const cites = () => Array.from(items()[0].querySelectorAll(".js-askall-cite"));
   const stored = (await server("/api/ask/all")).items[0], nOf = id => stored.sources.filter(s => s.rid === id)[0].n;
   const cite = id => cites().filter(b => b.textContent.indexOf("기록 " + nOf(id) + " ·") === 0)[0];
@@ -124,88 +135,87 @@ function makeRecord(rid, title, script, duration, extra) {
   const c1 = stored.a.match(new RegExp("\\[기록 " + nOf(R2) + " ([0-9:]+)\\]"))[1];
   cite(R2).click();
   check("a time cite opens that record at that time", await until(() => vis("view-rec") && $("rec-title").value === "바깥 회의" && $("audio").currentTime === 20, 5000), [c1, $("rec-title").value, $("audio").currentTime]);
-  w.sorigul.records(); await until(() => vis("askall-list") && items().length === 2, 3000);
+  w.sorigul.records(); await until(() => vis("view-records") && items().length === 1, 3000);
   cite(R3).click();
   check("a page cite opens the document at that page", await until(() => vis("view-rec") && $("rec-title").value === "견적 안내문" && !!d.querySelector('#script-rows .flash[data-page="2"], #script-rows .flash'), 5000));
-  w.sorigul.records(); await until(() => vis("askall-list") && items().length === 2, 3000);
+  w.sorigul.records(); await until(() => vis("view-records") && items().length === 1, 3000);
   Array.from(items()[0].querySelectorAll(".js-askall-src")).filter(b => /주간 회의/.test(b.textContent))[0].click();
-  check("a source opens its record", await until(() => vis("view-rec") && $("rec-title").value === "주간 회의", 5000));
+  check("a source opens its record", await until(() => vis("view-rec") && $("rec-title").value === "주간 회의", 5000) && chip() === "모든 기록");
 
-  // 폴더: 목록에서 고른 폴더를 따라간다
+  // 폴더: 범위를 직접 고르지 않은 새 대화는 목록에서 고른 폴더를 따라간다
   w.sorigul.records(); await until(() => vis("view-records"), 3000); await sleep(300);
-  Array.from(d.querySelectorAll("#folder-list .pick")).filter(b => /바깥일/.test(b.textContent))[0].click();
-  check("scope follows the folder of the list", $("askall-scope").value === "f:바깥일");
-  await until(() => !$("btn-askall").disabled, 5000);
-  $("askall-q").value = "견적서"; submit();
-  check("request carries the folder", asked.length === 2 && asked[1][1].folder === "바깥일", asked[1]);
-  check("folder answer cites only that folder", await until(() => items().length === 3 && !vis("askall-run"), 40000) && items()[0].querySelectorAll(".js-askall-src").length === 1 && /바깥일 폴더에서/.test(items()[0].textContent), items()[0].textContent);
+  folder("바깥일"); check("a conversation that has begun does not follow the folder", chip() === "모든 기록" && items().length === 1);
+  $("askp-new").click(); $("askp-scope").click(); $("scope-all").click(); Array.from(d.querySelectorAll("#fixed-filters .pick"))[0].click(); folder("바깥일");
+  check("neither does a scope chosen by hand", chip() === "모든 기록" && items().length === 0, chip());
+  w.sorigul.home(); $("askp-close").click(); await w.sorigul.openRecord(R1); $("ask-fab").click(); $("askp-close").click();      // 범위를 고르지 않은 상태로
+  w.sorigul.records(); await until(() => vis("view-records"), 3000);
+  Array.from(d.querySelectorAll("#fixed-filters .pick"))[0].click(); $("nav-ask").click();
+  check("opened again on the list: all records, not the record seen before", chip() === "모든 기록" && items().length === 0, chip());
+  folder("바깥일");
+  check("scope follows the folder of the list", chip() === "‘바깥일’ 폴더", chip());
+  await idle(); submit("견적서");
+  check("request carries the folder", await until(() => asked.length === 2, 3000) && asked[1][1].folder === "바깥일" && asked[1][1].chat === "new" && asked[1][1].pin === false, asked[1]);
+  check("folder answer cites only that folder", await done(1) && await until(() => items()[0].querySelectorAll(".js-askall-src").length === 1, 5000) && /바깥 회의/.test(items()[0].querySelector(".askall-src").textContent) && chip() === "‘바깥일’ 폴더", items()[0].textContent);
+  const pid = items()[0].getAttribute("data-id");
   Array.from(d.querySelectorAll("#fixed-filters .pick"))[0].click();
-  check("back to all records", $("askall-scope").value === "");
+  check("back to all records in the list: a conversation that has begun keeps its folder", chip() === "‘바깥일’ 폴더" && items().length === 1);
+  $("askp-new").click(); folder("바깥일"); Array.from(d.querySelectorAll("#fixed-filters .pick"))[0].click();
+  check("a new one follows again: all records", chip() === "모든 기록", chip());
 
   // 그만하기
-  $("askall-q").value = "견적서"; submit();
-  await until(() => vis("askall-run") && $("askall-status").textContent === "답을 쓰는 중…", 8000);
-  check("clear is off while answering", $("btn-askall-clear").disabled);
-  $("btn-askall-cancel").click();
-  check("stop keeps the list as it was", await until(() => !vis("askall-run") && items().length === 3 && !$("btn-askall").disabled, 8000), items().length);
+  await idle(); submit("견적서");
+  await until(() => running() && $("askp-status").textContent.indexOf("답을 쓰는 중…") === 0, 8000);
+  $("btn-askp-cancel").click();
+  check("stop keeps the answers as they were", await until(() => !running() && items().length === 0 && !$("btn-askp").disabled, 8000) && (await server("/api/ask/all")).items.length === 3, items().length);
 
-  // 다른 화면에 있는 동안 끝나면 알린다
-  $("askall-q").value = "견적서"; submit(); await sleep(300);
-  w.sorigul.home();
-  check("done while on another screen: a toast with a way back", await until(() => /모든 기록에 물어본 질문에 답했어요/.test($("toast-text").textContent), 40000));
+  // 닫아 둔 동안 끝나면 알린다
+  submit("견적서"); await sleep(300);
+  $("askp-close").click(); w.sorigul.home();
+  check("done while the panel is closed: a toast with a way back", await until(() => /질문에 답했어요/.test($("toast-text").textContent) && vis("toast-btn"), 40000));
   $("toast-btn").click();
-  check("the way back shows the answer", await until(() => vis("askall-list") && items().length === 4, 4000), items().length);
+  check("the way back shows the answer", await until(() => vis("ask-panel") && items().length === 1 && asks()[0] === "견적서" && chip() === "모든 기록", 4000), [asks(), chip()]);
 
   // 기록 없이 묻기
-  $("askall-scope").value = "none"; $("askall-scope").dispatchEvent(new w.Event("change", { bubbles: true }));
-  check("no-record scope explains itself", /기록을 읽지 않고/.test($("askall-note").textContent), $("askall-note").textContent);
-  $("askall-q").value = "물은 몇 도에서 끓나요?"; submit();
-  const last = asked[asked.length - 1][1];
-  check("request carries the scope, no folder", JSON.stringify(last) === JSON.stringify({ q: "물은 몇 도에서 끓나요?", model: "gemma3:4b", scope: "none" }), last);
-  check("while answering: no talk of searching records", await until(() => vis("askall-run") && d.querySelector("#askall-list .aska.live"), 8000) && !/기록에서/.test($("askall-status").textContent + items()[0].querySelector(".aska").textContent) && /기록 없이 답함/.test(items()[0].textContent));
-  check("answer with its label and a caution, no cites or sources", await until(() => items().length === 5 && !vis("askall-run"), 40000) && items()[0].querySelector(".askq .js-askall-free").textContent === " · 기록 없이 답함" &&
-    tipText(d, items()[0].querySelector(".askq .tip")) === "PC 안의 작은 AI가 답한 글이라 틀릴 수 있어요." && !items()[0].querySelector(".js-askall-cite, .js-askall-src, .stamp") && !/\[|기록 \d/.test(items()[0].textContent), items()[0].textContent);
-  check("the other answers have no such label", items().slice(1).every(x => !x.querySelector(".js-askall-free")));
-  check("the scope stays for the next question", $("askall-scope").value === "none");
-  items()[0].querySelector(".js-askall-del").click();
-  await until(() => items().length === 4, 3000);
+  $("askp-new").click(); $("askp-scope").click(); $("scope-none").click();
+  check("no-record scope explains itself", /기록을 읽지 않고/.test(tipText(d, "askp-tip")) && chip() === "기록 없이" && $("askp-empty-note").textContent === "무엇이든 물어보세요." && !vis("askp-starts"), $("askp-tip").textContent);
+  await idle(); submit("물은 몇 도에서 끓나요?");
+  check("request carries the scope, no folder", await until(() => last()[1].q === "물은 몇 도에서 끓나요?", 3000) && JSON.stringify(last()[1]) === JSON.stringify({ q: "물은 몇 도에서 끓나요?", model: "gemma3:4b", chat: "new", pin: true, scope: "none" }), last());
+  check("while answering: no talk of searching records", await until(() => running() && d.querySelector("#askp-items .aska.live"), 8000) && !/기록에서|관련된 곳/.test($("askp-status").textContent + items()[0].querySelector(".aska").textContent) && chip() === "기록 없이");
+  check("answered with a caution, no cites or sources", await done(1) && await idle() && /틀릴 수 있어요/.test(tipText(d, "askp-tip")) && !items()[0].querySelector(".js-askall-cite, .js-askall-src, .stamp") && !/\[|기록 \d/.test(items()[0].textContent), items()[0].textContent);
+  check("the scope stays for the next question", chip() === "기록 없이");
+  $("askp-scope").click(); $("scope-all").click(); await idle(); submit("견적서는요?");
+  check("where the scope changes inside a conversation, it says so", await done(2) && await idle() && !!items()[1].querySelector(".askp-where") && items()[1].querySelector(".askp-where").textContent === "모든 기록에서", items().map(x => x.textContent));
+  $("askp-more").click(); $("chat-delete").click(); await until(() => items().length === 0, 3000);
 
   // 이어서 묻기
-  const threads = () => Array.from(d.querySelectorAll("#askall-list .askthread")).map(t => Array.from(t.querySelectorAll(".askall-item")).map(x => x.getAttribute("data-id")));
-  const bar = () => vis("askall-after") ? $("askall-after").firstChild.textContent : "";
-  check("answers asked apart stand apart", threads().length === 4 && threads().every(t => t.length === 1) && !d.querySelector("#askall-list .askfollow"), threads());
-  const parent = items().filter(x => /바깥일 폴더에서/.test(x.textContent))[0], pid = parent.getAttribute("data-id");
-  parent.querySelector(".js-ask-more").click();
-  check("이어서 묻기: says so, takes the scope of that answer", bar() === "앞의 답에 이어서 묻는 중 · “견적서”" && $("askall-scope").value === "f:바깥일" && d.activeElement === $("askall-q"), [bar(), $("askall-scope").value]);
-  $("btn-askall-toggle").click();
-  check("the state stays in sight when the list is folded", !vis("askall-body") && vis("askall-after"));
-  $("askall-q").value = "그럼 그건 누가 하기로 했어?"; submit();
-  const fbody = asked[asked.length - 1][1];
-  check("follow-up request carries after", JSON.stringify(fbody) === JSON.stringify({ q: "그럼 그건 누가 하기로 했어?", model: "gemma3:4b", folder: "바깥일", after: pid }), fbody);
-  check("it is answered inside its thread, on top", await until(() => { const t = d.querySelector("#askall-list .askthread"); return t.querySelectorAll(".askall-item").length === 2 && t.querySelector(".askall-item").getAttribute("data-id") === pid && !!t.querySelector(".askfollow .aska.live"); }, 8000));
-  check("done: grouped, first question first", await until(() => items().length === 5 && !vis("askall-run") && threads().length === 4 && threads()[0].length === 2 && threads()[0][0] === pid, 40000), threads());
-  const fid = threads()[0][1], fsaved = (await server("/api/ask/all")).items[0];
-  check("the source of the earlier answer was read again", fsaved.id === fid && fsaved.after === pid && fsaved.thread === pid && fsaved.sources.length === 1 && fsaved.sources[0].rid === R2, fsaved);
+  const chats = (await server("/api/ask/chats")).chats, fchat = chats.filter(c => c.scope.kind === "folder")[0];
+  check("answers asked apart stand apart", chats.length === 4 && chats.every(c => c.count === 1), chats);
+  $("askp-chats").click(); await until(() => rows().length === 4, 3000);
+  rows().filter(r => r.getAttribute("data-id") === fchat.id)[0].querySelector(".pick").click(); await until(() => items().length === 1, 3000);
+  check("an earlier conversation comes back with its scope", chip() === "‘바깥일’ 폴더" && items()[0].getAttribute("data-id") === pid, chip());
+  await idle(); submit("그럼 그건 누가 하기로 했어?");
+  check("follow-up request carries after", await until(() => last()[1].after, 3000) && JSON.stringify(last()[1]) === JSON.stringify({ q: "그럼 그건 누가 하기로 했어?", model: "gemma3:4b", chat: fchat.id, pin: false, after: pid, folder: "바깥일" }), last()[1]);
+  check("it is answered below the first question", await until(() => items().length === 2 && items()[0].getAttribute("data-id") === pid && !!items()[1].querySelector(".aska.live"), 8000));
+  check("done: first question first", await done(2) && await idle() && asks().join("|") === "견적서|그럼 그건 누가 하기로 했어?", asks());
+  const fid = items()[1].getAttribute("data-id"), fsaved = (await server("/api/ask/all")).items.filter(x => x.id === fid)[0];
+  check("the source of the earlier answer was read again", fsaved.after === pid && fsaved.thread === pid && fsaved.sources.length === 1 && fsaved.sources[0].rid === R2, fsaved);
   const log = (await (await fetch("http://127.0.0.1:" + OPORT + "/__log")).json()).filter(x => x.follow).pop();
   check("the earlier turn reached the model without its cites", !!log && log.turns.length === 2 && log.turns[0] === "견적서" && !/\[기록/.test(log.turns[1]), log);
-  check("the next question would continue the new answer", /그럼 그건 누가/.test(bar()), bar());
-  items()[0].querySelector(".js-askall-del").click();
-  check("deleting the first question leaves the follow-up standing", await until(() => items().length === 4 && threads()[0].length === 1 && threads()[0][0] === fid && !d.querySelector("#askall-list .askfollow"), 3000) && /그럼 그건 누가/.test(bar()), threads());
-  $("btn-askall-fresh").click();
-  check("새로 묻기 ends it", !vis("askall-after") && d.activeElement === $("askall-q"));
-  $("askall-q").blur();          // 진짜 브라우저에서는 다음 단추를 누를 때 초점이 옮겨 간다
+  items()[0].querySelector(".js-ask-more").click();
+  check("이어서 묻기 on the first answer: says so", vis("askp-after") && $("askp-after").firstChild.textContent === "앞의 답에 이어서 묻는 중 · “견적서”" && d.activeElement === $("askp-q"));
+  items()[0].querySelector(".js-askp-del").click();
+  check("deleting the first question leaves the follow-up standing, and ends that state", await until(() => items().length === 1 && items()[0].getAttribute("data-id") === fid && !vis("askp-after"), 3000) && !items()[0].querySelector(".askp-from"), asks());
 
   // 지우기
-  items()[0].querySelector(".js-askall-del").click();
-  check("× removes one answer", await until(() => items().length === 3, 3000) && (await server("/api/ask/all")).items.length === 3);
-  confirmAnswer = false; $("btn-askall-clear").click(); await sleep(250);
-  check("clear asks first", items().length === 3);
-  confirmAnswer = true; $("btn-askall-clear").click();
-  check("clear empties the list", await until(() => items().length === 0, 3000) && (await server("/api/ask/all")).items.length === 0 && !vis("btn-askall-clear"));
-  $("btn-askall-toggle").click();
-  check("folds back to one line", !vis("askall-body") && !vis("btn-askall-toggle"));
-  $("askall-q").focus();
-  check("focus on the question opens it", vis("askall-body"));
+  const before = (await server("/api/ask/all")).items.length;
+  items()[0].querySelector(".js-askp-del").click();
+  check("× removes one answer", await until(() => items().length === 0, 3000) && (await server("/api/ask/all")).items.length === before - 1);
+  confirmAnswer = false; $("askp-more").click(); $("ask-clear-all").click(); await sleep(250);
+  check("clear asks first", (await server("/api/ask/all")).items.length === before - 1);
+  confirmAnswer = true; $("askp-more").click(); $("ask-clear-all").click();
+  check("clear empties it all", await until(async () => (await server("/api/ask/all")).items.length === 0, 3000) && await until(() => $("askp-more").disabled, 3000) && items().length === 0);
+  $("askp-chats").click();
+  check("and says that there is no conversation", await until(() => /아직 나눈 대화가 없어요/.test($("askp-list").textContent), 3000));
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");

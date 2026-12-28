@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """기록 목록 시험: 바뀌지 않은 기록은 다시 읽지 않고(메모리에 추려 둔 것을 쓴다), 고치기·지우기·되살리기·녹음이 없어진 것·다른 곳에서 바뀐 파일은
-바로 목록에 나타나야 한다.
+바로 목록에 나타나야 한다. 제목 아래에 보이는 자주 나온 낱말(words)을 세는 법도 여기서 본다 (화면의 것과 같은지는 uitest/run_places.js).
 
 시험에 쓰는 글은 모두 지어낸 것이다.
 쓰는 법: venv/bin/python -I t/test_list_cache.py   (끝에 "RESULT: n passed, m failed")
@@ -165,6 +165,45 @@ class List(unittest.TestCase):
         t2 = time.time() - t
         print("150 large records: first %.0f ms, again %.0f ms" % (t1 * 1000, t2 * 1000))
         self.assertLess(t2, t1 / 2)
+
+
+class Words(unittest.TestCase):
+    """목록의 줄에 보이는 자주 나온 낱말: 세 번 넘게 나온 것을 많이 나온 차례로 여섯까지. 셋이 안 되면 비운다(화면은 글의 첫머리를 보인다)."""
+
+    def words(self, script, **extra):
+        return s.brief_words(s.rec_defaults(dict({"id": A, "script": script, "lang": "ko"}, **extra)) or dict({"id": A, "script": script, "lang": "ko"}, **extra))
+
+    def test_counts_words_without_their_endings(self):
+        text = ("[00:00] 화분은 창가에 두고 받침도 샀어요. 화분이 무거워요.\n\n[00:10] 화분을 옮기고 받침을 닦고 창가에서 물뿌리개로 물을 줬어요.\n\n"
+                "[00:20] 받침과 물뿌리개는 창고에 있어요. 물뿌리개가 창가까지 닿아요. 화분들도 봐 주세요.")
+        self.assertEqual(self.words(text), ["화분", "창가", "받침", "물뿌리개"])      # 화분 넷, 나머지는 셋씩: 같으면 먼저 나온 것부터
+
+    def test_too_few_or_none(self):
+        self.assertEqual(self.words("[00:00] 화분 화분 화분 받침 받침 받침"), [])        # 둘뿐이면 비운다
+        self.assertEqual(self.words(""), [])
+        self.assertEqual(self.words(None), [])
+
+    def test_at_most_six_and_common_words_are_left_out(self):
+        names = ["화분", "받침", "창가", "흙", "모종삽", "이름표", "물뿌리개", "진열대", "장터"]
+        text = " ".join(" ".join([w] * (12 - i)) for i, w in enumerate(names)) + " 그리고 그리고 그리고 그리고 오늘 오늘 오늘 123 123 123"
+        self.assertEqual(self.words(text), ["화분", "받침", "창가", "모종삽", "이름표", "물뿌리개"])   # 한 글자(흙), 흔한 말, 숫자는 뺀다
+
+    def test_people_are_not_words(self):
+        text = "\n\n".join("[00:%02d] 이하늘: 화분과 받침을 창가에 두고 이하늘님이 이름표를 붙여요. 참석자 2 말대로요." % i for i in range(4))
+        self.assertEqual(self.words(text, spk_names={"1": "이하늘"}, segments=[{"start": 0, "end": 1, "text": "가", "spk": 1}]), ["화분", "받침", "창가", "이름표"])
+
+    def test_other_languages_have_no_list_of_common_words(self):
+        text = "pot pot pot tray tray tray label label label"
+        self.assertEqual(self.words(text, lang="en"), ["pot", "tray", "label"])
+        self.assertEqual(self.words(text, lang="de"), [])
+
+    def test_in_the_list(self):
+        shutil.rmtree(s.RECORDS_DIR, ignore_errors=True)
+        write_record(A, "가", "[00:00] " + "화분 받침 창가 " * 3)
+        self.assertEqual(s.list_records()[0]["words"], ["화분", "받침", "창가"])
+        s.update_record(A, lambda r: r.update(script="[00:00] 짧은 글이에요."))
+        got = s.list_records()[0]
+        self.assertEqual((got["words"], got["preview"]), ([], "짧은 글이에요."))
 
 
 if __name__ == "__main__":

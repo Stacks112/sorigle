@@ -2,7 +2,7 @@
 // 직접 고친 제목, ⋯ 메뉴의 'AI로 제목 짓기'. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_title.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-title)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure, openPart, tipText } = require("./kit.js");
+const { answerSure, openInfo, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -93,8 +93,8 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
   // 첫 요약
   await w.sorigul.openRecord(RID);
   check("AI ready", await until(() => vis("ai-ready"), 15000));
-  const info = () => openPart(d, "btn-rec-info"), dot = () => $("btn-rec-info").classList.contains("on");
-  info(); check("before a summary: no note, no dot on the details button", $("rec-title").value === "화분 회의" && vis("rec-date") && !vis("title-note") && !dot());
+  const info = () => openInfo(d), dot = () => $("btn-rec-more").classList.contains("on");
+  info(); check("before a summary: no note, no dot on the ⋯ button", $("rec-title").value === "화분 회의" && vis("rec-date") && !vis("title-note") && !dot());
   $("btn-rec-more").click();
   check("menu item is there but disabled without a summary", vis("menu") && $("btn-ai-title") && $("btn-ai-title").disabled && $("btn-ai-title").textContent === "AI로 제목 짓기");
   $("btn-rec-more").click();
@@ -104,7 +104,7 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
   $("tab-summary").click();
   $("btn-make").click();       // 저장을 기다리지 않고 바로 누른다
   check("title changes after the first summary", await until(() => $("rec-title").value === AI_TITLE, 15000), $("rec-title").value);
-  check("a dot on the details button", dot() && /살펴볼 것/.test($("btn-rec-info").getAttribute("aria-label")));
+  check("a dot on the ⋯ button", dot() && /살펴볼 것/.test($("btn-rec-more").getAttribute("aria-label")));
   info(); check("note with the way back", vis("title-note") && /AI가 지은 제목이에요/.test($("title-note").textContent) && $("btn-title-undo").textContent === "원래 제목으로" && $("btn-title-undo").title === "화분 회의");
   check("summary shown, window title follows", /견적/.test($("doc-view").textContent) && d.title === AI_TITLE + " · 소리글");
   check("no odd status text while naming", statuses.length > 0 && !statuses.some(t => /undefined|\/1\)/.test(t)), statuses);

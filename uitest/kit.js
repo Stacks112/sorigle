@@ -42,6 +42,18 @@ function openPart(d, btnId) {
   if (b.getAttribute("aria-expanded") !== "true") b.click();
   return d.getElementById(b.getAttribute("aria-controls"));
 }
+// 기록 화면의 ⋯ 메뉴에서 한 줄을 찾아 돌려준다 (없으면 null). 메뉴는 연 채로 둔다
+function recMenu(d, id) {
+  const b = d.getElementById("btn-rec-more"), m = d.getElementById("menu");
+  if (m.classList.contains("hidden") || b.getAttribute("aria-expanded") !== "true") b.click();
+  return d.getElementById(id);
+}
+// 기록 정보 판: ⋯ 메뉴의 ‘기록 정보’로 연다. 연 판을 돌려준다
+function openInfo(d) {
+  const box = d.getElementById("rec-info");
+  if (box.classList.contains("hidden")) recMenu(d, "btn-rec-info").click();
+  return box;
+}
 // ⓘ 안의 설명: 바로 앞의 단추를 눌러 뜬 글을 돌려주고 다시 닫는다. 단추가 없거나 감춰져 있거나 눌러도 뜨지 않으면 ""
 function tipText(d, box) {
   if (typeof box === "string") box = d.getElementById(box);
@@ -137,4 +149,4 @@ async function start(name, env, ai) {
   return S;
 }
 
-module.exports = { ROOT, sleep, until, wav, check, start, answerSure, openPart, tipText };
+module.exports = { ROOT, sleep, until, wav, check, start, answerSure, openPart, recMenu, openInfo, tipText };

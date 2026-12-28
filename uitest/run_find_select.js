@@ -108,7 +108,7 @@ function unzip(b) {
   await until(() => w.sorigul, 3000);
   w.sorigul.records();
   check("list: first page of 28", await until(() => rows().length === 20 && $("page-text").textContent === "1 / 2", 4000) && ids()[0] === LIVE);
-  check("nothing extra shown before searching or filtering", !vis("find-note") && !vis("flt-chips") && !vis("selbar") && !vis("flt-days") && vis("btn-select"));
+  check("nothing extra shown before searching or filtering", !vis("find-note") && !vis("flt-chips") && !vis("selbar") && !vis("flt-days") && !vis("filterbar") && vis("btn-filter") && $("btn-filter").getAttribute("aria-expanded") === "false" && !$("btn-filter").classList.contains("on"));
 
   // ================================================================ 찾기
   type("rec-q", "받");
@@ -175,8 +175,12 @@ function unzip(b) {
   $("btn-back").click(); await until(() => vis("view-records"), 2000);
   type("rec-q", "");
 
-  // ================================================================ 골라 보기
+  // ================================================================ 골라 보기: ‘필터’ 단추가 고르는 칸들을 여닫는다
+  $("btn-filter").click();
+  check("filter button: shows the choices", vis("filterbar") && ["flt-when", "flt-kind", "flt-sum"].every(vis) && $("btn-filter").getAttribute("aria-expanded") === "true" && !$("btn-filter").classList.contains("on"));
   pick("flt-when", "today");
+  check("filter button: a dot while a condition is on, also with the choices folded", $("btn-filter").classList.contains("on") && ($("btn-filter").click(), !vis("filterbar") && $("btn-filter").classList.contains("on")) && /켜/.test($("btn-filter").getAttribute("aria-label") || $("btn-filter").title) && vis("flt-chips"), [$("btn-filter").className, $("btn-filter").getAttribute("aria-label"), $("btn-filter").title]);
+  $("btn-filter").click();
   check("filter: today", same(ids(), [LIVE]) && same(chips(), ["오늘"]) && $("find-note").textContent === "조건에 맞는 기록 1개", [ids(), chips()]);
   pick("flt-when", "week");
   check("filter: this week starts on Sunday like the calendar", same(ids(), [LIVE, WEEK]) && same(chips(), ["이번 주"]), ids());
@@ -210,12 +214,12 @@ function unzip(b) {
   check("filter: days the wrong way round still work", same(ids(), [LIVE, WEEK, DOC]) && same(chips(), ["12월 3일 ~ 12월 20일"]), chips());
   pick("flt-from", ""); pick("flt-to", "2025-12-31");
   check("filter: another year is named", same(ids(), [OLD]) && same(chips(), ["2025년 12월 31일까지"]), chips());
-  $("vw-cal").click();
+  $("nav-cal").click();
   check("calendar follows the filters", d.querySelectorAll("#cal-grid .cal-n").length === 0 && $("cal-day-note").textContent === "이 달에는 조건에 맞는 기록이 없어요.", $("cal-day-note").textContent);
-  $("vw-list").click();
+  $("nav-records").click();
   folderPick("휴지통");
-  check("trash: no filters, no select button", !row(OLD) || !vis("rec-table"));
-  check("trash hides the filter row by style", /\.rmain\.trash \.filterbar[^{]*#btn-select \{ display: none; \}/.test(d.querySelector("style").textContent) && $("view-records").querySelector(".rmain").classList.contains("trash"));
+  check("trash: no records table to tick in", !row(OLD) || !vis("rec-table"));
+  check("trash hides the filter button and its row by style", $("view-records").querySelector(".rmain").classList.contains("trash") && ["btn-filter", "filterbar"].every(id => w.getComputedStyle($(id)).display === "none"), ["btn-filter", "filterbar"].map(id => w.getComputedStyle($(id)).display));
   folderPick("전체");
   $("nav-home").click(); $("btn-all-records").click();
   check("'모두 보기' on the home screen starts without conditions", await until(() => vis("view-records") && rows().length === 20 && !vis("flt-chips"), 3000));
@@ -223,30 +227,37 @@ function unzip(b) {
 
   // ================================================================ 여러 기록 고르기
   const box = id => row(id).querySelector("input.selbox"), on = () => rows().filter(r => r.classList.contains("sel")).map(r => r.getAttribute("data-id"));
-  $("btn-select").click();
-  check("select: checkboxes instead of stars, nothing chosen, buttons off", vis("selbar") && rows().every(r => r.querySelector("input.selbox") && !r.querySelector(".star-btn")) && $("sel-count").textContent === "기록을 골라 주세요" &&
-    ["sel-folder", "sel-star", "sel-zip", "sel-trash"].every(id => $(id).disabled) && $("btn-select").getAttribute("aria-pressed") === "true");
-  row(WEEK).click();
-  check("select: clicking a row chooses it, does not open it", vis("view-records") && box(WEEK).checked && same(on(), [WEEK]) && $("sel-count").textContent === "기록 1개를 골랐어요" && !$("sel-zip").disabled, $("sel-count").textContent);
+  const wide = $("sel-page");
+  check("select: a checkbox in the first column of every row, none ticked, no bar", rows().length === 20 && rows().every(r => r.firstElementChild.classList.contains("ck") && r.firstElementChild.querySelector("input.selbox") && r.querySelector(".star-btn")) && on().length === 0 && !vis("selbar") && wide.closest("th") === d.querySelector("#rec-table thead th") && !wide.checked);
   box(WEEK).click();
-  check("select: the checkbox itself works and can be undone", !box(WEEK).checked && on().length === 0);
+  check("select: ticking a box chooses the record, does not open it, and brings the bar above the table", vis("view-records") && box(WEEK).checked && same(on(), [WEEK]) && vis("selbar") && !!($("selbar").compareDocumentPosition($("rec-table")) & w.Node.DOCUMENT_POSITION_FOLLOWING) && $("sel-count").textContent === "1개 선택됨", $("sel-count").textContent);
+  check("select: the bar has a named picture button for each thing to do, and ✕", ["sel-zip", "sel-folder", "sel-star", "sel-make", "sel-trash", "sel-close"].every(id => vis(id) && !$(id).disabled && $(id).getAttribute("aria-label") && $(id).title && $(id).querySelector("svg") && !$(id).textContent.trim()), ["sel-zip", "sel-folder", "sel-star", "sel-make", "sel-trash", "sel-close"].map(id => $(id) && $(id).getAttribute("aria-label")));
+  check("select: the box at the top shows that some are chosen", !wide.checked && wide.indeterminate);
+  box(WEEK).click();
+  check("select: unticking the last one puts the bar away", !box(WEEK).checked && on().length === 0 && !vis("selbar") && !wide.indeterminate);
+  wide.click();
+  check("select: the box at the top takes every record on this page", $("sel-count").textContent === "20개 선택됨" && on().length === 20 && wide.checked && !wide.indeterminate, $("sel-count").textContent);
+  wide.click(); check("select: and lets them all go", on().length === 0 && !vis("selbar") && !wide.checked);
+  box(WEEK).click(); row(WEEK).querySelector(".ttl b").click();
+  check("select: a click on the row still opens the record", await until(() => vis("view-rec") && $("rec-title").value === "주간 모임", 4000)); $("btn-back").click(); await until(() => vis("view-records") && rows().length === 20, 3000);
+  check("select: nothing chosen after coming back", on().length === 0 && !vis("selbar"));
   const list = ids();
-  box(list[2]).click(); click(row(list[6]), { shiftKey: true });
-  check("select: Shift-click takes the range", same(on(), list.slice(2, 7)) && $("sel-count").textContent === "기록 5개를 골랐어요", on());
-  click(row(list[0]), { shiftKey: true });
+  box(list[2]).click(); click(box(list[6]), { shiftKey: true });
+  check("select: Shift-click takes the range", same(on(), list.slice(2, 7)) && $("sel-count").textContent === "5개 선택됨", on());
+  click(box(list[0]), { shiftKey: true });
   check("select: Shift-click upwards from the same start", same(on(), list.slice(0, 7)), on());
-  box(list[1]).click(); click(row(list[3]), { shiftKey: true });
+  box(list[1]).click(); click(box(list[3]), { shiftKey: true });
   check("select: a range started by unchecking unchecks", same(on(), [list[0]].concat(list.slice(4, 7))), on());
   $("sel-all").click();
-  check("select all: the whole list, not only this page", $("sel-count").textContent === "기록 28개를 골랐어요" && $("sel-all").textContent === "모두 빼기" && ($("page-next").click(), on().length === 8), $("sel-count").textContent);
+  check("select all: the whole list, not only this page", $("sel-count").textContent === "28개 선택됨" && $("sel-all").textContent === "모두 빼기" && ($("page-next").click(), on().length === 8), $("sel-count").textContent);
   $("sel-all").click();
-  check("select none", $("sel-count").textContent === "기록을 골라 주세요" && on().length === 0);
-  pick("flt-when", "month"); await search("받침"); $("sel-all").click();
-  check("select all on a filtered list takes only what is shown", $("sel-count").textContent === "기록 2개를 골랐어요" && same(on(), [LIVE, WEEK]) && row(LIVE).querySelector("div.hit") && !row(LIVE).querySelector("button.hit"), $("sel-count").textContent);
+  check("select none", !vis("selbar") && on().length === 0);
+  pick("flt-when", "month"); await search("받침"); box(WEEK).click(); $("sel-all").click();
+  check("select all on a filtered list takes only what is shown", $("sel-count").textContent === "2개 선택됨" && same(on(), [LIVE, WEEK]) && !!row(LIVE).querySelector(".hit"), $("sel-count").textContent);
   type("rec-q", "");
-  check("widening the list keeps the choice", $("sel-count").textContent === "기록 2개를 골랐어요" && rows().length === 3);
+  check("widening the list keeps the choice", $("sel-count").textContent === "2개 선택됨" && rows().length === 3);
   pick("flt-kind", "live");
-  check("what is not in the list is not touched", $("sel-count").textContent === "기록 1개를 골랐어요");
+  check("what is not in the list is not touched", $("sel-count").textContent === "1개 선택됨");
   pick("flt-kind", "");
 
   // ---- 키보드
@@ -254,16 +265,17 @@ function unzip(b) {
   key(d.activeElement, "Escape");
   check("Escape closes the menu first", !vis("menu") && vis("selbar"));
   key(d.body, "Escape");
-  check("Escape leaves the selection mode", !vis("selbar") && rows().every(r => r.querySelector(".star-btn") && !r.querySelector(".selbox")) && d.activeElement === $("btn-select") && $("btn-select").getAttribute("aria-pressed") === "false");
-  $("btn-select").click();
-  check("opening it again starts empty", on().length === 0 && $("sel-count").textContent === "기록을 골라 주세요");
+  check("Escape lets go of all of them", !vis("selbar") && on().length === 0 && rows().every(r => !r.querySelector(".selbox").checked) && d.activeElement === wide);
+  box(LIVE).click(); $("sel-close").click();
+  check("so does ✕; choosing again starts from nothing", !vis("selbar") && on().length === 0 && d.activeElement === wide && (box(WEEK).click(), $("sel-count").textContent === "1개 선택됨"));
 
   // ---- 중요 표시
   $("sel-all").click();
-  check("star button turns stars on when any is off", $("sel-star").textContent === "중요 표시", $("sel-star").textContent);
+  const starName = () => $("sel-star").getAttribute("aria-label");
+  check("star button turns stars on when any is off", starName() === "중요 표시" && $("sel-star").getAttribute("aria-pressed") === "false", starName());
   calls.length = 0; $("sel-star").click();
   check("star: all at once in one request", await until(async () => (await rec(LIVE)).star && (await rec(DOC)).star, 3000) && calls.filter(c => c.m === "POST").length === 1 && same(JSON.parse(calls.find(c => c.m === "POST").body), { action: "star", star: true, ids: [LIVE, WEEK, DOC] }), calls.filter(c => c.m === "POST"));
-  check("star: says so, choice kept, button turns around", await until(() => toast() === "기록 3개에 중요 표시를 했어요." && $("sel-star").textContent === "중요 표시 끄기" && !$("sel-star").disabled, 3000) && $("sel-count").textContent === "기록 3개를 골랐어요", [toast(), $("sel-star").textContent]);
+  check("star: says so, choice kept, button turns around", await until(() => toast() === "기록 3개에 중요 표시를 했어요." && starName() === "중요 표시 끄기" && $("sel-star").getAttribute("aria-pressed") === "true" && !$("sel-star").disabled, 3000) && $("sel-count").textContent === "3개 선택됨", [toast(), starName()]);
   box(DOC).click(); $("sel-star").click();
   check("unstar", await until(async () => !(await rec(LIVE)).star && !(await rec(WEEK)).star && (await rec(DOC)).star, 3000) && await until(() => /중요 표시를 껐어요/.test(toast()) && !$("sel-star").disabled, 2000));
 
@@ -288,7 +300,7 @@ function unzip(b) {
   const files = unzip(bytes);
   check("zip: the texts are in it", same(Object.keys(files), ["2026-12-16 녹음_스크립트.txt", "주간 모임_스크립트.txt", "주간 모임_요약.txt", "주간 모임_회의록.txt", "주간 모임_할 일.txt", "온실 안내_본문.txt", "온실 안내_요약.txt"]) &&
     files["주간 모임_스크립트.txt"].includes("받침은 둥근") && files["온실 안내_요약.txt"] === "\ufeff- 자갈", Object.keys(files));
-  check("zip: says so and keeps the choice", /기록 3개의 글을 다운로드 폴더에 저장했어요/.test(toast()) && $("sel-count").textContent === "기록 3개를 골랐어요", toast());
+  check("zip: says so and keeps the choice", /기록 3개의 글을 다운로드 폴더에 저장했어요/.test(toast()) && $("sel-count").textContent === "3개 선택됨", toast());
 
   // ---- 도중에 안 되는 것이 있을 때: 그 사이에 지워진 기록
   await until(() => !$("sel-star").disabled, 2000);
@@ -300,20 +312,20 @@ function unzip(b) {
 
   // ---- 휴지통
   await search("받침");
-  $("btn-select").click(); $("sel-all").click(); calls.length = 0; $("sel-trash").click();
+  wide.click(); calls.length = 0; $("sel-trash").click();
   check("trash: moved without asking, with undo", await until(async () => (await server("/api/trash")).records.length === 2, 3000) && await until(() => toast() === "기록 2개를 휴지통으로 옮겼어요. 30일 동안 되살릴 수 있어요." && vis("toast-btn") && $("toast-btn").textContent === "되살리기", 2000), toast());
-  check("trash: leaves the selection mode, list and count follow", !vis("selbar") && await until(() => vis("list-empty") && Array.from(d.querySelectorAll("#fixed-filters .pick")).some(b => /휴지통/.test(b.textContent) && b.querySelector(".n").textContent === "2"), 3000));
+  check("trash: the bar goes away, list and count follow", !vis("selbar") && await until(() => vis("list-empty") && Array.from(d.querySelectorAll("#fixed-filters .pick")).some(b => /휴지통/.test(b.textContent) && b.querySelector(".n").textContent === "2"), 3000));
   $("toast-btn").click();
   check("trash: undo brings them back", await until(() => same(ids(), [LIVE, WEEK]) && /기록 2개를 되살렸어요/.test(toast()), 4000) && (await server("/api/trash")).records.length === 0, [ids(), toast()]);
   check("only batch requests, no request for each record", calls.filter(c => c.m === "POST" && /\/api\/record\/(save|delete)|trash\/restore/.test(c.u)).length === 0);
 
   // ---- 화면을 옮기면 고르기가 끝난다
-  $("btn-select").click(); $("vw-cal").click();
-  check("calendar ends the selection mode", !vis("selbar") && vis("cal"));
-  $("btn-select").click();
-  check("the select button goes back to the list", vis("selbar") && !vis("cal") && vis("rec-table"));
-  $("nav-home").click(); $("nav-records").click();
-  check("leaving the list ends the selection mode", await until(() => vis("view-records") && !vis("selbar"), 2000));
+  wide.click(); check("chosen again", vis("selbar")); $("nav-cal").click();
+  check("calendar: nothing stays chosen", !vis("selbar") && vis("cal"));
+  $("nav-records").click();
+  check("back on the list: nothing chosen", vis("rec-table") && !vis("cal") && !vis("selbar") && on().length === 0);
+  wide.click(); $("nav-home").click(); $("nav-records").click();
+  check("leaving the list lets go of them too", await until(() => vis("view-records") && !vis("selbar") && on().length === 0, 2000));
   check("no browser dialogs were used", dialogs.length === 0, dialogs);
   check("no page errors", errors.length === 0, errors);
   console.log("RESULT: " + pass + " passed, " + fail + " failed");

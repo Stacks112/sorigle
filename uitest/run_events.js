@@ -91,7 +91,7 @@ const ODD = ["UID:odd@test", "DTSTART;TZID=Moon/Crater:20261202T090000", "SUMMAR
 
   // ================================================================ 기록이 하나도 없을 때도 가져올 수 있다
   check("home: no event block without events", await until(() => vis("recent-empty"), 3000) && !vis("home-events"));
-  w.sorigul.records(); $("vw-cal").click();
+  $("nav-cal").click();
   check("no records yet: guide and calendar both shown", await until(() => vis("list-empty") && vis("cal") && vis("btn-events-import"), 3000) && !vis("btn-events-clear"));
   check("file input takes calendar files, note says where events live", $("events-file").getAttribute("accept") === ".ics,text/calendar" && $("events-box").textContent.includes("이 PC에만 있어요"));
   imp("그냥 글", "a.ics");

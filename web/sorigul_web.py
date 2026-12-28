@@ -462,7 +462,7 @@ async def _ask_job_wrap(job):
 
 
 async def _askall_job_wrap(job):
-    """모든 기록에 묻기: 질문 탭과 같다 (ai_inflight 표시를 적지 않아 끊기면 다시 묻지 않는다)."""
+    """모든 기록에 묻기: 기록 하나에 물을 때와 같다 (ai_inflight 표시를 적지 않아 끊기면 다시 묻지 않는다)."""
     _working(True)
     try:
         await S.web_run_askall_job(job)

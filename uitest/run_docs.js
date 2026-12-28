@@ -3,7 +3,7 @@
 // 글 파일(.txt)은 화면의 진짜 읽기 코드로 읽는다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_docs.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-docs)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure, openPart, tipText } = require("./kit.js");
+const { answerSure, openPart, recMenu, openInfo, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -116,12 +116,12 @@ const FAKE_PAGES = [
   check("AI ready", await until(() => vis("ai-ready"), 15000));
   const part = id => openPart(d, id);
   check("recording: script title, minutes/tasks tabs, time toggle in its place",
-    $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && part("btn-script-view").contains($("ts-field")) && vis("ts-field") && part("btn-rec-info").contains($("rec-people-field")) && vis("rec-people-field") && vis("rec-sub") && /녹음 길이 20분/.test($("rec-sub").textContent));
+    $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && part("btn-script-view").contains($("ts-field")) && vis("ts-field") && openInfo(d).contains($("rec-people-field")) && vis("rec-people-field") && vis("rec-sub") && /녹음 길이 20분/.test($("rec-sub").textContent));
 
-  // 홈의 '문서 올리기'
+  // 홈의 '문서 요약·분석'
   w.sorigul.home();
-  check("home: document card next to the file and recorder cards", vis("card-doc") && $("card-doc").parentNode.parentNode === $("card-file").parentNode.parentNode && /문서 올리기/.test($("card-doc").textContent) &&
-    /PDF나 글 파일\(\.txt, \.md\)을 올리면/.test(tipText(d, $("card-doc").parentNode.querySelector("[data-tip]"))));
+  check("home: the document button in the AI row below the recorder and file cards", vis("card-doc") && $("card-doc").textContent === "문서 요약·분석" && !!($("card-file").compareDocumentPosition($("card-doc")) & w.Node.DOCUMENT_POSITION_FOLLOWING) &&
+    /PDF나 글 파일\(\.txt, \.md\)을 올리면/.test(tipText(d, d.querySelector(".ai-row [data-tip]"))));
   $("card-doc").click();
   check("dialog opens, start disabled until a file is chosen", vis("dlg-doc") && $("btn-doc-start").disabled && $("doc-file").getAttribute("accept").indexOf(".pdf,.txt,.md") === 0);
   check("summary options: on when AI is ready, lecture form by default", $("doc-auto").checked && $("doc-form").value === "lecture" && vis("doc-form-field"));
@@ -169,8 +169,8 @@ const FAKE_PAGES = [
     Array.from(d.querySelectorAll("#script-rows .pagehead")).map(h => h.textContent).join(",") === "1쪽,2쪽,3쪽", Array.from(d.querySelectorAll("#script-rows .pagehead")).map(h => h.textContent));
   check("no time marks or bookmarks in the text", !d.querySelector("#script-rows .stamp") && !d.querySelector("#script-rows .mark-btn") && !/\[p\./.test($("script-rows").textContent));
   check("sub line shows pages, not a length", /문서 · 3쪽/.test($("rec-sub").textContent) && !/녹음 길이/.test($("rec-sub").textContent), $("rec-sub").textContent);
-  part("btn-script-more"); check("recording-only menu items hidden", vis("btn-copy") && !vis("btn-spk") && !vis("btn-again"));
-  part("btn-rec-info"); check("the record's details without attendees", vis("rec-date") && !vis("rec-people-field"));
+  part("btn-script-more"); check("recording-only menu items hidden", vis("btn-copy") && !vis("btn-spk") && !recMenu(d, "btn-again") && !!$("rec-delete"));
+  openInfo(d); check("the record's details without attendees", vis("rec-date") && !vis("rec-people-field"));
   check("recording-only parts hidden", !vis("player") && !vis("btn-script-view") && !vis("rec-who") && !vis("tab-minutes") && !vis("tab-tasks"));
   check("summary written with page marks", await until(() => d.querySelectorAll("#doc-view .stamp.pg").length > 0 && !vis("ai-run"), 20000) &&
     !d.querySelector("#doc-view .stamp:not(.pg)") && !/9:59:59/.test($("doc-view").textContent), $("doc-view").textContent.slice(0, 300));
@@ -200,17 +200,20 @@ const FAKE_PAGES = [
     Array.from(printed[0].querySelectorAll(".p-time")).map(x => x.textContent).filter(Boolean).join(",") === "1쪽,2쪽,3쪽");
   w.dispatchEvent(new w.Event("afterprint"));
 
-  // 질문 탭
-  $("tab-ask").click();
-  check("ask tab: document wording", /이 문서에 궁금한 것을/.test($("ask-empty-note").textContent) && /쪽 표시를 눌러/.test($("ask-note").textContent) &&
-    Array.from(d.querySelectorAll(".js-ask-start")).map(b => b.textContent).join("|") === "핵심 내용은 무엇인가요?|중요한 날짜나 숫자는 무엇인가요?|해야 할 일이 적혀 있나요?");
-  $("ask-input").value = "견적서는 언제까지 보내나요?";
-  $("ask-form").dispatchEvent(new w.Event("submit", { cancelable: true }));
-  check("answer cites pages, invented page and time dropped", await until(() => d.querySelectorAll("#ask-list .askitem .stamp.pg").length > 0 && !vis("ai-run"), 20000) &&
-    !/p\.999|999쪽|9:59:59/.test($("ask-list").textContent) && !d.querySelector("#ask-list .stamp:not(.pg)"), $("ask-list").textContent);
-  d.querySelector("#ask-list .stamp.pg").click();
-  check("answer page mark scrolls the text", !!d.querySelector("#script-rows .pagehead.flash"));
-  $("tab-summary").click();
+  // 이 기록에 묻기
+  $("ask-fab").click();
+  check("ask panel: document wording", vis("ask-panel") && await until(() => vis("askp-empty"), 4000) && /이 문서에 궁금한 것을/.test($("askp-empty-note").textContent) && /이 문서에서/.test($("askp-q").placeholder) &&
+    Array.from(d.querySelectorAll("#askp-starts button")).map(b => b.textContent).join("|") === "핵심 내용은 무엇인가요?|중요한 날짜나 숫자는 무엇인가요?|해야 할 일이 적혀 있나요?");
+  await until(() => !$("btn-askp").disabled, 8000);
+  $("askp-q").value = "견적서는 언제까지 보내나요?";
+  $("askp-form").dispatchEvent(new w.Event("submit", { cancelable: true }));
+  const cites = () => Array.from(d.querySelectorAll("#askp-items .js-askall-cite"));
+  check("answer cites pages, invented page and time dropped", await until(() => cites().length > 0 && !vis("askp-run"), 20000) &&
+    !/p\.999|999쪽|9:59:59/.test($("askp-items").textContent) && cites().every(b => /^\d+쪽$/.test(b.textContent)), $("askp-items").textContent);
+  check("ask panel: says that the marks can be pressed to check", /표시를 눌러 직접 확인/.test(tipText(d, "askp-tip")));
+  cites()[0].click();
+  check("answer page mark scrolls the text", await until(() => !!d.querySelector("#script-rows .pagehead.flash"), 3000));
+  $("askp-close").click();
 
   // 고치기: 쪽 표시를 지우지 않으면 쪽 머리가 그대로
   $("btn-edit-script").click();
@@ -225,11 +228,11 @@ const FAKE_PAGES = [
   check("records list: pages instead of length", await until(() => d.querySelector('#rec-rows tr[data-id="' + docId + '"]'), 3000) &&
     d.querySelector('#rec-rows tr[data-id="' + docId + '"] td.num').textContent === "문서 · 3쪽" &&
     d.querySelector('#rec-rows tr[data-id="' + RID + '"] td.num').textContent === "20분");
-  $("vw-cal").click();
+  $("nav-cal").click();
   const today = d.querySelector('#cal-grid button[aria-label*="오늘"]');
   if (today) today.click();
   check("calendar day list: pages", await until(() => Array.from(d.querySelectorAll("#cal-day-list .len")).some(x => x.textContent === "문서 · 3쪽"), 3000));
-  $("vw-list").click();
+  $("nav-records").click(); check("the list again", vis("rec-table") && !vis("cal"));
   w.sorigul.home();
   check("home recent list: pages", await until(() => Array.from(d.querySelectorAll("#recent .len")).some(x => x.textContent === "문서 · 3쪽"), 3000));
 
@@ -281,8 +284,9 @@ const FAKE_PAGES = [
   await w.sorigul.openRecord(RID);
   await until(() => vis("view-rec"), 3000);
   part("btn-script-view"); check("back to a recording: the view settings are there", vis("ts-field") && vis("script-marks"));
-  part("btn-rec-info"); check("back to a recording: everything as before", $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && vis("rec-people-field") && d.querySelectorAll("#script-rows .stamp").length === 2 && !d.querySelector("#script-rows .pagehead") &&
-    /이 녹음에 궁금한 것을/.test($("ask-empty-note").textContent) && $("sum-form").value === "meeting");
+  openInfo(d); check("back to a recording: everything as before", $("script-title").textContent === "스크립트" && vis("tab-minutes") && vis("tab-tasks") && vis("rec-people-field") && d.querySelectorAll("#script-rows .stamp").length === 2 && !d.querySelector("#script-rows .pagehead") &&
+    $("sum-form").value === "meeting");
+  $("ask-fab").click(); check("back to a recording: asking about it too", await until(() => vis("askp-empty"), 4000) && /이 녹음에 궁금한 것을/.test($("askp-empty-note").textContent)); $("askp-close").click();
   $("btn-export").click();
   check("recording export menu still has .srt and minutes", !!exp("btn-srt") && !!exp("btn-pdf-minutes"));
   d.body.click(); w.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));

@@ -199,13 +199,13 @@ function makeRecord(rid, title, script, extra) {
   $("tab-tasks").click();
   check("tasks copy stays", vis("trans-doc-switch") && $("trans-doc-copy").textContent === "번역본(일본어)");
 
-  // 문서가 없는 탭에서는 번역 줄을 숨기고, 질문·메모 탭에도 없다
+  // 문서가 없는 탭에서는 번역 줄을 숨기고, 메모·책갈피 탭에도 없다
   await w.sorigul.openRecord(RID2);
   await until(() => vis("view-rec"), 3000);
   more(); check("no summary: nothing to translate on that tab", vis("btn-doc-edit") && !vis("trans-doc") && !vis("trans-doc-make"));
   tools(); check("the script can be translated", vis("trans-script-make") && !vis("trans-script"));
-  $("tab-ask").click();
-  check("ask tab has no translate bar and no document menu", !vis("trans-doc") && !vis("doc-acts"));
+  $("tab-marks").click();
+  check("bookmarks tab has no translate bar and no document menu", !vis("trans-doc") && !vis("doc-acts"));
   $("tab-summary").click();
 
   // 휴대폰 너비: 줄이 넘치면 다음 줄로

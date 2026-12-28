@@ -2,7 +2,7 @@
 // 사람 칩, 재생 막대와 단추, 만들기 설정과 만든 글의 ⋯ 메뉴, 글이 없을 때의 화면, 클라우드로 나간다는 알림이 늘 보이는지. 이름과 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_calm.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-calm)
 const fs = require("fs");
-const { sleep, until, wav, check, start, openPart, tipText } = require("./kit.js");
+const { sleep, until, wav, check, start, openPart, recMenu, openInfo, tipText } = require("./kit.js");
 const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-120000-cccccc";
 
 (async () => {
@@ -48,7 +48,7 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   const all = Array.from(d.querySelectorAll("#view-home .tip")).filter(t => !t.previousElementSibling.classList.contains("hidden") && vis(t.parentNode));
   all[0].previousElementSibling.click(); all[1].previousElementSibling.click(); check("tip: only one is open at a time", !vis(all[0]) && vis(all[1])); key("Escape");
   // 창 안에서: Esc 는 설명만 닫는다
-  $("nav-settings").click(); await until(() => vis("dlg-settings"));
+  $("nav-settings").click(); await until(() => vis("dlg-settings")); $("settab-stt").click();
   const st = Array.from(d.querySelectorAll("#dlg-settings .tip")).find(t => vis(t.parentNode) && !t.previousElementSibling.classList.contains("hidden"));
   st.previousElementSibling.click(); check("tip in a dialog: opens", vis(st)); key("Escape"); check("tip in a dialog: Escape closes the words, not the dialog", !vis(st) && vis("dlg-settings"));
   key("Escape"); check("tip in a dialog: the next Escape closes the dialog", !vis("dlg-settings"));
@@ -59,21 +59,21 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   check("record: above the script only the people and the frequent words", vis("rec-who") && !$("script-kw").hidden && $("rec-who").nextElementSibling === $("script-kw") && $("script-kw").nextElementSibling.classList.contains("pane-head") && $("rec-who").parentNode.firstElementChild === $("rec-who"));
   const head = $("script-title").parentNode;
   check("record: the script line holds its name and three picture buttons", $("script-title").textContent === "스크립트" && Array.from(head.querySelectorAll("button")).filter(vis).map(b => b.id).join() === "btn-script-find,btn-script-view,btn-script-more", Array.from(head.querySelectorAll("button")).filter(vis).map(b => b.id));
-  check("record: picture buttons are named", ["btn-rec-info", "btn-script-find", "btn-script-view", "btn-script-more", "btn-doc-opts", "btn-doc-copy", "btn-doc-more", "pl-back", "pl-play", "pl-fwd"].every(id => $(id).getAttribute("aria-label") && $(id).title && $(id).querySelector("svg")));
+  check("record: picture buttons are named", ["btn-back", "btn-share", "btn-export", "btn-rec-more", "btn-script-find", "btn-script-view", "btn-script-more", "btn-doc-opts", "btn-doc-copy", "btn-doc-more", "pl-back", "pl-play", "pl-fwd"].every(id => $(id).getAttribute("aria-label") && $(id).title && $(id).querySelector("svg")));
   check("record: no button bar under the script or the documents", !d.querySelector(".pane-foot") && !$("doc-foot") && $("player").parentNode.lastElementChild === $("player"));
 
   // 기록 정보
-  const info = openPart(d, "btn-rec-info");
-  check("info: opens with the date, the people and the folder", info === $("rec-info") && ["rec-date", "rec-people", "rec-folder"].every(vis) && $("btn-rec-info").getAttribute("aria-expanded") === "true");
+  const info = openInfo(d);
+  check("info: opens with the date, the people and the folder", info === $("rec-info") && !vis("menu") && ["rec-date", "rec-people", "rec-folder"].every(vis));
   check("info: the grey line about the file is in it", vis("rec-sub") && /꽃집\.wav/.test(P.text("rec-sub")), P.text("rec-sub"));
   await S.post("/api/folders", { name: "꽃집" });
   P.set("rec-date", "2026-12-24"); P.type("rec-people", "정노을, 한바다");
   check("info: pressing inside keeps it open", (() => { down($("rec-date")); return vis("rec-info"); })());
   check("info: what is typed there is saved to the record", await until(async () => { const r = await S.rec(A); return r.date === "2026-12-24" && r.people === "정노을, 한바다"; }, 6000), await S.rec(A).then(r => [r.date, r.people]));
-  key("Escape"); check("info: Escape closes it and goes back to its button", !vis("rec-info") && d.activeElement === $("btn-rec-info") && $("btn-rec-info").getAttribute("aria-expanded") === "false" && vis("view-rec"));
-  $("btn-rec-info").click(); down($("script-body")); check("info: pressing the script closes it", !vis("rec-info"));
-  $("btn-rec-info").click(); $("btn-script-view").click(); check("only one of these is open at a time", !vis("rec-info") && vis("script-view")); $("btn-script-view").click(); check("pressing the same button closes it", !vis("script-view"));
-  $("btn-rec-info").click(); const ptip = d.querySelector("#rec-people-field .tip") || d.querySelector("#rec-info .tip"); if (ptip.previousElementSibling.classList.contains("hidden")) check("info: has an ⓘ", false);
+  key("Escape"); check("info: Escape closes it and goes back to its button", !vis("rec-info") && d.activeElement === $("btn-rec-more") && $("btn-rec-more").getAttribute("aria-expanded") === "false" && vis("view-rec"));
+  openInfo(d); down($("script-body")); check("info: pressing the script closes it", !vis("rec-info"));
+  openInfo(d); $("btn-script-view").click(); check("only one of these is open at a time", !vis("rec-info") && vis("script-view")); $("btn-script-view").click(); check("pressing the same button closes it", !vis("script-view"));
+  openInfo(d); const ptip = d.querySelector("#rec-people-field .tip") || d.querySelector("#rec-info .tip"); if (ptip.previousElementSibling.classList.contains("hidden")) check("info: has an ⓘ", false);
   ptip.previousElementSibling.click(); key("Escape"); check("info: Escape closes an ⓘ first, then the panel", !vis(ptip) && vis("rec-info")); key("Escape"); check("info: closed", !vis("rec-info"));
 
   // 사람 칩
@@ -102,11 +102,11 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   // ================================================================ 스크립트의 ⋯ 메뉴
   const tool = id => { openPart(d, "btn-script-more"); const ok = vis(id) && !$(id).disabled && $("script-tools").contains($(id)); $(id).click(); return ok && !vis("script-tools"); };
   openPart(d, "btn-script-more");
-  check("tools: everything that was under the script is here", ["btn-edit-script", "btn-fix", "btn-spk", "btn-again", "btn-copy", "trans-script-lang", "btn-trans-script"].every(vis), shownIds("script-tools"));
+  check("tools: everything that was under the script is here", ["btn-edit-script", "btn-fix", "btn-spk", "btn-copy", "trans-script-lang", "btn-trans-script"].every(vis) && !$("script-tools").contains($("btn-again")), shownIds("script-tools"));
   check("tools: the keyboard starts at the first one", d.activeElement === $("btn-edit-script")); key("Escape"); check("tools: Escape closes", !vis("script-tools") && d.activeElement === $("btn-script-more"));
   check("tools: copy the whole script", tool("btn-copy") && await until(() => /이하늘/.test(clip) && /이름표도 만들어요/.test(clip), 2000), clip);
   check("tools: fix words opens its window", tool("btn-fix") && await until(() => vis("dlg-fix"), 3000)); key("Escape"); await until(() => !vis("dlg-fix"));
-  check("tools: write it down again opens its window", tool("btn-again") && await until(() => vis("dlg-again"), 3000)); key("Escape"); await until(() => !vis("dlg-again"));
+  check("record menu: write it down again opens its window", !!recMenu(d, "btn-again") && (recMenu(d, "btn-again").click(), !vis("menu")) && await until(() => vis("dlg-again"), 3000)); key("Escape"); await until(() => !vis("dlg-again"));
   check("tools: edit turns the script into a text box", tool("btn-edit-script") && await until(() => vis("text"), 3000));
   check("tools: while editing, the way out is on the title line", vis("btn-edit-script") && $("script-edit-slot").contains($("btn-edit-script")) && !vis("script-tools"));
   P.type("text", $("text").value.replace("이름표도", "이름표와 물뿌리개도")); $("btn-edit-script").click();
@@ -139,11 +139,13 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   check("documents: nothing made yet is one line and two buttons", vis("doc-start") && vis("btn-make") && vis("btn-make-all") && P.text("doc-empty").length < 30 && $("btn-make").classList.contains("primary") && !$("btn-make-all").classList.contains("primary") && !vis("btn-doc-copy"), P.text("doc-empty"));
   openPart(d, "btn-doc-more"); check("documents: the menu offers only writing by hand", vis("btn-doc-edit") && ["btn-rewrite", "btn-doc-copy-more", "btn-doc-save", "btn-make", "trans-doc-make", "tasks-ics"].every(id => !$("doc-more").contains($(id)) || !vis(id)), shownIds("doc-more")); key("Escape");
   check("documents: what else can be done here is behind the ⓘ", /직접/.test(tipText(d, "doc-empty-tip")), tipText(d, "doc-empty-tip"));
-  check("options: folded, the chosen form is on a small pill", !vis("doc-opts") && vis("opt-pill") && /^틀: /.test(P.text("opt-pill")), P.text("opt-pill"));
-  $("opt-pill").click(); check("options: the pill opens them", vis("doc-opts") && $("btn-doc-opts").getAttribute("aria-expanded") === "true"); $("btn-doc-opts").click(); check("options: the button folds them", !vis("doc-opts") && $("btn-doc-opts").getAttribute("aria-expanded") === "false");
-  openPart(d, "btn-doc-opts"); check("options: model, form, language and reference files", ["ai-model", "sum-form", "doc-lang", "rec-refs"].every(vis) && vis(d.querySelector("#form-row .js-forms")));
+  check("form: the chosen one is on a small pill above the text, the options are folded", !vis("doc-opts") && vis("opt-pill") && P.text("opt-pill") === "회의" && $("opt-pill").getAttribute("aria-haspopup") === "menu", P.text("opt-pill"));
+  $("opt-pill").click(); check("form: the pill is the menu itself, with the way to the forms at its end", vis("menu") && !vis("doc-opts") && $("opt-pill").getAttribute("aria-expanded") === "true" && menu()[menu().length - 1].textContent === "틀 관리", menu().map(b => b.textContent));
+  key("Escape"); check("form: Escape folds the menu, back on the pill", !vis("menu") && d.activeElement === $("opt-pill"));
+  $("btn-doc-opts").click(); check("options: their own button opens them", vis("doc-opts") && $("btn-doc-opts").getAttribute("aria-expanded") === "true"); $("btn-doc-opts").click(); check("options: the button folds them", !vis("doc-opts") && $("btn-doc-opts").getAttribute("aria-expanded") === "false");
+  openPart(d, "btn-doc-opts"); check("options: model, language and reference files", ["ai-model", "doc-lang", "rec-refs"].every(vis) && !$("doc-opts").contains($("opt-pill")) && vis("opt-pill"));
   check("options: what is only an explanation is behind an ⓘ there too", /메모리는 \d+GB예요/.test(tipText(d, "ai-hint")) && /정리해요/.test(tipText(d, "sum-form-note")), [P.text("ai-hint"), P.text("sum-form-note")]);
-  P.set("sum-form", "lecture"); check("options: the pill follows the choice", /^틀: 강의/.test(P.text("opt-pill")), P.text("opt-pill"));
+  $("opt-pill").click(); menu().find(b => b.textContent === "강의·세미나").click(); check("form: the pill follows the choice", P.text("opt-pill") === "강의·세미나" && $("sum-form").value === "lecture", P.text("opt-pill"));
   $("btn-make").click(); check("documents: made with the chosen form", await until(async () => !!((await S.rec(A)).docs.summary || {}).text, 30000) && await until(() => vis("doc-view") && !vis("doc-start"), 5000) && (await S.rec(A)).docs.summary.form === "lecture");
 
   // 있을 때: 글이 먼저, 나머지는 ⋯ 안에
@@ -165,7 +167,7 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   await w.sorigul.openRecord(B); await until(() => /물을 줘요/.test(P.text("script-rows")));
   check("a record without people or sound: no empty rows, no player", !vis("rec-who") && $("script-kw").hidden && !vis("player"));
   openPart(d, "btn-script-view"); check("without speakers there is no switch for them", !vis("show-spk") && vis("ts")); key("Escape");
-  openPart(d, "btn-rec-info"); P.type("rec-people", "정노을, 한바다"); key("Escape");
+  openInfo(d); P.type("rec-people", "정노을, 한바다"); key("Escape");
   check("people typed in 기록 정보 come up as chips", vis("rec-who") && /참석자 2명/.test(P.text("rec-who-label")) && chips().length === 2); chips()[0].click(); check("such a chip opens 기록 정보", vis("rec-info")); key("Escape");
 
   // ================================================================ 클라우드로 나간다는 알림은 접히지 않는다

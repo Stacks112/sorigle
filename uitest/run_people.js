@@ -1,7 +1,7 @@
 // 사람 목록·참석자 고르기와 휴지통 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1). 기록 파일은 직접 만들어 두고, 마이크는 흉내 낸다.
 // 이름과 글은 모두 지어낸 것이다. 쓰는 법: node uitest/run_people.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-people)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure, openPart } = require("./kit.js");
+const { answerSure, openInfo } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -91,8 +91,8 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   await until(() => w.sorigul && calls.some(c => /\/api\/people/.test(c)), 4000);
 
   // ---- 사람 목록 창
-  $("nav-people").click();
-  check("people dialog from the menu, empty, says it stays here", await until(() => vis("dlg-people") && vis("people-none"), 2000) && /이 기기의 소리글 안에만 있고 밖으로 보내지 않아요/.test($("dlg-people").textContent));
+  $("nav-settings").click(); $("nav-people").click();
+  check("people dialog from the settings, empty, says it stays here", await until(() => vis("dlg-people") && vis("people-none"), 2000) && /이 기기의 소리글 안에만 있고 밖으로 보내지 않아요/.test($("dlg-people").textContent));
   $("person-save").click();
   check("a name is needed", vis("people-error") && /이름을 적어/.test($("people-error").textContent));
   type("person-name", "이하늘"); type("person-org", "초록상사"); type("person-email", "sky@test.invalid"); $("person-save").click();
@@ -103,11 +103,12 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   check("edit fills the form", $("person-org").value === "초록상사" && $("person-save").textContent === "저장" && vis("person-cancel"));
   type("person-note", "금요일에 바쁨"); $("person-save").click();
   check("edited", await until(() => /금요일에 바쁨/.test($("people-rows").textContent), 3000) && $("person-save").textContent === "추가");
-  $("people-done").click();
+  $("people-back").click(); check("the arrow leads back to the settings it was opened from", !vis("dlg-people") && vis("dlg-settings") && vis("nav-people"));
+  $("nav-people").click(); $("people-done").click(); if (vis("dlg-settings")) $("set-done").click();
 
   // ---- 기록 화면
   check("record opens", await open(RID));
-  check("picker and the free text box", openPart(d, "btn-rec-info").contains($("rec-attend-add")) && vis("rec-attend-add") && vis("rec-people") && $("rec-people").value === "" && chips("rec-attend").length === 0);
+  check("picker and the free text box", openInfo(d).contains($("rec-attend-add")) && vis("rec-attend-add") && vis("rec-people") && $("rec-people").value === "" && chips("rec-attend").length === 0);
   $("rec-attend-add").focus(); type("rec-attend-add", "하늘");
   check("type-ahead over the list, with a choice to add", JSON.stringify(opts("rec-attend")) === '["이하늘(초록상사)","‘하늘’ 새로 넣기"]' && $("rec-attend-add").getAttribute("aria-expanded") === "true", opts("rec-attend"));
   key($("rec-attend-add"), "Enter", { isComposing: true });
@@ -208,7 +209,7 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   $("btn-rec-start").click(); await until(() => !$("btn-rec-stop").disabled, 2000); $("btn-rec-stop").click();
   check("recorded with attendees", await until(async () => { for (const r of (await server("/api/records")).records) if (r.id !== made.id && r.title === "화분 고르기") return (await server("/api/record?id=" + r.id)).people === "이하늘(초록상사), 최바람, 정노을"; return false; }, 20000));
   await until(() => vis("view-rec"), 5000);
-  $("nav-people").click();
+  $("nav-settings").click(); $("nav-people").click();
   check("number of records per person", await until(() => /이하늘\(초록상사\)[^]*기록 3개/.test($("people-rows").textContent), 3000), $("people-rows").textContent);
   const row = Array.from($("people-rows").children).find(x => /이하늘/.test(x.textContent));
   row.querySelectorAll("button")[1].click();

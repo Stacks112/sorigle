@@ -3,7 +3,7 @@
 // 소리가 구글로 나간다고 알리는지, 키를 지우면 어디서도 사라지는지. 시험에 쓰는 글과 키는 모두 지어낸 것이고, 소리는 시험이 만든 것이다.
 // 쓰는 법: node uitest/run_cloud.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cloud*)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure, wav, openPart, tipText } = require("./kit.js");
+const { answerSure, wav, openPart, recMenu, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -126,16 +126,17 @@ async function open(name, ollama, keep) {
 
   // 다른 AI 일은 기기 안의 AI로
   await t.knobs();
-  t.d.querySelector('[data-tab="ask"]').click();
-  check("ask tab: cloud is not offered", await until(() => !t.tags().includes("cloud"), 3000) && $("ai-model").value === "gemma3:4b" && !vis("cloud-remind"), t.tags());
-  t.type("ask-input", "언제까지 보내나요?");
-  $("ask-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
+  $("btn-rec-quiz").click();
+  check("quiz tab: cloud is not offered", await until(() => !t.tags().includes("cloud"), 3000) && $("ai-model").value === "gemma3:4b" && !vis("cloud-remind"), t.tags());
+  $("ask-fab").click(); check("ask panel of the record: no AI to choose, no word of the cloud", vis("ask-panel") && !t.d.querySelector("#ask-panel select") && !/구글|클라우드/.test($("ask-panel").textContent), $("ask-panel").textContent);
+  t.type("askp-q", "언제까지 보내나요?");
+  $("askp-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
   check("ask: stays on the device", await until(async () => ((await t.server("/api/record?id=" + RID)).asks || []).length === 1, 15000) && (await t.writes()).length === 0);
   await until(async () => !(await t.server("/api/state")).ai_job, 8000);
   // 묻기 판: 고를 곳이 없고, 요약에 클라우드를 골라 두었어도 기기 안의 AI로 묻는다
   const askPanel = async q => { const n = t.d.querySelectorAll("#askp-items .askitem").length; t.type("askp-q", q); $("askp-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
     return await until(() => t.d.querySelectorAll("#askp-items .askitem").length === n + 1 && !t.d.querySelector("#askp-items .live"), 15000) && await until(async () => !(await t.server("/api/state")).ai_job, 8000); };
-  $("nav-ask").click();
+  await until(() => t.d.querySelectorAll("#askp-items .askitem").length === 1 && !t.d.querySelector("#askp-items .live"), 8000); $("askp-close").click(); $("nav-ask").click();
   check("ask panel: no AI to choose, no word of the cloud", vis("ask-panel") && !t.d.querySelector("#ask-panel select") && !/구글|클라우드/.test($("ask-panel").textContent), $("ask-panel").textContent);
   check("ask panel: stays on the device, whatever the scope", await askPanel("언제까지 보내나요?") && ($("askp-scope").click(), $("scope-all").click(), await askPanel("누가 보내나요?")) && (await t.writes()).length === 0);
   $("askp-close").click();
@@ -153,8 +154,8 @@ async function open(name, ollama, keep) {
   $("set-cloud-default").click();
   check("default on: saved and chosen", await until(async () => (await t.server("/api/state?ai=1")).ai.chosen === "cloud", 3000) && await until(() => $("ai-model").value === "cloud", 6000));
   $("set-done").click();
-  t.d.querySelector('[data-tab="ask"]').click();
-  check("default on: offered on the ask tab with the reminder", await until(() => $("ai-model").value === "cloud" && vis("cloud-remind"), 6000));
+  $("btn-rec-quiz").click();
+  check("default on: offered on the quiz tab with the reminder", await until(() => $("ai-model").value === "cloud" && vis("cloud-remind"), 6000));
   $("nav-ask").click();
   check("default on: the ask panel says where the question goes, before it is asked", await until(() => /질문과 찾은 부분이 구글 서버로 나가요/.test($("askp-note").textContent), 3000), $("askp-note").textContent);
   $("askp-close").click();
@@ -225,7 +226,7 @@ async function open(name, ollama, keep) {
   check("sound: went to Google once", (await t.writes()).filter(x => x.path === "/v1beta/interactions").length === 1);
 
   // 다시 받아쓰기: 구글로 받아쓴 기록이어도 창을 열 때 골라 두지 않는다
-  $("btn-again").click();
+  recMenu(t.d, "btn-again").click();
   check("again: offered, but the device is picked", vis("dlg-again") && has("again-quality") && $("again-quality").value === "accurate" && !OUT.test($("again-quality-note").textContent), $("again-quality").value);
   t.pick("again-quality", "cloud");
   check("again: said plainly when picked", OUT.test($("again-quality-note").textContent) && vis("again-quality-note"));

@@ -109,8 +109,8 @@ function makeRecord(rid, title, extra) {
   check("mail made from the minutes", await until(() => started.length === 2 && card("mail") && !card("mail").classList.contains("live"), 30000) && /of=minutes&to=mail/.test(started[1]) && /^제목: .+\n\n안녕하세요\./.test(card("mail").querySelector(".rwtext").textContent) && /회의록을 보고/.test($("rewrite-note").textContent));
   $("tab-tasks").click();
   check("tasks tab: no button, no panel", openPart(d, "btn-doc-more") && vis("btn-doc-edit") && !vis("btn-rewrite") && !vis("rewrite-box"));
-  $("tab-ask").click();
-  check("question tab: no panel", !vis("rewrite-box"));
+  $("tab-marks").click();
+  check("bookmarks tab: no panel", !vis("rewrite-box"));
   $("tab-summary").click();
   check("back on the summary: its own text", vis("rewrite-box") && !!card("messenger") && !card("mail"));
 

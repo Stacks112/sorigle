@@ -2,7 +2,7 @@
 // 단추가 있는 기록과 없는 기록, 창의 기본값과 알리는 말, 보내는 요청, 진행 화면과 멈추기, 예전 글로 만든 문서 표시, 이전 글로 되돌리기와 치우기, 끊긴 뒤의 홈 카드.
 // 쓰는 법: node uitest/run_again.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-again)
 const fs = require("fs");
-const { sleep, until, wav, check, start, openPart } = require("./kit.js");
+const { sleep, until, wav, check, start, recMenu, openInfo } = require("./kit.js");
 
 (async () => {
   const S = await start("run-again", { SORIGUL_FAKE_SPEAKERS: "ready", SORIGUL_FAKE_COHERE: "1" }, true);
@@ -19,8 +19,9 @@ const { sleep, until, wav, check, start, openPart } = require("./kit.js");
   const bare = await S.make("소리 없는 회의", wav(8));
   let P = await S.open();
   const stale = () => P.vis("doc-stale"), first = () => P.text("script-rows");
-  // 다시 받아쓰기 단추는 스크립트의 ⋯ 메뉴에, 그에 딸린 알림(소리가 없다, 이전 글이 있다)은 기록 정보에 있다
-  const inMenu = id => openPart(P.d, "btn-script-more").contains(P.$(id)) && P.vis(id), inInfo = id => openPart(P.d, "btn-rec-info").contains(P.$(id)) && P.vis(id);
+  // 다시 받아쓰기는 기록의 ⋯ 메뉴에, 그에 딸린 알림(소리가 없다, 이전 글이 있다)은 거기서 여는 기록 정보에 있다. 둘 다 본 뒤에 메뉴를 닫는다
+  const inMenu = id => { const b = recMenu(P.d, id), on = !!b && P.$("menu").contains(b) && P.vis(b); P.$("btn-rec-more").click(); return on; }, inInfo = id => openInfo(P.d).contains(P.$(id)) && P.vis(id);
+  const again = () => recMenu(P.d, "btn-again").click(), dot = () => P.$("btn-rec-more").classList.contains("on");
 
   // ================================================================ 단추가 있는 곳과 없는 곳
   await P.w.sorigul.openRecord(bare);
@@ -35,11 +36,11 @@ const { sleep, until, wav, check, start, openPart } = require("./kit.js");
   await P.w.sorigul.openRecord(doc.id);
   check("document: neither the button nor the line", !inMenu("btn-again") && !inInfo("again-none"));
   await P.w.sorigul.openRecord(rid);
-  check("kept sound: the button, nothing to go back to yet", inMenu("btn-again") && !inInfo("again-none") && !inInfo("prev-note") && !stale() && !P.$("btn-rec-info").classList.contains("on"));
+  check("kept sound: the button, nothing to go back to yet", inMenu("btn-again") && !inInfo("again-none") && !inInfo("prev-note") && !stale() && !dot() && inMenu("rec-prev") === false);
 
   // ================================================================ 창
   await until(() => P.w.sorigul && P.vis("ai-ready"), 8000);
-  P.$("btn-again").click();
+  again();
   check("dialog: starts from how the record was made", P.vis("dlg-again") && P.$("again-lang").value === "ko" && P.$("again-quality").value === "fast" && !P.$("again-spk").checked && !P.$("again-vocab").checked && !P.$("again-level").checked);
   const told = P.text("again-what");
   check("dialog: says what is replaced, what stays, and that it can be undone", /받아쓴 글과 말한 사람 표시를 새것으로/.test(told) && /직접 고친 곳/.test(told) && /제목, 날짜, 폴더, 중요 표시, 참석자, 메모는 그대로/.test(told) && /책갈피/.test(told) && /요약·회의록·할 일은 지우지 않아요/.test(told) && /되돌릴 수 있게 남겨 둬요/.test(told), told);
@@ -63,13 +64,14 @@ const { sleep, until, wav, check, start, openPart } = require("./kit.js");
   check("cancel: back in the record, unchanged", await until(() => P.vis("view-rec") && /멈췄어요\. 기록은 그대로/.test(P.text("toast-text")), 8000) && /분갈이는 봄에/.test(first()) && !inInfo("prev-note") && fs.readFileSync(S.recs + "/" + rid + ".json", "utf8") === before, P.text("toast-text"));
 
   // ================================================================ 끝까지
-  P.$("btn-again").click();
+  again();
   P.set("again-lang", "en"); P.set("again-quality", "accurate"); P.flip("again-spk", true); P.$("again-spk-count").value = "2";
   P.$("again-go").click();
   check("done: the same record opens with the new script", await until(() => P.vis("view-rec") && inInfo("prev-note"), 30000) && !/분갈이/.test(first()) && P.d.querySelectorAll("#script-rows button.spk").length > 1 && (await S.get("/api/records")).records.length === 3);
-  check("done: title, folder, star and memo are as they were", P.$("rec-title").value === "화분 고르기" && P.$("rec-folder").value === "회사" && P.$("rec-star").getAttribute("aria-pressed") === "true" && P.$("memo").value === "흙은 따로 산다", P.$("memo").value);
+  check("done: title, folder, star and memo are as they were", P.$("rec-title").value === "화분 고르기" && P.$("rec-folder").value === "회사" && recMenu(P.d, "rec-star").textContent === "중요 표시 끄기" && P.$("memo").value === "흙은 따로 산다", P.$("memo").value);
   check("done: says so, with the new language", /^다시 받아썼어요 · /.test(P.text("saved-note")) && /녹음에 나오는 말: 영어/.test(P.text("rec-sub")), [P.text("saved-note"), P.text("rec-sub")]);
-  check("done: the 기록 정보 button says there is something to see", P.$("btn-rec-info").classList.contains("on") && /살펴볼 것이 있어요/.test(P.$("btn-rec-info").getAttribute("aria-label")));
+  check("done: the ⋯ button says there is something to see, and so does its 기록 정보", dot() && /살펴볼 것이 있어요/.test(P.$("btn-rec-more").getAttribute("aria-label")) && recMenu(P.d, "btn-rec-info").classList.contains("look"));
+  check("done: the ⋯ menu offers the old script too", recMenu(P.d, "rec-prev").textContent === "이전 받아쓴 글로 되돌리기"); P.$("btn-rec-more").click();
   check("done: the note offers the old script", /다시 받아쓴 글이에요\. 이전에 받아쓴 글\(기본\(빠르게\)\)도 남겨 두었어요\./.test(P.text("prev-note")) && P.text("btn-prev-undo") === "이전 받아쓴 글로 되돌리기", P.text("prev-note"));
   check("done: the summary is still there and marked", stale() && P.vis("btn-doc-stale") && !!P.text("doc-view").trim() && /다른 받아쓴 글로 만들었어요/.test(P.text("doc-stale")));
   P.w.sorigul.setDocTab("tasks");
@@ -88,35 +90,36 @@ const { sleep, until, wav, check, start, openPart } = require("./kit.js");
   check("undo: the hand-corrected script is back", await until(() => /분갈이는 봄에/.test(first())) && (await S.rec(rid)).script === mine && P.d.querySelectorAll("#script-rows button.spk").length === 0);
   check("undo: stays on the same tab, whose text is no longer old", P.$("tab-minutes").getAttribute("aria-selected") === "true" && !stale());
   check("undo: the note turns round", /이전에 받아쓴 글로 되돌렸어요\. 다시 받아쓴 글\(기본\(정확하게\), 영어\)도 남겨/.test(P.text("prev-note")) && P.text("btn-prev-undo") === "다시 받아쓴 글로 바꾸기", P.text("prev-note"));
-  P.$("btn-prev-undo").click();
-  check("undo: and back again", await until(() => !/분갈이/.test(first()) && P.text("btn-prev-undo") === "이전 받아쓴 글로 되돌리기"));
+  check("undo: the ⋯ menu turns round with it", recMenu(P.d, "rec-prev").textContent === "다시 받아쓴 글로 바꾸기");
+  recMenu(P.d, "rec-prev").click();
+  check("undo: and back again, from that menu", await until(() => !/분갈이/.test(first()) && P.text("btn-prev-undo") === "이전 받아쓴 글로 되돌리기"));
   inInfo("btn-prev-drop"); P.$("btn-prev-drop").click();
   check("drop: asks once more in the line itself, not in a pop-up", P.vis("btn-prev-drop-ok") && P.d.activeElement === P.$("btn-prev-drop-no") && /다시 찾을 수 없어요/.test(P.text("prev-note")), [P.vis("rec-info"), P.d.activeElement.id, P.text("prev-note")]);
   P.$("btn-prev-drop-no").click();
   check("drop: 그대로 두기 leaves it", P.vis("btn-prev-undo") && !!(await S.rec(rid)).prev);
   P.$("btn-prev-drop").click(); P.$("btn-prev-drop-ok").click();
-  check("drop: gone", await until(() => !inInfo("prev-note") && !P.$("btn-rec-info").classList.contains("on")) && (await S.rec(rid)).prev === null);
-  P.$("btn-again").click();
+  check("drop: gone", await until(() => !inInfo("prev-note") && !dot()) && (await S.rec(rid)).prev === null);
+  again();
   check("again: the dialog now starts from the last run", P.$("again-lang").value === "en" && P.$("again-quality").value === "accurate" && P.$("again-spk").checked);
   P.$("again-cancel").click();
 
   // ================================================================ 시작하지 못할 때
   await S.post("/api/ai/start?id=" + rid + "&kinds=tasks&model=gemma3:4b");
-  P.$("btn-again").click(); P.$("again-go").click();
+  again(); P.$("again-go").click();
   check("busy: refused with the reason in the dialog", await until(() => P.vis("dlg-again") && P.vis("again-error") && /AI가 글을 만드는 중/.test(P.text("again-error")), 8000), P.text("again-error"));
   P.$("again-cancel").click();
   await until(async () => { const j = (await S.get("/api/state")).ai_job; return !j || j.status === "done"; }, 40000);
   await until(() => P.vis("ai-ready") && !P.$("btn-make").disabled, 8000);
   const sound = S.recs + "/" + rid + ".wav";
   fs.renameSync(sound, sound + ".away");
-  P.$("btn-again").click(); P.$("again-go").click();
+  again(); P.$("again-go").click();
   check("lost sound: the server's answer is shown, the record opens again without the button", await until(() => P.vis("view-rec") && /보관한 녹음 파일이 없어서/.test(P.text("toast-text")), 8000) && !inMenu("btn-again") && inInfo("again-none") && !P.vis("dlg-again"), P.text("toast-text"));
   fs.renameSync(sound + ".away", sound);
 
   // ================================================================ 받아쓰다 꺼졌을 때
   P.w.sorigul.home(); await sleep(100);
   await P.w.sorigul.openRecord(rid);
-  P.$("btn-again").click(); P.set("again-lang", "ja"); P.$("again-go").click();
+  again(); P.set("again-lang", "ja"); P.$("again-go").click();
   await until(async () => (await S.get("/api/state")).job.status === "transcribing", 8000);
   const keep = P.close();
   await S.down(); await S.up();

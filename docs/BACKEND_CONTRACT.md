@@ -33,11 +33,17 @@ Record fields on disk (new, defaults applied when an old record is read):
  "has": {"summary": bool, "minutes": bool, "tasks": bool},
  "folder": "" | "<folder name>", "star": bool, "has_audio": bool,
  "preview": "<first 90 chars of script, stamps and newlines removed, spaces collapsed>",
+ "words": ["<word>", ...],
  "filename": "<original upload name>"}
 ```
 Files in 기록/ that are not `<record id>.json` (e.g. `_folders.json`, `_vocab.json`, audio files) are ignored.
 - The briefs (and those of the trash) are kept in memory and only files whose time, size or number changed are read again (`refresh_index`, the
   same check as finding; `find_forget` after every write of our own). `has_audio` is looked up each time, because it depends on the audio file.
+
+- `words` (`brief_words`): the words said most often, most frequent first, at most `BRIEF_WORDS` = 6, each at least three times; `[]` when fewer than
+  `BRIEF_WORDS_MIN` = 3 qualify, and for languages without a list of common words (anything but ko, en, auto). Names of speakers and attendees are left out.
+  The list shows them as one grey line under the title, else `preview`. Counting follows the page's `topWords` / `scriptWords` (the chips above a script); change
+  both together (`uitest/run_places.js` compares them).
 
 ### How files are written
 Records, trashed records, the `_*.json` notes and `runtime/settings.json` all go through `write_json`: a `.tmp` file next to the target, flush, fsync
@@ -92,8 +98,10 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
   one being spoken then. Only then does the pruning below apply.
 - Pruning: every time a record is written (`save_record`: script save, speaker rename/merge, speaker split, fix-apply/undo)
   bookmarks that no longer match a line start of the current `script` are dropped; `GET /api/record` filters the same way.
-  Renaming a speaker or editing a line's text keeps its bookmark; removing or changing the line's stamp drops it (switching
-  "문단마다 시간 표시" off therefore drops all bookmarks).
+  Renaming a speaker or editing a line's text keeps its bookmark; removing or changing the line's stamp drops it.
+- A script in which no line has a stamp ("문단마다 시간 표시" off) says nothing about where the lines are, so there nothing is dropped: all stored
+  bookmarks stay on disk and in `GET /api/record`, setting a new one gives the 400 above, and with the stamps back they are on their lines again. Transcribing
+  again or splitting speakers in that state moves them by time as usual.
 - Bookmarks do not change `script`, `/api/record/text` or `/api/record/srt`.
 - Web version: passed through `web/backend.js` like every other `/api/...` call (no list to update).
 - Bookmarks made while recording come in with `marks` on `POST /api/start` (see there) and are ordinary bookmarks from then on.
@@ -488,9 +496,10 @@ with `POST /api/settings {"minutes_style": ...}`).
   when the cut falls mid-sentence and the gap is under 1 s; skipped when fewer than half of the segments end with
   sentence punctuation). Both are rules on text and times; they were tested on made-up text only.
 
-## Asking a recording (질문 탭) — added after 1.4.1, VERSION not bumped
+## Asking a recording (이 기록에 묻기) — added after 1.4.1, VERSION not bumped
 
 The page can ask a question about one record; the local AI answers from the transcript. Nothing leaves the device.
+On the page this is the ask panel with the record as its scope (see "Conversations of the ask panel"); the record's former 질문 tab is gone.
 
 ### POST /api/ask   (JSON body)
 `{"id": "<record id>", "q": "<question>", "model"?: "<tag>", "after"?: "<id of an earlier entry of this record>", "chat"?, "pin"?}` -> 200 `{"ok": true, "id": "<job id>"}`.
@@ -516,8 +525,10 @@ The page can ask a question about one record; the local AI answers from the tran
   and the job ends `done` with `"next": [...]`. Nothing usable, a failure or a cancel during `next` -> `done` with
   `next: []`; the answer stays. `ASK_NOT_FOUND` answers skip the extra call.
 
-### POST /api/ask/clear   (JSON body `{"id"}`)
--> 200 `{"ok": true, "asks": []}`. 404 unknown id; 409 `"답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."` while this record's
+### POST /api/ask/clear   (JSON body `{"id", "ask"?}`)
+`{"id"}` removes every question of the record, `{"id", "ask": "<entry id>"}` only that one (an entry that continued it then continues the one before it)
+-> 200 `{"ok": true, "asks": [<what is left, as in GET /api/record>]}`. 404 unknown id, or `"그 답을 찾지 못했어요."` for an unknown `ask`; 400 when `ask` is there but not
+text (`null` too, so that a slip never clears everything); 409 `"답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."` while this record's
 question is being answered.
 
 ### Record
@@ -1156,7 +1167,7 @@ or `id`; 409 (only for `{}`) while such a question is being answered.
 
 ### How an answer is made (`run_askall_job`)
 - Every record is cut with `ask_chunks` / `ask_doc_chunks` at `ASKALL_CHUNK` = 400 chars (600 for a single record). Scores are those of the
-  question tab (`ask_hit_scores`), with rarity counted over the chunks of all records in scope. Records are read one at a time and only
+  question about one record (`ask_hit_scores`), with rarity counted over the chunks of all records in scope. Records are read one at a time and only
   matching chunks are kept in memory.
 - `askall_pick`: best first, at most `ASKALL_PER_REC` = 3 chunks per record and `ASKALL_RECS` = 6 records, within `ASK_BUDGET` = 3000 chars
   including the heading lines and record numbers. Summaries are not read. Nothing matches -> `ASKALL_NOT_FOUND` without asking the AI.
@@ -1178,13 +1189,11 @@ or `id`; 409 (only for `{}`) while such a question is being answered.
   excerpts (30 s of slack, exact pages); all others are dropped.
 
 ### Web version
-Awaited twin of `run_askall_job` (`ask_breath()` between records becomes a real pause so the page stays responsive). Like the question tab: no
+Awaited twin of `run_askall_job` (`ask_breath()` between records becomes a real pause so the page stays responsive). Like a question about one record: no
 `ai_inflight` mark, `bridge.working` while it runs.
 
 ### Page
-`내 기록`: `#askall-box` (`#askall-q`, `#askall-scope` with values `""` / `f:<folder>`, `#btn-askall`, `#btn-askall-toggle`, `#askall-body`,
-`#askall-run`, `#btn-askall-cancel`, `#askall-error`, `#askall-list` > `.askall-item`, `#btn-askall-clear`). One line until the question gets focus,
-the toggle is pressed or a question runs. The AI setup guides are copies of the question tab's (`#askall-ai-wait|install|off`). Hidden by CSS while the ask panel is open.
+The ask panel (next section). The bar that used to stand above the list of 내 기록 is gone; opened there, the panel follows the folder chosen in the list.
 
 ## Conversations of the ask panel (묻기 판) — added after 1.7.0, VERSION not bumped
 
@@ -1202,13 +1211,14 @@ migration step: nothing is rewritten on reading. Entries get `chat` written into
 - `pin`: the user chose the scope by hand, so the page does not move it to the record that is opened next.
 
 ### GET /api/ask/chat?id=
--> `{"chat": <as above>, "items": [{"id", "q", "a", "made", "scope", "sources", "next"?, "after"?, "thread", "chat"?, "rid"?}]}`, oldest first, from both places. Entries of a record have `rid`,
-`scope` `{"kind": "record", "rid", "title"}` and `sources: []`. The same entry in two records (an exported record imported again) is counted once. 404 `"그 대화를 찾지 못했어요."`.
+-> `{"chat": <as above>, "items": [{"id", "q", "a", "made", "scope", "sources", "next"?, "after"?, "thread", "chat"?, "rid"?, "stale"?}]}`, oldest first, from both places. Entries of a record have `rid`,
+`scope` `{"kind": "record", "rid", "title"}` and `sources: []`. `stale: true`: the answer was written from the text before
+the record was transcribed again (as in `GET /api/record`). The same entry in two records (an exported record imported again) is counted once. 404 `"그 대화를 찾지 못했어요."`.
 
 ### Asking in a conversation
 `POST /api/ask` and `POST /api/ask/all` take `"chat"`: `"new"` or a conversation id, and `"pin"`. The answer has `"chat"` (a new conversation takes the job's id) and so has `ai_job`. The scope of the
 request is kept as the conversation's scope once it is answered. `after` is then looked up in the whole conversation, so a question about a folder can continue an answer about one record.
-Unknown conversation -> 404 `ASK_AFTER_GONE`; malformed -> 400. Without `chat` nothing changes, except that a question continued from the ask tab joins the conversation of the entry it continues.
+Unknown conversation -> 404 `ASK_AFTER_GONE`; malformed -> 400. Without `chat` nothing changes, except that a question continued that way joins the conversation of the entry it continues.
 The AI and its text are the same as before (`prompt_ask`, `prompt_askall`, `prompt_askfree`), and so is the rule for the model: missing `model` = `ai.chosen`, cloud AI only when "클라우드 AI를 기본으로 쓰기" is on.
 
 ### POST /api/ask/chats/save | delete | restore   (JSON body) -> 200 `{"ok": true, "chats": [...]}`
@@ -1230,18 +1240,33 @@ Same code; the answers go through the awaited twins above.
   over the right side; at phone width it is a sheet above the tab bar and `.mini` leaves only its name line (after a move to another screen or a cite).
 - `#askp-chats` (name; opens `#askp-list` > `.chatrow[data-id]`), `#askp-new`, `#askp-more` (`#chat-rename`, `#chat-delete`), `#askp-mini`, `#askp-close`, `#askp-items` > `.askitem[data-id]`, `#askp-scope` (chip;
   menu `#scope-record|ids|folder|person|all|none`), `#askp-form`, `#askp-q`, `#btn-askp`, `#btn-askp-cancel`, `#askp-error`, `#askp-note`.
+- `#ask-fab`, the round button at the bottom right of a record (not on phones, where 묻기 is in the bar), opens the panel with this record as its scope, whatever was chosen before (`askHere`). Hidden while the panel is open.
 - Follows the record: opening a record shows the conversation used last for that record, or a new one, unless the scope was chosen by hand (`pin`) or the record was opened from a cite in the panel.
-- Every question in a conversation continues its last answer (`after`); 새 대화 starts afresh in the same scope.
+  In 내 기록 a conversation that has not begun follows the folder of the list (`askpFollowList`).
+- Every question in a conversation continues its last answer (`after`); 새 대화 starts afresh in the same scope. `.js-ask-more` on an earlier answer continues that one instead: `#askp-after` says so until it is
+  sent or `#btn-askp-fresh`; such a question then carries `.askp-from`.
+- `.js-askp-del` removes one answer (`/api/ask/clear` with `ask`, or `/api/ask/all/clear` with `id`). `#askp-more` also has `#ask-clear-rec` (all about the open record) and `#ask-clear-all` (all others); these two ask first.
+- `askpDone` tells when an answer is ready and the panel is closed, folded or on another conversation.
 - `window.sorigul.openAsk({"scope"|"chat"})`, `closeAsk()` (true when it closed something; the phone app's back button).
 
 ## Menus, folded options and sections (page only) — added after 1.7.0, VERSION not bumped
-- 새로 만들기: `#btn-make-new` (home) and `#nav-make` (phone bar, in the place of `#nav-new`) open one menu: `#make-file|rec|doc` and, for records that exist, `#make-quiz|slides|trans|ask`. The last four open the chooser
-  `#dlg-pick` (`openPick`, also used for the panel's scopes). Quiz, slides and translation take ONE record, like their endpoints; the options in the chooser are copies of the tab's own selects, and the job is
-  started by the tab's own function. What is already there is shown and not replaced.
-- `#dlg-new` and `#dlg-rec-opts` fold everything but file, language, speakers, folder and `auto` under `#new-adv-btn` / `#ro-adv-btn` (`setFold`; open or not is kept in `localStorage` `sorigul.folds`). `#new-adv-sum` /
+- Menu (`.rail`; the bottom bar on phones), top to bottom: `#nav-home`, `#nav-make` (새 작업), `#nav-records`, `#nav-ask`, a line, `#nav-cal` (달력: the calendar side of 내 기록), `#nav-run` (while transcribing), and
+  `#nav-settings` at the bottom. `listView` (list or calendar) is not remembered between sessions: `#nav-records` always opens the list.
+- 새 작업 (`#nav-make`) opens `#make-panel`, a panel beside the menu with eight tiles: `#make-rec|file|doc|trans|quiz|slides|ask`, `#btn-import-rec`. `#make-trans|quiz|slides` and home's `#home-trans|slides|quiz` need a record
+  (`renderStarts`) and open the chooser `#dlg-pick` (`openPick`, also used for the panel's scopes). Translation takes one record; a quiz and slides take several. The options in the chooser are copies of the tab's own selects, and the job
+  is started by the tab's own function. What is already there is shown and not replaced.
+- Home: `#card-rec`, `#card-file`, then `#card-doc`, `#home-trans|slides|quiz`, then `#recent` (`recordLine`: kind, title, length, day; the day list of the calendar uses the same row).
+- `#dlg-new` and `#dlg-rec-opts` show language, `auto`, folder, speakers and word list in this order and fold the rest under `#new-adv-btn` / `#ro-adv-btn` (`setFold`; open or not is kept in `localStorage` `sorigul.folds`). `#new-adv-sum` /
   `#ro-adv-sum` (`foldNote`, `optDiffs`) say which folded options differ from the defaults. The fold opens by itself when a refusal is about something inside, or when an event brought names that will be added to the people list.
+- Record, top line: `#btn-back`, title, `#save-state`, `#btn-rec-slides`, `#btn-rec-quiz` (`openMade`; in the ⋯ menu on phones: `#rec-more-slides|quiz`), `#btn-share` (`shareHtml`), `#btn-export`, `#btn-rec-more`. The ⋯ menu (`recItems`) is made when
+  it is opened: `#btn-rec-info` (opens the panel `#rec-info`), `#rec-move`, `#rec-star`, `#btn-ai-title`, `#rec-prev` (only when an older transcript is kept), `#btn-again` (only with the sound), `#rec-delete`. `#btn-rec-more.on` is the dot that
+  says there is something to look at in 기록 정보.
+- Record, tabs: `summary`, `minutes`, `tasks`, `memo`, `marks`; `quiz` and `slides` only while open or once made (`renderTabs`). Tab 책갈피: `#marks-list` > `li[data-t]`, one per bookmark with its line; while the time display is off
+  the times stay and `#marks-off` offers to switch it on.
+- 요약: `#opt-pill` carries the name of the chosen form and is the menu of forms, with `#opt-forms` (틀 관리) at its end; the value is held by the hidden `#sum-form`. `#btn-remake` makes the shown document again. `#doc-opts` keeps the model,
+  the language and the reference files.
 - 내보내기: `exportItems()` gives `#btn-save`, `#btn-pdf-summary`, `#btn-share-html` first and then groups. An item with `items` in `openMenu` is a group: click or → goes in, its name on top or ← goes back.
-- `#dlg-settings`: seven sections `#setgrp-<k>` chosen with `#settab-<k>` (wide) or `#sethead-<k>` (phone), k = `stt`, `ai`, `cloud`, `people`, `notify`, `data`, `about`.
+- `#dlg-settings`: eight sections `#setgrp-<k>` chosen with `#settab-<k>` (wide) or `#sethead-<k>` (phone), k = `tools` (기능: `#nav-vocab`, `#nav-people`; `#vocab-back` and `#people-back` lead back here), `stt`, `ai`, `cloud`, `people`, `notify`, `data`, `about`.
 - `#view-run`: `#run-note` (one line; another text on the web, where the tab must stay open) and `#btn-run-records`.
 
 ## Memo in the prompts, record titles — added after 1.5.0, VERSION not bumped
@@ -1420,9 +1445,10 @@ before the suffix, and get ` (2)`, ` (3)` when equal ignoring case. Records that
   answer stays; a late answer to older words is dropped; if it fails the title filter stays and `#find-note` says so.
 - A hit is `button.hit[data-part]` in the row; a title hit is marked in the title with a `제목` badge. Clicking it (or the row: first hit) opens the record there:
   `showFoundRow` puts `find` into the script's own find box and goes to `line`; documents open their tab with the words marked.
-- Filters `#flt-when` (by `created`, a week starts on Sunday like the calendar), `#flt-kind`, `#flt-sum` work on the briefs in the page and are kept only in memory. Kinds: `doc`,
+- `#btn-filter` shows or hides `#filterbar`; `.on` (a dot) while a condition is on. Filters `#flt-when` (by `created`, a week starts on Sunday like the calendar), `#flt-kind`, `#flt-sum` work on the briefs in the page and are kept only in memory. Kinds: `doc`,
   else 바로 녹음 when `filename` ends in `.webm` (the recorder always names its file `<제목>.webm`, as `is_auto_title` assumes), else 녹음 파일.
-- Selection mode `#btn-select`, `#selbar`: actions touch only chosen records that the current list shows. The zip goes through `downloadBlob`, like every other file, so the phone app's `native.js` shares it.
+- Choosing records: `input.selbox` in the first column of every row (Shift takes a range), `#sel-page` in the head for the page. While any is chosen `#selbar` stands above the table: `#sel-count`, `#sel-all` (all that the list shows, other pages too),
+  `#sel-zip|folder|star|make|trash`, `#sel-close` (or Escape). A click on the row still opens the record. Actions touch only chosen records that the current list shows. The zip goes through `downloadBlob`, like every other file, so the phone app's `native.js` shares it.
 
 ## Language of the AI documents (요약 언어) — added after 1.5.0, VERSION not bumped
 `doc_lang`: `ko` (default) | `en` | `ja` | `zh`, for 요약 (all forms), 회의록 and 할 일. The page's own labels stay Korean.

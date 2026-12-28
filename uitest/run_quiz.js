@@ -113,9 +113,11 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("AI ready", await until(() => vis("ai-ready"), 15000));
 
   // 탭과 빈 화면
-  check("quiz tab next to the document tabs", $("tab-quiz") && $("tab-quiz").textContent === "퀴즈" && $("tab-ask").nextElementSibling === $("tab-quiz"));
-  $("tab-quiz").click();
-  check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-acts") && !vis("ask-box") && !vis("trans-doc"));
+  check("no quiz yet: no tab for it, a button on the record's top bar", !vis("tab-quiz") && vis("btn-rec-quiz") && $("btn-rec-quiz").textContent === "퀴즈 만들기" && !$("view-rec").querySelector(".tabs").contains($("btn-rec-quiz")));
+  $("btn-rec-quiz").click();
+  check("the button opens the tab next to the document tabs", vis("tab-quiz") && $("tab-quiz").textContent === "퀴즈" && $("tab-marks").nextElementSibling === $("tab-quiz") && !vis("tab-slides"));
+  check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-acts") && !vis("marks-panel") && !vis("trans-doc"));
+  $("tab-summary").click(); check("left without making one: the tab goes away again", !vis("tab-quiz") && vis("btn-rec-quiz")); $("btn-rec-quiz").click();
   check("empty state: explanation, count choice and make button", vis("quiz-empty") && /객관식 퀴즈/.test($("quiz-empty").textContent) && vis("quiz-make-row") && !vis("quiz-main"));
   const counts = Array.from($("quiz-n").options).map(o => o.value + "=" + o.textContent).join(",");
   check("5, 10 or 20 questions", counts === "5=5문제,10=10문제,20=20문제", counts);
@@ -128,6 +130,7 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("quiz made: five cards", await until(() => vis("quiz-main") && cards().length === 5, 20000), cards().length);
   check("done toast", /퀴즈를 만들었어요/.test($("toast-text").textContent), $("toast-text").textContent);
   check("tab dot", !!$("tab-quiz").querySelector(".dot"));
+  $("tab-summary").click(); check("the tab stays once there is a quiz", vis("tab-quiz")); $("tab-quiz").click();
   check("make row hidden once there is a quiz", !vis("quiz-make-row") && !vis("quiz-empty"));
   check("score line before answering", $("quiz-score").textContent === "5문제가 있어요. 답을 골라 보세요." && $("btn-quiz-reset").disabled);
   const z = (await server("/api/record?id=" + RID)).quiz;

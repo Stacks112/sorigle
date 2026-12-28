@@ -72,7 +72,6 @@ PATCHES = [
     ('창을 닫아도 계속해요.', '끝날 때까지 이 창을 닫지 말아 주세요.', 1),
     # 받아쓰는 동안: 소리글 안의 다른 화면은 봐도 되지만 탭은 열어 두어야 한다 (backend.js 의 안내 막대와 같은 말)
     ('받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요.', '받아쓰는 동안 다른 기록을 봐도 계속해요. 끝날 때까지 이 탭은 화면에 열어 두세요.', 1),
-    ('PC 안의 작은 AI가 답한 글이라', '브라우저 안의 작은 AI가 답한 글이라', 1),
     ('이 PC 안의 AI를 확인하는 중…', 'AI를 확인하는 중…', 1),
     ('이 PC 안에만 저장돼요', '이 브라우저 안에만 저장돼요', 2),
     ('녹음에는 PC 안의 AI를 쓰세요.', '녹음에는 브라우저 안의 AI를 쓰세요.', 1),
@@ -108,7 +107,7 @@ INSTALL = """      <div class="set-sec" id="set-install">
 # #set-done-sec: 웹판의 '끝나면 알림 받기'는 일하는 동안의 안내 막대에 있다 (backend.js).
 # 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
 # 묻기 판이 열려 있으면 안내 막대가 묻는 칸이나 접힌 이름 줄을 가리지 않게 비켜 놓는다.
-# 기록 화면에서는 재생 단추를 덮지 않게 그 위로 올린다.
+# 기록 화면에서는 재생 단추를 덮지 않게 그 위로 올리고, 오른쪽 아래의 둥근 묻기 단추(#ask-fab)와 겹치지 않게 좁힌다.
 # 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
@@ -122,6 +121,8 @@ EXTRA_CSS = """<style>
 #web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
 body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work { bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important; }
 body:has(> #web-work):has(#view-rec:not(.hidden) #player:not(.hidden)) .toast { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
+#ask-fab { right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(54px + env(safe-area-inset-bottom, 0px)); }
+body:has(> .app.on-rec) #web-work { max-width: min(100vw - 172px, 560px) !important; }
 body:has(> .app.asking) #web-work { left: calc(50% - 200px) !important; max-width: min(100vw - 448px, 560px) !important; }
 }
 @media (max-width: 640px) {

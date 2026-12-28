@@ -117,10 +117,11 @@ const RID = "20261222-150000-abcdef", RID2 = "20261222-150001-abcdee";
   // 가져오기
   $("nav-records").click();
   await until(() => d.querySelectorAll("#rec-rows tr").length === 2, 4000);
-  check("import button in the records view", vis("btn-import-rec") && $("btn-import-rec").textContent === "기록 가져오기" && /\.json/.test($("import-file").accept));
+  $("nav-make").click();
+  check("import tile in the 새 작업 panel", vis("make-panel") && $("make-panel").contains($("btn-import-rec")) && vis("btn-import-rec") && $("btn-import-rec").textContent === "기록 가져오기" && /\.json/.test($("import-file").accept));
   let opened = 0; $("import-file").click = () => opened++;
   $("btn-import-rec").click();
-  check("the button opens the file picker", opened === 1);
+  check("the tile opens the file picker", opened === 1 && !vis("make-panel"));
   calls.length = 0;
   pick(file, "고친 회의.sorigul.json");
   check("the imported record opens", await until(() => vis("view-rec") && $("rec-title").value === "고친 회의" && /가져온 기록/.test($("saved-note").textContent), 5000), $("saved-note").textContent);

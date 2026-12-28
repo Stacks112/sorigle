@@ -355,7 +355,7 @@ class Api(unittest.TestCase):
         self.assertEqual(self.find("이끼")[1]["results"], [])
         self.call("/api/trash/restore?id=" + A, b"")
         self.assertEqual(len(self.find("이끼")[1]["results"]), 1)
-        self.assertEqual(sorted(self.call("/api/records")[1]["records"][0]), ["created", "date", "duration", "filename", "folder", "has", "has_audio", "id", "preview", "star", "title"])
+        self.assertEqual(sorted(self.call("/api/records")[1]["records"][0]), ["created", "date", "duration", "filename", "folder", "has", "has_audio", "id", "preview", "star", "title", "words"])
 
 
 if __name__ == "__main__":

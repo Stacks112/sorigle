@@ -26,13 +26,14 @@ const record = (id, title, more) => Object.assign({ id, title, filename: "가.m4
 
   // ---- 이름 바꾸기
   w.sorigul.records(); await until(() => row("화분")); row("화분").click();
-  check("before: the folder is picked in the list", P.text("list-title") === "화분" && $("askall-scope").value === "f:화분", [P.text("list-title"), $("askall-scope").value]);
-  $("nav-ask").click(); $("askp-scope").click(); $("scope-folder").click(); Array.from(d.querySelectorAll("#menu .mitem")).find(b => b.textContent === "화분").click();
+  check("before: the folder is picked in the list", P.text("list-title") === "화분", P.text("list-title"));
+  $("nav-ask").click(); check("before: the ask panel follows that folder by itself", P.text("askp-scope-text") === "‘화분’ 폴더", P.text("askp-scope-text"));
+  $("askp-scope").click(); $("scope-folder").click(); Array.from(d.querySelectorAll("#menu .mitem")).find(b => b.textContent === "화분").click();
   check("before: the ask panel asks that folder", P.text("askp-scope-text") === "‘화분’ 폴더", P.text("askp-scope-text"));
   check("renamed", await rename("화분", "큰 화분"));
   check("rename: the list stays on that folder", P.text("list-title") === "큰 화분" && d.querySelectorAll("#rec-rows tr").length === 1, P.text("list-title"));
   check("rename: remembered choices follow", P.opts().folder === "큰 화분" && P.opts().docFolder === "큰 화분" && own() === "큰 화분", [P.opts(), own()]);
-  check("rename: the range of a question follows, on the list and in the panel", $("askall-scope").value === "f:큰 화분" && P.text("askp-scope-text") === "‘큰 화분’ 폴더", [$("askall-scope").value, P.text("askp-scope-text")]);
+  check("rename: the range of a question follows", P.text("askp-scope-text") === "‘큰 화분’ 폴더", P.text("askp-scope-text"));
   P.type("askp-q", "화분은 어디로 옮기나요?"); $("askp-form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true }));
   check("rename: and a question asked now reaches the server with the new name", await until(async () => { const it = (await S.get("/api/ask/all")).items[0]; return it && it.scope.folder === "큰 화분" && it.sources[0].rid === A; }, 20000), P.st.posts.filter(x => /ask/.test(x[0])));
   $("askp-close").click();

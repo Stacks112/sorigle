@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""녹음에 물어보기(질문 탭) 시험: 조각 나누기, 질문과 맞는 조각 고르기, 프롬프트, 답의 시각 표시 다듬기,
+"""녹음 하나에 물어보기 시험: 조각 나누기, 질문과 맞는 조각 고르기, 프롬프트, 답의 시각 표시 다듬기,
 질문과 답 저장(새것 30개까지)과 지우기, 그리고 서버의 /api/ask, /api/ask/clear 흐름.
 
 진짜 AI는 쓰지 않는다 (stub/fake_ollama.py). 받아쓰기도 하지 않고 기록 파일을 직접 만든다.
@@ -264,6 +264,22 @@ class Store(unittest.TestCase):
         self.assertEqual((got[-1]["q"], got[-1]["a"]), ("새 질문", "새 답"))
         s.clear_asks(self.RID)
         self.assertEqual(s.record_view(s.load_record(self.RID))["asks"], [])
+
+    def test_clear_one(self):
+        rid = "20261219-100003-dddddd"
+        asks = [{"id": "q1", "q": "하나", "a": "1", "at": 1}, {"id": "q2", "q": "둘", "a": "2", "at": 2, "after": "q1", "thread": "q1"},
+                {"id": "q3", "q": "셋", "a": "3", "at": 3, "after": "q2", "thread": "q1"}]
+        make_record(s.RECORDS_DIR, rid, "[00:00] 가: 나", 10, asks=asks)
+        s.clear_asks(rid, "q2")                               # 가운데 것을 지우면 뒤의 것은 그 앞의 것에 이어진다
+        got = s.record_view(s.load_record(rid))["asks"]
+        self.assertEqual([(x["id"], x.get("after")) for x in got], [("q1", None), ("q3", "q1")])
+        with self.assertRaises(KeyError):
+            s.clear_asks(rid, "q2")
+        with self.assertRaises(KeyError):
+            s.clear_asks(rid, "")                             # 빈 말은 ‘모두’가 아니다
+        self.assertEqual(len(s.record_asks(s.load_record(rid))), 2)
+        s.clear_asks(rid, "q1")
+        self.assertEqual([(x["id"], x.get("after")) for x in s.record_asks(s.load_record(rid))], [("q3", None)])
 
     def test_old_record_has_no_asks(self):
         make_record(s.RECORDS_DIR, "20261219-100001-bbbbbb", "[00:00] 가: 나", 10)
@@ -645,6 +661,12 @@ class Api(unittest.TestCase):
         asks = srv.get("/api/record?id=" + RID)["asks"]
         self.assertEqual([(x["id"], x.get("after"), x["thread"]) for x in asks],
                          [(one["id"], None, one["id"]), (two["id"], one["id"], one["id"]), (three["id"], two["id"], one["id"])])
+        # 답 하나만 지우기: 남은 것이 돌아오고, 뒤에 이어 물은 것은 남는다
+        code, j = srv.post("/api/ask/clear", {"id": RID, "ask": two["id"]})
+        self.assertEqual((code, [(x["id"], x.get("after")) for x in j["asks"]]), (200, [(one["id"], None), (three["id"], one["id"])]))
+        self.assertEqual(srv.post("/api/ask/clear", {"id": RID, "ask": two["id"]}), (404, {"error": "그 답을 찾지 못했어요."}))
+        self.assertEqual([srv.post("/api/ask/clear", {"id": RID, "ask": bad})[0] for bad in (3, None, [], "")], [400, 400, 400, 404])
+        self.assertEqual(len(srv.get("/api/record?id=" + RID)["asks"]), 2)
         n = len(srv.chats())
         self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "가", "after": "없는것"}), (404, {"error": s.ASK_AFTER_GONE}))
         self.assertEqual(srv.post("/api/ask", {"id": RID, "q": "가", "after": 3})[0], 400)

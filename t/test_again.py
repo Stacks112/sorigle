@@ -103,6 +103,8 @@ class Pure(unittest.TestCase):
         self.assertEqual(s.again_marks(rec, [seg(0, 9.5, "가"), seg(9.6, 12, "나")]), [0])         # 한 문단으로 합쳐지면 책갈피도 하나
         self.assertEqual(s.again_marks(rec, [seg(0, 4, "가"), seg(10, 14, "나"), seg(20, 26, "다")]), [10, 20])
         self.assertEqual(s.again_marks(dict(rec, marks=[]), [seg(0, 9, "가")]), [])
+        # ‘문단마다 시간 표시’를 꺼 둔 기록을 다시 받아써도 책갈피는 제 문단을 찾아간다
+        self.assertEqual(s.again_marks(dict(rec, script=s.to_text(rec["segments"])), [seg(0, 9, "가"), seg(12, 30, "나")]), [12])
 
     def test_nothing_heard_does_not_wipe_the_record(self):
         s.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
@@ -126,6 +128,18 @@ class Pure(unittest.TestCase):
         self.assertEqual((v["docs"]["summary"]["stale"], "ver" in v["docs"]["summary"], "stale" in v["docs"]["minutes"]), (True, False, False))
         self.assertEqual((v["asks"][0]["stale"], "ver" in v["asks"][0]), (True, False))
         self.assertIsNone(s.record_view(dict(self.rec(), created=1.0))["prev"])
+
+    def test_a_conversation_says_which_answers_are_old(self):
+        """묻기 판의 대화에서도 다시 받아쓰기 전의 글로 쓴 답에 표시가 붙고, 되돌리면 없어진다."""
+        shutil.rmtree(s.RECORDS_DIR, ignore_errors=True)
+        rec = dict(self.rec(), created=1.0)
+        s.save_record(rec)
+        items = lambda: [x for c in s.chat_entries().values() for x in c if x.get("rid") == rec["id"]]
+        self.assertEqual([("stale" in x, "ver" in x) for x in items()], [(False, False)])
+        s.update_record(rec["id"], lambda r: s.swap_transcript(r, {"segments": [], "script": "새 글", "ver": "ab12"}))
+        self.assertEqual([(x.get("stale"), "ver" in x) for x in items()], [(True, False)])
+        s.update_record(rec["id"], lambda r: s.swap_transcript(r, r["prev"]))
+        self.assertEqual([("stale" in x, "ver" in x) for x in items()], [(False, False)])
 
 
 class Again(unittest.TestCase):

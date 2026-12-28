@@ -115,8 +115,8 @@ function fill() {
   check("the record: the same offer at the top of the summary tab", await until(() => P.vis("doc-offer"), 5000) && P.$("doc-panel").firstElementChild === P.here() &&
     P.here().querySelector(".unf-row").textContent === P.home().querySelector(".unf-row").textContent && Array.from(P.here().querySelectorAll("button")).map(b => b.textContent).join() === "이어서 만들기,그만두기", P.here().textContent);
   const seen = {};
-  for (const t of ["minutes", "tasks", "ask", "quiz", "slides", "memo", "summary"]) { P.tab(t); seen[t] = P.vis("doc-offer"); }
-  check("the record: on the summary, minutes and tasks tabs only", seen.minutes && seen.tasks && seen.summary && !seen.ask && !seen.quiz && !seen.slides && !seen.memo, seen);
+  for (const t of ["minutes", "tasks", "marks", "quiz", "slides", "memo", "summary"]) { P.tab(t); seen[t] = P.vis("doc-offer"); }
+  check("the record: on the summary, minutes and tasks tabs only", seen.minutes && seen.tasks && seen.summary && !seen.marks && !seen.quiz && !seen.slides && !seen.memo, seen);
   P.$("nav-home").click(); await until(() => P.vis("unfinished-docs"), 3000);
 
   await aiUp(true);
