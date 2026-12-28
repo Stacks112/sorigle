@@ -3,12 +3,12 @@
 // 브라우저 안에서 도는 파이썬(Pyodide)에 넘깁니다. 파이썬은 설치판의 sorigul.py 그대로이고, sorigul_web.py 가
 // 웹과 맞지 않는 곳(스레드, 받아쓰기 엔진, Ollama)만 바꿔 끼웁니다.
 // 받아쓰기·말한 사람 나누기·AI 글 만들기는 일꾼(worker.js, spk-worker.js, ai-worker.js)이 이 브라우저 안에서 돌립니다.
-// 녹음과 글은 어디로도 보내지 않습니다. 다만 사용자가 본인의 구글 키를 넣고 '클라우드 AI'를 고른 때에는 받아쓴 글을
-// 구글(generativelanguage.googleapis.com)로 보냅니다 (아래 cloud). 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
+// 녹음과 글은 어디로도 보내지 않습니다. 다만 사용자가 본인의 구글 키를 넣고 '클라우드 AI'를 고른 때에는 받아쓴 글을, 받아쓰는 방식으로
+// 고른 때에는 녹음의 소리를 구글(generativelanguage.googleapis.com)로 보냅니다 (아래 cloud, cloudUpload). 기록은 이 브라우저의 저장소(IndexedDB)에 남습니다.
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261227a";
+  var V = "20261227g";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1096,10 +1096,13 @@
   // ------------------------------------------------------------------ 클라우드 AI: 구글에 한 번 묻기 (사용자가 고른 때에만)
   // 파이썬(sorigul.py 의 cloud_chat)이 무엇을 보낼지 정하고, 여기서는 통신만 합니다. 키는 주소가 아니라 머리말로만 보내고 일지에 적지 않습니다.
   var CLOUD_IDLE_MS = 300000;      // 긴 글은 첫 글자가 나올 때까지 오래 걸립니다
+  var GOOGLE = L.cloudBase(window.location, SEARCH.get("cloud_base"));      // 보내는 곳. 정하는 규칙은 lib.js
   // firstMs 를 주면 그 안에 답이 시작되지 않을 때 { ok: false, slow: true } 로 끝냅니다 (파이썬이 다음 모델로 넘어갑니다).
-  function cloud(method, path, key, body, stream, cb, firstMs) {
+  // idleMs: 끊긴 것으로 치는 시간을 따로 정합니다. 받아쓰기(interactions, files)는 '/api/cancel' 로 멈춥니다. 다만 올린 소리를 지우는 일은 멈추지 않습니다.
+  function cloud(method, path, key, body, stream, cb, firstMs, idleMs) {
     method = String(method); path = String(path); key = String(key); body = String(body || "");
     firstMs = Number(firstMs) > 0 ? Number(firstMs) : 0;
+    var usual = Number(idleMs) > 0 ? Number(idleMs) : method === "POST" ? CLOUD_IDLE_MS : 30000;
     return new Promise(function (resolve) {
       var done = false, started = false, ac = new AbortController(), unbusy = holdBusy(), idle = null, me = { stop: null };
       function finish(res) {
@@ -1113,15 +1116,16 @@
         var early = method === "POST" && firstMs > 0 && !started;
         clearTimeout(idle);
         idle = setTimeout(function () { if (early) log("cloud slow:", path.split("?")[0]); finish(early ? { ok: false, slow: true } : { ok: false }); ac.abort(); },
-          early ? firstMs : method === "POST" ? CLOUD_IDLE_MS : 30000);
+          early ? firstMs : usual);
       }
       me.stop = function () { finish({ ok: false, cancelled: true }); ac.abort(); };
-      if (method === "POST") aiCall = me;
-      if (!L.cloudPathOk(path)) { finish({ ok: false }); return; }
+      if (!L.cloudPathOk(path, method)) { finish({ ok: false }); return; }
+      if (/^\/v1beta\/(interactions|files\/)/.test(path)) { if (hearing && method !== "DELETE") hearing.call = me; }
+      else if (method === "POST") aiCall = me;
       var headers = { "x-goog-api-key": key };
       if (body) headers["Content-Type"] = "application/json";
       alive();
-      realFetch(L.cloudBase(window.location, SEARCH.get("cloud_base")) + path, {
+      realFetch(GOOGLE + path, {
         method: method, headers: headers, body: body || undefined, signal: ac.signal,
         cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer"
       }).then(function (r) {
@@ -1142,6 +1146,69 @@
         return pump();
       }).catch(function (e) {
         if (!done) log("cloud failed:", e && e.name || "error");
+        finish({ ok: false });
+      });
+    });
+  }
+
+  // ------------------------------------------------------------------ 클라우드 AI로 받아쓰기: 소리를 읽고 조각마다 구글에 올리기 (사용자가 고른 때에만)
+  // 어디서 자를지, 언제 다시 할지, 답을 어떻게 읽을지는 파이썬(cloud_stt 의 쌍둥이)이 정합니다. 여기서는 소리를 쥐고 있다가 달라는 만큼만 WAV 로 만들어 올립니다.
+  var hearing = null;            // 지금 받아쓰는 소리 { pcm: 16비트로 줄인 소리, call: 하고 있는 통신, stop }
+  function cloudOpen(cb) {
+    return new Promise(function (resolve) {
+      var item = pending, me = hearing = { pcm: null, call: null, over: false, unbusy: holdBusy(), stop: null };
+      function finish(res) { resolve(JSON.stringify(res)); }
+      me.stop = function () { me.over = true; finish({ ok: false, cancelled: true }); if (me.call) me.call.stop(); };
+      if (!item || !item.blob) { finish({ ok: false, error: "녹음 파일을 찾지 못했어요. 다시 넣어 주세요." }); return; }
+      cb("decoding", 0, 0, "");
+      decodeBlob(item.blob).then(function (audio) {
+        if (me.over) return;
+        if (!audio.length) throw Object.assign(new Error("decoded audio is empty"), { name: "EncodingError" });
+        var levels = L.soundLevels(audio, L.SAMPLE_RATE), duration = audio.length / L.SAMPLE_RATE;
+        me.pcm = L.toPcm16(audio);       // 긴 녹음에서 메모리를 반으로 줄입니다. 펼친 소리(audio)는 여기서 놓습니다
+        cb("start", duration, 0, "");
+        finish({ ok: true, duration: duration, rms: levels });
+      }).catch(function (e) {
+        log("decode failed:", e && e.name, e && e.message);
+        finish({ ok: false, error: decodeErrorText(e) });
+      });
+    });
+  }
+  function cloudClose() {
+    var me = hearing;
+    hearing = null;
+    if (me) { me.over = true; me.pcm = null; me.unbusy(); }
+  }
+  // from~to 초의 소리를 올립니다 (두 번에 나눠 부릅니다): { ok, status, body }. 알려 준 주소가 구글의 올리는 곳이 아니면 아무것도 보내지 않고 { odd: true }.
+  function cloudUpload(key, from, to, limitMs) {
+    key = String(key); from = Math.round(Number(from) * L.SAMPLE_RATE); to = Math.round(Number(to) * L.SAMPLE_RATE);
+    return new Promise(function (resolve) {
+      var me = hearing, done = false, ac = new AbortController();
+      var timer = setTimeout(function () { finish({ ok: false }); ac.abort(); }, Number(limitMs) || 120000);
+      function finish(res) { if (done) return; done = true; clearTimeout(timer); resolve(JSON.stringify(res)); }
+      function send(url, headers, body) {
+        return realFetch(url, { method: "POST", headers: headers, body: body, signal: ac.signal, cache: "no-store", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer" });
+      }
+      function answer(r) { return r.text().then(function (t) { finish({ ok: true, status: r.status, body: t }); }); }
+      if (!me || me.over || !me.pcm) { finish({ ok: false, cancelled: !!(me && me.over) }); return; }
+      me.call = { stop: function () { finish({ ok: false, cancelled: true }); ac.abort(); } };
+      to = Math.min(to, me.pcm.length); from = Math.max(0, Math.min(from, to));
+      send(GOOGLE + "/upload/v1beta/files", {
+        "x-goog-api-key": key, "Content-Type": "application/json", "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": String(44 + (to - from) * 2), "X-Goog-Upload-Header-Content-Type": "audio/wav"
+      }, JSON.stringify({ file: { display_name: "sound" } })).then(function (r) {
+        if (done) return null;
+        log("cloud upload:", r.status, (to - from) / L.SAMPLE_RATE, "s");
+        if (!r.ok) return answer(r);
+        var url = r.headers.get("x-goog-upload-url");
+        if (!L.cloudUploadOk(url, GOOGLE)) { log("cloud upload: the address to send to is not Google's, nothing was sent"); finish({ ok: false, odd: true }); return null; }
+        // WAV 는 보내기 직전에 만들고 따로 쥐지 않습니다 (25분이면 48MB). 키는 알려 준 주소에 보내지 않습니다
+        return send(url, { "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" }, L.wavPiece(me.pcm, from, to, L.SAMPLE_RATE)).then(function (r2) {
+          log("cloud upload done:", r2.status);
+          return done ? null : answer(r2);
+        });
+      }).catch(function (e) {
+        if (!done) log("cloud upload failed:", e && e.name || "error");
         finish({ ok: false });
       });
     });
@@ -1181,7 +1248,10 @@
     transcribe: transcribe,
     diarize: diarize,
     chat: chat,
-    cloud: cloud
+    cloud: cloud,
+    cloudOpen: cloudOpen,
+    cloudUpload: cloudUpload,
+    cloudClose: cloudClose
   };
 
   // ------------------------------------------------------------------ 탭이 잠들어 끊긴 일을 다시 시작하기
@@ -1262,7 +1332,8 @@
   function recs() {
     return locksNow().then(function (state) {
       return L.keptList(jobMarks(), state, tabId).map(function (x) {
-        return { id: x.id, name: String(x.mark.name || "녹음"), created: (Number(x.mark.t) || 0) / 1000, why: x.mark.failed || "받아쓰는 중에 탭이나 브라우저가 닫혔어요." };
+        return Object.assign({ id: x.id, name: String(x.mark.name || "녹음"), created: (Number(x.mark.t) || 0) / 1000, why: x.mark.failed || "받아쓰는 중에 탭이나 브라우저가 닫혔어요." },
+          !L.byCloud(x.mark.q) ? {} : keyGone() ? { cloud_gone: true } : { cloud: true });      // 다시 받아쓰면 소리가 또 구글로 나가는지 (설치판의 unfinished_cloud 와 같은 뜻)
       });
     });
   }
@@ -1270,9 +1341,11 @@
     if (kept && kept.id === id) return Promise.resolve(kept.blob);
     return audioGet(STASH + ":" + id).then(function (it) { return it && it.blob || null; }, function (e) { log("kept recording not read:", e); return null; });
   }
+  // 클라우드 AI로 받아쓰던 것을 다시 할 때: 기기 안에서 하라고 했거나(device) 그사이 키를 지웠으면 기기 안의 방식으로 바꿉니다
+  function keyed(q, device) { return L.byCloud(q) && (device || keyGone()) ? L.onDevice(q, L.pickQuality({}, gpu)) : q; }
   // 받아쓰지 못한 녹음에 하는 일. 그런 녹음이 아니면 null (파이썬이 답합니다)
   function recRoute(name, path) {
-    var id = new URLSearchParams(path.split("?")[1] || "").get("id") || "", gone = { error: "맡아 둔 녹음을 찾지 못했어요. 파일을 다시 넣어 주세요." };
+    var asked = new URLSearchParams(path.split("?")[1] || ""), id = asked.get("id") || "", gone = { error: "맡아 둔 녹음을 찾지 못했어요. 파일을 다시 넣어 주세요." };
     return stashTail.then(recs).then(function (list) {
       if (!list.some(function (x) { return x.id === id; })) return name === "/api/unfinished/sound" ? jsonResponse(404, gone) : null;
       if (name === "/api/unfinished/drop") return dropRec(id).then(function () { return jsonResponse(200, { ok: true, jobs: [], recs: list.filter(function (x) { return x.id !== id; }) }); });
@@ -1281,6 +1354,7 @@
         if (name === "/api/unfinished/sound") return new Response(blob, { status: 200, headers: { "Content-Type": blob.type || "audio/webm" } });
         var x = jobMarks().filter(function (y) { return y.id === id; })[0], q = x && x.mark && x.mark.q || "";
         if (L.folderIn(q) && folderNames().indexOf(L.folderIn(q)) < 0) q = L.withFolder(q, "");      // 그사이 지운 폴더: 폴더 없이 넣습니다
+        q = keyed(q, asked.get("device") === "1");
         return route("POST", "/api/start?" + q, blob, "", id);
       });
     });
@@ -1341,6 +1415,7 @@
       return null;
     };
     if (!plan) return Promise.resolve(closed());
+    if (plan.q) plan.q = keyed(plan.q, false);
     var noted = function () {
       lsSet("resumes", (Array.isArray(resumes) ? resumes : []).concat([Date.now()]).slice(-5));
       showBanner("브라우저가 이 탭을 쉬게 해서 끊긴 일을 다시 시작했어요.\n끝날 때까지 이 탭을 화면에 열어 두면 끊기지 않아요.");
@@ -1389,7 +1464,7 @@
   }
   var WEB_ONLY_NO = /^\/api\/(ai\/(launch|install|install\/cancel|install\/reset|open-download)|speakers\/install(\/cancel|\/reset)?)$/;
   function afterPost(name) {
-    if (name === "/api/cancel") { if (run) run.stop(); if (spkRun) spkRun.stop(); }
+    if (name === "/api/cancel") { if (run) run.stop(); if (hearing) hearing.stop(); if (spkRun) spkRun.stop(); }
     else if (name === "/api/speakers/cancel") { if (spkRun) spkRun.stop(); }
     else if (name === "/api/ai/cancel") { if (aiCall) aiCall.stop(); }
     else if (name === "/api/record/delete" || name === "/api/trash/empty") reconcileAudio();
@@ -1612,7 +1687,7 @@
     closeNotice: closeNotice,
     gpu: function () { return gpu; },
     // 새 받아쓰기 창이 처음 골라 둘 엔진 (그래픽 가속이 있으면 Cohere). 화면(build.py 가 바꿔 끼운 곳)이 부릅니다.
-    pickQuality: function (opts) { return L.pickQuality(opts, gpu); },
+    pickQuality: function (opts, cloud) { return L.pickQuality(opts, gpu, cloud); },
     qualitySet: L.QUALITY_SET,
     logs: function () { return logs.slice(); },
     ready: ready
