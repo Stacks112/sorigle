@@ -138,6 +138,7 @@
   .askp-items { display: flex; flex-direction: column; gap: 16px; }
   .askp-items .askq { max-width: 92%; }
   .askp-where { font-size: 12.5px; color: var(--muted); align-self: flex-end; margin-bottom: -4px; overflow-wrap: anywhere; }
+  .askp-where-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
   .askp-foot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
   .askp-run { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13.5px; color: var(--soft); }
   .askp-run span { min-width: 0; overflow-wrap: anywhere; }
@@ -167,7 +168,7 @@
   .starts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-top: 24px; }
   .start-card {
     flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 0; text-align: left; white-space: normal;
-    min-height: 168px; padding: 24px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line);
+    min-height: 148px; padding: 24px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line);
     transition: background-color .15s, border-color .15s, transform .15s;
   }
   .start-card:hover:not(:disabled) { background: var(--surface); border-color: var(--leaf-line); transform: translateY(-1px); }
@@ -176,10 +177,11 @@
   .start-card.clay .bubble { background: var(--clay-pale); color: var(--clay-ink); }
   .start-card.clay:hover:not(:disabled) { border-color: var(--clay-line); }
   .start-card b { font-size: 19px; font-weight: 700; }
-  .start-card .desc { color: var(--soft); font-size: 14px; font-weight: 400; margin-top: 4px; line-height: 1.5; }
-  /* 지금 녹음하기 칸: 누르면 바로 녹음하고, 구석의 톱니바퀴가 녹음 설정을 연다 */
-  .start-rec { position: relative; display: grid; min-width: 0; }
+  /* 칸 전체가 단추이므로 설명(ⓘ)은 구석에 따로 얹는다. 지금 녹음하기 칸에는 녹음 설정을 여는 톱니바퀴가 하나 더 있다 */
+  .start-wrap { position: relative; display: grid; min-width: 0; }
+  .start-wrap > .tip-btn { position: absolute; top: 18px; right: 16px; width: 28px; min-height: 28px; height: 28px; }
   .start-rec .rec-gear { position: absolute; top: 14px; right: 14px; }
+  .start-rec > .tip-btn { right: 54px; }
   .ai-tip { margin-top: 16px; display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); font-size: 14.5px; color: var(--soft); }
   .ai-tip svg.ic { color: var(--clay-ink); }
   .ai-tip p { flex: 1; }
@@ -295,7 +297,7 @@
   .cal-cell[aria-pressed="true"] { border-color: var(--leaf); box-shadow: inset 0 0 0 1px var(--leaf); }
   .cal-day { margin-top: 18px; }
   .cal-day h3 { font-size: 15px; margin-bottom: 8px; }
-  .cal-day .note { display: block; padding: 6px 2px; }
+  .cal-day .note:not(.tip) { display: block; padding: 6px 2px; }
   @media (max-width: 560px) {
     .cal-week, .cal-grid { gap: 2px; }
     button.cal-cell { min-height: 52px; padding: 4px 2px; align-items: center; }
@@ -320,7 +322,7 @@
 
   /* ---------- 기록 화면 ---------- */
   .view.rec { display: flex; flex-direction: column; overflow: hidden; }
-  .rec-head { flex: none; padding: 12px 24px 10px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .rec-head { flex: none; padding: 10px 24px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .rec-top { display: flex; align-items: center; gap: 6px; }
   .rec-top .title-input { flex: 1 1 auto; min-width: 0; font-size: 20px; font-weight: 700; border-color: transparent; background: transparent; padding: 4px 10px; }
   .rec-top .title-input:hover { border-color: var(--line-strong); }
@@ -331,33 +333,57 @@
     .rec-top .savestate { flex: 1 1 0; min-width: 0; }
   }
   .savestate { font-size: 13px; color: var(--muted); white-space: nowrap; min-width: 56px; text-align: right; }
-  .rec-meta { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-end; margin-top: 8px; padding-left: 2px; }
+  /* 기록 정보 판. 참석자를 고르는 목록이 판 밖으로도 펴지게 넘치는 것을 자르지 않는다 */
+  .infopop { width: 420px; padding: 16px; }
+  .infopop > * + * { margin-top: 10px; }
+  .rec-meta { display: flex; flex-wrap: wrap; gap: 12px 14px; align-items: flex-end; }
   .mfield { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
-  .mfield.date { width: 160px; }
-  .mfield.grow { flex: 1 1 260px; min-width: 200px; }
-  .mfield.fold { width: 170px; }
-  .mfield em { font-style: normal; font-weight: 400; }
+  .mfield.date, .mfield.fold { flex: 1 1 140px; min-width: 0; }
+  .mfield.grow { flex: 1 1 100%; min-width: 0; }
   .mfield input, .mfield select { min-height: 36px; padding-top: 5px; padding-bottom: 5px; font-size: 14.5px; }
-  .voice-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--muted); margin-top: 6px; padding-left: 2px; }
+  .voice-note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12.5px; color: var(--muted); }
   .voice-note button { min-height: 28px; padding: 2px 10px; font-size: 12.5px; }
   .voice-list { list-style: none; margin: 8px 0 0; padding: 0; }
   .voice-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
   .voice-list li b { font-weight: 600; }
   .voice-list li .spacer { flex: 1; }
-  .rec-sub { font-size: 12.5px; color: var(--muted); margin-top: 6px; padding-left: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rec-sub { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+  .rec-sub:empty { display: none; }
+  /* 알릴 것이 있는 단추에 붙는 점 */
+  .dotted { position: relative; }
+  .dotted.on::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--clay); }
   .panes { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 55fr) minmax(0, 45fr); grid-template-rows: minmax(0, 1fr); }
   .pane { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
   .pane + .pane { border-left: 1px solid var(--line); }
-  .pane-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); min-height: 57px; }
+  .pane-head { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding: 6px 12px 6px 20px; border-bottom: 1px solid var(--line); min-height: 49px; }
   .pane-title { font-size: 15px; font-weight: 700; margin-right: 4px; }
   .pane-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 14px 20px 24px; }
   .pane-body.editing { display: flex; flex-direction: column; }
-  .pane-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px 8px 20px; border-top: 1px solid var(--line); }
+  /* 오른쪽 칸의 위: 왼쪽에 지금 고른 것과 만든 방법, 오른쪽에 설정·복사·⋯ */
+  .doc-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-height: 45px; padding: 4px 12px 4px 20px; }
+  .doc-bar .note { min-width: 0; overflow-wrap: anywhere; }
+  .doc-bar .note:empty { display: none; }
+  .doc-acts { display: flex; align-items: center; gap: 4px; }
+  .doc-opts { flex: none; max-height: 46vh; overflow-y: auto; padding: 14px 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--surface-2); }
+  .cloud-remind { flex: none; padding: 0 20px 8px; font-size: 13px; color: var(--clay-ink); }
+  .slot { display: contents; }
+  /* 지금 고른 것을 알리는 작은 단추 */
+  button.pill { min-height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--surface-2); border-color: var(--line); color: var(--soft); }
+  button.pill svg.ic { width: 13px; height: 13px; }
+  .boxname { font-size: 14.5px; font-weight: 700; }
+  /* 아직 글이 없을 때: 한 줄과 단추 하나 */
+  .doc-start { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 44px 16px 32px; text-align: center; }
+  .doc-start .lb { justify-content: center; color: var(--soft); }
+  .doc-start .make-acts { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .doc-start #btn-make { min-height: 42px; padding: 0 22px; font-size: 15px; }
+  .doc-start #btn-make-all { font-size: 13.5px; font-weight: 500; }
+  .doc-start #btn-make-all svg.ic { display: none; }
+  .make-acts .note:empty { display: none; }
   .editor { flex: 1 1 auto; min-height: 240px; resize: none; line-height: 1.7; }
-  .find { display: flex; align-items: center; gap: 2px; flex: 1 1 220px; min-width: 200px; }
+  .find { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px 12px 6px 20px; border-bottom: 1px solid var(--line); }
   .find .searchbox { flex: 1 1 auto; min-width: 120px; }
   .find .count { font-size: 12.5px; color: var(--muted); min-width: 48px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .kw-row { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 7px 16px 7px 20px; border-bottom: 1px solid var(--line); }
+  .kw-row { flex: none; display: flex; align-items: flex-start; gap: 8px; padding: 8px 16px 0 20px; }
   .kw-label { flex: none; font-size: 12px; color: var(--muted); line-height: 26px; white-space: nowrap; }
   .kw-chips { display: flex; flex-wrap: wrap; gap: 4px 6px; min-width: 0; max-height: 56px; overflow: hidden; padding: 2px; margin: -2px; }
   button.kw {
@@ -366,11 +392,36 @@
   }
   button.kw:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); color: var(--ink); }
   button.kw[aria-pressed="true"], button.kw[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-strong); color: var(--leaf-strong); }
-  .player { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px 10px 20px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
-  .player audio { flex: 1 1 auto; min-width: 0; height: 40px; }
-  .speed { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
-  .speed select { width: auto; min-height: 34px; padding: 4px 8px; font-size: 13.5px; }
-  .audio-note { flex: none; padding: 8px 20px; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
+  /* 말한 사람이나 참석자의 작은 표시 */
+  button.who { min-height: 24px; height: 24px; max-width: 160px; padding: 0 9px; gap: 6px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: var(--surface-2); border: 1px solid var(--line); color: var(--soft); }
+  button.who::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--spk, var(--muted)); }
+  button.who span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  button.who:hover:not(:disabled) { border-color: var(--leaf-line); color: var(--ink); }
+  .nospk button.spk, .nospk .tspk { display: none; }
+  /* 재생 막대: 스크립트 칸의 바닥에 붙어 있어서 글을 내려도 늘 보인다 */
+  .player { flex: none; padding: 8px 20px 10px; border-top: 1px solid var(--line); background: var(--surface); }
+  .pl-seek { display: flex; align-items: center; gap: 10px; }
+  .pl-time { flex: none; min-width: 40px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .pl-seek .pl-time:last-child { text-align: right; }
+  .pl-acts { position: relative; display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 2px; }
+  .pl-acts #pl-play { width: 42px; min-height: 42px; border-radius: 50%; background: var(--leaf); border-color: var(--leaf); color: var(--leaf-ink); }
+  .pl-acts #pl-play:hover { background: var(--leaf-strong); border-color: var(--leaf-strong); }
+  .pl-acts #pl-play svg.ic path { fill: currentColor; }
+  .skip { position: relative; border-radius: 50%; }
+  .skip svg.ic { width: 26px; height: 26px; }
+  .skip > span { position: absolute; inset: 0; display: grid; place-items: center; padding-top: 2px; font-size: 9.5px; font-weight: 700; line-height: 1; }
+  .pl-acts select { position: absolute; right: 0; top: 50%; transform: translateY(-50%); width: auto; min-height: 32px; padding: 2px 6px; border-color: transparent; background: transparent; font-size: 13.5px; font-weight: 600; color: var(--soft); }
+  .pl-acts select:hover { background: var(--hover); }
+  /* 얇은 막대. --at 은 지금 자리(%) */
+  input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1 1 auto; min-width: 0; height: 20px; margin: 0; background: transparent; cursor: pointer; border-radius: 6px; }
+  input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 99px; background: linear-gradient(to right, var(--leaf) var(--at, 0%), var(--line-strong) var(--at, 0%)); }
+  input[type="range"]::-moz-range-track { height: 4px; border-radius: 99px; background: var(--line-strong); }
+  input[type="range"]::-moz-range-progress { height: 4px; border-radius: 99px; background: var(--leaf); }
+  input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4px; border: 0; border-radius: 50%; background: var(--leaf); }
+  input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; border-radius: 50%; background: var(--leaf); }
+  input[type="range"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .audio-note { flex: none; padding: 8px 20px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line); }
+  @media (min-width: 641px) { body:has(#view-rec:not(.hidden) #player:not(.hidden)) .toast { bottom: 124px; } }      /* 알림이 재생 단추를 덮지 않게 */
   .srows { display: flex; flex-direction: column; gap: 2px; }
   .srow { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 8px 10px 8px 6px; border-radius: 10px; transition: background-color .25s; }
   .srow .stext { line-height: 1.65; font-size: 15.5px; white-space: pre-wrap; }
@@ -416,10 +467,11 @@
   .lineedit textarea { display: block; width: 100%; min-height: 0; padding: 6px 10px; line-height: 1.65; font-size: 15.5px; resize: none; overflow: hidden; }
   .lineedit .row { margin-top: 4px; gap: 8px; align-items: center; }
   @media (hover: none), (max-width: 760px) { button.line-btn { opacity: 1; } }
-  button.marks-toggle { min-height: 32px; padding: 0 10px; font-size: 13px; gap: 5px; }
-  button.marks-toggle svg.ic { width: 16px; height: 16px; }
+  button.marks-toggle { width: 100%; padding: 0; border: 0; background: transparent; gap: 8px; color: inherit; font-weight: 500; }
+  button.marks-toggle:hover:not(:disabled) { background: transparent; }
   button.marks-toggle .mcount { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 18px; }
-  button.marks-toggle[aria-pressed="true"], button.marks-toggle[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-strong); color: var(--leaf-strong); }
+  .marks-toggle[aria-pressed="true"] .switch.look span { background: var(--leaf); }
+  .marks-toggle[aria-pressed="true"] .switch.look span::after { transform: translateX(18px); background: var(--leaf-ink); }
   @keyframes flash { 0%, 30% { background: var(--mark); } 100% { background: transparent; } }
   .stamp {
     min-height: 26px; height: 26px; padding: 0 8px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
@@ -429,26 +481,24 @@
   .stamp:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf-line); }
   mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 1px; }
   mark.cur { background: var(--mark-cur); color: var(--mark-cur-ink); }
-  .pane-head.tabhead { padding: 0 16px 0 10px; align-items: stretch; }
+  .pane-head.tabhead { padding: 0 12px 0 10px; align-items: stretch; }
   .tabs { display: flex; gap: 2px; align-items: stretch; }
-  .tab { border: 0; border-radius: 0; background: transparent; color: var(--soft); min-height: 56px; padding: 0 14px; border-bottom: 2px solid transparent; }
+  .tab { border: 0; border-radius: 0; background: transparent; color: var(--soft); min-height: 48px; padding: 0 14px; border-bottom: 2px solid transparent; }
   .tab:hover:not(:disabled) { background: transparent; color: var(--ink); }
   .tab[aria-selected="true"] { color: var(--leaf-strong); border-bottom-color: var(--leaf); }
   .tab .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--leaf); display: inline-block; }
   .guide { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 14px; font-size: 14.5px; }
   .guide h3 { font-size: 16px; margin-bottom: 6px; }
   .guide p { color: var(--soft); margin-bottom: 10px; }
+  .guide > .lb { margin-bottom: 6px; }
   .guide ol { margin: 6px 0 14px; padding-left: 22px; color: var(--soft); }
   .runbox { background: var(--leaf-pale); border: 1px solid var(--leaf-line); border-radius: 12px; padding: 14px 16px; margin-bottom: 14px; }
   .runbox .status { font-size: 16px; }
   .runbox .sub { margin-bottom: 10px; }
   .runbox .bar { background: var(--surface); }
-  .aibar { margin-bottom: 14px; }
+  .aibar { display: flex; flex-direction: column; gap: 12px; }
   /* ---------- 번역본: 원문 / 번역본 바꿔 보기 ---------- */
   .transbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 12px; font-size: 13.5px; }
-  .transbar .tlabel { font-weight: 700; color: var(--soft); }
-  .transbar select { width: auto; max-width: 140px; min-height: 32px; padding: 2px 8px; font-size: 13.5px; }
-  .transbar > button:not(.link) { min-height: 32px; padding: 0 12px; font-size: 13.5px; }
   .transbar .note { flex: 1 1 180px; min-width: 0; }
   .transbar .note.warn { color: var(--clay-ink); }
   .tswitch { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 10px; overflow: hidden; }
@@ -458,12 +508,12 @@
   #trans-script { flex: none; margin: 0; padding: 7px 16px 7px 20px; border-bottom: 1px solid var(--line); }
   .tspk { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 2px; font-size: 13.5px; font-weight: 700; color: var(--soft); }
   .tspk::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--spk, var(--muted)); flex: none; }
-  @media (max-width: 560px) { .transbar select { max-width: 110px; } .transbar .note { flex-basis: 100%; } }
-  .aibar select { width: auto; max-width: 220px; min-height: 36px; padding: 4px 10px; font-size: 13.5px; }
-  .aibar .hint { font-size: 13px; color: var(--muted); margin-top: 8px; }
-  .aibar .formrow { margin-top: 8px; }
-  .aibar .formrow label { font-size: 13.5px; color: var(--soft); }
-  .aibar .formrow .note { flex: 1 1 200px; min-width: 0; }
+  @media (max-width: 560px) { .transbar .note { flex-basis: 100%; } }
+  .formrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+  .formrow > label, .formrow > .lb { flex: 0 0 84px; }
+  .formrow label { font-size: 13.5px; font-weight: 600; color: var(--soft); }
+  .formrow select { flex: 0 1 240px; width: auto; min-width: 0; min-height: 36px; padding: 4px 10px; font-size: 13.5px; }
+  .formrow .hint { flex: 1 1 100%; font-size: 13px; color: var(--muted); }
   #ai-error { margin-bottom: 14px; }
   .docview { font-size: 15px; line-height: 1.7; }
   .docview h3 { font-size: 17px; margin: 22px 0 8px; letter-spacing: -.2px; }
@@ -514,7 +564,7 @@
   .aska { max-width: 100%; border: 1px solid var(--line); border-radius: 14px 14px 14px 4px; padding: 10px 14px; background: var(--surface-2); overflow-wrap: anywhere; }
   .aska.live { border-style: dashed; }
   .aska .docview p:last-child, .aska .docview ul:last-child { margin-bottom: 0; }
-  .askempty .note { display: block; margin-bottom: 10px; }
+  .askempty > .lb { margin-bottom: 10px; }
   .askstart { display: flex; flex-wrap: wrap; gap: 8px; }
   .askstart button { border-radius: 999px; min-height: 36px; font-size: 14px; }
   .asknext { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -6px; }
@@ -534,7 +584,6 @@
   .askfoot { gap: 10px; flex-wrap: wrap; }
   /* ---------- 퀴즈 ---------- */
   .quizbox { display: flex; flex-direction: column; gap: 12px; }
-  .quizempty .note { display: block; margin-bottom: 10px; }
   .quizmake { gap: 10px; flex-wrap: wrap; align-items: center; }
   .quizmake select { width: auto; }
   .quizscore { margin: 0; font-weight: 700; font-size: 15px; }
@@ -663,7 +712,7 @@
   .dlg-head h2 { font-size: 18px; }
   .dlg-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 22px 24px; }
   .dlg-foot { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line); }
-  .dlg-foot .note { margin-right: auto; }
+  .dlg-foot .note, .dlg-foot .foot-left { margin-right: auto; }
   .newgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; }
   .drop {
     display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px;
@@ -677,7 +726,8 @@
   .drop.has { border-style: solid; border-color: var(--leaf-line); background: var(--leaf-pale); }
   .fname { font-weight: 700; font-size: 16px; word-break: break-all; }
   /* 여러 파일: 새 받아쓰기 창에서 고른 파일 목록과, 홈·진행 화면의 대기 목록 */
-  .dropcol { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .dropcol { position: relative; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .dropcol > .tip-btn { position: absolute; top: 10px; right: 10px; }
   .dropcol .drop { flex: 1 1 auto; height: auto; }
   .flist { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; }
   .flist li { display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 12px; min-height: 40px; font-size: 14px; }
@@ -688,7 +738,8 @@
   .refbox .flist { margin-top: 8px; }
   .refbox .flist .link { flex: none; font-size: 13px; }
   .refbox .notice { margin-top: 8px; }
-  #rec-refs { margin-bottom: 14px; font-size: 13.5px; }
+  #rec-refs { font-size: 13.5px; }
+  #ai-opts:not(.hidden) + #rec-refs { margin-top: 14px; }
   #rec-refs .toggle-row > span { font-weight: 600; color: var(--soft); }
   #doc-refs { margin-top: 14px; }
   .flist.why li { display: block; padding: 8px 12px; overflow-wrap: anywhere; }
@@ -745,6 +796,7 @@
   .set-sec { padding: 4px 0 18px; }
   .set-sec + .set-sec { border-top: 1px solid var(--line); padding-top: 18px; }
   .set-sec h3 { font-size: 15px; margin-bottom: 10px; }
+  .set-sec > .lb { margin-bottom: 10px; }
   .cloud-care { margin: 10px 0 14px; padding: 10px 14px 10px 30px; border: 1px solid var(--line-strong); border-radius: 12px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
   .cloud-steps { margin: 6px 0 0; padding-left: 22px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
   .cloud-care li + li, .cloud-steps li + li { margin-top: 4px; }
@@ -762,6 +814,36 @@
   .menu .mitem.up { font-weight: 700; }
   .menu .mlabel { font-size: 12px; font-weight: 700; color: var(--muted); padding: 6px 10px 2px; }
   .menu .msep { height: 1px; background: var(--line); margin: 6px 4px; }
+  /* 펼침 판: 단추 하나가 여닫는다 (기록 정보, 보기 설정, 스크립트 메뉴, 만든 글 메뉴) */
+  .pop { position: fixed; z-index: 60; max-width: calc(100vw - 16px); background: var(--surface); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: var(--shadow); }
+  .viewpop { width: 260px; padding: 8px 14px; font-size: 14px; font-weight: 500; }
+  .viewpop .toggle-row { min-height: 40px; }
+  .viewpop label { flex: 1 1 auto; cursor: pointer; }
+  .popmenu { width: 250px; padding: 6px; overflow-y: auto; }
+  .popmenu button:not(.tip-btn), .popmenu button.primary:hover:not(:disabled) { width: 100%; justify-content: flex-start; padding: 6px 10px; border: 0; background: transparent; color: var(--ink); font-size: 14.5px; font-weight: 500; text-align: left; white-space: normal; }
+  .popmenu button:not(.tip-btn):hover:not(:disabled) { background: var(--hover); }
+  .popmenu button svg.ic { color: var(--soft); }
+  .popmenu button.link { color: var(--leaf-strong); }
+  .popmenu .make-acts { padding-bottom: 6px; margin-bottom: 6px; border-bottom: 1px solid var(--line); }
+  .popmenu .make-acts .note { padding: 0 10px 4px; }
+  .poptrans { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; padding: 8px 10px 2px; border-top: 1px solid var(--line); font-size: 13.5px; }
+  .poptrans label { font-weight: 600; color: var(--soft); }
+  .poptrans select { flex: 1 1 100px; width: auto; min-width: 0; min-height: 34px; padding: 4px 8px; font-size: 13.5px; }
+  .poptrans button:not(.tip-btn) { margin: 0 -10px; width: calc(100% + 20px); }
+  /* 설명은 ⓘ 단추 뒤에 둔다: 누르거나 Tab 으로 가면 단추 곁에 뜨고, Esc 나 바깥을 누르면 닫힌다 (makeTip, say) */
+  .lb { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 2px; min-width: 0; }
+  div.lb { display: flex; }
+  .lb.nowrap { flex-wrap: nowrap; }
+  .lb h1, .lb h2, .lb h3, .lb b { margin: 0; }
+  .toggle-row > .lb { flex: 1 1 auto; }
+  .list-empty .lb { justify-content: center; }
+  button.tip-btn { flex: none; width: 26px; min-height: 26px; height: 26px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--muted); }
+  button.tip-btn svg.ic { width: 16px; height: 16px; }
+  button.tip-btn:hover:not(:disabled), button.tip-btn[aria-expanded="true"] { background: var(--hover); color: var(--ink); }
+  .tip.tip { position: fixed; z-index: 90; width: max-content; max-width: min(320px, calc(100vw - 16px)); overflow-y: auto; margin: 0; padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow);
+    color: var(--soft); font-size: 13.5px; font-weight: 400; line-height: 1.6; letter-spacing: 0; text-align: left; white-space: normal; }
+  ul.tip.tip { padding-left: 30px; }
+  .told { flex: 1 1 100%; }      /* 설명이 아니라 지금의 상황을 알리는 말이면 접지 않고 다음 줄에 보인다 */
   .toast {
     position: fixed; left: 50%; bottom: 44px; transform: translate(-50%, 8px); z-index: 80; display: flex; align-items: center; gap: 12px;
     background: var(--ink); color: var(--bg); padding: 10px 12px 10px 18px; border-radius: 12px; font-size: 14.5px; box-shadow: var(--shadow);
@@ -803,6 +885,8 @@
     .view.rec { overflow-y: auto; }
     .panes { display: block; flex: none; }
     .pane-body, .pane-body.editing { overflow: visible; flex: none; }
+    .player { position: sticky; bottom: 0; z-index: 5; }      /* 기록 화면이 통째로 움직일 때도 바닥에 붙어 있다 */
+    .doc-opts { max-height: none; }
     .pane + .pane { border-left: 0; border-top: 1px solid var(--line); }
     .editor { min-height: 60vh; }
     .records { grid-template-columns: 176px minmax(0, 1fr); }
@@ -834,7 +918,9 @@
     .nav, .fcol, .rtop, .pane-head { position: relative; }
     button { min-height: 40px; }
     button.icon-btn { width: 40px; }
-    .page input, .rmain input, .panes input, .panes textarea, .rec-meta input, .modal input, .modal textarea, #set-style { font-size: 16px; }   /* 16px 보다 작으면 적으려고 누를 때 화면이 커지는 휴대폰이 있다 */
+    button.tip-btn { width: 32px; min-height: 32px; height: 32px; }
+    .start-wrap > .tip-btn { width: 40px; min-height: 40px; height: 40px; }
+    .page input, .rmain input, .panes input, .panes textarea, .infopop input, .modal input, .modal textarea, #set-style { font-size: 16px; }   /* 16px 보다 작으면 적으려고 누를 때 화면이 커지는 휴대폰이 있다 */
 
     /* 틀 */
     .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
@@ -873,10 +959,12 @@
     .hello { font-size: 23px; }
     .starts { gap: 10px; margin-top: 18px; }
     .start-card { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 14px; align-items: center; min-height: 0; padding: 14px 16px; border-radius: 16px; }
-    .start-card .bubble { grid-row: 1 / 3; width: 44px; height: 44px; margin: 0; }
+    .start-card .bubble { width: 44px; height: 44px; margin: 0; }
     .start-card b { font-size: 17px; }
-    .start-card .desc { margin-top: 2px; font-size: 13.5px; }
-    .start-rec .start-card { padding-right: 56px; }
+    .start-wrap .start-card { padding-right: 56px; }
+    .start-rec .start-card { padding-right: 96px; }
+    .start-wrap > .tip-btn { top: 50%; right: 8px; margin-top: -20px; }
+    .start-rec > .tip-btn { right: 48px; }
     .start-rec .rec-gear { top: 50%; right: 8px; margin-top: -20px; }
     .ai-tip { flex-wrap: wrap; }
     .ai-tip p { flex: 1 1 200px; }
@@ -950,28 +1038,27 @@
     .recbtns button { flex: 1 1 auto; padding: 0 10px; }
 
     /* 기록 화면: 본문과 요약·문서를 한 번에 하나씩 */
-    .rec-head { padding: 8px 16px 10px; }
+    .rec-head { padding: 8px 16px; }
     .rec-top #btn-back { padding: 0 10px 0 4px; }
     .rec-top #btn-export { padding: 0 10px; }
     .rec-top .title-input { font-size: 18px; padding: 4px 2px; }
     .savestate { font-size: 12px; line-height: 1.25; white-space: normal; }
-    .rec-meta { gap: 8px 10px; padding-left: 0; }
-    .mfield.date, .mfield.fold { flex: 1 1 130px; width: auto; min-width: 0; }
+    .infopop { width: calc(100vw - 16px); }
+    .mfield.date, .mfield.fold { flex: 1 1 130px; }
     .mfield input, .mfield select { min-width: 0; }
-    .mfield.grow { order: 3; flex: 1 1 100%; min-width: 0; }
-    .rec-sub { white-space: normal; padding-left: 0; }
     .pane-sw { display: flex; flex: none; align-items: center; gap: 4px; position: sticky; top: 0; z-index: 6; height: var(--sw-h); padding: 4px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
     .pane-sw button { flex: 1 1 0; min-width: 0; min-height: 42px; border-color: transparent; background: transparent; color: var(--soft); }
     .pane-sw button[aria-pressed="true"], .pane-sw button[aria-pressed="true"]:hover:not(:disabled) { background: var(--leaf-pale); border-color: var(--leaf); color: var(--leaf-strong); }
     .view.rec[data-pane="docs"] .pane:first-child, .view.rec:not([data-pane="docs"]) .pane + .pane { display: none; }
     .pane + .pane { border-top: 0; }
-    .pane-head { padding: 8px 16px; min-height: 0; }
-    .find { flex: 1 1 100%; min-width: 0; }
+    .pane-head { padding: 4px 8px 4px 16px; min-height: 0; }
+    .find { padding: 6px 8px 6px 16px; }
     .find .searchbox { min-width: 0; }
-    .kw-row, .audio-note, .pane-foot, #trans-script { padding-left: 16px; padding-right: 16px; }
-    .player { position: sticky; top: var(--sw-h); z-index: 5; gap: 8px; padding: 6px 16px; }
-    .speed { gap: 0; font-size: 0; }      /* 고르는 칸에 '1배'라고 나오므로 '빠르기' 글자는 줄인다 */
-    .speed select { min-height: 40px; }
+    .kw-row, .audio-note, #trans-script, .doc-opts, .cloud-remind { padding-left: 16px; padding-right: 16px; }
+    .doc-bar { padding: 2px 8px 2px 16px; }
+    .player { padding: 6px 16px 8px; }
+    .pl-acts select { min-height: 40px; }
+    body:has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) .toast { bottom: calc(112px + var(--tab-h)); }
     .pane-body { padding: 14px 16px 24px; }
     /* 줄마다: 시각·말한 사람·단추를 위에, 글은 아래에서 폭을 다 쓴다 */
     .srow { display: block; }
@@ -1068,14 +1155,19 @@
 .dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
 #web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work { bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important; }
+body:has(> #web-work):has(#view-rec:not(.hidden) #player:not(.hidden)) .toast { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
 body:has(> .app.asking) #web-work { left: calc(50% - 200px) !important; max-width: min(100vw - 448px, 560px) !important; }
 }
 @media (max-width: 640px) {
 #web-work { bottom: calc(8px + var(--tab-h)) !important; width: max-content; }
 body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
+body:has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) #web-work { bottom: calc(100px + var(--tab-h)) !important; }
+body:has(> #web-work):has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) .toast { bottom: calc(168px + var(--tab-h)); }
 body:has(> #web-work) .askp:not(.mini) .askp-foot { padding-bottom: 76px; }
 body:has(> .app > .askp.mini:not(.hidden)) #web-work { bottom: calc(60px + var(--tab-h)) !important; }
 body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: calc(128px + var(--tab-h)); }
+body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) #web-work { bottom: calc(153px + var(--tab-h)) !important; }
 }
 </style>
 </head>
@@ -1112,31 +1204,34 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
         <div class="home-top">
           <div>
             <p class="today" id="today"></p>
-            <h1 class="hello" id="hello">반가워요</h1>
-            <p class="lead">녹음 파일을 글로 옮기거나, 지금 바로 녹음해서 받아써 보세요.</p>
+            <div class="lb"><h1 class="hello" id="hello">반가워요</h1><span class="tip optnote" data-tip="홈">녹음 파일을 글로 옮기거나, 지금 바로 녹음해서 받아써 보세요.</span></div>
           </div>
           <button type="button" class="primary" id="btn-make-new" aria-haspopup="menu" aria-expanded="false"><i data-icon="plus"></i>새로 만들기</button>
         </div>
         <div id="home-error" class="notice hidden" role="alert"></div>
         <div class="starts">
-          <button type="button" class="start-card" id="card-file">
-            <span class="bubble"><i data-icon="upload"></i></span>
-            <b>파일 받아쓰기</b>
-            <span class="desc">휴대폰이나 녹음기로 녹음한 파일, 동영상 파일을 골라서 글로 옮겨요. 파일을 이 화면에 끌어다 놓아도 돼요.</span>
-          </button>
-          <div class="start-rec">
+          <div class="start-wrap">
+            <button type="button" class="start-card" id="card-file">
+              <span class="bubble"><i data-icon="upload"></i></span>
+              <b>파일 받아쓰기</b>
+            </button>
+            <span class="tip optnote" data-tip="파일 받아쓰기">휴대폰이나 녹음기로 녹음한 파일, 동영상 파일을 골라서 글로 옮겨요. 파일을 이 화면에 끌어다 놓아도 돼요.</span>
+          </div>
+          <div class="start-wrap start-rec">
             <button type="button" class="start-card clay" id="card-rec">
               <span class="bubble"><i data-icon="mic"></i></span>
               <b>지금 녹음하기</b>
-              <span class="desc">누르면 바로 녹음을 시작하고, 끝나면 이어서 받아써요.</span>
             </button>
+            <span class="tip optnote" data-tip="지금 녹음하기">누르면 바로 녹음을 시작하고, 끝나면 이어서 받아써요.</span>
             <button type="button" class="icon-btn ghost rec-gear" id="btn-home-rec-opts" title="녹음 설정" aria-label="녹음 설정"><i data-icon="gear"></i></button>
           </div>
-          <button type="button" class="start-card ink" id="card-doc">
-            <span class="bubble"><i data-icon="book"></i></span>
-            <b>문서 올리기</b>
-            <span class="desc">PDF나 글 파일(.txt, .md)을 올리면 글을 읽어 요약하고, 궁금한 것을 물어볼 수 있어요.</span>
-          </button>
+          <div class="start-wrap">
+            <button type="button" class="start-card ink" id="card-doc">
+              <span class="bubble"><i data-icon="book"></i></span>
+              <b>문서 올리기</b>
+            </button>
+            <span class="tip optnote" data-tip="문서 올리기">PDF나 글 파일(.txt, .md)을 올리면 글을 읽어 요약하고, 궁금한 것을 물어볼 수 있어요.</span>
+          </div>
         </div>
         <div id="home-ai" class="ai-tip hidden">
           <i data-icon="spark"></i>
@@ -1144,8 +1239,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           <button type="button" id="btn-home-ai">준비 방법 보기</button>
         </div>
         <section id="unfinished" class="card queue hidden" aria-labelledby="unfinished-title">
-          <div class="q-head"><h2 id="unfinished-title" tabindex="-1">지난번에 끝내지 못한 받아쓰기가 있어요.</h2></div>
-          <p class="q-now">받아쓰는 중에 소리글이나 컴퓨터가 꺼졌어요. 이어서 하면 같은 설정으로 처음부터 다시 받아써요.</p>
+          <div class="lb"><h2 id="unfinished-title" tabindex="-1">지난번에 끝내지 못한 받아쓰기가 있어요.</h2><p class="tip optnote" data-tip="끝내지 못한 받아쓰기">받아쓰는 중에 소리글이나 컴퓨터가 꺼졌어요. 이어서 하면 같은 설정으로 처음부터 다시 받아써요.</p></div>
           <div id="unfinished-list"></div>
           <p class="notice hidden" id="unfinished-error" role="alert" style="margin-top:10px"></p>
         </section>
@@ -1180,7 +1274,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           <button type="button" class="ghost" id="btn-all-records">모두 보기</button>
         </div>
         <div class="card rlist" id="recent"></div>
-        <div class="card list-empty hidden" id="recent-empty"><b>아직 기록이 없어요</b>받아쓴 녹음이 여기에 차곡차곡 쌓여요.</div>
+        <div class="card list-empty hidden" id="recent-empty"><div class="lb"><b>아직 기록이 없어요</b><span class="tip optnote" data-tip="최근 기록">받아쓴 녹음이 여기에 차곡차곡 쌓여요.</span></div></div>
         <p class="phone-only home-quiet"><span class="js-privacy">녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.</span></p>
       </div>
     </section>
@@ -1238,15 +1332,14 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               </div>
               <div id="askall-list" class="askall-list" aria-live="polite"></div>
               <div class="row askall-foot">
-                <span class="note" id="askall-note"></span>
+                <span class="lb"><span class="tip note" id="askall-note" data-tip="모든 기록에 묻기"></span><span class="note" id="askall-state" role="status"></span></span>
                 <button type="button" id="btn-askall-clear" class="link hidden">모두 지우기</button>
               </div>
             </div>
           </div>
           <div id="trash-box" class="hidden">
             <div class="row" style="justify-content:space-between; margin-bottom:12px">
-              <p class="optnote" style="flex:1 1 220px">지운 기록은 30일 동안 여기에 있다가 저절로 완전히 지워져요. 그 전에는 되살릴 수 있어요.</p>
-              <button type="button" id="btn-trash-empty">휴지통 비우기</button>
+              <span class="lb"><button type="button" id="btn-trash-empty">휴지통 비우기</button><span class="tip optnote" data-tip="휴지통">지운 기록은 30일 동안 여기에 있다가 저절로 완전히 지워져요. 그 전에는 되살릴 수 있어요.</span></span>
             </div>
             <div class="card rlist" id="trash-list"></div>
             <p class="empty hidden" id="trash-none">휴지통이 비어 있어요.</p>
@@ -1294,16 +1387,16 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               <h3 id="cal-day-title"></h3>
               <div class="card rlist hidden" id="cal-day-events" role="group" aria-label="이날 일정" style="margin-bottom:10px"></div>
               <div class="card rlist hidden" id="cal-day-list"></div>
-              <span class="note" id="cal-day-note"></span>
+              <div class="lb"><span class="note" id="cal-day-note"></span><span class="tip note" id="cal-day-tip" data-tip="달력"></span></div>
             </div>
             <div id="events-box" role="group" aria-label="일정 파일" style="margin-top:18px">
               <div class="row">
                 <button type="button" id="btn-events-import" title="캘린더 앱에서 내보낸 일정 파일(.ics)의 일정을 달력에 넣어요"><i data-icon="upload"></i>일정 파일 가져오기 (.ics)</button>
+                <span class="tip optnote" data-tip="일정 파일">가져온 일정은 이 브라우저에만 있어요. 캘린더 앱과 저절로 맞춰지지 않으니, 일정이 바뀌면 파일을 다시 가져와 주세요.</span>
                 <input type="file" id="events-file" class="hidden" accept=".ics,text/calendar">
                 <button type="button" class="link hidden" id="btn-events-clear">가져온 일정 모두 지우기</button>
               </div>
               <p class="optnote" id="events-msg" role="status" style="margin-top:8px"></p>
-              <p class="optnote" style="margin-top:4px">가져온 일정은 이 브라우저에만 있어요. 캘린더 앱과 저절로 맞춰지지 않으니, 일정이 바뀌면 파일을 다시 가져와 주세요.</p>
             </div>
           </div>
         </div>
@@ -1336,24 +1429,29 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           <button type="button" class="ghost" id="btn-back"><i data-icon="left"></i>뒤로</button>
           <input id="rec-title" class="title-input" aria-label="제목" maxlength="120">
           <button type="button" class="icon-btn ghost star-btn" id="rec-star" aria-pressed="false" aria-label="중요 표시"><i data-icon="star"></i></button>
+          <button type="button" class="icon-btn ghost dotted" id="btn-rec-info" title="기록 정보" aria-label="기록 정보" aria-haspopup="dialog" aria-expanded="false" aria-controls="rec-info"><i data-icon="info"></i></button>
+          <!-- 기록 정보: 날짜, 참석자, 폴더와 이 기록에 대해 알릴 것들. ⓘ 단추를 누를 때만 보인다 -->
+          <div class="pop infopop hidden" id="rec-info" role="dialog" aria-label="기록 정보">
+            <p class="voice-note hidden" id="title-note"><span>AI가 지은 제목이에요.</span><button type="button" id="btn-title-undo">원래 제목으로</button></p>
+            <div class="rec-meta">
+              <label class="mfield date">날짜<input id="rec-date" type="date"></label>
+              <label class="mfield fold">폴더<select id="rec-folder"></select></label>
+              <div class="mfield grow" id="rec-people-field" role="group" aria-labelledby="rec-people-label">
+                <span class="lb"><span id="rec-people-label">참석자</span><span class="tip optnote" data-tip="참석자">적어 두면 회의록과 할 일이 더 정확해져요.</span></span>
+                <div class="ppick" id="rec-attend"></div>
+                <input id="rec-people" maxlength="300" aria-label="그 밖의 참석자" placeholder="그 밖의 참석자 (예: 고객사 두 분)">
+              </div>
+            </div>
+            <p class="voice-note hidden" id="voice-note" aria-live="polite"></p>
+            <p class="voice-note hidden" id="prev-note" aria-live="polite"></p>
+            <p class="rec-sub" id="rec-sub"></p>
+            <p class="rec-sub" id="saved-note"></p>
+            <p class="rec-sub hidden" id="again-none"><span></span> <button type="button" class="link hidden" id="btn-again-keep">설정 열기</button></p>
+          </div>
           <span class="savestate" id="save-state" aria-live="polite"></span>
           <button type="button" id="btn-export" aria-haspopup="menu" aria-expanded="false"><i data-icon="download"></i>내보내기</button>
           <button type="button" class="icon-btn ghost" id="btn-rec-more" aria-label="기록 메뉴" aria-haspopup="menu" aria-expanded="false"><i data-icon="more"></i></button>
         </div>
-        <p class="voice-note hidden" id="title-note"><span>AI가 지은 제목이에요.</span><button type="button" id="btn-title-undo">원래 제목으로</button></p>
-        <div class="rec-meta">
-          <label class="mfield date">날짜<input id="rec-date" type="date"></label>
-          <div class="mfield grow" id="rec-people-field" role="group" aria-labelledby="rec-people-label">
-            <span id="rec-people-label">참석자 <em>· 적어 두면 회의록과 할 일이 더 정확해져요</em></span>
-            <div class="ppick" id="rec-attend"></div>
-            <input id="rec-people" maxlength="300" aria-label="그 밖의 참석자" placeholder="그 밖의 참석자 (예: 고객사 두 분)">
-          </div>
-          <label class="mfield fold">폴더<select id="rec-folder"></select></label>
-        </div>
-        <p class="voice-note hidden" id="voice-note" aria-live="polite"></p>
-        <p class="voice-note hidden" id="prev-note" aria-live="polite"></p>
-        <p class="rec-sub" id="rec-sub"></p>
-        <p class="rec-sub hidden" id="again-none"><span></span> <button type="button" class="link hidden" id="btn-again-keep">설정 열기</button></p>
       </div>
       <div class="pane-sw phone-only" id="pane-sw" role="group" aria-label="볼 곳 고르기">
         <button type="button" id="pane-script" aria-pressed="true">본문</button>
@@ -1361,52 +1459,75 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       </div>
       <div class="panes">
         <section class="pane" aria-label="스크립트">
-          <div class="pane-head">
-            <h2 class="pane-title" id="script-title">스크립트</h2>
-            <div class="find" role="search">
-              <div class="searchbox"><i data-icon="search"></i><input id="script-q" type="search" placeholder="글 안에서 찾기" aria-label="스크립트에서 찾기"></div>
-              <span class="count" id="script-count" aria-live="polite"></span>
-              <button type="button" class="icon-btn ghost" id="script-prev" aria-label="앞에서 찾은 곳"><i data-icon="up"></i></button>
-              <button type="button" class="icon-btn ghost" id="script-next" aria-label="다음 찾은 곳"><i data-icon="down"></i></button>
-            </div>
-            <button type="button" class="marks-toggle" id="script-marks" aria-pressed="false"><i data-icon="bookmark"></i><span>책갈피만 보기</span><span class="mcount" id="script-marks-count" aria-label="책갈피 0개">0</span></button>
-            <button type="button" id="btn-edit-script"><i data-icon="pencil"></i><span>고치기</span></button>
-          </div>
-          <div class="transbar hidden" id="trans-script" role="group" aria-label="스크립트 번역본">
-            <span class="tlabel">번역</span>
-            <div class="tswitch hidden" id="trans-script-switch" role="group" aria-label="원문과 번역본 바꿔 보기"><button type="button" id="trans-script-orig" aria-pressed="true">원문</button><button type="button" id="trans-script-copy" aria-pressed="false">번역본</button></div>
-            <label class="sr-only" for="trans-script-lang">번역할 언어</label>
-            <select id="trans-script-lang" title="번역할 언어"><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option><option value="ko">한국어</option></select>
-            <button type="button" id="btn-trans-script">번역본 만들기</button>
-            <button type="button" class="link hidden" id="btn-trans-script-clear">지우기</button>
-            <span class="note" id="trans-script-note" aria-live="polite"></span>
+          <div class="kw-row hidden" id="rec-who">
+            <span class="kw-label" id="rec-who-label">참석자</span>
+            <div class="kw-chips" id="rec-who-chips" role="group" aria-labelledby="rec-who-label"></div>
           </div>
           <div class="kw-row" id="script-kw" hidden>
             <span class="kw-label" id="script-kw-label">자주 나온 낱말</span>
             <div class="kw-chips" id="script-kw-chips" role="group" aria-labelledby="script-kw-label"></div>
           </div>
-          <div class="player hidden" id="player">
-            <audio id="audio" controls preload="metadata"></audio>
-            <label class="speed">빠르기
-              <select id="speed"><option value="0.75">0.75배</option><option value="1" selected>1배</option><option value="1.25">1.25배</option><option value="1.5">1.5배</option><option value="2">2배</option></select>
-            </label>
+          <div class="pane-head">
+            <h2 class="pane-title" id="script-title">스크립트</h2>
+            <button type="button" class="pill hidden" id="marks-now" aria-label="책갈피만 보기 끄기"><span>책갈피만 보는 중</span><i data-icon="close"></i></button>
+            <span class="spacer"></span>
+            <span class="slot" id="script-edit-slot"></span>
+            <button type="button" class="icon-btn ghost" id="btn-script-find" title="찾기" aria-label="스크립트에서 찾기" aria-expanded="false" aria-controls="script-find"><i data-icon="search"></i></button>
+            <button type="button" class="icon-btn ghost" id="btn-script-view" title="보기 설정" aria-label="보기 설정" aria-expanded="false" aria-controls="script-view"><i data-icon="eye"></i></button>
+            <div class="pop viewpop hidden" id="script-view" role="group" aria-label="보기 설정">
+              <div class="toggle-row hidden" id="spk-view-field"><label for="show-spk">참석자 표시</label><span class="switch"><input type="checkbox" id="show-spk" role="switch" checked><span></span></span></div>
+              <div class="toggle-row" id="ts-field"><label for="ts">문단마다 시간 표시</label><span class="switch"><input type="checkbox" id="ts" role="switch" checked><span></span></span></div>
+              <button type="button" class="toggle-row marks-toggle" id="script-marks" aria-pressed="false"><span>책갈피만 보기</span><span class="mcount" id="script-marks-count" aria-label="책갈피 0개">0</span><span class="spacer"></span><span class="switch look" aria-hidden="true"><span></span></span></button>
+            </div>
+            <button type="button" class="icon-btn ghost" id="btn-script-more" title="스크립트 메뉴" aria-label="스크립트 메뉴" aria-expanded="false" aria-controls="script-tools"><i data-icon="more"></i></button>
+            <div class="pop popmenu hidden" id="script-tools" role="group" aria-label="스크립트 메뉴">
+              <div class="slot" id="script-edit-home"><button type="button" id="btn-edit-script"><i data-icon="pencil"></i><span>고치기</span></button></div>
+              <button type="button" id="btn-fix" class="hidden"><i data-icon="check"></i><span>낱말 바로잡기</span></button>
+              <button type="button" id="btn-spk" class="hidden"><i data-icon="users"></i><span>말한 사람 나누기</span></button>
+              <button type="button" id="btn-again" class="hidden"><i data-icon="wave"></i><span>다시 받아쓰기</span></button>
+              <button type="button" id="btn-copy"><i data-icon="copy"></i>전체 복사</button>
+              <div class="poptrans hidden" id="trans-script-make" role="group" aria-label="스크립트 번역">
+                <label for="trans-script-lang">번역</label>
+                <select id="trans-script-lang" title="번역할 언어"><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option><option value="ko">한국어</option></select>
+                <button type="button" id="btn-trans-script">번역본 만들기</button>
+                <p class="note hidden" id="trans-script-off">AI가 켜져 있어야 번역할 수 있어요.</p>
+              </div>
+              <button type="button" id="btn-trans-script-clear" class="hidden"><i data-icon="trash"></i><span>번역본 지우기</span></button>
+            </div>
           </div>
-          <p class="audio-note hidden" id="audio-note">이 녹음 파일은 여기서 다시 들을 수 없는 형식이에요. 글은 그대로 볼 수 있어요.</p>
+          <div class="find hidden" id="script-find" role="search">
+            <div class="searchbox"><i data-icon="search"></i><input id="script-q" type="search" placeholder="글 안에서 찾기" aria-label="스크립트에서 찾기"></div>
+            <span class="count" id="script-count" aria-live="polite"></span>
+            <button type="button" class="icon-btn ghost" id="script-prev" aria-label="앞에서 찾은 곳"><i data-icon="up"></i></button>
+            <button type="button" class="icon-btn ghost" id="script-next" aria-label="다음 찾은 곳"><i data-icon="down"></i></button>
+            <button type="button" class="icon-btn ghost" id="script-find-close" aria-label="찾기 닫기"><i data-icon="close"></i></button>
+          </div>
+          <div class="transbar hidden" id="trans-script" role="group" aria-label="스크립트 번역본">
+            <div class="tswitch hidden" id="trans-script-switch" role="group" aria-label="원문과 번역본 바꿔 보기"><button type="button" id="trans-script-orig" aria-pressed="true">원문</button><button type="button" id="trans-script-copy" aria-pressed="false">번역본</button></div>
+            <span class="note" id="trans-script-note" aria-live="polite"></span>
+          </div>
           <div class="pane-body" id="script-body">
             <div class="srows" id="script-rows"></div>
             <div class="srows hidden" id="trans-rows" aria-label="스크립트 번역본"></div>
-            <p class="empty hidden" id="marks-empty">아직 꽂아 둔 책갈피가 없어요. 다시 볼 줄의 오른쪽 끝에 있는 책갈피 표시를 누르면 여기에 모여요.</p>
-            <p class="empty hidden" id="script-empty">받아쓴 글이 비어 있어요. ‘고치기’를 눌러 직접 적을 수도 있어요.</p>
+            <div class="empty hidden" id="marks-empty"><span class="lb"><span>아직 꽂아 둔 책갈피가 없어요.</span><span class="tip optnote" data-tip="책갈피">다시 볼 줄의 오른쪽 끝에 있는 책갈피 표시를 누르면 여기에 모여요.</span></span></div>
+            <div class="empty hidden" id="script-empty"><span class="lb"><span>받아쓴 글이 비어 있어요.</span><span class="tip optnote" data-tip="빈 글">‘고치기’를 눌러 직접 적을 수도 있어요.</span></span></div>
             <textarea id="text" class="editor hidden" spellcheck="false" aria-label="스크립트 고치기"></textarea>
           </div>
-          <div class="pane-foot">
-            <label class="check" id="ts-field"><input type="checkbox" id="ts" checked> 문단마다 시간 표시</label>
-            <span class="note" id="saved-note"></span>
-            <span class="spacer"></span>
-            <button type="button" id="btn-fix" class="hidden"><i data-icon="pencil"></i><span>낱말 바로잡기</span></button>
-            <button type="button" id="btn-spk" class="hidden"><i data-icon="users"></i><span>말한 사람 나누기</span></button>
-            <button type="button" id="btn-again" class="hidden"><i data-icon="wave"></i><span>다시 받아쓰기</span></button>
-            <button type="button" id="btn-copy"><i data-icon="copy"></i>전체 복사</button>
+          <p class="audio-note hidden" id="audio-note">이 녹음 파일은 여기서 다시 들을 수 없는 형식이에요. 글은 그대로 볼 수 있어요.</p>
+          <!-- 재생 막대: 소리는 보이지 않는 audio 가 내고, 아래의 막대와 단추가 그것을 움직인다 -->
+          <div class="player hidden" id="player" role="group" aria-label="다시 듣기">
+            <audio id="audio" preload="metadata"></audio>
+            <div class="pl-seek">
+              <span class="pl-time" id="pl-now">00:00</span>
+              <input type="range" id="pl-bar" min="0" max="1" step="0.1" value="0" aria-label="재생 위치">
+              <span class="pl-time" id="pl-total">00:00</span>
+            </div>
+            <div class="pl-acts">
+              <button type="button" class="icon-btn ghost skip" id="pl-back" title="3초 뒤로" aria-label="3초 뒤로"><i data-icon="back"></i><span aria-hidden="true">3</span></button>
+              <button type="button" class="icon-btn" id="pl-play" title="재생" aria-label="재생"><i data-icon="play"></i></button>
+              <button type="button" class="icon-btn ghost skip" id="pl-fwd" title="3초 앞으로" aria-label="3초 앞으로"><i data-icon="fwd"></i><span aria-hidden="true">3</span></button>
+              <select id="speed" title="빠르기" aria-label="빠르기"><option value="0.75">0.75x</option><option value="1" selected>1x</option><option value="1.25">1.25x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+            </div>
           </div>
         </section>
 
@@ -1422,19 +1543,68 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               <button type="button" class="tab" role="tab" id="tab-memo" data-tab="memo" aria-selected="false" aria-controls="memo-panel">메모</button>
             </div>
           </div>
+          <div id="doc-top">
+            <div class="doc-bar" id="doc-bar">
+              <span id="ai-ready" class="hidden"><button type="button" class="pill hidden" id="opt-pill" title="만들기 설정 열기"></button></span>
+              <span class="note" id="doc-note"></span>
+              <span class="spacer"></span>
+              <span class="slot" id="doc-edit-slot"></span>
+              <button type="button" class="icon-btn ghost" id="btn-doc-opts" title="만들기 설정" aria-label="만들기 설정" aria-expanded="false" aria-controls="doc-opts"><i data-icon="sliders"></i></button>
+              <div class="doc-acts" id="doc-acts">
+                <button type="button" class="icon-btn ghost" id="btn-doc-copy" title="복사" aria-label="복사"><i data-icon="copy"></i></button>
+                <button type="button" class="icon-btn ghost" id="btn-doc-more" title="만든 글 메뉴" aria-label="만든 글 메뉴" aria-expanded="false" aria-controls="doc-more"><i data-icon="more"></i></button>
+                <div class="pop popmenu hidden" id="doc-more" role="group" aria-label="만든 글 메뉴">
+                  <div class="slot" id="doc-more-make"></div>
+                  <div class="slot" id="doc-edit-home"><button type="button" id="btn-doc-edit"><i data-icon="pencil"></i><span>고치기</span></button></div>
+                  <button type="button" id="btn-rewrite" class="hidden" data-keep aria-haspopup="menu" aria-expanded="false"><i data-icon="chat"></i><span>보낼 글 만들기</span></button>
+                  <button type="button" id="btn-doc-copy-more" data-keep aria-haspopup="menu" aria-expanded="false"><i data-icon="copy"></i><span>다른 모양으로 복사</span></button>
+                  <button type="button" id="btn-doc-save"><i data-icon="download"></i>.txt 저장</button>
+                  <div class="slot hidden" id="tasks-ics" role="group" aria-label="할 일을 캘린더로"><button type="button" id="btn-tasks-ics"><i data-icon="download"></i>캘린더 파일로 저장 (.ics)</button></div>
+                  <div class="poptrans hidden" id="trans-doc-make" role="group" aria-label="만든 글 번역">
+                    <label for="trans-doc-lang">번역</label>
+                    <select id="trans-doc-lang" title="번역할 언어"><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option><option value="ko">한국어</option></select>
+                    <button type="button" id="btn-trans-doc">번역본 만들기</button>
+                    <p class="note hidden" id="trans-doc-off">AI가 켜져 있어야 번역할 수 있어요.</p>
+                  </div>
+                  <button type="button" id="btn-trans-doc-clear" class="hidden"><i data-icon="trash"></i><span>번역본 지우기</span></button>
+                </div>
+              </div>
+            </div>
+            <p class="cloud-remind hidden" id="cloud-remind" role="status"><b>이 기록의 받아쓴 글이 구글 서버로 나가요.</b></p>
+            <!-- 만들기 설정: 늘 접혀 있고 막대 그림 단추로 편다 -->
+            <div class="doc-opts hidden" id="doc-opts" role="group" aria-label="만들기 설정">
+              <div class="aibar" id="ai-opts">
+                <div class="formrow">
+                  <label for="ai-model">AI 모델</label>
+                  <select id="ai-model" title="AI 모델"></select>
+                  <p class="hint tip" id="ai-hint" data-tip="AI 모델"></p>
+                </div>
+                <div class="formrow hidden" id="form-row">
+                  <span class="lb"><label for="sum-form">요약 틀</label><span class="tip note" id="sum-form-note" data-tip="요약 틀"></span></span>
+                  <select id="sum-form" title="요약 틀"></select>
+                  <button type="button" class="link js-forms">틀 관리</button>
+                </div>
+                <div class="formrow hidden" id="lang-row">
+                  <span class="lb"><label for="doc-lang" id="doc-lang-label">요약 언어</label><span class="tip note" id="doc-lang-note" data-tip="글을 쓰는 언어"></span></span>
+                  <select id="doc-lang" title="글을 쓰는 언어"><option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option></select>
+                </div>
+              </div>
+              <div id="rec-refs" class="refbox hidden" role="group" aria-label="참고 자료"></div>
+            </div>
+          </div>
           <div class="pane-body" id="doc-panel" role="tabpanel" aria-labelledby="tab-summary">
             <div id="doc-offer" class="guide hidden" role="region" aria-label="끝내지 못한 글"></div>
             <div id="ai-error" class="notice hidden" role="alert"></div>
             <div id="ai-wait" class="guide hidden"><p style="margin:0">AI를 확인하는 중…</p></div>
             <div id="ai-install" class="guide hidden">
-              <h3>처음 한 번, 이 PC에 무료 AI를 준비해요</h3>
+              <div class="lb"><h3>처음 한 번, 이 PC에 무료 AI를 준비해요</h3><p class="tip optnote" data-tip="AI 준비">아래 단추를 누르면 Ollama 공식 설치 파일을 내려받아 이 PC에 설치하고, AI 모델까지 받아 둬요. 내려받을 것이 여러 GB라서 인터넷 속도에 따라 10분에서 수십 분 걸려요.</p></div>
               <p>요약·회의록·할 일은 이 PC 안에서 도는 무료 AI 프로그램(Ollama)이 만들어요. 돈이 들지 않고, 글이 밖으로 나가지 않아요.</p>
               <div class="js-inst-idle">
-                <p>아래 단추를 누르면 Ollama 공식 설치 파일을 내려받아 이 PC에 설치하고, AI 모델까지 받아 둬요. 내려받을 것이 여러 GB라서 인터넷 속도에 따라 10분에서 수십 분 걸려요.</p>
                 <div class="notice js-inst-error hidden" role="alert" style="margin-bottom:10px"></div>
                 <div class="row" style="gap:14px; align-items:center">
                   <button type="button" id="btn-ai-install" class="primary js-ai-install">AI 프로그램 설치하기</button>
                   <button type="button" class="link js-ai-page">직접 설치하기</button>
+                  <span class="note">여러 GB를 내려받아요</span>
                 </div>
               </div>
               <div class="js-inst-run hidden">
@@ -1448,8 +1618,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               </div>
             </div>
             <div id="ai-off" class="guide hidden">
-              <h3>이 PC 안의 AI가 꺼져 있어요</h3>
-              <p>AI 프로그램(Ollama)은 설치돼 있어요. 아래 단추로 켤 수 있어요.</p>
+              <div class="lb"><h3>이 PC 안의 AI가 꺼져 있어요</h3><p class="tip optnote" data-tip="AI 켜기">AI 프로그램(Ollama)은 설치돼 있어요. 아래 단추로 켤 수 있어요.</p></div>
               <button type="button" id="btn-ai-launch" class="primary js-ai-launch">AI 켜기</button>
             </div>
             <div id="ai-run" class="runbox hidden">
@@ -1461,56 +1630,34 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
                 <button type="button" id="btn-ai-cancel">그만하기</button>
               </div>
             </div>
-            <div id="ai-ready" class="aibar hidden">
-              <div class="row">
-                <button type="button" id="btn-make" class="primary"><i data-icon="spark"></i><span id="btn-make-label">요약 만들기</span></button>
-                <button type="button" id="btn-make-all">세 가지 한 번에 만들기</button>
-                <span class="spacer"></span>
-                <label class="sr-only" for="ai-model">AI 모델</label>
-                <select id="ai-model" title="AI 모델"></select>
-              </div>
-              <div class="row formrow hidden" id="form-row">
-                <label for="sum-form">요약 틀</label>
-                <select id="sum-form" title="요약 틀"></select>
-                <button type="button" class="link js-forms">틀 관리</button>
-                <span class="note" id="sum-form-note"></span>
-              </div>
-              <div class="row formrow hidden" id="lang-row">
-                <label for="doc-lang" id="doc-lang-label">요약 언어</label>
-                <select id="doc-lang" title="글을 쓰는 언어"><option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option></select>
-                <span class="note" id="doc-lang-note"></span>
-              </div>
-              <p class="hint" id="ai-hint"></p>
-              <p class="hint hidden" id="cloud-remind" role="status"><b>이 기록의 받아쓴 글이 구글 서버로 나가요.</b></p>
-            </div>
-            <div id="rec-refs" class="refbox hidden" role="group" aria-label="참고 자료"></div>
             <div class="transbar hidden" id="trans-doc" role="group" aria-label="만든 글 번역본">
-            <span class="tlabel">번역</span>
-            <div class="tswitch hidden" id="trans-doc-switch" role="group" aria-label="원문과 번역본 바꿔 보기"><button type="button" id="trans-doc-orig" aria-pressed="true">원문</button><button type="button" id="trans-doc-copy" aria-pressed="false">번역본</button></div>
-            <label class="sr-only" for="trans-doc-lang">번역할 언어</label>
-            <select id="trans-doc-lang" title="번역할 언어"><option value="en">영어</option><option value="ja">일본어</option><option value="zh">중국어</option><option value="ko">한국어</option></select>
-            <button type="button" id="btn-trans-doc">번역본 만들기</button>
-            <button type="button" class="link hidden" id="btn-trans-doc-clear">지우기</button>
-            <span class="note" id="trans-doc-note" aria-live="polite"></span>
-          </div>
-            <div id="doc-stale" class="notice hidden">지금 스크립트와 다른 받아쓴 글로 만들었어요. <button type="button" class="link" id="btn-doc-stale">새로 만들기</button></div>
-            <div id="people" class="people hidden"></div>
-            <div id="tasks-ics" class="row hidden" role="group" aria-label="할 일을 캘린더로">
-              <button type="button" id="btn-tasks-ics"><i data-icon="download"></i>캘린더 파일로 저장 (.ics)</button>
-              <span class="note" id="tasks-ics-note" role="status"></span>
+              <div class="tswitch hidden" id="trans-doc-switch" role="group" aria-label="원문과 번역본 바꿔 보기"><button type="button" id="trans-doc-orig" aria-pressed="true">원문</button><button type="button" id="trans-doc-copy" aria-pressed="false">번역본</button></div>
+              <span class="note" id="trans-doc-note" aria-live="polite"></span>
             </div>
+            <div id="doc-stale" class="notice hidden">지금 스크립트와 다른 받아쓴 글로 만들었어요. <button type="button" class="link" id="btn-doc-stale">새로 만들기</button></div>
+            <p class="note" id="tasks-ics-note" role="status"></p>
+            <div id="people" class="people hidden"></div>
             <div id="doc-view" class="docview"></div>
-            <p id="doc-empty" class="empty hidden"></p>
+            <!-- 아직 글이 없을 때: 한 줄과 만들기 단추. 글이 있으면 단추 묶음(make-acts)은 ⋯ 메뉴로 옮겨 간다 -->
+            <div id="doc-start" class="doc-start hidden">
+              <div class="lb"><p id="doc-empty"></p><span class="tip optnote" id="doc-empty-tip" data-tip="직접 적기"></span></div>
+              <div id="make-acts" class="make-acts hidden">
+                <button type="button" id="btn-make" class="primary"><i data-icon="spark"></i><span id="btn-make-label">요약 만들기</span></button>
+                <button type="button" id="btn-make-all" class="ghost"><i data-icon="list"></i><span>세 가지 한 번에 만들기</span></button>
+                <p class="note" id="make-state" role="status"></p>
+                <button type="button" class="link hidden" id="btn-pick-ai">AI 고르기</button>
+              </div>
+            </div>
             <p id="doc-refs" class="note hidden"></p>
             <textarea id="doc" class="editor hidden" spellcheck="false" aria-label="만든 글 고치기"></textarea>
             <div id="rewrite-box" class="rewritebox hidden" role="region" aria-label="보낼 글">
+              <div class="lb"><h3 class="boxname">보낼 글</h3><span class="tip note" id="rewrite-note" data-tip="보낼 글"></span></div>
               <div id="rewrite-list" class="quizlist"></div>
-              <p class="note" id="rewrite-note"></p>
             </div>
             <div id="ask-box" class="askbox hidden">
               <div id="ask-list" class="asklist" aria-live="polite"></div>
               <div id="ask-empty" class="askempty">
-                <p class="note" id="ask-empty-note">이 녹음에 궁금한 것을 물어보세요. AI가 받아쓴 글에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 시각을 알려 줘요.</p>
+                <div class="lb"><p class="note" id="ask-empty-note">이 녹음에 궁금한 것을 물어보세요.</p><span class="tip note" id="ask-empty-tip" data-tip="질문">AI가 받아쓴 글에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 시각을 알려 줘요.</span></div>
                 <div class="askstart" id="ask-starts">
                   <button type="button" class="js-ask-start">무엇이 결정됐나요?</button>
                   <button type="button" class="js-ask-start">누가 무엇을 맡았나요?</button>
@@ -1524,14 +1671,14 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
                 <button type="submit" id="btn-ask" class="primary">묻기</button>
               </form>
               <div class="row askfoot">
-                <span class="note" id="ask-note">답은 녹음에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 시각을 눌러 직접 들어 보세요.</span>
+                <span class="tip note" id="ask-note" data-tip="답">답은 녹음에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 시각을 눌러 직접 들어 보세요.</span>
                 <span class="spacer"></span>
                 <button type="button" id="btn-ask-clear" class="link">지우기</button>
               </div>
             </div>
             <div id="quiz-box" class="quizbox hidden">
               <div id="quiz-empty" class="quizempty">
-                <p class="note">녹음 내용으로 객관식 퀴즈나 답을 직접 적는 단답형 퀴즈를 만들어요. AI가 녹음을 처음부터 끝까지 고르게 나눠, 나눈 부분마다 문제를 하나씩 내요. 배운 내용을 되짚거나 회의에서 정한 것을 다시 확인할 때 써 보세요.</p>
+                <div class="lb"><p class="note">아직 만든 퀴즈가 없어요.</p><span class="tip note" data-tip="퀴즈">녹음 내용으로 객관식 퀴즈나 답을 직접 적는 단답형 퀴즈를 만들어요. AI가 녹음을 처음부터 끝까지 고르게 나눠, 나눈 부분마다 문제를 하나씩 내요. 배운 내용을 되짚거나 회의에서 정한 것을 다시 확인할 때 써 보세요.</span></div>
               </div>
               <div class="row quizmake" id="quiz-make-row">
                 <label for="quiz-n">문제 수</label>
@@ -1546,7 +1693,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               <div id="quiz-main" class="quizbox hidden">
                 <div id="quiz-stale" class="notice hidden">스크립트가 바뀌었어요. ‘새로 만들기’를 누르면 바뀐 내용으로 문제를 내요.</div>
                 <p class="note hidden" id="quiz-src"></p>
-                <p class="quizscore" id="quiz-score" aria-live="polite"></p>
+                <div class="lb"><p class="quizscore" id="quiz-score" aria-live="polite"></p><span class="tip note" data-tip="퀴즈의 정답">문제는 AI가 만든 것이라 틀릴 수 있어요. ‘이 부분 듣기’로 직접 확인해 보세요.</span></div>
                 <div id="quiz-list" class="quizlist"></div>
                 <div class="row quizfoot">
                   <button type="button" id="btn-quiz-reset">다시 풀기</button>
@@ -1561,12 +1708,11 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
                   <button type="button" id="btn-quiz-copy"><i data-icon="copy"></i>복사</button>
                   <button type="button" id="btn-quiz-clear" class="link">지우기</button>
                 </div>
-                <p class="note">문제는 AI가 만든 것이라 틀릴 수 있어요. ‘이 부분 듣기’로 직접 확인해 보세요.</p>
               </div>
             </div>
             <div id="slides-box" class="quizbox hidden">
               <div id="slides-empty" class="quizempty">
-                <p class="note" id="slides-empty-note">녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요. 요약이 있으면 요약을 바탕으로 만들고, 슬라이드마다 발표할 때 말할 내용도 써요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.</p>
+                <div class="lb"><p class="note">아직 만든 슬라이드 초안이 없어요.</p><span class="tip note" id="slides-empty-note" data-tip="슬라이드 초안">녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요. 요약이 있으면 요약을 바탕으로 만들고, 슬라이드마다 발표할 때 말할 내용도 써요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.</span></div>
               </div>
               <div class="row quizmake" id="slides-make-row">
                 <label for="slides-n">슬라이드 수</label>
@@ -1576,7 +1722,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               </div>
               <div id="slides-main" class="quizbox hidden">
                 <div id="slides-stale" class="notice hidden"></div>
-                <p class="quizscore" id="slides-count" aria-live="polite"></p>
+                <div class="lb"><p class="quizscore" id="slides-count" aria-live="polite"></p><span class="tip note" data-tip="슬라이드 고치기와 저장">슬라이드는 AI가 만든 초안이라 틀린 곳이 있을 수 있어요. 내용을 확인하고 ‘고치기’로 다듬어 주세요. 파일로 저장하려면 위의 ‘내보내기’를 눌러 보세요.</span></div>
                 <p class="note hidden" id="slides-src"></p>
                 <div id="slides-list" class="slidelist"></div>
                 <div class="row quizfoot">
@@ -1585,22 +1731,11 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
                   <button type="button" id="btn-slides-copy"><i data-icon="copy"></i>복사</button>
                   <button type="button" id="btn-slides-clear" class="link">지우기</button>
                 </div>
-                <p class="note">슬라이드는 AI가 만든 초안이라 틀린 곳이 있을 수 있어요. 내용을 확인하고 ‘고치기’로 다듬어 주세요. 파일로 저장하려면 위의 ‘내보내기’를 눌러 보세요.</p>
               </div>
             </div>
           </div>
-          <div class="pane-foot" id="doc-foot">
-            <button type="button" id="btn-doc-edit"><i data-icon="pencil"></i><span>고치기</span></button>
-            <span class="note" id="doc-note"></span>
-            <span class="spacer"></span>
-            <button type="button" id="btn-rewrite" class="hidden" aria-haspopup="menu" aria-expanded="false">보낼 글 만들기</button>
-            <button type="button" id="btn-doc-copy"><i data-icon="copy"></i>복사</button>
-            <button type="button" class="icon-btn" id="btn-doc-copy-more" title="다른 모양으로 복사" aria-label="다른 모양으로 복사" aria-haspopup="menu" aria-expanded="false"><i data-icon="down"></i></button>
-            <button type="button" id="btn-doc-save"><i data-icon="download"></i>.txt 저장</button>
-          </div>
           <div class="pane-body memo-panel hidden" id="memo-panel" role="tabpanel" aria-labelledby="tab-memo">
-            <label class="note" for="memo">이 기록에 남겨 둘 메모예요. 적는 대로 자동으로 저장돼요.</label>
-            <p class="optnote" id="memo-hint"></p>
+            <div class="lb"><label class="boxname" for="memo">메모</label><span class="tip optnote" id="memo-hint" data-tip="메모"></span></div>
             <textarea id="memo" class="editor" placeholder="예: 다음 회의 전에 견적 다시 확인하기"></textarea>
           </div>
         </section>
@@ -1610,8 +1745,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     <!-- 단어장 -->
     <section id="view-vocab" class="view hidden" aria-label="단어장">
       <div class="page narrow">
-        <h1 class="page-title">단어장</h1>
-        <p class="lead">사람 이름, 회사 이름, 우리끼리 쓰는 말처럼 잘 못 알아듣는 말을 적어 두세요. 받아쓸 때 ‘단어장 쓰기’를 켜면 여기 적힌 말을 더 잘 알아들어요.</p>
+        <div class="lb"><h1 class="page-title">단어장</h1><p class="tip optnote" data-tip="단어장">사람 이름, 회사 이름, 우리끼리 쓰는 말처럼 잘 못 알아듣는 말을 적어 두세요. 받아쓸 때 ‘단어장 쓰기’를 켜면 여기 적힌 말을 더 잘 알아들어요.</p></div>
         <div class="card vbox">
           <div class="vadd">
             <label class="sr-only" for="vocab-input">새 단어</label>
@@ -1619,7 +1753,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
             <button type="button" class="primary" id="btn-vocab-add"><i data-icon="plus"></i>추가</button>
           </div>
           <div id="vocab-error" class="notice hidden" role="alert"></div>
-          <div class="vmeta"><span>한 단어는 2자에서 24자까지 적을 수 있어요.</span><span id="vocab-count"></span></div>
+          <div class="vmeta"><span>한 단어는 2자에서 24자까지</span><span id="vocab-count"></span></div>
           <div class="chips" id="vocab-list"></div>
           <p class="empty hidden" id="vocab-empty">아직 적어 둔 단어가 없어요.</p>
         </div>
@@ -1653,23 +1787,23 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           </div>
           <div id="rec-src-home">
             <div class="field hidden" role="radiogroup" aria-labelledby="rec-src-label" id="rec-src-wrap">
-              <span id="rec-src-label">무엇을 녹음할까요</span>
+              <span class="lb"><span id="rec-src-label">무엇을 녹음할까요</span><span class="tip optnote" id="rec-src-hint" data-tip="화면 소리 녹음">녹음을 시작하면 브라우저가 어떤 탭이나 창을 공유할지 물어봐요. 회의가 열린 곳을 고르고, 그 창 아래쪽의 ‘소리도 공유’ 칸을 꼭 켜 주세요. 회의를 브라우저 탭으로 열었다면 그 탭을 고르는 게 소리가 가장 잘 담겨요. 화면은 남기지 않고 소리만 녹음해요.</span></span>
               <div class="seg seg3" id="rec-src">
                 <label class="on"><input type="radio" name="rec-src" value="mic" checked><b>마이크</b><span>내 앞에서 나는 소리</span></label>
                 <label><input type="radio" name="rec-src" value="screen"><b>화면 소리</b><span>온라인 회의에서 들리는 소리</span></label>
                 <label><input type="radio" name="rec-src" value="both"><b>마이크 + 화면 소리</b><span>내 목소리와 상대 목소리를 함께</span></label>
               </div>
-              <span class="optnote hidden" id="rec-src-hint">녹음을 시작하면 브라우저가 어떤 탭이나 창을 공유할지 물어봐요. 회의가 열린 곳을 고르고, 그 창 아래쪽의 ‘소리도 공유’ 칸을 꼭 켜 주세요. 회의를 브라우저 탭으로 열었다면 그 탭을 고르는 게 소리가 가장 잘 담겨요. 화면은 남기지 않고 소리만 녹음해요.</span>
+              <span class="optnote hidden" id="rec-src-must">공유할 곳을 고르는 창에서 ‘소리도 공유’ 칸을 꼭 켜 주세요.</span>
               <span class="optnote hidden" id="rec-src-tell">녹음을 시작하기 전에 함께하는 분들께 녹음한다고 꼭 알려 주세요.</span>
             </div>
           </div>
           <label class="field">제목<input id="recorder-title" maxlength="100"></label>
           <div class="field" role="group" aria-labelledby="recorder-attend-label">
-            <span id="recorder-attend-label">참석자 <span class="optnote">(선택) 회의록과 할 일이 더 정확해져요</span></span>
+            <span class="lb"><span id="recorder-attend-label">참석자 <span class="optnote">(선택)</span></span><span class="tip optnote" data-tip="참석자">적어 두면 회의록과 할 일이 더 정확해져요.</span></span>
             <div class="ppick" id="recorder-attend"></div>
             <span class="optnote hidden" id="recorder-attend-note"></span>
           </div>
-          <label class="field">메모 <span class="optnote">녹음하면서 적어 두고 싶은 내용 (선택)</span><textarea id="recorder-memo" maxlength="5000"></textarea></label>
+          <div class="field"><span class="lb"><label for="recorder-memo">메모 <span class="optnote">(선택)</span></label><span class="tip optnote" data-tip="메모">녹음하면서 적어 두고 싶은 내용을 적어 주세요. 기록에 함께 남아요.</span></span><textarea id="recorder-memo" maxlength="5000"></textarea></div>
         </div>
       </div>
     </section>
@@ -1692,7 +1826,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       <div id="askp-ai"></div>
       <div class="askp-items" id="askp-items" aria-live="polite"></div>
       <div class="askempty" id="askp-empty">
-        <p class="note">기록에 궁금한 것을 물어보세요. AI가 관련된 곳을 찾아 짧게 답하고, 어디에 나온 말인지 알려 줘요.</p>
+        <div class="lb"><p class="note">기록에 궁금한 것을 물어보세요.</p><span class="tip note" data-tip="묻기">AI가 관련된 곳을 찾아 짧게 답하고, 어디에 나온 말인지 알려 줘요.</span></div>
         <div class="askstart" id="askp-starts">
           <button type="button">무엇이 결정됐나요?</button>
           <button type="button">누가 무엇을 맡았나요?</button>
@@ -1702,7 +1836,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     </div>
     <div class="askp-foot">
       <div class="askp-run hidden" id="askp-run"><span id="askp-status" role="status"></span><button type="button" class="link" id="btn-askp-cancel">그만하기</button></div>
-      <button type="button" class="askp-scope" id="askp-scope" title="물어볼 기록 바꾸기" aria-haspopup="menu" aria-expanded="false"><i data-icon="list"></i><span id="askp-scope-text">모든 기록</span><i data-icon="down"></i></button>
+      <div class="askp-where-row"><button type="button" class="askp-scope" id="askp-scope" title="물어볼 기록 바꾸기" aria-haspopup="menu" aria-expanded="false"><i data-icon="list"></i><span id="askp-scope-text">모든 기록</span><i data-icon="down"></i></button><span class="tip optnote" id="askp-tip" data-tip="답"></span></div>
       <form class="askform" id="askp-form" autocomplete="off">
         <label class="sr-only" for="askp-q">질문</label>
         <input id="askp-q" maxlength="300" placeholder="무엇이든 물어보세요">
@@ -1719,24 +1853,24 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     <div class="dlg-head"><h2 id="dlg-new-title">새 받아쓰기</h2><button type="button" class="icon-btn ghost" id="new-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <div id="new-error" class="notice hidden" role="alert" style="margin-bottom:16px"></div>
-      <p class="optnote" style="margin:-6px 0 14px">녹음이 아니라 PDF나 글 파일인가요? <button type="button" class="link" id="btn-new-doc">문서 올리기</button></p>
       <div class="newgrid">
         <div class="dropcol">
         <div id="drop" class="drop" tabindex="0" role="button" aria-label="녹음 파일 고르기" data-autofocus>
           <div id="drop-empty">
             <i data-icon="upload"></i>
             <div class="big">녹음 파일을 여기에 끌어다 놓으세요</div>
-            <div class="small">또는 여기를 눌러서 고르세요<br>m4a, mp3, wav, 동영상 파일도 돼요 · 여러 개를 한 번에 골라도 돼요</div>
+            <div class="small">눌러서 골라도 돼요 · m4a, mp3, wav, 동영상</div>
           </div>
           <div id="drop-file" class="hidden">
             <i data-icon="wave"></i>
             <div class="fname" id="file-name"></div>
-            <div class="small"><span id="file-size"></span> · 다른 파일로 바꾸려면 여기를 누르세요</div>
+            <div class="small"><span id="file-size"></span></div>
           </div>
         </div>
+        <span class="tip optnote" data-tip="녹음 파일 고르기">여기를 눌러서 고르거나 파일을 끌어다 놓으세요. m4a, mp3, wav, 동영상 파일도 되고, 여러 개를 한 번에 골라도 돼요. 다른 파일로 바꾸려면 다시 누르세요.</span>
         <div id="files-box" class="hidden">
+          <div class="lb"><b class="boxname">고른 파일</b><span class="tip optnote" data-tip="여러 파일">위에서부터 하나씩 차례로 받아써요. 고른 설정과 메모는 모든 파일에 똑같이 써요.</span></div>
           <ol class="flist" id="file-list" aria-label="고른 파일"></ol>
-          <p class="optnote" style="margin-top:6px">위에서부터 하나씩 차례로 받아써요. 고른 설정과 메모는 모든 파일에 똑같이 써요.</p>
         </div>
         </div>
         <input id="file" type="file" multiple class="hidden" accept="audio/*,video/*,.m4a,.mp3,.wav,.aac,.ogg,.flac,.wma,.amr,.3gp,.mp4,.mov,.mkv,.webm">
@@ -1751,10 +1885,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           </label>
           <div class="field" id="spk-field">
             <div class="toggle-row">
-              <label for="use-spk">말한 사람 나누기</label>
+              <span class="lb"><label for="use-spk">말한 사람 나누기</label><span class="tip optnote" id="spk-note" data-tip="말한 사람 나누기"></span></span>
               <span class="switch"><input type="checkbox" id="use-spk" role="switch"><span></span></span>
             </div>
-            <span class="optnote" id="spk-note"></span>
             <label class="inline-field hidden" id="spk-count-row">사람 수
               <select id="spk-count">
                 <option value="auto" selected>자동으로 세기</option><option value="2">2명</option><option value="3">3명</option><option value="4">4명</option>
@@ -1763,7 +1896,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
             </label>
             <div class="spk-setup js-spk-setup hidden">
               <div class="js-spk-idle">
-                <p>처음 한 번만 목소리를 가려내는 부품(약 <span class="js-spk-mb">55</span>MB)을 이 PC에 내려받아요. 인터넷이 연결돼 있어야 해요.</p>
+                <div class="lb"><p>처음 한 번 약 <span class="js-spk-mb">55</span>MB를 내려받아요.</p><span class="tip optnote" data-tip="준비하기">처음 한 번만 목소리를 가려내는 부품(약 <span class="js-spk-mb">55</span>MB)을 이 PC에 내려받아요. 인터넷이 연결돼 있어야 해요.</span></div>
                 <p class="notice hidden js-spk-error" role="alert"></p>
                 <button type="button" class="js-spk-install">말한 사람 나누기 준비하기</button>
               </div>
@@ -1786,8 +1919,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           </label>
           <div class="fold">
             <button type="button" class="fold-btn" id="new-adv-btn" aria-expanded="false" aria-controls="new-adv"><i data-icon="right"></i>자세한 설정</button>
-            <span class="optnote" id="new-adv-sum"></span>
-            <span class="optnote" id="model-hint"></span>
+            <div class="lb"><span class="optnote" id="new-adv-sum"></span><span class="tip optnote" id="model-hint" data-tip="정확도"></span></div>
           </div>
           <div class="opts hidden" id="new-adv" role="group" aria-label="자세한 설정">
           <div class="field" role="group" aria-labelledby="q-label">
@@ -1800,54 +1932,52 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
             </div>
           </div>
           <div class="field hidden" id="auto-form-field">
-            <label for="auto-form">자동으로 만드는 요약의 틀</label>
+            <span class="lb"><label for="auto-form">자동으로 만드는 요약의 틀</label><span class="tip optnote" id="auto-form-note" data-tip="요약 틀"></span></span>
             <select id="auto-form"></select>
-            <span class="optnote"><span id="auto-form-note"></span> <button type="button" class="link js-forms">틀 관리</button></span>
+            <span class="optnote"><button type="button" class="link js-forms">틀 관리</button></span>
           </div>
-          <label class="field hidden" id="auto-lang-field">자동으로 만드는 글의 언어
+          <div class="field hidden" id="auto-lang-field">
+            <span class="lb"><label for="auto-lang">자동으로 만드는 글의 언어</label><span class="tip optnote" data-tip="글의 언어">요약·회의록·할 일을 이 언어로 써요. 받아쓴 글은 말한 그대로예요.</span></span>
             <select id="auto-lang"><option value="ko">한국어</option><option value="en">English</option><option value="ja">日本語</option><option value="zh">中文</option></select>
-            <span class="optnote">요약·회의록·할 일을 이 언어로 써요. 받아쓴 글은 말한 그대로예요.</span>
-          </label>
+          </div>
           <div class="field" role="group" aria-labelledby="new-attend-label">
-            <span id="new-attend-label">참석자 <span class="optnote">(선택) 회의록과 할 일이 더 정확해져요</span></span>
+            <span class="lb"><span id="new-attend-label">참석자 <span class="optnote">(선택)</span></span><span class="tip optnote" data-tip="참석자">적어 두면 회의록과 할 일이 더 정확해져요.</span></span>
             <div class="ppick" id="new-attend"></div>
             <span class="optnote hidden" id="new-attend-note"></span>
           </div>
           <div class="field">
             <div class="toggle-row">
-              <label for="use-vocab">단어장 쓰기</label>
+              <span class="lb"><label for="use-vocab">단어장 쓰기</label><span class="tip optnote" id="vocab-note" data-tip="단어장 쓰기"></span></span>
               <span class="switch"><input type="checkbox" id="use-vocab" role="switch"><span></span></span>
             </div>
-            <span class="optnote"><span id="vocab-note"></span> <button type="button" class="link" id="btn-go-vocab">단어장 열기</button></span>
+            <span class="optnote"><button type="button" class="link" id="btn-go-vocab">단어장 열기</button></span>
           </div>
           <div class="field" id="level-field">
             <div class="toggle-row">
-              <label for="use-level">작은 소리 키우기 (시험)</label>
+              <span class="lb"><label for="use-level">작은 소리 키우기 (시험)</label><span class="tip optnote" id="level-note" data-tip="작은 소리 키우기">멀리서 작게 말한 대목을 키워서 받아써요. 잡음이 많은 녹음에서는 끄는 편이 나아요.</span></span>
               <span class="switch"><input type="checkbox" id="use-level" role="switch" aria-describedby="level-note"><span></span></span>
             </div>
-            <span class="optnote" id="level-note">멀리서 작게 말한 대목을 키워서 받아써요. 잡음이 많은 녹음에서는 끄는 편이 나아요.</span>
           </div>
           <div class="field" id="terms-field">
             <div class="toggle-row">
-              <span>기획서·자료 넣기</span>
+              <span class="lb"><span>기획서·자료 넣기</span><span class="tip optnote" id="terms-note" data-tip="기획서·자료 넣기"></span></span>
               <button type="button" id="btn-terms"><i data-icon="book"></i><span>자료 넣기</span></button>
             </div>
-            <span class="optnote" id="terms-note"></span>
           </div>
           <div class="field refbox" id="new-refs" role="group" aria-label="참고 자료"></div>
           <div class="field" id="style-field">
             <div class="toggle-row">
-              <span>예전 회의록 넣기</span>
+              <span class="lb"><span>예전 회의록 넣기</span><span class="tip optnote" id="new-style-note" data-tip="예전 회의록 넣기"></span></span>
               <button type="button" id="btn-new-style"><i data-icon="pencil"></i><span>회의록 넣기</span></button>
             </div>
-            <span class="optnote" id="new-style-note"></span>
           </div>
-          <label class="field">메모 <span class="optnote">(선택) 기록에 함께 남겨 둘 내용</span><textarea id="new-memo" maxlength="5000" rows="2" style="min-height:64px" aria-describedby="new-memo-hint"></textarea><span class="optnote" id="new-memo-hint">적어 둔 이름이나 중요한 점은 요약, 회의록, 할 일을 만들 때 반영돼요.</span></label>
+          <div class="field"><span class="lb"><label for="new-memo">메모 <span class="optnote">(선택)</span></label><span class="tip optnote" id="new-memo-hint" data-tip="메모">기록에 함께 남겨 둘 내용이에요. 적어 둔 이름이나 중요한 점은 요약, 회의록, 할 일을 만들 때 반영돼요.</span></span><textarea id="new-memo" maxlength="5000" rows="2" style="min-height:64px" aria-describedby="new-memo-hint"></textarea></div>
           </div>
         </div>
       </div>
     </div>
     <div class="dlg-foot">
+      <span class="lb foot-left"><button type="button" class="link" id="btn-new-doc">문서 올리기</button><span class="tip optnote" data-tip="문서 올리기">녹음이 아니라 PDF나 글 파일이면 ‘문서 올리기’에서 올려 주세요.</span></span>
       <button type="button" id="new-cancel">취소</button>
       <button type="button" class="primary" id="btn-start" disabled>받아쓰기 시작</button>
     </div>
@@ -1857,11 +1987,11 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 녹음 설정: 홈의 ‘지금 녹음하기’ 칸과 녹음 화면의 톱니바퀴. 받아쓰기 선택지의 목록은 위 창의 것을 스크립트가 그대로 옮겨 온다 -->
 <div id="dlg-rec-opts" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="ro-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="ro-title">녹음 설정</h2><button type="button" class="icon-btn ghost" id="ro-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="ro-title">녹음 설정</h2><span class="tip optnote" id="ro-own-tip" data-tip="녹음 설정"></span></div><button type="button" class="icon-btn ghost" id="ro-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <div class="opts">
         <div id="ro-src"></div>
-        <label class="field" id="ro-mic-field">마이크<select id="ro-mic"></select><span class="optnote" id="ro-mic-note"></span></label>
+        <div class="field" id="ro-mic-field"><span class="lb"><label for="ro-mic">마이크</label><span class="tip optnote" id="ro-mic-note" data-tip="마이크"></span></span><select id="ro-mic"></select></div>
         <label class="field">녹음에 나오는 말<select id="ro-lang"></select></label>
         <div class="field" id="ro-spk-field">
           <div class="toggle-row">
@@ -1874,19 +2004,17 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
         <label class="field">받아쓴 뒤 자동으로<select id="ro-auto"></select><span class="optnote" id="ro-auto-note"></span></label>
         <div class="fold">
           <button type="button" class="fold-btn" id="ro-adv-btn" aria-expanded="false" aria-controls="ro-adv"><i data-icon="right"></i>자세한 설정</button>
-          <span class="optnote" id="ro-adv-sum"></span>
-          <span class="optnote" id="ro-quality-note"></span>
+          <div class="lb"><span class="optnote" id="ro-adv-sum"></span><span class="tip optnote" id="ro-quality-note" data-tip="정확도"></span></div>
         </div>
         <div class="opts hidden" id="ro-adv" role="group" aria-label="자세한 설정">
         <label class="field">정확도<select id="ro-quality"></select></label>
-        <div class="field" id="ro-form-field"><label for="ro-form">자동으로 만드는 요약의 틀</label><select id="ro-form"></select><span class="optnote"><span id="ro-form-note"></span> <button type="button" class="link js-forms">틀 관리</button></span></div>
+        <div class="field" id="ro-form-field"><span class="lb"><label for="ro-form">자동으로 만드는 요약의 틀</label><span class="tip optnote" id="ro-form-note" data-tip="요약 틀"></span></span><select id="ro-form"></select><span class="optnote"><button type="button" class="link js-forms">틀 관리</button></span></div>
         <label class="field" id="ro-doc-lang-field">자동으로 만드는 글의 언어<select id="ro-doc-lang"></select></label>
         <div class="field">
           <div class="toggle-row">
-            <label for="ro-vocab">단어장 쓰기</label>
+            <span class="lb"><label for="ro-vocab">단어장 쓰기</label><span class="tip optnote" id="ro-vocab-note" data-tip="단어장 쓰기"></span></span>
             <span class="switch"><input type="checkbox" id="ro-vocab" role="switch"><span></span></span>
           </div>
-          <span class="optnote" id="ro-vocab-note"></span>
         </div>
         <div class="field" id="ro-level-field">
           <div class="toggle-row">
@@ -1895,30 +2023,28 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           </div>
         </div>
         </div>
-        <p class="optnote"><span id="ro-own"></span> <button type="button" class="link" id="ro-follow">파일 받아쓰기와 같게 하기</button></p>
       </div>
     </div>
-    <div class="dlg-foot"><button type="button" class="primary" id="ro-done">닫기</button></div>
+    <div class="dlg-foot"><span class="optnote foot-left" id="ro-own-row"><span id="ro-own"></span> <button type="button" class="link" id="ro-follow">파일 받아쓰기와 같게 하기</button></span><button type="button" class="primary" id="ro-done">닫기</button></div>
   </div>
 </div>
 
 <!-- 문서 올리기 (문서 분석) -->
 <div id="dlg-doc" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dlg-doc-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="dlg-doc-title">문서 올리기</h2><button type="button" class="icon-btn ghost" id="doc-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="dlg-doc-title">문서 올리기</h2><span class="tip optnote" data-tip="문서 올리기">PDF나 글 파일의 글을 읽어 기록으로 남겨요. 요약을 만들고, 궁금한 것을 물어보면 몇 쪽에 나오는지 함께 알려 줘요.</span></div><button type="button" class="icon-btn ghost" id="doc-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <div id="doc-error" class="notice hidden" role="alert" style="margin-bottom:16px"></div>
-      <p class="optnote" style="margin-bottom:12px">PDF나 글 파일의 글을 읽어 기록으로 남겨요. 요약을 만들고, 궁금한 것을 물어보면 몇 쪽에 나오는지 함께 알려 줘요.</p>
       <div id="doc-drop" class="drop" tabindex="0" role="button" aria-label="문서 파일 고르기" data-autofocus>
         <div id="doc-drop-empty">
           <i data-icon="upload"></i>
           <div class="big">문서 파일을 여기에 끌어다 놓으세요</div>
-          <div class="small">또는 여기를 눌러서 고르세요<br>PDF, 글 파일(.txt, .md)</div>
+          <div class="small">눌러서 골라도 돼요 · PDF, 글 파일(.txt, .md)</div>
         </div>
         <div id="doc-drop-file" class="hidden">
           <i data-icon="book"></i>
           <div class="fname" id="doc-file-name"></div>
-          <div class="small"><span id="doc-file-size"></span> · 다른 파일로 바꾸려면 여기를 누르세요</div>
+          <div class="small"><span id="doc-file-size"></span> · 다시 누르면 바꿔요</div>
         </div>
       </div>
       <input id="doc-file" type="file" class="hidden" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown">
@@ -1926,13 +2052,12 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
         <label class="field">이름<input id="doc-name" maxlength="120" placeholder="비워 두면 파일 이름을 써요"></label>
         <label class="field">폴더<select id="doc-folder"></select><span class="optnote hidden" id="doc-folder-note" role="status"></span></label>
         <div class="field">
-          <label class="check"><input type="checkbox" id="doc-auto"> 요약도 바로 만들기</label>
-          <span class="optnote" id="doc-auto-note"></span>
+          <span class="lb"><label class="check"><input type="checkbox" id="doc-auto"> 요약도 바로 만들기</label><span class="tip optnote" id="doc-auto-note" data-tip="요약도 바로 만들기"></span></span>
         </div>
         <div class="field hidden" id="doc-form-field">
-          <label for="doc-form">요약 틀</label>
+          <span class="lb"><label for="doc-form">요약 틀</label><span class="tip optnote" id="doc-form-note" data-tip="요약 틀"></span></span>
           <select id="doc-form"></select>
-          <span class="optnote"><span id="doc-form-note"></span> <button type="button" class="link js-forms">틀 관리</button></span>
+          <span class="optnote"><button type="button" class="link js-forms">틀 관리</button></span>
         </div>
       </div>
       <p class="docprog hidden" id="doc-progress" role="status" aria-live="polite"></p>
@@ -1966,10 +2091,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       <div class="setgrp-body hidden" id="setgrp-stt" role="tabpanel" aria-label="받아쓰기">
       <div class="set-sec">
         <div class="toggle-row">
-          <label for="set-keep-audio"><b>녹음 파일도 함께 보관하기 (다시 듣기용)</b></label>
+          <span class="lb"><label for="set-keep-audio"><b>녹음 파일도 함께 보관하기 (다시 듣기용)</b></label><span class="tip optnote" data-tip="녹음 파일 보관">켜 두면 기록 화면에서 녹음을 다시 들을 수 있어요. 녹음 파일 크기만큼 이 컴퓨터의 저장 공간을 써요. 끄면 앞으로 받아쓰는 녹음은 보관하지 않아요.</span></span>
           <span class="switch"><input type="checkbox" id="set-keep-audio" role="switch"><span></span></span>
         </div>
-        <p class="optnote" style="margin-top:6px">켜 두면 기록 화면에서 녹음을 다시 들을 수 있어요. 녹음 파일 크기만큼 이 컴퓨터의 저장 공간을 써요. 끄면 앞으로 받아쓰는 녹음은 보관하지 않아요.</p>
       </div>
       </div>
       </section>
@@ -1977,23 +2101,20 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       <button type="button" class="setgrp-head" id="sethead-ai" data-set="ai" aria-expanded="false" aria-controls="setgrp-ai">AI<i data-icon="down"></i></button>
       <div class="setgrp-body hidden" id="setgrp-ai" role="tabpanel" aria-label="AI">
       <div class="set-sec">
-        <h3 id="speed-label">긴 녹음을 요약하는 방식</h3>
+        <div class="lb"><h3 id="speed-label">긴 녹음을 요약하는 방식</h3><span class="tip optnote" data-tip="요약하는 방식">요약·회의록·할 일을 만들 때 써요. 몇 분짜리 짧은 녹음은 어느 쪽이든 글을 통째로 읽혀서 차이가 없어요.</span></div>
         <div class="seg" id="ai-speed" role="radiogroup" aria-labelledby="speed-label">
           <label><input type="radio" name="ai-speed" value="fast" id="speed-fast"><b>빠르게</b><span>권장 · 군말을 덜어내고 중요한 것만 골라 읽혀요</span></label>
           <label><input type="radio" name="ai-speed" value="full" id="speed-full"><b>꼼꼼하게</b><span>글을 빠짐없이 읽혀요 · 시간이 훨씬 더 걸려요</span></label>
         </div>
-        <p class="optnote" style="margin-top:6px">요약·회의록·할 일을 만들 때 써요. 몇 분짜리 짧은 녹음은 어느 쪽이든 글을 통째로 읽혀서 차이가 없어요.</p>
       </div>
       <div class="set-sec">
         <div class="toggle-row">
-          <label for="set-ai-title"><b>AI가 기록 제목 짓기</b></label>
+          <span class="lb"><label for="set-ai-title"><b>AI가 기록 제목 짓기</b></label><span class="tip optnote" data-tip="AI가 기록 제목 짓기">첫 요약이나 회의록을 만들면 파일 이름 대신 내용에 맞는 짧은 제목을 붙여요. 직접 적은 제목은 바꾸지 않아요.</span></span>
           <span class="switch"><input type="checkbox" id="set-ai-title" role="switch"><span></span></span>
         </div>
-        <p class="optnote" style="margin-top:6px">첫 요약이나 회의록을 만들면 파일 이름 대신 내용에 맞는 짧은 제목을 붙여요. 직접 적은 제목은 바꾸지 않아요.</p>
       </div>
       <div class="set-sec">
-        <h3 id="style-label">회의록 말투 따라 쓰기</h3>
-        <p class="optnote" style="margin-bottom:10px">예전에 쓴 회의록 하나를 넣어 두면, 새 회의록을 그 짜임새와 말투에 맞춰 써요. 예전 회의의 내용은 가져오지 않아요. 넣은 글은 이 브라우저 안에만 저장돼요.</p>
+        <div class="lb"><h3 id="style-label">회의록 말투 따라 쓰기</h3><span class="tip optnote" data-tip="회의록 말투">예전에 쓴 회의록 하나를 넣어 두면, 새 회의록을 그 짜임새와 말투에 맞춰 써요. 예전 회의의 내용은 가져오지 않아요. 넣은 글은 이 브라우저 안에만 저장돼요.</span></div>
         <textarea id="set-style" maxlength="6000" rows="6" spellcheck="false" aria-labelledby="style-label" placeholder="예전에 쓴 회의록을 여기에 붙여 넣으세요"></textarea>
         <div class="row" style="margin-top:10px; flex-wrap:wrap">
           <button type="button" id="btn-style-file"><i data-icon="upload"></i>글 파일에서 불러오기</button>
@@ -2010,8 +2131,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       <button type="button" class="setgrp-head" id="sethead-cloud" data-set="cloud" aria-expanded="false" aria-controls="setgrp-cloud">클라우드 AI (선택)<i data-icon="down"></i></button>
       <div class="setgrp-body hidden" id="setgrp-cloud" role="tabpanel" aria-label="클라우드 AI (선택)">
       <div class="set-sec" id="set-cloud">
-        <h3 id="cloud-label">구글의 큰 AI 쓰기</h3>
-        <p class="optnote">처음에는 이 기기 안의 AI만 써요. 긴 녹음을 더 꼼꼼하게 정리하고 싶으면, 본인이 만든 구글의 무료 키로 구글의 큰 AI(Gemini)를 골라 쓸 수 있어요. 받아쓰기도 이 기기 안에서 하고, 정확도에서 ‘클라우드 AI (구글)’를 직접 고른 때에만 구글이 받아써요.</p>
+        <div class="lb"><h3 id="cloud-label">구글의 큰 AI 쓰기</h3><span class="tip optnote" data-tip="구글의 큰 AI">처음에는 이 기기 안의 AI만 써요. 긴 녹음을 더 꼼꼼하게 정리하고 싶으면, 본인이 만든 구글의 무료 키로 구글의 큰 AI(Gemini)를 골라 쓸 수 있어요. 받아쓰기도 이 기기 안에서 하고, 정확도에서 ‘클라우드 AI (구글)’를 직접 고른 때에만 구글이 받아써요. 키는 무료이고 카드도 필요 없어요. 쓰는 기기나 브라우저마다 한 번만 넣으면 돼요.</span></div>
         <ul class="cloud-care">
           <li>이 선택지를 켜고 고른 때에만 받아쓴 글이 구글 서버로 나가요. 기록에 넣어 둔 참고 자료가 있으면 자료의 글도 함께 나가요.</li>
           <li>받아쓰는 방식으로 고른 때에는 녹음의 소리가 구글 서버로 나가요. 다 받아쓰면 올린 소리는 바로 지워요.</li>
@@ -2019,7 +2139,6 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           <li>회사 기밀이나 개인 정보가 담긴 녹음에는 브라우저 안의 AI를 쓰세요.</li>
           <li>키는 이 브라우저에만 저장돼요.</li>
         </ul>
-        <p class="optnote">키는 무료이고 카드도 필요 없어요. 쓰는 기기나 브라우저마다 한 번만 넣으면 돼요.</p>
         <ol class="cloud-steps" id="cloud-steps">
           <li><a class="cloud-link" id="cloud-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 키 만들기</a>를 눌러 구글 페이지를 열고, 구글 계정으로 로그인해요.</li>
           <li>그 페이지에서 키를 만드는 단추를 누르고, 나온 키를 복사해요.</li>
@@ -2049,8 +2168,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       <button type="button" class="setgrp-head" id="sethead-people" data-set="people" aria-expanded="false" aria-controls="setgrp-people">말한 사람<i data-icon="down"></i></button>
       <div class="setgrp-body hidden" id="setgrp-people" role="tabpanel" aria-label="말한 사람">
       <div class="set-sec" id="set-voices">
-        <h3 id="voices-label">기억한 목소리</h3>
-        <p class="optnote" style="margin-bottom:10px">참석자 이름을 바꿀 때 ‘이 목소리를 기억해서…’를 고르면 여기에 모여요. 다음에 말한 사람을 나눌 때 닮은 목소리에 그 이름을 붙여요. 목소리 정보는 이 기기 안에만 있고 밖으로 보내지 않아요.</p>
+        <div class="lb"><h3 id="voices-label">기억한 목소리</h3><span class="tip optnote" data-tip="기억한 목소리">참석자 이름을 바꿀 때 ‘이 목소리를 기억해서…’를 고르면 여기에 모여요. 다음에 말한 사람을 나눌 때 닮은 목소리에 그 이름을 붙여요. 목소리 정보는 이 기기 안에만 있고 밖으로 보내지 않아요.</span></div>
         <div class="toggle-row" id="voice-switch-row">
           <label for="set-voice-match"><b>목소리로 알아보기</b></label>
           <span class="switch"><input type="checkbox" id="set-voice-match" role="switch"><span></span></span>
@@ -2070,18 +2188,16 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       <div class="setgrp-body hidden" id="setgrp-notify" role="tabpanel" aria-label="알림">
       <div class="set-sec" id="set-events">
         <div class="toggle-row">
-          <label for="set-event-notify"><b>일정 알림 받기</b></label>
+          <span class="lb"><label for="set-event-notify"><b>일정 알림 받기</b></label><span class="tip optnote" data-tip="일정 알림">가져온 일정이 시작하기 10분 전과 시작할 때, 소리글이 열려 있으면 화면 위쪽에 알려 드려요. 켜 두면 다른 창을 보고 있을 때도 알림으로 알려 드려요. 소리글을 닫으면 알리지 않아요.</span></span>
           <span class="switch"><input type="checkbox" id="set-event-notify" role="switch" aria-describedby="event-notify-note"><span></span></span>
         </div>
-        <p class="optnote" style="margin-top:6px">가져온 일정이 시작하기 10분 전과 시작할 때, 소리글이 열려 있으면 화면 위쪽에 알려 드려요. 켜 두면 다른 창을 보고 있을 때도 알림으로 알려 드려요. 소리글을 닫으면 알리지 않아요.</p>
         <p class="notice hidden" id="event-notify-note" role="status" style="margin-top:10px"></p>
       </div>
       <div class="set-sec" id="set-done-sec">
         <div class="toggle-row">
-          <label for="set-done-notify"><b>끝나면 알림 받기</b></label>
+          <span class="lb"><label for="set-done-notify"><b>끝나면 알림 받기</b></label><span class="tip optnote" data-tip="끝나면 알림">받아쓰기나 글 만들기가 20초 넘게 걸렸고 그때 다른 창을 보고 있으면, 끝났다고 알림으로 알려 드려요. 소리글 창은 닫지 말고 열어 두거나 내려 두세요.</span></span>
           <span class="switch"><input type="checkbox" id="set-done-notify" role="switch" aria-describedby="done-notify-note"><span></span></span>
         </div>
-        <p class="optnote" style="margin-top:6px">받아쓰기나 글 만들기가 20초 넘게 걸렸고 그때 다른 창을 보고 있으면, 끝났다고 알림으로 알려 드려요. 소리글 창은 닫지 말고 열어 두거나 내려 두세요.</p>
         <p class="notice hidden" id="done-notify-note" role="status" style="margin-top:10px"></p>
       </div>
       </div>
@@ -2107,14 +2223,13 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
         </div>
       </div>
       <div class="set-sec" id="set-install">
-        <h3>휴대폰에서 앱처럼 쓰기</h3>
+        <div class="lb"><h3>휴대폰에서 앱처럼 쓰기</h3><span class="tip optnote" data-tip="휴대폰에서 앱처럼 쓰기">휴대폰에서는 받아쓰기가 PC보다 훨씬 오래 걸리고, 긴 녹음은 끝까지 받아쓰지 못할 수 있어요.</span></div>
         <div id="install-how">
           <p class="optnote">안드로이드 크롬: 메뉴(⋮) → ‘홈 화면에 추가’ 또는 ‘앱 설치’</p>
           <p class="optnote">아이폰 사파리: 공유 단추 → ‘홈 화면에 추가’</p>
           <button type="button" id="btn-install" class="hidden" style="margin-top:10px">앱으로 설치</button>
         </div>
         <p class="hidden" id="install-done" role="status">앱으로 설치되어 있어요</p>
-        <p class="optnote" style="margin-top:10px">휴대폰에서는 받아쓰기가 PC보다 훨씬 오래 걸리고, 긴 녹음은 끝까지 받아쓰지 못할 수 있어요.</p>
       </div>
       <div class="set-sec" id="set-about">
         <h3>정보</h3>
@@ -2133,22 +2248,20 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 말한 사람 나누기 (이미 받아쓴 기록) -->
 <div id="dlg-spk" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="spk-dlg-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="spk-dlg-title">말한 사람 나누기</h2><button type="button" class="icon-btn ghost" id="spk-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="spk-dlg-title">말한 사람 나누기</h2><span class="tip optnote" data-tip="말한 사람 나누기">녹음의 목소리를 듣고 누가 말했는지 가려내서, 문단마다 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 이름은 표시를 눌러 바꿀 수 있어요. 목소리가 비슷하거나 여럿이 한꺼번에 말한 곳은 틀릴 수 있어요.</span></div><button type="button" class="icon-btn ghost" id="spk-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" style="font-size:14px; margin-bottom:10px">녹음의 목소리를 듣고 누가 말했는지 가려내서, 문단마다 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 이름은 표시를 눌러 바꿀 수 있어요. 목소리가 비슷하거나 여럿이 한꺼번에 말한 곳은 틀릴 수 있어요.</p>
       <p class="notice hidden" id="spk-noaudio">이 기록은 녹음 파일을 보관하지 않아서 말한 사람을 나눌 수 없어요. 설정에서 ‘녹음 파일도 함께 보관하기’를 켠 뒤 다시 받아쓰면 돼요.</p>
       <div id="spk-form">
-        <label class="inline-field" id="spk-rec-count-row">사람 수
+        <div class="inline-field" id="spk-rec-count-row"><span class="lb"><label for="spk-rec-count">사람 수</label><span class="tip optnote" data-tip="사람 수">몇 명인지 알면 골라 주세요. 더 정확하게 나눠요.</span></span>
           <select id="spk-rec-count">
             <option value="auto" selected>자동으로 세기</option><option value="2">2명</option><option value="3">3명</option><option value="4">4명</option>
             <option value="5">5명</option><option value="6">6명</option><option value="7">7명</option><option value="8">8명</option>
           </select>
-        </label>
-        <p class="optnote" style="margin-top:8px">몇 명인지 알면 골라 주세요. 더 정확하게 나눠요.</p>
+        </div>
         <p class="optnote" id="spk-warn" style="margin-top:8px"></p>
         <div class="spk-setup js-spk-setup hidden">
           <div class="js-spk-idle">
-            <p>처음 한 번만 목소리를 가려내는 부품(약 <span class="js-spk-mb">55</span>MB)을 이 PC에 내려받아요. 인터넷이 연결돼 있어야 해요.</p>
+            <div class="lb"><p>처음 한 번 약 <span class="js-spk-mb">55</span>MB를 내려받아요.</p><span class="tip optnote" data-tip="준비하기">처음 한 번만 목소리를 가려내는 부품(약 <span class="js-spk-mb">55</span>MB)을 이 PC에 내려받아요. 인터넷이 연결돼 있어야 해요.</span></div>
             <p class="notice hidden js-spk-error" role="alert"></p>
             <button type="button" class="js-spk-install">말한 사람 나누기 준비하기</button>
           </div>
@@ -2180,9 +2293,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 낱말 바로잡기 (1.4.1) -->
 <div id="dlg-fix" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="fix-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="fix-title">낱말 바로잡기</h2><button type="button" class="icon-btn ghost" id="fix-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="fix-title">낱말 바로잡기</h2><span class="tip optnote" data-tip="낱말 바로잡기">자료 낱말과 단어장의 말을 받아쓴 글과 견주어, 비슷하게 잘못 적힌 곳을 찾아요. 고칠 것만 골라 주세요. 고르지 않은 것은 그대로 둬요.</span></div><button type="button" class="icon-btn ghost" id="fix-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" style="font-size:14px; margin-bottom:10px">자료 낱말과 단어장의 말을 받아쓴 글과 견주어, 비슷하게 잘못 적힌 곳을 찾아요. 고칠 것만 골라 주세요. 고르지 않은 것은 그대로 둬요.</p>
       <p class="optnote" id="fix-words" style="margin-bottom:6px"></p>
       <p style="margin-bottom:10px"><button type="button" class="link" id="fix-edit-terms">이 기록의 자료 낱말 넣기·고치기</button></p>
       <p class="note hidden" id="fix-busy" role="status">찾는 중…</p>
@@ -2202,16 +2314,14 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 예전 회의록: 새 받아쓰기 창에서 넣기 (1.4.1) -->
 <div id="dlg-style" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="nstyle-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="nstyle-title">예전 회의록</h2><button type="button" class="icon-btn ghost" id="nstyle-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="nstyle-title">예전 회의록</h2><span class="tip optnote" data-tip="예전 회의록">예전에 쓴 회의록 하나를 넣어 두면, 이 녹음의 회의록을 그 짜임새와 말투에 맞춰 써요. 예전 회의의 내용은 가져오지 않아요. 넣어 둔 회의록은 지우거나 바꿀 때까지 다음 녹음에도 계속 쓰고, 이 브라우저 안에만 저장돼요.</span></div><button type="button" class="icon-btn ghost" id="nstyle-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" style="font-size:14px; margin-bottom:10px">예전에 쓴 회의록 하나를 넣어 두면, 이 녹음의 회의록을 그 짜임새와 말투에 맞춰 써요. 예전 회의의 내용은 가져오지 않아요. 넣어 둔 회의록은 지우거나 바꿀 때까지 다음 녹음에도 계속 쓰고, 이 브라우저 안에만 저장돼요.</p>
       <textarea id="nstyle-text" maxlength="6000" rows="7" spellcheck="false" aria-labelledby="nstyle-title" placeholder="예전에 쓴 회의록을 여기에 붙여 넣으세요" data-autofocus></textarea>
       <div class="row" style="margin-top:8px">
-        <button type="button" id="btn-nstyle-file"><i data-icon="upload"></i>파일에서 불러오기</button>
+        <span class="lb"><button type="button" id="btn-nstyle-file"><i data-icon="upload"></i>파일에서 불러오기</button><span class="tip optnote" data-tip="읽을 수 있는 파일">글 파일(.txt), 워드(.docx), 한글(.hwpx) 파일을 읽어요. PDF와 예전 한글(.hwp) 파일은 글을 복사해서 붙여 넣어 주세요.</span></span>
         <span class="note" id="nstyle-state" role="status"></span>
       </div>
       <input type="file" id="nstyle-file" class="hidden" accept=".txt,.md,.docx,.pptx,.xlsx,.hwpx,text/plain">
-      <p class="optnote" style="margin-top:6px">글 파일(.txt), 워드(.docx), 한글(.hwpx) 파일을 읽어요. PDF와 예전 한글(.hwp) 파일은 글을 복사해서 붙여 넣어 주세요.</p>
       <label class="check" style="margin-top:12px"><input type="checkbox" id="nstyle-terms" checked> 이 회의록에 나오는 이름과 낱말도 이번 녹음의 자료 낱말에 더하기</label>
       <div id="nstyle-error" class="notice hidden" role="alert" style="margin-top:10px"></div>
     </div>
@@ -2226,19 +2336,17 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 자료 낱말 (1.4.1) -->
 <div id="dlg-terms" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="terms-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="terms-title">자료 낱말</h2><button type="button" class="icon-btn ghost" id="terms-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="terms-title">자료 낱말</h2><span class="tip optnote" data-tip="자료 낱말">기획서나 안건, 지난 회의록 같은 자료를 넣으면 제품 이름·사람 이름·줄임말 같은 낱말을 골라 드려요. 낱말은 이 녹음에만 써요. 자료는 이 브라우저 밖으로 나가지 않고, 낱말만 뽑은 뒤 버려요.</span></div><button type="button" class="icon-btn ghost" id="terms-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" style="font-size:14px; margin-bottom:10px">기획서나 안건, 지난 회의록 같은 자료를 넣으면 제품 이름·사람 이름·줄임말 같은 낱말을 골라 드려요. 낱말은 이 녹음에만 써요. 자료는 이 브라우저 밖으로 나가지 않고, 낱말만 뽑은 뒤 버려요.</p>
       <textarea id="terms-text" rows="4" placeholder="자료의 글을 여기에 붙여 넣으세요" aria-label="자료의 글" style="min-height:96px" data-autofocus></textarea>
       <div class="row" style="margin-top:8px">
         <button type="button" id="btn-terms-extract">붙여 넣은 글에서 뽑기</button>
-        <button type="button" id="btn-terms-file"><i data-icon="upload"></i>파일에서 뽑기</button>
+        <span class="lb"><button type="button" id="btn-terms-file"><i data-icon="upload"></i>파일에서 뽑기</button><span class="tip optnote" data-tip="읽을 수 있는 파일">글 파일(.txt), 워드(.docx), 파워포인트(.pptx), 엑셀(.xlsx), 한글(.hwpx) 파일을 읽어요. PDF와 예전 한글(.hwp) 파일은 글을 복사해서 붙여 넣어 주세요.</span></span>
         <span class="note" id="terms-state" role="status"></span>
       </div>
       <input type="file" id="terms-file" class="hidden" accept=".txt,.md,.docx,.pptx,.xlsx,.hwpx,text/plain">
-      <p class="optnote" style="margin-top:6px">글 파일(.txt), 워드(.docx), 파워포인트(.pptx), 엑셀(.xlsx), 한글(.hwpx) 파일을 읽어요. PDF와 예전 한글(.hwp) 파일은 글을 복사해서 붙여 넣어 주세요.</p>
       <div id="terms-error" class="notice hidden" role="alert" style="margin-top:10px"></div>
-      <div class="vmeta"><span>쓸 낱말 · 필요 없는 것은 빼 주세요</span><span id="terms-count"></span></div>
+      <div class="vmeta"><span class="lb"><span>쓸 낱말</span><span class="tip optnote" data-tip="쓸 낱말">필요 없는 것은 빼 주세요.</span></span><span id="terms-count"></span></div>
       <div class="chips" id="terms-list"></div>
       <p class="empty hidden" id="terms-empty" style="padding:14px 16px">아직 고른 낱말이 없어요.</p>
       <div class="vadd" style="margin-top:12px">
@@ -2258,12 +2366,11 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 다시 받아쓰기: 녹음을 보관한 기록을 다른 말이나 방식으로 한 번 더 받아쓴다. 고르는 목록은 새 받아쓰기 창의 것을 스크립트가 옮겨 온다 -->
 <div id="dlg-again" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="again-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="again-title">다시 받아쓰기</h2><button type="button" class="icon-btn ghost" id="again-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="again-title">다시 받아쓰기</h2><span class="tip optnote" data-tip="다시 받아쓰기">보관해 둔 녹음을 처음부터 다시 받아써요. 말이나 정확도를 잘못 골랐을 때 써 보세요.</span></div><button type="button" class="icon-btn ghost" id="again-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" style="font-size:14px; margin-bottom:14px">보관해 둔 녹음을 처음부터 다시 받아써요. 말이나 정확도를 잘못 골랐을 때 써 보세요.</p>
       <div class="opts">
         <label class="field">녹음에 나오는 말<select id="again-lang" data-autofocus></select><span class="optnote hidden" id="again-lang-note" role="status"></span></label>
-        <label class="field">정확도<select id="again-quality"></select><span class="optnote" id="again-quality-note"></span></label>
+        <div class="field"><span class="lb"><label for="again-quality">정확도</label><span class="tip optnote" id="again-quality-note" data-tip="정확도"></span></span><select id="again-quality"></select></div>
         <div class="field" id="again-spk-field">
           <div class="toggle-row">
             <label for="again-spk">말한 사람 나누기</label>
@@ -2273,10 +2380,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
         </div>
         <div class="field">
           <div class="toggle-row">
-            <label for="again-vocab">단어장 쓰기</label>
+            <span class="lb"><label for="again-vocab">단어장 쓰기</label><span class="tip optnote" id="again-vocab-note" data-tip="단어장 쓰기"></span></span>
             <span class="switch"><input type="checkbox" id="again-vocab" role="switch"><span></span></span>
           </div>
-          <span class="optnote" id="again-vocab-note"></span>
         </div>
         <div class="field" id="again-level-field">
           <div class="toggle-row">
@@ -2285,8 +2391,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           </div>
         </div>
         <div class="field" role="group" aria-labelledby="again-what-title">
-          <span id="again-what-title">다 받아쓰면 이렇게 바뀌어요</span>
-          <ul class="again-what optnote" id="again-what"></ul>
+          <div class="lb"><span id="again-what-title">다 받아쓰면 이렇게 바뀌어요</span><ul class="tip again-what optnote" id="again-what" data-tip="바뀌는 것"></ul></div>
         </div>
       </div>
       <p class="notice hidden" id="again-error" role="alert" style="margin-top:12px"></p>
@@ -2301,13 +2406,12 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 틀 관리: 요약 틀을 만들고 고치고 지운다. 요약 틀을 고르는 곳마다 있는 ‘틀 관리’에서 연다 -->
 <div id="dlg-forms" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="forms-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="forms-title">틀 관리</h2><button type="button" class="icon-btn ghost" id="forms-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="forms-title">틀 관리</h2><span class="tip optnote" data-tip="틀 관리">자주 쓰는 소제목과 모양을 틀로 만들어 두면 요약을 만들 때마다 골라 쓸 수 있어요.</span></div><button type="button" class="icon-btn ghost" id="forms-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <div id="forms-main">
-        <p class="optnote" style="font-size:14px">자주 쓰는 소제목과 모양을 틀로 만들어 두면 요약을 만들 때마다 골라 쓸 수 있어요.</p>
         <h3 class="forms-head"><span id="forms-mine-title">내가 만든 틀</span> <span class="optnote" id="forms-count"></span></h3>
         <ul class="people-rows" id="forms-mine" aria-labelledby="forms-mine-title"></ul>
-        <p class="empty hidden" id="forms-empty">아직 만든 틀이 없어요. 새로 만들거나, 아래의 기본 틀을 복사해서 고쳐 보세요.</p>
+        <div class="empty hidden" id="forms-empty"><span class="lb"><span>아직 만든 틀이 없어요.</span><span class="tip optnote" data-tip="내가 만든 틀">새로 만들거나, 아래의 기본 틀을 복사해서 고쳐 보세요.</span></span></div>
         <div class="row" style="margin-top:10px">
           <button type="button" id="btn-form-new"><i data-icon="plus"></i>새 틀 만들기</button>
           <span class="note hidden" id="forms-full"></span>
@@ -2317,8 +2421,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       </div>
       <div id="forms-edit" class="opts hidden">
         <label class="field">이름<input id="form-name" maxlength="30" autocomplete="off"></label>
-        <label class="field">소제목 <span class="optnote">(선택) 한 줄에 하나씩 8줄까지, 줄마다 40자까지 쓸 수 있어요. 적은 차례대로 써요. 비워 두면 회의 틀의 소제목을 써요.</span><textarea id="form-heads" rows="5" spellcheck="false" placeholder="예:&#10;오늘 배운 것&#10;헷갈렸던 점&#10;다음 시간까지 할 것"></textarea></label>
-        <label class="field">모양에 대한 부탁 <span class="optnote">(선택) 글의 모양만 바꿔요. 녹음에 없는 내용은 적어 두어도 쓰지 않아요.</span><textarea id="form-ask" rows="4" maxlength="600" placeholder="예: 결정 사항은 표로, 숫자는 빠짐없이" aria-describedby="form-ask-count"></textarea><span class="optnote" id="form-ask-count"></span></label>
+        <div class="field"><span class="lb"><label for="form-heads">소제목 <span class="optnote">(선택) 8줄까지, 줄마다 40자</span></label><span class="tip optnote" data-tip="소제목">한 줄에 하나씩 8줄까지, 줄마다 40자까지 쓸 수 있어요. 적은 차례대로 써요. 비워 두면 회의 틀의 소제목을 써요.</span></span><textarea id="form-heads" rows="5" spellcheck="false" placeholder="예:&#10;오늘 배운 것&#10;헷갈렸던 점&#10;다음 시간까지 할 것"></textarea></div>
+        <div class="field"><span class="lb"><label for="form-ask">모양에 대한 부탁 <span class="optnote">(선택)</span></label><span class="tip optnote" data-tip="모양에 대한 부탁">글의 모양만 바꿔요. 녹음에 없는 내용은 적어 두어도 쓰지 않아요.</span></span><textarea id="form-ask" rows="4" maxlength="600" placeholder="예: 결정 사항은 표로, 숫자는 빠짐없이" aria-describedby="form-ask-count"></textarea><span class="optnote" id="form-ask-count"></span></div>
       </div>
       <p class="notice hidden" id="forms-error" role="alert" style="margin-top:12px"></p>
     </div>
@@ -2335,15 +2439,13 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   <div class="dialog sm">
     <div class="dlg-head"><h2 id="name-title">새 폴더</h2><button type="button" class="icon-btn ghost" id="name-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <label class="field"><span id="name-label">폴더 이름</span><input id="name-input" maxlength="30" data-autofocus></label>
+      <div class="field"><span class="lb"><label id="name-label" for="name-input">폴더 이름</label><span class="tip optnote" id="name-hint" data-tip="이름"></span></span><input id="name-input" maxlength="30" data-autofocus></div>
       <div class="hidden" id="name-people-row" style="margin-top:10px">
         <p class="optnote" style="margin-bottom:6px">이 기록의 참석자에서 고르기</p>
         <div class="chips" id="name-people"></div>
       </div>
-      <p class="optnote hidden" id="name-hint" style="margin-top:8px"></p>
       <div class="hidden" id="name-voice-row" style="margin-top:10px">
-        <label class="check"><input type="checkbox" id="name-voice"> 이 목소리를 기억해서 다음 녹음에서도 이 이름으로 표시하기</label>
-        <p class="optnote">기억한 목소리는 이 기기 안에만 저장되고, 설정에서 언제든 지울 수 있어요.</p>
+        <div class="lb nowrap"><label class="check"><input type="checkbox" id="name-voice"> 이 목소리를 기억해서 다음 녹음에서도 이 이름으로 표시하기</label><span class="tip optnote" data-tip="목소리 기억">기억한 목소리는 이 기기 안에만 저장되고, 설정에서 언제든 지울 수 있어요.</span></div>
       </div>
       <p class="optnote hidden" id="name-voice-none" style="margin-top:8px">이 기록은 목소리 정보가 없어서 기억할 수 없어요. 말한 사람을 다시 나누면 기억할 수 있어요.</p>
       <p class="notice hidden" id="name-error" style="margin-top:12px" role="alert"></p>
@@ -2355,9 +2457,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 사람 목록 -->
 <div id="dlg-people" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="people-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="people-title">사람 목록</h2><button type="button" class="icon-btn ghost" id="people-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="people-title">사람 목록</h2><span class="tip optnote" data-tip="사람 목록">자주 만나는 사람을 적어 두면 기록의 참석자로 바로 고를 수 있어요. 이 목록은 이 기기의 소리글 안에만 있고 밖으로 보내지 않아요.</span></div><button type="button" class="icon-btn ghost" id="people-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" style="margin-bottom:14px">자주 만나는 사람을 적어 두면 기록의 참석자로 바로 고를 수 있어요. 이 목록은 이 기기의 소리글 안에만 있고 밖으로 보내지 않아요.</p>
       <div class="people-form">
         <label class="field">이름<input id="person-name" maxlength="60" data-autofocus></label>
         <label class="field">소속<input id="person-org" maxlength="60"></label>
@@ -2382,9 +2483,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <!-- 기록이나 사람 고르기: ‘새로 만들기’와 묻기 판의 범위가 함께 쓴다 -->
 <div id="dlg-pick" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pick-title">
   <div class="dialog md">
-    <div class="dlg-head"><h2 id="pick-title">기록 고르기</h2><button type="button" class="icon-btn ghost" id="pick-close" aria-label="닫기"><i data-icon="close"></i></button></div>
+    <div class="dlg-head"><div class="lb"><h2 id="pick-title">기록 고르기</h2><span class="tip optnote" id="pick-lead" data-tip="고르는 법"></span></div><button type="button" class="icon-btn ghost" id="pick-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
-      <p class="optnote" id="pick-lead" style="margin-bottom:10px"></p>
       <input id="pick-q" type="search" maxlength="100" data-autofocus>
       <ul class="pickrows" id="pick-rows" aria-labelledby="pick-title"></ul>
       <p class="empty hidden" id="pick-none">찾는 것이 없어요. 다른 말로 찾아보세요.</p>
@@ -2400,14 +2500,14 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     <div class="dlg-head"><h2 id="ai-dlg-title">요약과 회의록을 만들려면</h2><button type="button" class="icon-btn ghost" id="ai-dlg-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <div id="home-ai-install" class="guide hidden">
-        <h3>처음 한 번, 이 PC에 무료 AI를 준비해요</h3>
+        <div class="lb"><h3>처음 한 번, 이 PC에 무료 AI를 준비해요</h3><p class="tip optnote" data-tip="AI 준비">아래 단추를 누르면 Ollama 공식 설치 파일을 내려받아 이 PC에 설치하고, AI 모델까지 받아 둬요. 내려받을 것이 여러 GB라서 인터넷 속도에 따라 10분에서 수십 분 걸려요.</p></div>
         <p>요약·회의록·할 일은 이 PC 안에서 도는 무료 AI 프로그램(Ollama)이 만들어요. 돈이 들지 않고, 글이 밖으로 나가지 않아요.</p>
               <div class="js-inst-idle">
-                <p>아래 단추를 누르면 Ollama 공식 설치 파일을 내려받아 이 PC에 설치하고, AI 모델까지 받아 둬요. 내려받을 것이 여러 GB라서 인터넷 속도에 따라 10분에서 수십 분 걸려요.</p>
                 <div class="notice js-inst-error hidden" role="alert" style="margin-bottom:10px"></div>
                 <div class="row" style="gap:14px; align-items:center">
                   <button type="button" class="primary js-ai-install">AI 프로그램 설치하기</button>
                   <button type="button" class="link js-ai-page">직접 설치하기</button>
+                  <span class="note">여러 GB를 내려받아요</span>
                 </div>
               </div>
               <div class="js-inst-run hidden">
@@ -2421,11 +2521,10 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
               </div>
       </div>
       <div id="home-ai-off" class="guide hidden">
-        <h3>이 PC 안의 AI가 꺼져 있어요</h3>
-        <p>AI 프로그램(Ollama)은 설치돼 있어요. 아래 단추로 켤 수 있어요.</p>
+        <div class="lb"><h3>이 PC 안의 AI가 꺼져 있어요</h3><p class="tip optnote" data-tip="AI 켜기">AI 프로그램(Ollama)은 설치돼 있어요. 아래 단추로 켤 수 있어요.</p></div>
         <button type="button" class="primary js-ai-launch">AI 켜기</button>
       </div>
-      <div id="home-ai-ok" class="guide hidden"><h3>AI가 준비됐어요</h3><p style="margin:0">기록 화면의 오른쪽에서 요약, 회의록, 할 일을 만들 수 있어요.</p></div>
+      <div id="home-ai-ok" class="guide hidden"><div class="lb"><h3>AI가 준비됐어요</h3><span class="tip optnote" data-tip="AI로 할 수 있는 일">기록 화면의 오른쪽에서 요약, 회의록, 할 일을 만들 수 있어요.</span></div></div>
     </div>
     <div class="dlg-foot"><button type="button" id="ai-dlg-done">닫기</button></div>
   </div>
@@ -2446,9 +2545,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261228c"></script>
-<script src="backend.js?v=20261228c"></script>
-<script src="install.js?v=20261228c"></script>
+<script src="lib.js?v=20261228d"></script>
+<script src="backend.js?v=20261228d"></script>
+<script src="install.js?v=20261228d"></script>
 <script>
 (function () {
   "use strict";
@@ -2479,6 +2578,10 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     print: "M7 9V4h10v5M7 17H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2M7 14h10v6H7z",
     left: "M15 5l-7 7 7 7", right: "M9 5l7 7-7 7", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6",
     search: "M4 11a7 7 0 1 0 14 0a7 7 0 1 0-14 0M16.2 16.2 20 20",
+    info: "M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M12 11v5.2M12 7.8h.01",
+    eye: "M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12zM12 9.4a2.6 2.6 0 1 0 0 5.2a2.6 2.6 0 0 0 0-5.2",
+    play: "M8.5 5.5v13l10-6.5z",
+    back: "M7.2 6.2A8 8 0 1 1 4 12.5M7.6 2.6 6.8 6.6l4 .8", fwd: "M16.8 6.2A8 8 0 1 0 20 12.5M16.4 2.6l.8 4-4 .8",
     more: "M6 12h.01M12 12h.01M18 12h.01",
     close: "M6 6l12 12M18 6 6 18",
     copy: "M9 9h10v11H9zM5 15V4h10",
@@ -2506,6 +2609,76 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   Array.prototype.forEach.call(document.querySelectorAll("i[data-icon]"), function (i) {
     i.parentNode.replaceChild(icon(i.getAttribute("data-icon")), i);
   });
+  // ---------------------------------------------------------------- 설명은 ⓘ 단추 뒤에
+  // 화면에는 상황·결과·오류, 밖으로 나간다는 알림, 비었을 때의 한 줄만 그대로 두고, 나머지 설명은 그 이름 옆의 ⓘ 안에 넣는다.
+  // HTML 에는 설명이 든 칸에 class="tip" 과 data-tip="무엇의 설명인지" 만 적으면 된다. 단추는 여기서 바로 앞에 만든다.
+  // 화면을 그리면서 바꾸는 글은 say(칸, 글, 상황을 알리는 말인지) 로 넣는다. 설명(false)이면 ⓘ 안에, 상황(true)이면 접지 않고 보인다.
+  // 단추와 칸은 늘 이웃이라, 묶음을 통째로 베껴도(cloneNode) 그대로 움직인다.
+  var tipNow = null, tabKey = false;      // tipNow: 열려 있는 설명 { btn, box, by }, tabKey: 마지막 조작이 Tab 이었나
+  function tipBtn(box) { var b = box.previousElementSibling; return b && b.classList.contains("tip-btn") ? b : null; }
+  function makeTip(box, name) {
+    var b = el("button", "tip-btn"); b.type = "button"; b.appendChild(icon("info"));
+    b.setAttribute("aria-label", name + " 설명"); b.setAttribute("aria-expanded", "false");
+    box.parentNode.insertBefore(b, box);
+    say(box, box.textContent, false);
+    return box;
+  }
+  function say(box, text, state) {
+    if (typeof box === "string") box = $(box);
+    text = text || "";
+    var b = tipBtn(box), open = !!tipNow && tipNow.box === box;
+    if (box.textContent !== text) box.textContent = text;
+    box.classList.toggle("tip", !state); box.classList.toggle("told", !!state);
+    if (state) box.removeAttribute("role"); else box.setAttribute("role", "tooltip");
+    if (b) { b.classList.toggle("hidden", !!state || !text); b.title = text; }
+    if (open && (state || !text)) { closeTip(); open = false; }
+    if (!open) box.classList.toggle("hidden", !state || !text);
+  }
+  function openTip(btn, by) {
+    var box = btn.nextElementSibling;
+    if (tipNow && tipNow.box === box) return;
+    closeTip();
+    btn.title = box.textContent; box.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true");
+    tipNow = { btn: btn, box: box, by: by };
+    placeBox(box, btn, "middle");
+  }
+  function closeTip() {
+    if (!tipNow) return;
+    var t = tipNow; tipNow = null;
+    t.box.classList.add("hidden"); t.btn.setAttribute("aria-expanded", "false");
+  }
+  // 판(box)을 단추 곁에 놓는다. 아래에 자리가 없으면 위로, 화면 옆이나 휴대폰의 탭 막대 밑으로 나가지 않게. at: "middle"(가운데 맞춤) 또는 "end"(오른쪽 끝 맞춤)
+  function placeBox(box, btn, at) {
+    var s = box.style; s.top = s.bottom = s.left = s.maxHeight = s.overflowY = "";
+    var r = btn.getBoundingClientRect(), vw = window.innerWidth || 1200, vh = window.innerHeight || 800, w = box.offsetWidth, h = box.offsetHeight;
+    var low = isPhone() ? document.querySelector(".rail").getBoundingClientRect().top || vh : vh, under = low - r.bottom - 14, over = r.top - 14, up = h > under && over > under;
+    s.left = Math.max(8, Math.min(at === "end" ? r.right - w : r.left + r.width / 2 - w / 2, vw - w - 8)) + "px";
+    if (up) s.bottom = (vh - r.top + 6) + "px"; else s.top = (r.bottom + 6) + "px";
+    if (h > (up ? over : under)) { s.maxHeight = Math.max(120, up ? over : under) + "px"; s.overflowY = "auto"; }
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-tip]"), function (box) {
+    var kids = box.childElementCount;      // 안에 다른 요소가 든 설명은 글을 다시 넣지 않는다
+    if (!kids) { makeTip(box, box.getAttribute("data-tip")); return; }
+    var hold = document.createDocumentFragment(); while (box.firstChild) hold.appendChild(box.firstChild);
+    makeTip(box, box.getAttribute("data-tip")); box.appendChild(hold); tipBtn(box).classList.remove("hidden"); tipBtn(box).title = box.textContent;
+  });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest(".tip-btn");
+    if (!b) return;
+    if (!tipNow || tipNow.btn !== b) openTip(b, "press");
+    else if (tipNow.by === "focus") tipNow.by = "press";      // Tab 으로 와서 이미 떠 있다: Enter 는 그대로 두고, 한 번 더 누르면 닫는다
+    else closeTip();
+  });
+  document.addEventListener("focus", function (e) {
+    if (e.target.classList && e.target.classList.contains("tip-btn")) e.target.title = e.target.nextElementSibling.textContent;
+    if (tipNow && e.target !== tipNow.btn && !tipNow.box.contains(e.target)) closeTip();
+    if (tabKey && e.target.classList && e.target.classList.contains("tip-btn")) openTip(e.target, "focus");
+  }, true);
+  document.addEventListener("blur", function (e) { if (tipNow && tipNow.by === "focus" && e.target === tipNow.btn) closeTip(); }, true);
+  document.addEventListener("mouseover", function (e) { var b = e.target.closest && e.target.closest(".tip-btn"); if (b) b.title = b.nextElementSibling.textContent; });
+  document.addEventListener("mousedown", function (e) { tabKey = false; if (tipNow && !tipNow.btn.contains(e.target) && !tipNow.box.contains(e.target)) closeTip(); }, true);
+  document.addEventListener("keydown", function (e) { tabKey = e.key === "Tab"; }, true);
+  document.addEventListener("scroll", function (e) { if (tipNow && e.target.contains && e.target.contains(tipNow.btn)) closeTip(); }, true);
   // 말한 사람 나누기 준비 묶음은 새 받아쓰기 창의 것과 똑같은 것을 녹음 설정에도 하나 둔다
   $("ro-spk-field").appendChild(document.querySelector("#spk-field .js-spk-setup").cloneNode(true));
   $("again-spk-field").appendChild(document.querySelector("#spk-field .js-spk-setup").cloneNode(true));
@@ -2651,6 +2824,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       return false;
     }
     if (view === "rec" && name !== "rec") { flushSave(); stopAudio(); closeMenu(); }
+    closePop(); closeTip();
     view = name;
     Object.keys(views).forEach(function (k) { views[k].classList.toggle("hidden", k !== name); });
     document.querySelector(".app").classList.toggle("on-rec", name === "rec");
@@ -2692,18 +2866,18 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function openDialog(id) {
     var d = $(id);
     if (dlgStack.indexOf(id) >= 0) return;
-    closeMenu();
+    closeMenu(); closeTip(); closePop(true);
     dlgReturn[id] = document.activeElement;
     d.classList.remove("hidden"); dlgStack.push(id);
     setTimeout(function () {
-      var f = d.querySelector("[data-autofocus]") || focusables(d)[0];
+      var f = d.querySelector("[data-autofocus]") || focusables(d).filter(function (e) { return !e.classList.contains("tip-btn"); })[0];
       if (f && shown(f)) f.focus();
     }, 0);
   }
   function closeDialog(id) {
     var i = dlgStack.indexOf(id);
     if (i < 0) return;
-    dlgStack.splice(i, 1); $(id).classList.add("hidden");
+    closeTip(); dlgStack.splice(i, 1); $(id).classList.add("hidden");
     if (dlgOnClose[id]) dlgOnClose[id]();
     var r = dlgReturn[id];
     if (r && r.focus && document.body.contains(r)) { try { r.focus(); } catch (e) {} }
@@ -2729,7 +2903,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   // it.items 가 있으면 묶음: 누르거나 → 로 들어가고, 맨 위의 이름을 누르거나 ← 로 나온다. it.now 는 지금 고른 것
   function openMenu(anchor, items) {
     var again = menuAnchor === anchor;
-    closeMenu();
+    closeMenu(); closeTip();
+    if (popNow && !popNow.box.contains(anchor)) closePop();
     if (again) return;
     fillMenu(items, null);
     placeMenu(anchor);
@@ -2765,7 +2940,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       if (it.items) {
         var go = icon("right"); go.setAttribute("class", "ic go"); b.appendChild(go); b.setAttribute("aria-haspopup", "menu");
         b.addEventListener("click", function () { fillMenu(it.items, { name: it.text, items: items }); placeMenu(menuAnchor); menuFocus(); });
-      } else b.addEventListener("click", function () { closeMenu(true); it.run(); });
+      } else b.addEventListener("click", function () { closeMenu(true); closePop(true); it.run(); });
       menuEl.appendChild(b);
     });
   }
@@ -2790,6 +2965,36 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var a = menuAnchor; menuAnchor = null;
     if (a) { a.setAttribute("aria-expanded", "false"); if (restore && document.body.contains(a)) a.focus(); }
   }
+  // 펼침 판: 단추(btn) 하나가 여닫는 작은 판(box). 메뉴와 달리 진짜 단추와 칸이 그 안에 그대로 있다 (기록 정보, 보기 설정, 스크립트 메뉴, 만든 글 메뉴).
+  // menu 면 안의 단추를 누를 때 판을 먼저 닫고 그 일을 한다 (data-keep 이 붙은 단추는 그 옆에 메뉴를 하나 더 연다)
+  var popNow = null;
+  function closePop(back) {
+    if (!popNow) return;
+    var p = popNow; popNow = null;
+    if (tipNow && p.box.contains(tipNow.btn)) closeTip();
+    p.box.classList.add("hidden"); p.btn.setAttribute("aria-expanded", "false");
+    if (back && shown(p.btn)) p.btn.focus();
+  }
+  function popButton(btnId, boxId, menu) {
+    var btn = $(btnId), box = $(boxId);
+    btn.addEventListener("click", function () {
+      var again = popNow && popNow.box === box;
+      closeMenu(); closeTip(); closePop();
+      if (again) return;
+      box.classList.remove("hidden"); btn.setAttribute("aria-expanded", "true"); popNow = { btn: btn, box: box, menu: menu };
+      placeBox(box, btn, "end");
+      if (menu) { var f = focusables(box)[0]; if (f) f.focus(); }
+    });
+    if (menu) box.addEventListener("click", function (e) {
+      var b = e.target.closest("button");
+      if (b && !b.disabled && !b.classList.contains("tip-btn") && !b.hasAttribute("data-keep")) closePop(true);
+    }, true);
+  }
+  function popOutside(t) { return !!popNow && t !== document && t !== window && !popNow.box.contains(t) && !popNow.btn.contains(t) && !menuEl.contains(t); }
+  document.addEventListener("mousedown", function (e) { if (popOutside(e.target)) closePop(); });
+  document.addEventListener("focus", function (e) { if (popOutside(e.target)) closePop(); }, true);
+  ["resize", "scroll"].forEach(function (ev) { window.addEventListener(ev, function (e) { if (popNow && !popNow.box.contains(e.target)) placeBox(popNow.box, popNow.btn, "end"); }, true); });
+  popButton("btn-rec-info", "rec-info"); popButton("btn-script-view", "script-view"); popButton("btn-script-more", "script-tools", true); popButton("btn-doc-more", "doc-more", true);
   document.addEventListener("mousedown", function (e) {
     if (menuEl.classList.contains("hidden")) return;
     if (menuEl.contains(e.target) || (menuAnchor && menuAnchor.contains(e.target))) return;
@@ -2799,7 +3004,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   document.addEventListener("keydown", function (e) {
     var menuOpen = !menuEl.classList.contains("hidden");
     if (e.key === "Escape") {
+      if (tipNow) { e.preventDefault(); closeTip(); return; }
       if (menuOpen) { e.preventDefault(); closeMenu(true); return; }
+      if (popNow) { e.preventDefault(); closePop(true); return; }
       if (dlgStack.length) { e.preventDefault(); closeDialog(dlgStack[dlgStack.length - 1]); return; }
       if (askpEscape(e)) return;
     }
@@ -2808,8 +3015,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       if (step) { e.preventDefault(); step.click(); }
       return;
     }
-    if (menuOpen && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-      var items = focusables(menuEl), i = items.indexOf(document.activeElement);
+    if ((menuOpen || (popNow && popNow.menu && !/^(SELECT|INPUT)$/.test(e.target.tagName))) && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+      var items = focusables(menuOpen ? menuEl : popNow.box), i = items.indexOf(document.activeElement);
       if (items.length) {
         e.preventDefault();
         i = e.key === "ArrowDown" ? (i + 1) % items.length : (i <= 0 ? items.length - 1 : i - 1);
@@ -3392,6 +3599,10 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     return wrap;
   }
   function setFilter(f) { listFilter = f; page = 0; if (f.kind === "trash") selStop(); renderRecords(); }
+  function emptyLine(box, text, more) {      // 비었을 때의 한 줄. 어떻게 채우는지(more)는 ⓘ 안에
+    var line = el("div", "lb"); line.appendChild(el("b", null, text));
+    makeTip(line.appendChild(el("span", "optnote", more)), text); box.appendChild(line);
+  }
   function renderRecords() {
     var fx = $("fixed-filters"); clear(fx);
     fx.appendChild(filterItem("전체", records.length, listFilter.kind === "all", function () { setFilter({ kind: "all", folder: "" }); }, "list"));
@@ -3439,9 +3650,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     if (!list.length) {
       var q = $("rec-q").value.trim(), conds = conditions();
       if (!records.length) {
-        em.appendChild(el("b", null, "아직 기록이 없어요"));
-        em.appendChild(document.createTextNode("녹음 파일을 받아쓰면 여기에 차곡차곡 쌓여요."));
-        em.appendChild(document.createElement("br"));
+        emptyLine(em, "아직 기록이 없어요", "녹음 파일을 받아쓰면 여기에 차곡차곡 쌓여요.");
         var go = el("button", "primary", "파일 받아쓰기"); go.type = "button";
         go.addEventListener("click", function () { openNew(null); }); em.appendChild(go);
       } else if (q && findPending()) {
@@ -3457,11 +3666,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           off.addEventListener("click", clearConditions); em.appendChild(off);
         }
       } else if (listFilter.kind === "star") {
-        em.appendChild(el("b", null, "중요 표시한 기록이 없어요"));
-        em.appendChild(document.createTextNode("기록 옆의 별을 누르면 여기에 모여요."));
+        emptyLine(em, "중요 표시한 기록이 없어요", "기록 옆의 별을 누르면 여기에 모여요.");
       } else {
-        em.appendChild(el("b", null, "이 폴더는 비어 있어요"));
-        em.appendChild(document.createTextNode("기록 줄 끝의 ⋯ 단추에서 이 폴더로 옮길 수 있어요."));
+        emptyLine(em, "이 폴더는 비어 있어요", "기록 줄 끝의 ⋯ 단추에서 이 폴더로 옮길 수 있어요.");
       }
     }
     $("pager").classList.toggle("hidden", pages <= 1);
@@ -3663,11 +3870,13 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
         b.addEventListener("click", function () { openFound(r, hitsOf(r)[0]); });
         dl.appendChild(b);
       });
+      say("cal-day-tip", "");
       note.textContent = picked.length ? "" : q ? "이날은 ‘" + q + "’ 로 찾은 기록이 없어요." : fltOn() ? "이날은 조건에 맞는 기록이 없어요." : "이날은 기록이 없어요.";
     } else {
       head.textContent = "";
-      note.textContent = monthCount ? "이 달에 기록이 " + monthCount + "개 있어요. 날짜를 누르면 그날 기록이 여기에 나와요."
-        : q ? "이 달에는 ‘" + q + "’ 로 찾은 기록이 없어요." : fltOn() ? "이 달에는 조건에 맞는 기록이 없어요." : "이 달에는 기록이 없어요. 이전 달 단추로 지난 기록을 볼 수 있어요.";
+      note.textContent = monthCount ? "이 달에 기록이 " + monthCount + "개 있어요."
+        : q ? "이 달에는 ‘" + q + "’ 로 찾은 기록이 없어요." : fltOn() ? "이 달에는 조건에 맞는 기록이 없어요." : "이 달에는 기록이 없어요.";
+      say("cal-day-tip", monthCount ? "날짜를 누르면 그날 기록이 여기에 나와요." : q || fltOn() ? "" : "이전 달 단추로 지난 기록을 볼 수 있어요.");
     }
     head.classList.toggle("hidden", !head.textContent);
     dl.classList.toggle("hidden", !dl.firstChild);
@@ -3944,7 +4153,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     $("name-title").textContent = title; $("name-input").value = initial || "";
     $("name-label").textContent = o.label || "폴더 이름"; $("name-input").maxLength = o.max || 30;
     nameEmpty = o.empty || "폴더 이름을 적어 주세요.";
-    $("name-hint").textContent = o.hint || ""; $("name-hint").classList.toggle("hidden", !o.hint);
+    say("name-hint", o.hint || "");
     // 목소리 기억하기: 참석자 이름을 바꿀 때만. 목소리 정보가 없는 기록이면 한 줄로 알린다
     $("name-voice").checked = false;
     $("name-voice-row").classList.toggle("hidden", o.voice !== "yes");
@@ -4131,7 +4340,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     }
     return q === "cohere" ? "단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요. 문장 시각은 어림값이에요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요." : "";
   }
-  function updateHint() { $("model-hint").textContent = qualityHint(quality()); }
+  // 방식의 한 줄 가운데 그대로 보일 것: 소리가 밖으로 나간다는 알림, 설치하지 않았다는 말, 처음에 내려받는 크기
+  function hintPlain(q) { return q === "cloud" || (q === "cohere" && cohereMissing()) || models[q] === false; }
+  function updateHint() { say("model-hint", qualityHint(quality()), hintPlain(quality())); }
   // 녹음에 나오는 말. 많이 쓰는 것부터, 나머지는 가나다 차례 (서버의 LANG_NAMES 와 같다). 방식마다 알아듣는 말(langs)은 서버가 알려 준다
   var LANG_LIST = [["ko", "한국어"], ["en", "영어"], ["ja", "일본어"], ["zh", "중국어"], ["auto", "자동으로 알아내기"],
     ["el", "그리스어"], ["nl", "네덜란드어"], ["no", "노르웨이어"], ["da", "덴마크어"], ["de", "독일어"], ["ru", "러시아어"], ["ro", "루마니아어"],
@@ -4163,7 +4374,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     box.disabled = !n;
     if (!n) box.checked = false;
     renderNewSum();
-    $("vocab-note").textContent = $("ro-vocab-note").textContent = n ? "웹판에서는 단어장의 말 " + n + "개를 받아쓴 뒤 ‘낱말 바로잡기’에서 써요." : "단어장이 비어 있어서 지금은 쓸 수 없어요.";
+    var words = n ? "웹판에서는 단어장의 말 " + n + "개를 받아쓴 뒤 ‘낱말 바로잡기’에서 써요." : "단어장이 비어 있어서 지금은 쓸 수 없어요.";
+    ["vocab-note", "ro-vocab-note"].forEach(function (id) { say(id, words, !n); });
   }
   function renderAutoNote() {
     $("auto-note").textContent = $("ro-auto-note").textContent = cloudOn() ? "클라우드 AI를 기본으로 쓰고 있어요. 저절로 만드는 글도 받아쓴 글을 구글 서버로 보내서 만들어요." : aiReady() ? "" :
@@ -4175,7 +4387,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var on = $("auto").value === "summary" || $("auto").value === "all";
     $("auto-form-field").classList.toggle("hidden", !on);
     $("auto-lang-field").classList.toggle("hidden", !on);
-    $("auto-form-note").textContent = formNote(pickedForm("auto-form"));
+    say("auto-form-note", formNote(pickedForm("auto-form")));
   }
   // 접어 두는 설정: 펴 두었는지를 창마다 기억하고, 접혀 있어도 기본과 다른 것은 단추 아래 한 줄로 늘 알린다
   var LS_FOLD = "sorigul.folds", folds = (function () { try { return JSON.parse(localStorage.getItem(LS_FOLD) || "{}") || {}; } catch (e) { return {}; } })();
@@ -4261,9 +4473,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     box.disabled = !ready;
     box.checked = ready && wantSpk;
     $("spk-count-row").classList.toggle("hidden", !box.checked);
-    $("spk-note").textContent = ready
+    say("spk-note", ready
       ? "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 받아쓴 뒤에 시간이 조금 더 걸려요. 참석한 사람 수를 알면 골라 주세요. 자동으로 셀 때보다 대개 더 잘 나눠요."
-      : "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 쓰려면 먼저 아래 단추로 준비해 주세요.";
+      : "목소리로 누가 말했는지 가려내서 ‘참석자 1’, ‘참석자 2’처럼 표시해요. 쓰려면 먼저 아래 단추로 준비해 주세요.");
   }
   $("use-spk").addEventListener("change", function () { wantSpk = $("use-spk").checked; renderSpkOption(); });
   var drop = $("drop"), input = $("file");
@@ -4505,9 +4717,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function renderDocOpts() {
     var auto = $("doc-auto").checked;
     $("doc-form-field").classList.toggle("hidden", !auto);
-    $("doc-auto-note").textContent = !aiReady() ? "AI가 아직 준비되지 않았으면 요약은 건너뛰어요. 기록 화면에서 나중에 만들 수 있어요."
-      : "다 읽으면 바로 요약을 만들어요.";
-    $("doc-form-note").textContent = formNote(pickedForm("doc-form"));
+    say("doc-auto-note", !aiReady() ? "AI가 아직 준비되지 않았으면 요약은 건너뛰어요. 기록 화면에서 나중에 만들 수 있어요."
+      : "다 읽으면 바로 요약을 만들어요.", !aiReady());
+    say("doc-form-note", formNote(pickedForm("doc-form")));
     $("btn-doc-start").disabled = !docFile || docBusy;
     ["doc-name", "doc-folder", "doc-auto", "doc-form"].forEach(function (id) { $(id).disabled = docBusy; });
     $("doc-drop").setAttribute("aria-disabled", docBusy ? "true" : "false");
@@ -4907,9 +5119,10 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       $("ts").disabled = !rec.has_segments;
       $("memo").value = rec.memo || "";
       $("saved-note").textContent = opts.note || "";
+      closePop(); closeTip(); setDocOpts(false);
       $("save-state").textContent = "";
       $("ai-error").classList.add("hidden");
-      $("script-q").value = "";
+      $("script-q").value = ""; setFind(false);
       rec.marks = Array.isArray(rec.marks) ? rec.marks : []; marksOnly = false;
       renderSpkButton(); renderFixButton(); renderVoiceNote(); applyDocMode(); renderAgain();
       document.title = (rec.title || "기록") + " · 소리글";
@@ -4992,6 +5205,12 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var on = !!(rec && rec.title_ai);
     $("title-note").classList.toggle("hidden", !on);
     $("btn-title-undo").title = on ? rec.title_auto_from || "" : "";
+    renderInfoDot();
+  }
+  // 기록 정보 안에 되돌리거나 살펴볼 것(AI가 지은 제목, 목소리로 알아본 이름, 남겨 둔 이전 글)이 있으면 단추에 점을 찍는다
+  function renderInfoDot() {
+    var on = !!rec && !!(rec.title_ai || (rec.speaker_auto || []).length || rec.prev), b = $("btn-rec-info");
+    b.classList.toggle("on", on); b.setAttribute("aria-label", "기록 정보" + (on ? ", 살펴볼 것이 있어요" : ""));
   }
   // 서버의 제목을 받아 보인다. 그사이 사용자가 제목 칸을 고쳤으면 고친 것을 그대로 둔다
   function takeTitle(j) {
@@ -5120,17 +5339,18 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   var ASK_REC = null;
   function applyDocMode() {
     var doc = isDocRec();
-    if (!ASK_REC) ASK_REC = { note: $("ask-empty-note").textContent, foot: $("ask-note").textContent, ph: $("ask-input").placeholder,
+    if (!ASK_REC) ASK_REC = { note: $("ask-empty-note").textContent, tip: $("ask-empty-tip").textContent, foot: $("ask-note").textContent, ph: $("ask-input").placeholder,
       starts: Array.prototype.map.call(document.querySelectorAll(".js-ask-start"), function (b) { return b.textContent; }) };
     $("script-title").textContent = doc ? "본문" : "스크립트";
     $("script-q").setAttribute("aria-label", doc ? "본문에서 찾기" : "스크립트에서 찾기");
     $("text").setAttribute("aria-label", doc ? "본문 고치기" : "스크립트 고치기");
-    ["ts-field", "script-marks", "rec-people-field", "tab-minutes", "tab-tasks"].forEach(function (id) { $(id).classList.toggle("hidden", doc); });
+    ["ts-field", "script-marks", "btn-script-view", "rec-people-field", "tab-minutes", "tab-tasks"].forEach(function (id) { $(id).classList.toggle("hidden", doc); });
     $("script-rows").classList.toggle("docrows", doc);
-    $("ask-empty-note").textContent = doc ? "이 문서에 궁금한 것을 물어보세요. AI가 본문에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 쪽을 알려 줘요." : ASK_REC.note;
-    $("ask-note").textContent = doc ? "답은 문서에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 쪽 표시를 눌러 본문을 직접 확인해 보세요." : ASK_REC.foot;
-    $("memo-hint").textContent = doc ? "메모는 요약을 만들 때 반영돼요. 메모를 고친 뒤 요약을 다시 만들면 고친 메모가 반영돼요." :
-      "메모는 요약, 회의록, 할 일을 만들 때 반영돼요. 메모를 고친 뒤 다시 만들면 고친 메모가 반영돼요.";
+    $("ask-empty-note").textContent = doc ? "이 문서에 궁금한 것을 물어보세요." : ASK_REC.note;
+    say("ask-empty-tip", doc ? "AI가 본문에서 관련된 곳을 찾아 짧게 답하고, 근거가 된 쪽을 알려 줘요." : ASK_REC.tip);
+    say("ask-note", doc ? "답은 문서에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 쪽 표시를 눌러 본문을 직접 확인해 보세요." : ASK_REC.foot);
+    say("memo-hint", "이 기록에 남겨 둘 메모예요. 적는 대로 자동으로 저장돼요. " + (doc ? "메모는 요약을 만들 때 반영돼요. 메모를 고친 뒤 요약을 다시 만들면 고친 메모가 반영돼요." :
+      "메모는 요약, 회의록, 할 일을 만들 때 반영돼요. 메모를 고친 뒤 다시 만들면 고친 메모가 반영돼요."));
     $("ask-input").placeholder = doc ? "예: 이 문서에서 꼭 기억할 날짜는 언제인가요?" : ASK_REC.ph;
     var docStarts = ["핵심 내용은 무엇인가요?", "중요한 날짜나 숫자는 무엇인가요?", "해야 할 일이 적혀 있나요?"];
     Array.prototype.forEach.call(document.querySelectorAll(".js-ask-start"), function (b, i) { b.textContent = doc ? docStarts[i] || b.textContent : ASK_REC.starts[i]; });
@@ -5270,7 +5490,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function renderVoiceNote() {
     var box = $("voice-note"); clear(box);
     var list = (rec && rec.speaker_auto) || [];
-    box.classList.toggle("hidden", !list.length);
+    box.classList.toggle("hidden", !list.length); renderInfoDot();
     if (!list.length) return;
     box.appendChild(el("span", null, "목소리로 알아본 이름이에요. 틀렸으면 표시를 눌러 고치거나 되돌려 주세요."));
     list.forEach(function (who) {
@@ -5512,7 +5732,25 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     text = text.replace(/참석자 ?\d+/g, " ");
     return topWords(text, 1000).filter(function (x) { return !Object.prototype.hasOwnProperty.call(skip, bare(x.word)); }).slice(0, limit || 10);
   }
+  // 맨 위의 작은 표시들: 말한 사람으로 나눈 기록이면 그 사람들, 아니면 적어 둔 참석자들
+  function renderWho() {
+    var box = $("rec-who-chips"), spks = isDocRec() ? [] : (rec && rec.speaker_names) || [], list; clear(box);
+    if (spks.length) list = spks.map(function (x) { return { name: x.name, color: SPK_COLORS[(x.n - 1) % SPK_COLORS.length], title: "이름 바꾸기", run: function () { renameSpk(x); } }; });
+    else list = (!rec || isDocRec() ? [] : recPicker.items().map(function (x) { return x.name; }).concat($("rec-people").value.split(/[,，、]/))).map(function (t) { return t.trim(); }).filter(Boolean).map(function (t, i) {
+      return { name: t, color: SPK_COLORS[i % SPK_COLORS.length], title: "기록 정보에서 고치기", run: function () { if ($("rec-info").classList.contains("hidden")) $("btn-rec-info").click(); } };
+    });
+    $("rec-who").classList.toggle("hidden", !list.length);
+    // ‘고객사 두 분’처럼 여럿을 한 번에 적은 것이 있으면 몇 명인지 세지 않는다
+    $("rec-who-label").textContent = "참석자" + (list.some(function (x) { return /(\d|두|세|네|몇|여러)\s*(명|분|사람)|들$/.test(x.name); }) ? "" : " " + list.length + "명");
+    list.forEach(function (x) {
+      var b = el("button", "who"); b.type = "button"; b.appendChild(el("span", null, x.name));
+      b.style.setProperty("--spk", x.color); b.title = x.title; b.setAttribute("aria-label", x.name + " · " + x.title);
+      b.addEventListener("click", x.run); box.appendChild(b);
+    });
+    $("spk-view-field").classList.toggle("hidden", !spks.length);
+  }
   function renderKeywords() {
+    renderWho();
     var box = $("script-kw-chips"); clear(box);
     var words = scriptEditing ? [] : scriptWords(rec, 10);
     words.forEach(function (w) {
@@ -5545,14 +5783,24 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var b = $("btn-edit-script");
     b.lastChild.textContent = on ? "다 고쳤어요" : "고치기";
     b.classList.toggle("primary", on);
-    ["script-q", "script-prev", "script-next", "script-marks"].forEach(function (id) { $(id).disabled = on; });
+    $(on ? "script-edit-slot" : "script-edit-home").appendChild(b);      // 고치는 동안에는 ‘다 고쳤어요’가 늘 보이게 메뉴 밖으로 나온다
+    ["script-q", "script-prev", "script-next", "script-marks", "btn-script-find"].forEach(function (id) { $(id).disabled = on; });
     if (on) { $("script-empty").classList.add("hidden"); $("marks-empty").classList.add("hidden"); $("script-kw").hidden = true; $("script-count").textContent = ""; $("text").focus(); }
     else renderRows();
     renderTrans();
   }
   $("btn-edit-script").addEventListener("click", function () {
     if (!scriptEditing && transShown("script")) { transOn.script = false; renderTrans(); }   // 번역본을 보다가 고치면 원문을 고친다
-    if (scriptEditing) { flushSave(); setScriptEditing(false); } else setScriptEditing(true);
+    if (scriptEditing) { flushSave(); setScriptEditing(false); $("btn-script-more").focus(); } else setScriptEditing(true);
+  });
+  // 보기 설정: 말한 사람 표시를 감추고 보인다 (글은 그대로이고, 이 기기에서 보이는 모양만 바뀐다)
+  var LS_NOSPK = "sorigul.hideSpeakers";
+  function applySpkView() { $("script-body").classList.toggle("nospk", !$("show-spk").checked); }
+  try { $("show-spk").checked = localStorage.getItem(LS_NOSPK) !== "1"; } catch (e) {}
+  applySpkView();
+  $("show-spk").addEventListener("change", function () {
+    applySpkView();
+    try { if ($("show-spk").checked) localStorage.removeItem(LS_NOSPK); else localStorage.setItem(LS_NOSPK, "1"); } catch (e) {}
   });
   $("ts").addEventListener("change", function () {
     if (!scriptEdited) { switchStamps(); return; }
@@ -5592,6 +5840,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     b.setAttribute("aria-pressed", marksOnly ? "true" : "false");
     $("script-marks-count").textContent = String(n);
     $("script-marks-count").setAttribute("aria-label", "책갈피 " + n + "개");
+    $("marks-now").classList.toggle("hidden", !marksOnly || scriptEditing || transShown("script"));
   }
   function paintMarks() { rows.forEach(paintMark); renderMarksToggle(); }
   function applyMarkFilter() {
@@ -5623,6 +5872,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     if (scriptEditing) return;
     marksOnly = !marksOnly; renderMarksToggle(); applySearch();
   });
+  $("marks-now").addEventListener("click", function () { marksOnly = false; renderMarksToggle(); applySearch(); $("btn-script-view").focus(); });
 
   // PDF로 저장: 숨겨 둔 인쇄 상자를 채우고 브라우저의 인쇄 창을 연다 (인쇄할 때는 이 상자만 보인다)
   function scriptForPrint(text) {
@@ -5700,9 +5950,22 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     }, 60);
   }
 
-  // 찾기
+  // 찾기. 칸은 돋보기를 눌러 펴고, 낱말을 누르거나 내 기록에서 찾은 자리로 왔을 때는 저절로 펴졌다가(findAuto) 말을 지우면 접힌다
+  var findAuto = false;
+  function setFind(on, auto) {
+    var box = $("script-find"), was = !box.classList.contains("hidden");
+    findAuto = on && (was ? findAuto && !!auto : !!auto);
+    box.classList.toggle("hidden", !on); $("btn-script-find").setAttribute("aria-expanded", on ? "true" : "false");
+    if (!on && was && $("script-q").value) { $("script-q").value = ""; applySearch(); }
+  }
+  $("btn-script-find").addEventListener("click", function () {
+    var on = $("script-find").classList.contains("hidden");
+    setFind(on); if (on) $("script-q").focus();
+  });
+  $("script-find-close").addEventListener("click", function () { setFind(false); $("btn-script-find").focus(); });
   function applySearch() {
     var q = $("script-q").value.trim().toLowerCase();
+    if (q && $("script-find").classList.contains("hidden")) setFind(true, true); else if (!q && findAuto) setFind(false);
     matches = [];
     applyMarkFilter();
     rows.forEach(function (r) {
@@ -5751,7 +6014,10 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   $("script-q").addEventListener("input", applySearch);
   $("script-q").addEventListener("keydown", function (e) {
     if (e.key === "Enter") { e.preventDefault(); stepMatch(e.shiftKey ? -1 : 1); }
-    else if (e.key === "Escape" && $("script-q").value) { e.preventDefault(); e.stopPropagation(); $("script-q").value = ""; applySearch(); }
+    else if (e.key === "Escape") {      // 적은 말을 먼저 지우고, 비어 있으면 칸을 접는다
+      e.preventDefault(); e.stopPropagation();
+      if ($("script-q").value) { findAuto = false; $("script-q").value = ""; applySearch(); } else { setFind(false); $("btn-script-find").focus(); }
+    }
   });
   $("script-prev").addEventListener("click", function () { stepMatch(-1); });
   $("script-next").addEventListener("click", function () { stepMatch(1); });
@@ -5801,6 +6067,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       $("player").classList.add("hidden");
       if (audio.getAttribute("src")) audio.removeAttribute("src");
     }
+    renderPlayer();
   }
   function stopAudio() { try { if (!audio.paused) audio.pause(); } catch (e) {} }
   // 지운 기록의 녹음을 놓아준다: 멈춰 두기만 하면 서버가 파일을 연 채로 있어서, 윈도우에서는 휴지통을 비울 때 그 녹음이 지워지지 않는다
@@ -5809,6 +6076,42 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     audioOf = ""; stopAudio(); audio.removeAttribute("src");
     try { audio.load(); } catch (e) {}
   }
+  // 재생 막대와 단추: 보이지 않는 audio 의 지금 모습을 따라 그린다. 길이를 아직 모르거나(내려받기 전) 끝없이 길다고 나오면 기록에 적힌 길이를 쓴다
+  var SKIP = 3;
+  function playTotal() { var d = audio.duration; return typeof d === "number" && isFinite(d) && d > 0 ? d : Number(rec && rec.duration) || 0; }
+  function renderPlayer() {
+    var total = playTotal(), t = Math.max(0, Math.min(audio.currentTime || 0, total || Infinity)), bar = $("pl-bar"), b = $("pl-play"), on = !audio.paused && !audio.ended;
+    bar.max = String(total || 1); bar.value = String(t);
+    bar.style.setProperty("--at", (total ? t / total * 100 : 0).toFixed(2) + "%");
+    bar.setAttribute("aria-valuetext", fmtClock(t) + " / " + fmtClock(total));
+    $("pl-now").textContent = fmtClock(t); $("pl-total").textContent = fmtClock(total);
+    if (b.getAttribute("data-on") === String(on)) return;
+    b.setAttribute("data-on", String(on)); clear(b); b.appendChild(icon(on ? "pause" : "play"));
+    b.title = on ? "잠깐 멈춤" : "재생"; b.setAttribute("aria-label", b.title);
+  }
+  function moveTo(t) {      // 자리만 옮긴다: 듣던 중이면 계속 듣고, 멈춰 있으면 멈춘 채로. 그 자리의 문장이 보이게 한다
+    t = Math.max(0, Math.min(t, playTotal() || t));
+    try { audio.currentTime = t; } catch (e) {}
+    renderPlayer();
+    var r = scriptEditing || lineNow ? null : rowAt(t);
+    if (!r) return;
+    var other = !r.el.classList.contains("now");
+    markNow(r); markSent(r, t);
+    if (other) scrollRowIntoView(r.el); else if (nowSent && sentOutOfView(nowSent.el)) scrollRowIntoView(nowSent.el);
+  }
+  ["timeupdate", "loadedmetadata", "durationchange", "play", "pause", "ended", "seeked", "emptied"].forEach(function (ev) { audio.addEventListener(ev, renderPlayer); });
+  $("pl-bar").addEventListener("input", function () { moveTo(Number($("pl-bar").value) || 0); });
+  $("pl-bar").addEventListener("keydown", function (e) {      // 화살표도 단추처럼 3초씩
+    var d = { ArrowLeft: -SKIP, ArrowDown: -SKIP, ArrowRight: SKIP, ArrowUp: SKIP }[e.key];
+    if (d) { e.preventDefault(); moveTo(audio.currentTime + d); }
+  });
+  $("pl-back").addEventListener("click", function () { moveTo(audio.currentTime - SKIP); });
+  $("pl-fwd").addEventListener("click", function () { moveTo(audio.currentTime + SKIP); });
+  $("pl-play").addEventListener("click", function () {
+    if (!canPlay()) return;
+    if (!audio.paused) { audio.pause(); return; }
+    try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  });
   function canPlay() { return !!(rec && rec.has_audio && shown($("player"))); }
   function seekTo(t, play) {
     if (canPlay()) {
@@ -5886,13 +6189,14 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function setDocTab(name) {
     if (isDocRec() && (name === "minutes" || name === "tasks")) name = "summary";     // 문서에는 회의록·할 일이 없다
     if (docEditing) flushSave();
-    docTab = name; docEditing = false; docSig = ""; $("tasks-ics").classList.add("hidden");
+    docTab = name; docEditing = false; docSig = ""; $("tasks-ics").classList.add("hidden"); $("tasks-ics-note").textContent = "";
     Array.prototype.forEach.call(document.querySelectorAll("#tabs .tab"), function (b) {
       b.setAttribute("aria-selected", b.getAttribute("data-tab") === name ? "true" : "false");
       b.tabIndex = b.getAttribute("data-tab") === name ? 0 : -1;
     });
     var memo = name === "memo";
-    $("doc-panel").classList.toggle("hidden", memo); $("doc-foot").classList.toggle("hidden", memo || name === "ask" || name === "quiz" || name === "slides");
+    $("doc-panel").classList.toggle("hidden", memo); $("doc-top").classList.toggle("hidden", memo);
+    $("doc-acts").classList.toggle("hidden", KINDS.indexOf(name) < 0);
     $("memo-panel").classList.toggle("hidden", !memo);
     if (!memo) { $("doc-panel").setAttribute("aria-labelledby", "tab-" + name); $("doc-panel").scrollTop = 0; renderAi(); }
     renderDots();
@@ -6113,8 +6417,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     docSig = sig;
     var view_ = $("doc-view"), ta = $("doc"), emptyP = $("doc-empty");
     $("doc-panel").classList.toggle("editing", docEditing && !writingThis);
+    $("doc-start").classList.toggle("hidden", !!text || (docEditing && !writingThis));
     if (docEditing && !writingThis) {
-      ta.classList.remove("hidden"); view_.classList.add("hidden"); emptyP.classList.add("hidden"); $("people").classList.add("hidden"); $("tasks-ics").classList.add("hidden");
+      ta.classList.remove("hidden"); view_.classList.add("hidden"); $("people").classList.add("hidden"); $("tasks-ics").classList.add("hidden");
       if (ta.value !== text) ta.value = text;
       return;
     }
@@ -6123,9 +6428,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     $("tasks-ics").classList.toggle("hidden", !cards); $("tasks-ics-note").textContent = "";
     if (cards) clear(view_);
     else renderMarkdown(view_, text);
-    emptyP.classList.toggle("hidden", !!text);
-    emptyP.textContent = writingThis ? "곧 여기에 글이 나타나요." :
-      "아직 만든 " + KIND_NAME[docTab] + "이(가) 없어요. 위의 단추로 만들거나, ‘고치기’를 눌러 직접 적을 수 있어요.";
+    emptyP.textContent = writingThis ? "곧 여기에 글이 나타나요." : "아직 만든 " + KIND_NAME[docTab] + "이 없어요.";
+    say("doc-empty-tip", writingThis ? "" : "단추를 눌러 만들거나, 오른쪽 위의 ⋯ 메뉴에서 ‘고치기’를 눌러 직접 적을 수 있어요.");
     if (writingThis) { var p = $("doc-panel"); p.scrollTop = p.scrollHeight; }
   }
   function setDocEditing(on) {
@@ -6142,7 +6446,13 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   $("btn-doc-edit").addEventListener("click", function () {
     if (!docEditing && transShown(docTab)) transOn[docTab] = false;    // 번역본을 보다가 고치면 원문을 고친다
     setDocEditing(!docEditing);
+    if (!docEditing) $("btn-doc-more").focus();
   });
+  // 만들기 설정: AI 모델, 요약 틀, 언어, 참고 자료. 늘 접혀 있다가 단추를 누르면 그 자리에서 펴진다
+  function setDocOpts(on) { $("doc-opts").classList.toggle("hidden", !on); $("btn-doc-opts").setAttribute("aria-expanded", on ? "true" : "false"); }
+  $("btn-doc-opts").addEventListener("click", function () { setDocOpts($("doc-opts").classList.contains("hidden")); });
+  $("opt-pill").addEventListener("click", function () { setDocOpts(true); $(docTab === "summary" ? "sum-form" : "doc-lang").focus(); });
+  $("btn-pick-ai").addEventListener("click", function () { closePop(); setDocOpts(true); $("ai-model").focus(); });
   $("btn-doc-copy").addEventListener("click", function () { copyText(docEditing ? $("doc").value : shownDocText(docTab), docEditing ? $("doc") : null); });
   $("btn-doc-copy-more").addEventListener("click", function () {
     var kind = docTab, text = docEditing ? $("doc").value : shownDocText(kind);
@@ -6170,8 +6480,20 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function ownMakeTab() { return docTab === "ask" || docTab === "quiz" || docTab === "slides"; }
   function pickNeeded() { return !!ai && !ai.running && !cloudOn() && !$("ai-model").value; }
   function renderMakeLabel() {
-    if (docTab === "memo" || docTab === "ask" || docTab === "quiz" || docTab === "slides") return;
-    $("btn-make-label").textContent = KIND_NAME[docTab] + (docText(docTab) ? " 다시 만들기" : " 만들기");
+    if (KINDS.indexOf(docTab) < 0) { $("opt-pill").classList.add("hidden"); return; }
+    var has = !!docText(docTab), home = $(has ? "doc-more-make" : "doc-start");
+    $("btn-make-label").textContent = KIND_NAME[docTab] + (has ? " 다시 만들기" : " 만들기");
+    if ($("make-acts").parentNode !== home) home.appendChild($("make-acts"));      // 글이 있으면 만들기 단추는 ⋯ 메뉴 안에
+    var pill = [docTab === "summary" && "틀: " + formName(chosenForm()), rec && LANG_NAME[rec.doc_lang] && rec.doc_lang !== "ko" && LANG_NAME[rec.doc_lang]].filter(Boolean).join(" · ");
+    $("opt-pill").textContent = pill; $("opt-pill").classList.toggle("hidden", has || !pill);
+  }
+  // 만들기 단추 아래의 한 줄: 지금 누를 수 없는 까닭이나, 누르면 처음 한 번 내려받는 것
+  function renderMakeState(active) {
+    var c = !ai ? null : (ai.choices || []).filter(function (x) { return x.tag === chosenModel(); })[0], pick = pickNeeded();
+    $("make-state").textContent = active ? "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요." :
+      pick ? "이 기기 안의 AI는 아직 준비되지 않았어요. 클라우드 AI로 만들려면 먼저 골라 주세요." :
+      c && !c.cloud && !c.ready ? "처음 한 번은 AI 모델" + (c.gb ? "(약 " + c.gb + "GB)" : "") + "을 내려받아요." : "";
+    $("btn-pick-ai").classList.toggle("hidden", active || !pick);
   }
   function renderModelSelect() {
     if (!ai) return;
@@ -6194,18 +6516,17 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   }
   function renderHint() {
     if (!ai) return;
-    var tag = chosenModel(), c = null, parts = [];
-    $("cloud-remind").classList.toggle("hidden", $("ai-model").value !== "cloud");
+    var tag = chosenModel(), c = null, parts = [], state = false;      // state: 접어 둘 설명이 아니라 알려야 할 말(밖으로 나간다, 느리다, 내려받는다)이 있나
     $("cloud-remind").firstChild.textContent = "이 기록의 " + sentWords() + " 구글 서버로 나가요.";
-    if (pickNeeded()) { $("ai-hint").textContent = "이 기기 안의 AI는 아직 준비되지 않았어요(홈 화면에서 준비할 수 있어요). 클라우드 AI로 만들려면 위에서 골라 주세요."; return; }
+    if (pickNeeded()) { say("ai-hint", "이 기기 안의 AI는 아직 준비되지 않았어요(홈 화면에서 준비할 수 있어요). 클라우드 AI로 만들려면 위에서 골라 주세요.", true); return; }
     (ai.choices || []).forEach(function (x) { if (x.tag === tag) c = x; });
     if (c && c.note) parts.push(c.note + ".");
     if (ai.ram_gb && !(c && c.cloud)) {
       parts.push("이 PC의 메모리는 " + Math.round(ai.ram_gb) + "GB예요.");
-      if (c && c.ram && ai.ram_gb < c.ram - 0.6) parts.push("이 모델에는 모자라서 많이 느리거나 안 될 수 있어요.");
+      if (c && c.ram && ai.ram_gb < c.ram - 0.6) { parts.push("이 모델에는 모자라서 많이 느리거나 안 될 수 있어요."); state = true; }
     }
-    if (c && !c.ready) parts.push("처음 한 번은 모델을 내려받느라 인터넷이 필요해요.");
-    $("ai-hint").textContent = parts.join(" ");
+    if (c && !c.ready) { parts.push("처음 한 번은 모델을 내려받느라 인터넷이 필요해요."); state = true; }
+    say("ai-hint", parts.join(" "), state || !!(c && c.cloud));
   }
   function sentWords(n) { return (n !== undefined ? n : rec && (rec.refs || []).length) ? "받아쓴 글과 참고 자료가" : "받아쓴 글이"; }      // 클라우드 AI로 만들 때 나가는 것. n: 그 기록의 참고 자료 수 (없으면 지금 연 기록)
   $("ai-model").addEventListener("change", function () {
@@ -6253,14 +6574,19 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     else showing.ready = true;
     Object.keys(showing).forEach(function (k) { $("ai-" + k).classList.toggle("hidden", !showing[k]); });
     var writingThis = here && aiJob.kinds.indexOf(docTab) >= 0 && aiJob.done_kinds.indexOf(docTab) < 0;
+    var ownMake = ownMakeTab();
+    renderMakeLabel();
+    $("ai-opts").classList.toggle("hidden", !showing.ready); $("make-acts").classList.toggle("hidden", !showing.ready || ownMake);
     if (showing.ready) {
-      renderModelSelect(); renderMakeLabel(); renderForm();
-      var ownMake = ownMakeTab();
-      $("btn-make").classList.toggle("hidden", ownMake); $("btn-make-all").classList.toggle("hidden", ownMake || isDocRec());
+      renderModelSelect(); renderForm();
+      $("btn-make-all").classList.toggle("hidden", isDocRec());
       $("btn-make").disabled = $("btn-make-all").disabled = active || pickNeeded();
-      if (active) $("ai-hint").textContent = "AI가 다른 기록의 글을 만드는 중이에요. 끝난 뒤에 만들 수 있어요.";
-      else renderHint();
+      renderHint(); renderMakeState(active);
     }
+    // 클라우드 AI를 고른 동안에는 설정을 접어 두어도, 어느 탭에서도 밖으로 나간다고 늘 알린다
+    $("cloud-remind").classList.toggle("hidden", !showing.ready || $("ai-model").value !== "cloud");
+    var optsOn = showing.ready || docTab === "summary";
+    $("btn-doc-opts").classList.toggle("hidden", !optsOn); if (!optsOn) setDocOpts(false);
     if (here) {
       var pr = aiPrep(), busy = pr.busy, pct = pr.pct, s = pr.s, d = pr.d;
       if (aiJob.status === "notes") {
@@ -6297,6 +6623,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     eb.disabled = writingThis;
     eb.lastChild.textContent = docEditing ? "다 고쳤어요" : "고치기";
     eb.classList.toggle("primary", docEditing);
+    if (eb.parentNode !== $(docEditing ? "doc-edit-slot" : "doc-edit-home")) $(docEditing ? "doc-edit-slot" : "doc-edit-home").appendChild(eb);      // ‘다 고쳤어요’는 늘 보이게
+    $("btn-doc-copy").classList.toggle("hidden", !docText(docTab));
+    ["btn-doc-copy-more", "btn-doc-save"].forEach(function (id) { $(id).classList.toggle("hidden", !docText(docTab) && !docEditing); });
     $("btn-doc-copy").disabled = $("btn-doc-copy-more").disabled = $("btn-doc-save").disabled = writingThis || !(docEditing ? $("doc").value : shownDocText(docTab));
     $("doc-note").textContent = writingThis ? "쓰는 동안에는 고칠 수 없어요." : docNote();
     $("doc-stale").classList.toggle("hidden", writingThis || docEditing || KINDS.indexOf(docTab) < 0 || !docText(docTab) || !rec.docs[docTab].stale);
@@ -6340,7 +6669,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function renderTransBar(of) {
     var p = transPre(of), t = transOf(of), job = transJobHere(of), busy = aiActive(), src = transSource(of).trim(), shown = transShown(of);
     var bar = $(p);
-    bar.classList.toggle("hidden", !src && !t);
+    bar.classList.toggle("hidden", !t && !job);      // 번역본이 있을 때만 보인다. 만드는 칸은 ⋯ 메뉴 안에 있다
+    $(p + "-make").classList.toggle("hidden", !src);
     bar.setAttribute("data-of", of);
     $(p + "-switch").classList.toggle("hidden", !t);
     if (t) $(p + "-copy").textContent = "번역본(" + transLangName(of) + ")";
@@ -6350,12 +6680,12 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     $(p + "-orig").disabled = $(p + "-copy").disabled = editing;
     var mk = $("btn-" + p), aiOn = aiReady();
     mk.disabled = busy || !src || !aiOn || editing;
-    mk.classList.toggle("hidden", !src);
+    $(p + "-off").classList.toggle("hidden", aiOn);
     $("btn-" + p + "-clear").classList.toggle("hidden", !t);
     $("btn-" + p + "-clear").disabled = !!job;
     var note = $(p + "-note"), stale = !job && transStale(of);
     note.textContent = job ? "번역하는 중…" + (job.steps ? " (" + job.step + "/" + job.steps + ")" : "") :
-      stale ? TRANS_STALE : (!t && src && !aiOn) ? "AI가 켜져 있어야 번역할 수 있어요." : "";
+      stale ? TRANS_STALE : "";
     note.classList.toggle("warn", stale);
   }
   function renderTransScript() {
@@ -6363,7 +6693,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var on = transShown("script") && !scriptEditing;
     $("trans-rows").classList.toggle("hidden", !on);
     if (!scriptEditing) $("script-rows").classList.toggle("hidden", on);
-    ["script-q", "script-prev", "script-next", "script-marks"].forEach(function (id) { $(id).disabled = on || scriptEditing; });
+    ["script-q", "script-prev", "script-next", "script-marks", "btn-script-find"].forEach(function (id) { $(id).disabled = on || scriptEditing; });
+    renderMarksToggle();
     if (!on) return;
     $("script-empty").classList.add("hidden"); $("marks-empty").classList.add("hidden");
     var text = transOf("script").text, sig = rec.id + "|" + text + "|" + JSON.stringify(rec.speaker_names || []);
@@ -6500,7 +6831,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var on = view === "rec" && !!rec && docTab === "ask";
     $("ask-box").classList.toggle("hidden", !on);
     if (!on) return;
-    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    ["doc-view", "doc-start", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
     $("doc-panel").classList.remove("editing");
     var job = askJobHere(), asks = rec.asks || [];
     var choosing = !!job && job.status === "next" && !!job.answer;     // 답은 다 썼고, 이어서 물어볼 질문을 고르는 중
@@ -6657,7 +6988,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     if (!live && x.scope && (x.scope.kind === "ids" || x.scope.kind === "person")) item.querySelector(".askq > span").appendChild(el("span", "note", " · " + scopeWhere(x.scope)));
     if (free) {
       item.querySelector(".askq > span").appendChild(el("span", "note js-askall-free", " · 기록 없이 답함"));
-      item.appendChild(el("div", "askall-src", "브라우저 안의 작은 AI가 답한 글이라 틀릴 수 있어요."));
+      makeTip(item.querySelector(".askq > span").appendChild(el("span", "optnote", "브라우저 안의 작은 AI가 답한 글이라 틀릴 수 있어요.")), "기록 없이 답함");
     }
     if (!live) item.appendChild(askMore(x.q, function () {
       if (x.scope && (x.scope.kind === "ids" || x.scope.kind === "person")) { openAskp({ chat: x.chat || x.thread }); return; }      // 이 칸에서 고를 수 없는 범위: 묻기 판에서 이어 묻는다
@@ -6700,11 +7031,11 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       $("askall-run-note").textContent = job.proc || job.model === "cloud" ? aiRunNote() : "";
       $("askall-bar").classList.toggle("busy", p.busy); $("askall-bar-fill").style.width = p.busy ? "" : p.pct.toFixed(1) + "%";
     }
-    $("askall-note").textContent = !job && aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 물어볼 수 있어요." :
-      $("askall-scope").value === "none" ? "기록을 읽지 않고 AI가 아는 것만으로 답해요. 기록 내용은 답에 쓰이지 않아요." :
+    say("askall-note", $("askall-scope").value === "none" ? "기록을 읽지 않고 AI가 아는 것만으로 답해요. 기록 내용은 답에 쓰이지 않아요." :
       items.length || job ? "답은 기록에서 찾은 부분만 읽고 써요. 틀릴 수 있으니 표시를 눌러 직접 확인해 보세요." :
-      "여러 기록에서 관련된 곳을 찾아 한 번에 답하고, 어느 기록의 어디인지 알려 줘요.";
-    if (!aiActive() && cloudOn()) $("askall-note").textContent += " 클라우드 AI를 쓰고 있어서 질문과 찾은 부분이 구글 서버로 나가요.";
+      "여러 기록에서 관련된 곳을 찾아 한 번에 답하고, 어느 기록의 어디인지 알려 줘요.");
+    $("askall-state").textContent = [!job && aiActive() ? "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 물어볼 수 있어요." : "",
+      cloudOn() ? "클라우드 AI를 쓰고 있어서 질문과 찾은 부분이 구글 서버로 나가요." : ""].filter(Boolean).join(" ");
     $("btn-askall-clear").classList.toggle("hidden", !items.length);
     $("btn-askall-clear").disabled = !!job;
     var live = job ? { id: job.id, thread: job.thread, q: job.question, scope: job.scope, a: job.status === "writing" ? job.text : "", live: true } : null;
@@ -7043,7 +7374,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     if ($("askp-scope-text").textContent !== label) $("askp-scope-text").textContent = label;
     $("askp-scope").setAttribute("aria-label", "물어볼 기록: " + label + ". 눌러서 바꾸기");
     var note = !job && busy ? (askpJob() ? "다른 대화에 답을 쓰고 있어요. 끝난 뒤에 물어볼 수 있어요." : "AI가 다른 글을 만드는 중이에요. 끝난 뒤에 물어볼 수 있어요.") :
-      gone ? "물어볼 기록을 다시 골라 주세요." : askP.scope.kind === "none" ? "기록을 읽지 않고 AI가 아는 것만으로 답해요. 틀릴 수 있어요." : items.length || job ? "답은 틀릴 수 있어요. 표시를 눌러 직접 확인해 보세요." : "";
+      gone ? "물어볼 기록을 다시 골라 주세요." : "";
+    say("askp-tip", askP.scope.kind === "none" ? "기록을 읽지 않고 AI가 아는 것만으로 답해요. 틀릴 수 있어요." : items.length || job ? "답은 틀릴 수 있어요. 표시를 눌러 직접 확인해 보세요." : "");
     if (ready && helperModel() === "cloud") note += (note ? " " : "") + "클라우드 AI를 쓰고 있어서 질문과 찾은 부분이 구글 서버로 나가요.";
     if ($("askp-note").textContent !== note) $("askp-note").textContent = note;
     $("btn-askp").disabled = busy || askP.sending || gone;
@@ -7082,7 +7414,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   var pick = null;
   function openPick(o, done) {
     pick = { o: o, done: done, on: (o.picked || []).filter(function (id) { return o.items.some(function (x) { return x.id === id; }); }) };
-    $("pick-title").textContent = o.title; $("pick-lead").textContent = o.lead || ""; $("pick-lead").classList.toggle("hidden", !o.lead);
+    $("pick-title").textContent = o.title; say("pick-lead", o.lead || "");
     $("pick-ok").textContent = o.ok; $("pick-q").value = ""; $("pick-q").placeholder = o.find; $("pick-q").setAttribute("aria-label", o.find);
     clear($("pick-extra")); $("pick-extra").classList.toggle("hidden", !o.extra);
     renderPick(); renderPicked();
@@ -7390,7 +7722,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var on = view === "rec" && !!rec && docTab === "quiz";
     $("quiz-box").classList.toggle("hidden", !on);
     if (!on) return;
-    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    ["doc-view", "doc-start", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
     $("doc-panel").classList.remove("editing");
     var items = quizItems(), has = items.length > 0, job = quizJobHere(), z = rec.quiz;
     var key = rec.id + "|" + (z ? z.made : ""), shorts = items.filter(quizShort).length;
@@ -7561,14 +7893,14 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var on = view === "rec" && !!rec && docTab === "slides";
     $("slides-box").classList.toggle("hidden", !on);
     if (!on) return;
-    ["doc-view", "doc-empty", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
+    ["doc-view", "doc-start", "people", "doc"].forEach(function (id) { $(id).classList.add("hidden"); });
     $("doc-panel").classList.remove("editing");
     var items = slideItems(), has = items.length > 0, job = slidesJobHere(), z = rec.slides, doc = isDocRec();
     var key = rec.id + "|" + (z ? z.made : "");
     if (key !== slidesKey) { slidesKey = key; slidesReset(); if (has) $("slides-n").value = items.length >= 12 ? "12" : items.length >= 8 ? "8" : "5"; }
-    $("slides-empty-note").textContent = (doc ? "문서 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 문서를 처음부터 끝까지 고르게 나눠 한 장씩 만들어요."
+    say("slides-empty-note", (doc ? "문서 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 문서를 처음부터 끝까지 고르게 나눠 한 장씩 만들어요."
       : "녹음 내용으로 발표 슬라이드 초안을 만들어요. 첫 장은 제목, 마지막 장은 정리이고, 그 사이는 AI가 녹음을 처음부터 끝까지 고르게 나눠 한 장씩 만들어요.") +
-      " 요약이 있으면 요약을 바탕으로 만들고, 슬라이드마다 발표할 때 말할 내용도 써요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.";
+      " 요약이 있으면 요약을 바탕으로 만들고, 슬라이드마다 발표할 때 말할 내용도 써요. 만든 뒤에는 고쳐서 PDF나 슬라이드 파일로 저장할 수 있어요.");
     $("slides-empty").classList.toggle("hidden", has);
     $("slides-main").classList.toggle("hidden", !has);
     $("slides-make-row").classList.toggle("hidden", has && !job);
@@ -7640,13 +7972,13 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function rewriteCan() { return aiReady() && !aiActive() && !docEditing && !!docText(docTab).trim(); }
   function renderRewrite(writingThis) {
     var tab = rewriteTab(), job = rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "rewrite" && aiJob.of === docTab ? aiJob : null, can = rewriteCan();
-    $("btn-rewrite").classList.toggle("hidden", !tab);
+    $("btn-rewrite").classList.toggle("hidden", !tab || (!docText(docTab) && !docEditing));
     $("btn-rewrite").disabled = !can;
     var shown = !tab || docEditing || writingThis ? [] : Object.keys(REWRITE_NAME).filter(function (to) { var x = rewriteOf(to); return (job && job.to === to) || (x && x.of === docTab); });
     $("rewrite-box").classList.toggle("hidden", !shown.length);
     if (!shown.length) { rewriteSig = ""; if (!aiActive()) rewriteScroll = false; return; }
     var name = KIND_NAME[docTab];
-    $("rewrite-note").textContent = "AI가 " + name + "을 보고 쓴 초안이에요. 틀린 곳이 없는지 확인하고 복사해서 쓰세요. 소리글이 대신 보내지는 않아요.";
+    say("rewrite-note", "AI가 " + name + "을 보고 쓴 초안이에요. 틀린 곳이 없는지 확인하고 복사해서 쓰세요. 소리글이 대신 보내지는 않아요.");
     var live = job ? (job.status === "writing" ? job.text : "") : "";
     var sig = JSON.stringify([rec.id, docTab, can, shown.map(function (to) { return job && job.to === to ? ["live", live] : [rewriteOf(to), docText(docTab)]; })]);
     if (sig !== rewriteSig) {
@@ -7868,7 +8200,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function renderForm() {
     if (typeof FORM_NAME === "undefined") return;
     $("form-row").classList.toggle("hidden", docTab !== "summary");
-    $("sum-form-note").textContent = formNote(chosenForm());
+    say("sum-form-note", formNote(chosenForm()));
     renderDocLang();
   }
   // ---------------------------------------------------------------- 요약·회의록·할 일을 쓰는 언어. 기록마다 남고, 마지막에 고른 것이 새 기록의 기본이 된다
@@ -7879,13 +8211,13 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     if (!on) return;
     $("doc-lang-label").textContent = KIND_NAME[docTab] + " 언어";
     $("doc-lang").value = v;
-    $("doc-lang-note").textContent = v === "ko" ? "" : "소제목까지 이 언어로 써요." + (docTab === "summary" && (ownForm(chosenForm()) || { heads: [] }).heads.length ? " 만든 틀의 소제목은 적은 그대로 써요." : "") +
-      " 작은 AI라서 한국어로 쓸 때보다 서투를 수 있어요.";
+    say("doc-lang-note", v === "ko" ? "" : "소제목까지 이 언어로 써요." + (docTab === "summary" && (ownForm(chosenForm()) || { heads: [] }).heads.length ? " 만든 틀의 소제목은 적은 그대로 써요." : "") +
+      " 작은 AI라서 한국어로 쓸 때보다 서투를 수 있어요.");
   }
   $("doc-lang").addEventListener("change", function () {
     if (!rec) return;
     rec.doc_lang = settings.doc_lang = $("doc-lang").value;
-    markDirty("doc_lang", rec.doc_lang); renderDocLang();
+    markDirty("doc_lang", rec.doc_lang); renderDocLang(); renderMakeLabel();
   });
   // 만든 글 아래의 한 줄: 요약 틀, 그리고 한국어가 아니면 어느 언어로 썼는지
   function docNote() {
@@ -7897,7 +8229,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   FORM_PICKERS.forEach(function (id) { $(id).addEventListener("change", function () { $(id).formWant = ""; }, true); });      // 직접 고르면 기다리던 값은 버린다
   $("sum-form").addEventListener("change", function () {
     var o = loadOpts(); if (isDocRec()) o.docSumForm = chosenForm(); else o.sumForm = chosenForm(); saveOpts(o);
-    renderForm();
+    renderForm(); renderMakeLabel();
   });
   $("btn-doc-stale").addEventListener("click", function () { startAi([docTab]); });
 
@@ -8234,6 +8566,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     if (!rec) return;
     var items = recPicker.items().filter(function (x) { return x.id; }), extra = $("rec-people").value;
     rec.people = items.map(personLabel).concat(extra.trim() ? [extra.trim()] : []).join(", ");
+    renderWho();
     if (!items.length && !dirty.attendees && !(rec.people_ids || []).length) { rec.people = extra; markDirty("people", extra); return; }
     delete dirty.people;
     rec.people_ids = items.map(function (x) { return x.id; }).concat(rec.people_ids && !items.length ? rec.people_ids : []);      // 저장이 끝날 때까지는 이 길로 보낸다
@@ -8353,7 +8686,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     else note = "낱말 " + n + "개를 이 녹음에 써요: " + newTerms.slice(0, 6).join(", ") + (n > 6 ? " 외 " + (n - 6) + "개" : "") + ".";
     if (quality() === "cohere") note += " Cohere는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
     if (quality() === "cloud") note += " 클라우드 AI는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
-    $("terms-note").textContent = note;
+    say("terms-note", note, n > 0);
     $("btn-terms").lastChild.textContent = n ? "낱말 고치기" : "자료 넣기";
     renderNewSum();
   }
@@ -8482,22 +8815,24 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
       return r.j.id;
     });
   }
-  // o: { list() 지금의 자료들, note(자료들) 설명 한 줄, key() 지금 보고 있는 기록, add(자료, key) 와 remove(자료): 끝나면 풀리는 약속, words(자료) }
+  // o: { list() 지금의 자료들, note(자료들) ⓘ 안의 설명, warn(자료들) 늘 보이는 알림(밖으로 나감, 아직 담기지 않음), key() 지금 보고 있는 기록, add(자료, key) 와 remove(자료): 끝나면 풀리는 약속, words(자료) }
   function refBox(box, o) {
     var busy = false, sig = "", row = el("div", "toggle-row"), add = el("button", "js-ref-add"), note = el("span", "optnote"), ul = el("ul", "flist hidden"),
       state = el("span", "optnote hidden"), err = el("div", "notice hidden"), inp = el("input", "hidden js-ref-file");
     add.type = "button"; add.appendChild(icon("upload")); add.appendChild(el("span", null, "파일 넣기")); add.setAttribute("aria-label", "참고 자료 파일 넣기");
     inp.type = "file"; inp.multiple = true; inp.accept = ".txt,.md,.pdf,.docx,text/plain,application/pdf"; inp.tabIndex = -1; inp.setAttribute("aria-hidden", "true");
     ul.setAttribute("aria-label", "넣은 참고 자료"); state.setAttribute("role", "status"); err.setAttribute("role", "alert");
-    row.appendChild(el("span", null, "참고 자료")); row.appendChild(add);
-    [row, note, ul, state, err, inp].forEach(function (n) { box.appendChild(n); });
-    function say(m) { state.textContent = m; state.classList.toggle("hidden", !m); }
+    var name = el("span", "lb"), warn = el("span", "optnote js-ref-warn hidden");
+    name.appendChild(el("span", null, "참고 자료")); makeTip(name.appendChild(note), "참고 자료");
+    row.appendChild(name); row.appendChild(add);
+    [row, warn, ul, state, err, inp].forEach(function (n) { box.appendChild(n); });
+    function tell(m) { state.textContent = m; state.classList.toggle("hidden", !m); }
     function fail(m) { err.textContent = m; err.classList.toggle("hidden", !m); }
     function draw() {
-      var list = o.list(), now = JSON.stringify([o.key(), busy, o.note(list), list.map(function (x) { return [x.id, x.name, x.size]; })]);
+      var list = o.list(), now = JSON.stringify([o.key(), busy, o.note(list), o.warn(list), list.map(function (x) { return [x.id, x.name, x.size]; })]);
       if (now === sig) return;
       sig = now;
-      note.textContent = o.note(list); add.disabled = busy || list.length >= REFS_MAX;
+      say(note, o.note(list)); warn.textContent = o.warn(list); warn.classList.toggle("hidden", !warn.textContent); add.disabled = busy || list.length >= REFS_MAX;
       clear(ul); ul.classList.toggle("hidden", !list.length);
       list.forEach(function (x) {
         var li = el("li"), nm = el("span", "nm", x.name), w = el("button", "link js-ref-words", "낱말도 뽑기"), del = el("button", "icon-btn ghost js-ref-del");
@@ -8513,7 +8848,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     function run(job) {      // 한 번에 하나씩. 그 사이에 다른 기록을 열었으면 알림은 그 화면에 띄우지 않는다
       var key = o.key(); busy = true; draw();
       return Promise.resolve().then(function () { return job(key); }).then(function (m) { return m || ""; }, function (e) { return (e && e.message) || REF_MSG.fail; }).then(function (m) {
-        busy = false; say(""); if (o.key() === key) fail(m); sig = ""; draw();
+        busy = false; tell(""); if (o.key() === key) fail(m); sig = ""; draw();
       });
     }
     function put(files) {
@@ -8525,8 +8860,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
           return p.then(function () {
             if (o.key() !== key) return;
             if (o.list().length >= REFS_MAX) { if (bad.indexOf(REF_MSG.many) < 0) bad.push(REF_MSG.many); return; }
-            say("‘" + f.name + "’에서 글을 읽는 중…");
-            return readRef(f, function (i, n) { say("‘" + f.name + "’에서 글을 읽는 중… " + i + "/" + n + "쪽"); }).then(function (x) { return o.add(x, key); }).then(draw)
+            tell("‘" + f.name + "’에서 글을 읽는 중…");
+            return readRef(f, function (i, n) { tell("‘" + f.name + "’에서 글을 읽는 중… " + i + "/" + n + "쪽"); }).then(function (x) { return o.add(x, key); }).then(draw)
               .catch(function (e) { bad.push("‘" + f.name + "’: " + (e && /[가-힣]/.test(e.message || "") ? e.message : REF_MSG.fail)); });
           });
         }, Promise.resolve()).then(function () { return bad.join(" "); });
@@ -8540,7 +8875,8 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     REF_HOW = " 글 파일(.txt, .md), PDF, 워드(.docx)를 " + REFS_MAX + "개까지, 하나에 10MB까지 넣을 수 있어요. 글만 꺼내서 기록과 함께 둬요.", newOpen = 0;
   var newRefBox = refBox($("new-refs"), {
     list: function () { return newRefs; }, key: function () { return newOpen; },
-    note: function (list) { return (list.length ? REF_NOTE : REF_NOTE + REF_HOW) + (cloudOn() ? " 클라우드 AI로 만들 때는 자료의 글도 구글 서버로 가요." : ""); },
+    note: function (list) { return list.length ? REF_NOTE : REF_NOTE + REF_HOW; },
+    warn: function () { return cloudOn() ? "클라우드 AI로 만들 때는 자료의 글도 구글 서버로 가요." : ""; },
     add: function (x, key) {
       if (key !== newOpen) return;
       if (newRefs.some(function (y) { return y.name === x.name && y.text === x.text; })) throw new Error(REF_MSG.same);
@@ -8557,10 +8893,10 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   }
   var recRefBox = refBox($("rec-refs"), {
     list: function () { return (rec && rec.refs) || []; }, key: function () { return rec ? rec.id : ""; },
-    note: function (list) {
-      if (!list.length) return REF_NOTE + REF_HOW;
-      var made = (rec.docs.summary && rec.docs.summary.made) || 0, fresh = list.some(function (x) { return (x.at || 0) > made; });      // 요약을 만든 뒤에 넣은 자료
-      return docText("summary") && fresh ? "이미 만든 글에는 아직 담기지 않았어요. 다시 만들면 새로 넣은 자료도 참고해요." : "요약·회의록·할 일을 만들 때 이름과 낱말, 배경을 참고해요. 내용은 받아쓴 글에서만 가져와요.";
+    note: function (list) { return list.length ? "요약·회의록·할 일을 만들 때 이름과 낱말, 배경을 참고해요. 내용은 받아쓴 글에서만 가져와요." : REF_NOTE + REF_HOW; },
+    warn: function (list) {
+      var made = list.length && rec.docs.summary && rec.docs.summary.made || 0, fresh = list.some(function (x) { return (x.at || 0) > made; });      // 요약을 만든 뒤에 넣은 자료
+      return docText("summary") && fresh ? "이미 만든 글에는 아직 담기지 않았어요. 다시 만들면 새로 넣은 자료도 참고해요." : "";
     },
     add: function (x, id) { return refsPost("add", id, refSent(x)); },
     remove: function (x, id) { return refsPost("remove", id, { ref: x.id }); },
@@ -8580,9 +8916,9 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function renderNewStyle() {
     if (!$("new-style-note")) return;
     var saved = ((settings && settings.minutes_style) || "").trim();
-    $("new-style-note").textContent = saved
+    say("new-style-note", saved
       ? "넣어 둔 회의록이 있어요(" + saved.length + "자). 회의록을 만들 때 그 짜임새와 말투를 따라 써요."
-      : "예전에 쓴 회의록을 넣어 두면, 회의록을 만들 때 그 짜임새와 말투를 따라 써요.";
+      : "예전에 쓴 회의록을 넣어 두면, 회의록을 만들 때 그 짜임새와 말투를 따라 써요.", !!saved);
     $("btn-new-style").lastChild.textContent = saved ? "회의록 바꾸기" : "회의록 넣기";
   }
   function nstyleError(m) { var e = $("nstyle-error"); e.textContent = m; e.classList.toggle("hidden", !m); }
@@ -8810,7 +9146,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   // 남겨 둔 이전 글을 알리는 줄. ask: 지우기를 눌러 한 번 더 묻는 중
   function renderPrev(ask) {
     var box = $("prev-note"), p = rec && rec.prev; clear(box);
-    box.classList.toggle("hidden", !p);
+    box.classList.toggle("hidden", !p); renderInfoDot();
     if (!p) return;
     var btn = function (id, text, run) { var b = el("button", null, text); b.type = "button"; b.id = id; b.addEventListener("click", run); box.appendChild(b); return b; };
     if (ask) {
@@ -8852,12 +9188,12 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
   function renderAgainDialog() {
     if (dlgStack.indexOf("dlg-again") < 0) return;
     var o = startOpts(againChoice()), ready = spkReady();
-    $("again-quality").value = o.quality; $("again-quality-note").textContent = qualityHint(o.quality);
+    $("again-quality").value = o.quality; say("again-quality-note", qualityHint(o.quality), hintPlain(o.quality));
     $("again-lang-note").textContent = o.engineNote; $("again-lang-note").classList.toggle("hidden", !o.engineNote);
     $("again-spk").disabled = !ready; if (!ready) $("again-spk").checked = false;
     $("again-spk-count-row").classList.toggle("hidden", !$("again-spk").checked);
     $("again-vocab").disabled = !vocab.words.length; if (!vocab.words.length) $("again-vocab").checked = false;
-    $("again-vocab-note").textContent = $("vocab-note").textContent;
+    say("again-vocab-note", $("vocab-note").textContent, !vocab.words.length);
   }
   function openAgain(o) {      // o: 시작하지 못해 다시 여는 때 고른 값
     if (!rec || !rec.has_audio || isDocRec()) return;
@@ -8874,6 +9210,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
      "요약·회의록·할 일은 지우지 않아요. 이전 글로 만든 것이라고 알려 드리고, 원할 때 새로 만들 수 있어요.",
      rec.prev ? "지금 글은 되돌릴 수 있게 남겨 둬요. 그 전에 남겨 둔 글은 이때 지워져요." : "지금 글은 되돌릴 수 있게 남겨 둬요."
     ].forEach(function (t) { ul.appendChild(el("li", null, t)); });
+    tipBtn(ul).classList.remove("hidden");
     againError(""); $("again-go").disabled = false;
     openDialog("dlg-again"); renderAgainDialog(); loadVocab().then(renderAgainDialog, function () {}); schedule(0);
   }
@@ -9259,22 +9596,22 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     setOptions($("ro-mic"), list, want ? want.id : "");
     $("ro-mic").disabled = recState.active;
     $("ro-mic-field").classList.toggle("hidden", !canListMics() || recSource() === "screen");
-    $("ro-mic-note").textContent = recState.active ? "녹음하는 중에는 바꿀 수 없어요." :
-      mics.length && mics.every(function (m) { return m.label; }) ? "" : "마이크 이름은 녹음을 한 번 시작해서 마이크를 허용한 뒤에 보여요.";
+    say("ro-mic-note", recState.active ? "녹음하는 중에는 바꿀 수 없어요." :
+      mics.length && mics.every(function (m) { return m.label; }) ? "" : "마이크 이름은 녹음을 한 번 시작해서 마이크를 허용한 뒤에 보여요.", recState.active);
   }
   function renderRecOpts() {
     var c = recChoice(), o = startOpts(c), f = o.autoForm, made = o.auto !== "none";
     $("ro-lang").value = o.lang; if (!$("ro-lang").value) $("ro-lang").value = "ko";
-    $("ro-quality").value = o.quality; $("ro-quality-note").textContent = [o.engineNote, qualityHint(o.quality)].filter(Boolean).join(" ");
+    $("ro-quality").value = o.quality; say("ro-quality-note", [o.engineNote, qualityHint(o.quality)].filter(Boolean).join(" "), !!o.engineNote || hintPlain(o.quality));
     $("ro-spk").disabled = !spkReady(); $("ro-spk").checked = !!o.speakers;
     $("ro-spk-count-row").classList.toggle("hidden", !o.speakers); $("ro-spk-count").value = o.speakers || "auto";
     setOptions($("ro-folder"), [["", "폴더 없음"]].concat(folders.map(function (x) { return [x, x]; })), o.folder); if ($("ro-folder").selectedIndex < 0) $("ro-folder").value = "";
-    $("ro-auto").value = o.auto; pickForm("ro-form", f); $("ro-form-note").textContent = formNote(f); $("ro-doc-lang").value = o.docLang;
+    $("ro-auto").value = o.auto; pickForm("ro-form", f); say("ro-form-note", formNote(f)); $("ro-doc-lang").value = o.docLang;
     $("ro-form-field").classList.toggle("hidden", !made); $("ro-doc-lang-field").classList.toggle("hidden", !made);
     $("ro-vocab").checked = o.vocab; $("ro-vocab").disabled = !vocab.words.length;
     $("ro-level").checked = o.level;
-    $("ro-own").textContent = recPref.own ? "받아쓰기 설정을 녹음에만 따로 기억하고 있어요." : "받아쓰기 설정은 파일을 받아쓸 때 마지막으로 쓴 것을 따라가요. 여기서 바꾸면 녹음에만 따로 기억해요.";
-    $("ro-follow").classList.toggle("hidden", !recPref.own);
+    $("ro-own").textContent = "받아쓰기 설정을 녹음에만 따로 기억하고 있어요."; $("ro-own-row").classList.toggle("hidden", !recPref.own);
+    say("ro-own-tip", "받아쓰기 설정은 파일을 받아쓸 때 마지막으로 쓴 것을 따라가요. 여기서 바꾸면 녹음에만 따로 기억해요.");
     foldNote("ro-adv", optDiffs(o));
     renderMics();
   }
@@ -9407,7 +9744,7 @@ body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: cal
     var can = canShareSound(), src = recSource(), share = src !== "mic";
     $("rec-src-wrap").classList.toggle("hidden", !can || recState.active);
     syncSeg("rec-src");
-    $("rec-src-hint").classList.toggle("hidden", !share);
+    $("rec-src-must").classList.toggle("hidden", !share);
     $("rec-src-tell").classList.toggle("hidden", !share);
     Array.prototype.forEach.call(document.querySelectorAll('input[name="rec-src"]'), function (r) { r.disabled = recState.active; });
   }

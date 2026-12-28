@@ -4315,18 +4315,6 @@ CLOUD_STT_THIN_LOUD = 60    # 소리가 이만큼(초)은 있을 때, 둘로 나
 CLOUD_STT_THIN_MAX = 4      # 녹음 하나에서 그렇게 다시 하는 횟수
 CLOUD_STT_THIN_SPAN = 120   # 나눈 반쪽이 이보다(초) 짧으면 더 나누지 않는다
 CLOUD_STT_AGAIN = "글이 적게 나온 곳을 다시: "
-CLOUD_STT_TRIAL = {}        # 시험용 (lab): 기록 이름의 "(m=모델)" "(smart)" "(p=2)" 로 켠다
-CLOUD_STT_PROMPTS = {
-    "1": "이 소리는 한국어 회의 녹음의 한 부분입니다. 들리는 말을 처음부터 끝까지 빠짐없이, 말한 순서대로 받아써 주세요. "
-         "요약하거나 고쳐 쓰지 말고, 들리지 않는 곳을 지어내지 마세요. 영어 낱말·약어·제품 이름은 영어 철자로, 숫자는 아라비아 숫자로 적어 주세요. "
-         "문장마다 줄을 바꾸고, 받아쓴 글만 내주세요.",
-    "3": "이 소리는 한국어 회의 녹음의 한 부분이고, 아래 [초안]은 다른 프로그램이 같은 소리를 받아쓴 글입니다. 소리를 처음부터 끝까지 들으면서 초안을 고쳐 주세요. "
-         "잘못 들은 낱말은 들리는 대로 바로잡고, 빠진 말은 채우고, 소리에 없는 말은 지우세요. 초안이 맞는 곳은 그대로 두고, 뜻을 다듬거나 요약하지 마세요. "
-         "영어 낱말·약어·제품 이름은 영어 철자로, 숫자는 아라비아 숫자로 적어 주세요. 고친 글만, 문장마다 줄을 바꿔 내주세요.",
-    "2": "이 소리는 한국어 회의 녹음의 한 부분입니다. 회의록 담당자가 읽기 좋게, 들리는 말을 처음부터 끝까지 빠짐없이 말한 순서대로 받아써 주세요. "
-         "'어', '음', '그' 같은 군말과 말을 더듬어 되풀이한 것은 빼고, 그 밖의 말은 줄이거나 바꾸지 마세요. 들리지 않는 곳을 지어내지 마세요. "
-         "영어 낱말·약어·제품 이름은 영어 철자로, 숫자는 아라비아 숫자로 적어 주세요. 문장마다 줄을 바꾸고, 받아쓴 글만 내주세요.",
-}
 CLOUD_STT_SEEK = 60         # 조각의 끝에서 이만큼(초) 앞까지 쉬는 자리를 찾아 거기서 자른다
 CLOUD_STT_SPLIT = 240       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
 CLOUD_STT_WAIT = 660        # 조각 하나의 답을 기다리는 시간(초)의 최대. 짧은 조각은 그만큼 덜 기다린다 (cloud_stt_wait)
@@ -4579,15 +4567,6 @@ def cloud_put(job, sound, a, b, say, held):
 def cloud_stt_ask(uri, lang):
     """받아쓰기 부탁의 몸통. 말한 그대로(verbatim) 받아써야 낱말 시각과 사람 표시가 온다. store=False: 구글에 부탁과 답을 남기지 않는다."""
     setup = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]}}
-    if CLOUD_STT_TRIAL.get("model"):      # 시험: 받아쓰기 전용이 아닌 모델에 글로 부탁한다 (낱말 시각 없음)
-        ask = CLOUD_STT_PROMPTS[CLOUD_STT_TRIAL.get("prompt") or "1"]
-        if CLOUD_STT_TRIAL.get("draft") is not None:      # 시험: 기기 안 엔진이 받아쓴 초안을 함께 주고 고치게 한다
-            lo, hi = CLOUD_STT_TRIAL.get("span") or (0.0, 1e9)
-            ask = CLOUD_STT_PROMPTS["3"] + "\n\n[초안]\n" + "\n".join(t for t0, t in CLOUD_STT_TRIAL["draft"] if lo <= t0 < hi)
-        return {"model": CLOUD_STT_TRIAL["model"], "store": False,
-                "input": [{"type": "text", "text": ask}, {"type": "audio", "uri": uri, "mime_type": "audio/wav"}]}
-    if CLOUD_STT_TRIAL.get("smart"):      # 시험: 말을 다듬어 적는 방식 (낱말 시각과 사람 표시가 없다)
-        setup = {"mode": "smart"}
     if lang:
         setup["language_codes"] = [lang]
     return {"model": CLOUD_STT_MODEL, "input": [{"type": "audio", "uri": uri, "mime_type": "audio/wav"}],
@@ -4649,7 +4628,6 @@ def cloud_hear(job, uri, lang, say, sec, loud):
 def cloud_stt_piece(job, sound, a, b, say, loud):
     """조각 하나를 올리고, 받아쓰게 하고, 올린 것을 지운다. 답(interaction)이나 None(더 짧게 나눠야 함)을 돌려준다."""
     held = {"name": "", "key": cloud_key()}     # 지울 때는 올릴 때의 키로: 그사이 키를 지웠어도 올린 소리는 지운다
-    CLOUD_STT_TRIAL["span"] = (a, b)
     try:
         uri = cloud_put(job, sound, a, b, say, held)
         return cloud_hear(job, uri, CLOUD_STT_LANGS.get(job.lang, ""), say, b - a, loud)
@@ -4662,14 +4640,6 @@ def cloud_stt(job, sound):
     """녹음의 소리를 구글의 AI로 받아써 job.segments 에 넣는다. 한 조각이라도 받아쓰지 못하면 UserError: 앞의 조각만으로 기록을 만들지 않는다."""
     if not cloud_key():
         raise UserError(CLOUD_NO_KEY)
-    name = str(getattr(job, "filename", "")) + " " + str(getattr(job, "title", ""))
-    m, p = re.search(r"\(m=(gemini-[a-z0-9.\-]{1,60})\)", name), re.search(r"\(p=(\d)\)", name)
-    CLOUD_STT_TRIAL.clear()
-    CLOUD_STT_TRIAL.update({"model": m.group(1) if m else "", "prompt": p.group(1) if p else "", "smart": "(smart)" in name})
-    d = re.search(r"\(d=(\d{8}-\d{6}-[0-9a-f]{6})\)", name)
-    if d and CLOUD_STT_TRIAL["model"]:
-        CLOUD_STT_TRIAL["draft"] = [(float(x.get("start") or 0), str(x.get("text") or "")) for x in load_record(d.group(1))["segments"]]
-    log("cloud transcription trial:", json.dumps({k: (len(v) if k == "draft" else v) for k, v in CLOUD_STT_TRIAL.items()}))
     rms, total, done, t0 = sound.rms(), sound.duration, 0, time.time()
     todo, tails, made = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE), set(), []
     roots = {x: x for x in todo}        # 나누거나 뒷부분만 다시 보낸 조각이 처음에 어느 조각이었는지
