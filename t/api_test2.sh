@@ -97,7 +97,7 @@ check "start bad vocab" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binar
 MEMO_LONG=$($PY -c 'print("%EA%B0%80"*5001)')
 check "start memo too long" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&memo=$MEMO_LONG"; echo -n ' '; body | J 'd["error"]')" "400 메모가 너무 길어요. 5000자까지 쓸 수 있어요."
 echo "== Cohere(시험용) not installed"
-check "state lists cohere engine (not installed)" "$(C "$B/api/state" | J 'd["engines"]')" '{"cohere": {"installed": false}}'
+check "state lists cohere engine (not installed)" "$(C "$B/api/state" | J 'd["engines"]')" '{"cohere": {"installed": false}, "cloud": {"ready": false}}'
 check "state models has cohere" "$(C "$B/api/state" | J '[d["models"]["cohere"], d["model_mb"]["cohere"], sorted(d["models"])]')" '[false, 933, ["accurate", "cohere", "fast"]]'
 check "start cohere not installed -> 400 + text" "$(C -o "$TMPF/body" -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&quality=cohere"; echo -n ' '; body | J '"Cohere 엔진 설치" in d["error"] and "설치되지 않았어요" in d["error"]')" "400 true"
 check "start unknown quality still 400" "$(C -o /dev/null -w '%{http_code}' -X POST --data-binary @"$ROOT/t/short.mp3" "$B/api/start?name=a.mp3&quality=best")" "400"
@@ -494,6 +494,11 @@ echo "== cloud AI (t/test_cloud.py, fake Google)"
 TCL=$($PY -I -B "$ROOT/t/test_cloud.py" 2>&1)
 echo "$TCL" | grep -E '(FAIL|ERROR)' | head -5
 check "test_cloud.py all passed" "$(echo "$TCL" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
+echo "== transcription by the cloud AI (t/test_cloud_stt.py, fake Google)"
+TCS=$($PY -I -B "$ROOT/t/test_cloud_stt.py" 2>&1)
+echo "$TCS" | grep -E '(FAIL|ERROR)' | head -5
+check "test_cloud_stt.py all passed" "$(echo "$TCS" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
 echo "== text to send (t/test_rewrite.py, fake AI)"
 TRW=$($PY -I -B "$ROOT/t/test_rewrite.py" 2>&1)

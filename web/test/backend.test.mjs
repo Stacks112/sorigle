@@ -158,14 +158,17 @@ const bridge = {
 };
 // 클라우드 AI 의 통신은 backend.js 의 cloud 를 그대로 꺼내 쓴다. 상대는 가짜 구글 (stub/fake_gemini.py). 페이지는 http://localhost 에서 연 것으로 친다.
 const GPORT = 47791, GOOGLE = "http://127.0.0.1:" + GPORT, KEY = "test-key-0123456789";
+const cloudHolds = { n: 0 };
 const cloudJs = (() => {
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
   const part = src.slice(src.indexOf("  var CLOUD_IDLE_MS"), src.indexOf("  // ------------------------------------------------------------------ 파이썬에 건네는 다리"));
-  return new Function("L", "SEARCH", "realFetch", "holdBusy", "log", "window", "var aiCall = null;\n" + part + "\nreturn { cloud: cloud, stop: function () { if (aiCall) aiCall.stop(); } };")(
-    createRequire(import.meta.url)(path.join(root, "web/lib.js")), new URLSearchParams("cloud_base=" + encodeURIComponent(GOOGLE)), fetch, () => () => {},
-    (...a) => calls.logs.push(a.join(" ")), { location: new URL("http://localhost/") });
+  // 받아쓰기(cloudOpen, cloudUpload, cloudClose)도 그대로. 소리는 put 으로 넣어 두고, halt 는 /api/cancel 이 하는 일
+  return new Function("L", "SEARCH", "realFetch", "holdBusy", "log", "window", "decodeBlob", "decodeErrorText", "var aiCall = null, pending = null;\n" + part +
+    "\nreturn { cloud: cloud, cloudOpen: cloudOpen, cloudUpload: cloudUpload, cloudClose: cloudClose, stop: function () { if (aiCall) aiCall.stop(); }, halt: function () { if (hearing) hearing.stop(); }, put: function (x) { pending = x; }, open: function () { return !!hearing; } };")(
+    createRequire(import.meta.url)(path.join(root, "web/lib.js")), new URLSearchParams("cloud_base=" + encodeURIComponent(GOOGLE)), fetch, () => { cloudHolds.n++; return () => { cloudHolds.n--; }; },
+    (...a) => calls.logs.push(a.join(" ")), { location: new URL("http://localhost/") }, async (blob) => { if (blob.bad) throw new Error("decode"); return blob.audio; }, () => "이 파일은 이 브라우저에서 열 수 없어요.");
 })();
-bridge.cloud = cloudJs.cloud;
+["cloud", "cloudOpen", "cloudUpload", "cloudClose"].forEach((k) => { bridge[k] = cloudJs[k]; });
 const version = W.install(bridge);
 ok(/^\d+\.\d+\.\d+$/.test(String(version)), "install returns the app version");
 W.configure(JSON.stringify({
@@ -1302,6 +1305,21 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   await knobs({ rate: 2, delay: "30s", gone: ["gemini-3.8-flash"] });
   j = await start(id, "summary");
   ok(j.status === "done" && (await writes()).length === 3, "cloud: waits for the free limit and tries again");
+
+  // 붐비던 모델은 새로 고친 뒤에도 쉬게 둔다 (기록 폴더의 파일. 키는 없다)
+  const names = async () => (await writes()).map((x) => x.path.split("/")[3].split(":")[0]).join(), rests = "/sorigul/기록/_cloud_rest.json";
+  ok(!py.FS.analyzePath(rests).exists, "cloud: no list of resting models while all is well");
+  await knobs({ busy_models: ["gemini-3.10-flash"] });
+  j = await start(id, "summary");
+  ok(j.status === "done" && await names() === "gemini-3.10-flash,gemini-3.10-flash,gemini-3.8-flash", "cloud: a busy model is left for the next one: " + await names());
+  const note = new TextDecoder().decode(py.FS.readFile(rests)), listed = Object.entries(JSON.parse(note).rest);
+  ok(listed.length === 1 && listed[0][0] === "gemini-3.10-flash" && Math.abs(listed[0][1] - Date.now() / 1000 - 600) < 60 && !note.includes(KEY), "cloud: it is noted with its time, without the key: " + note);
+  py.runPython("sorigul._cloud.update(models=None, limits={}, plain=set(), rest={})");       // 새로 고침: 파이썬의 기억은 사라지고 파일만 남는다
+  await knobs();
+  j = await start(id, "summary");
+  ok(j.status === "done" && await names() === "gemini-3.8-flash", "cloud: after a reload the busy model is not waited for again: " + await names());
+  post("/api/cloud/key", { key: KEY });
+  ok(!py.FS.analyzePath(rests).exists, "cloud: the list goes when a key is put in");
   py.runPython("sorigul.CLOUD_WAIT_SCALE = 1");
   await knobs({ rate: 9, delay: "60s" });
   req("POST", "/api/ai/start?id=" + id + "&kinds=summary&model=cloud");
@@ -1319,8 +1337,70 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   ok(/안전 기준/.test((await start(id, "summary")).error), "cloud: a blocked answer is explained");
   await knobs({ key: "other" });
   ok(/키를 받아 주지 않았어요/.test((await start(id, "summary")).error) && (await test())[0] === 400, "cloud: a refused key is explained");
+
+  // ---- 클라우드 AI로 받아쓰기: 소리는 JS 가 쥐고 조각마다 올리고, 나머지는 설치판 함수의 쌍둥이가 한다
+  const sounds = async () => (await (await fetch(GOOGLE + "/_log")).json()).files, asks = async () => (await seen()).filter((x) => x.path === "/v1beta/interactions").map((x) => JSON.parse(x.body));
+  const beeps = (sec, spans) => { const x = new Float32Array(sec * 16000); spans.forEach(([a, b]) => { for (let i = Math.round(a * 16000); i < b * 16000; i++) x[i] = 0.3 * Math.sin(i / 6); }); return x; };
+  const many = (sec) => { const out = []; for (let t = 0.5; t + 3 < sec; t += 4) out.push([t, t + 0.4], [t + 0.6, t + 1], [t + 1.2, t + 1.6], [t + 1.8, t + 2.2]); return out; };
+  const jobNow = () => req("GET", "/api/state").json.job, over = () => until(() => { const x = jobNow(); return x && ["done", "error", "cancelled"].includes(x.status) && x; }, "cloud transcription", 60000);
+  const listen = async (blob, more) => {
+    cloudJs.put({ blob, name: "가.webm" }); req("POST", "/api/reset");
+    const res = req("POST", "/api/start?name=" + encodeURIComponent("지어낸 녹음.webm") + "&lang=ko&quality=cloud&auto=none" + (more || ""), new Uint8Array([120]));
+    return res.code === 200 ? over() : res;
+  };
+  const clean = async () => (await sounds()).every((f) => f.deleted) && !cloudJs.open() && cloudHolds.n === 0;
+  await knobs();
+  const heardBefore = calls.transcribe.length;
+  j = await listen({ audio: beeps(12, [[1, 1.4], [1.6, 2], [2.2, 2.6], [2.8, 3.2], [6, 6.4]]) }, "&speakers=2");
+  let rec = req("GET", "/api/record?id=" + j.record_id).json;
+  const inFile = (rid) => JSON.parse(new TextDecoder().decode(py.FS.readFile("/sorigul/기록/" + rid + ".json")));
+  ok(j.status === "done" && rec.engine === "cloud" && rec.quality === "cloud" && rec.duration === 12 && calls.transcribe.length === heardBefore, "cloud sound: a record without the browser's own engine: " + JSON.stringify([j.status, j.error, rec.engine]));
+  ok(JSON.stringify(inFile(j.record_id).segments.map((x) => [x.start, x.end, x.text, x.gspk])) === JSON.stringify([[1, 3.2, "달빛보드 시안을 다시 그려요.", "1:spk_1"], [6, 6.4, "예산은", "1:spk_1"]]), "cloud sound: times and words: " + JSON.stringify(inFile(j.record_id).segments));
+  ok(j.spk_count === 2 && inFile(j.record_id).segments.every((x) => x.spk > 0) && !JSON.stringify(rec).includes("gspk"), "cloud sound: speakers come from this browser: " + j.spk_count);
+  let f0 = (await sounds())[0];
+  ok(f0.wav && f0.rate === 16000 && f0.channels === 1 && f0.width === 2 && f0.seconds === 12 && f0.deleted && await clean(), "cloud sound: a 16 kHz mono WAV, deleted afterwards: " + JSON.stringify(f0));
+  const log0 = await seen();
+  ok(log0.map((x) => x.method + " " + x.path.split("?")[0]).join() === "POST /upload/v1beta/files,POST /upload/v1beta/files,POST /v1beta/interactions,DELETE /v1beta/files/made-up-1", "cloud sound: the calls in order: " + log0.map((x) => x.method + " " + x.path));
+  ok(log0.every((x) => !(x.path + x.body).includes(KEY) && (x.headers["x-goog-api-key"] === (x.path.includes("upload_id=") ? undefined : KEY))) && (await asks())[0].store === false && !JSON.stringify(log0).includes("지어낸"), "cloud sound: the key only in the header, nothing kept there, no title sent");
+
+  await knobs();
+  const spans = many(1790);
+  j = await listen({ audio: beeps(1800, spans) });
+  const segs = inFile(j.record_id).segments, fs2 = await sounds();
+  ok(j.status === "done" && fs2.length === 4 && fs2.every((f) => f.seconds <= 600) && Math.abs(fs2.reduce((n, f) => n + f.seconds, 0) - 1800) < 0.01 && await clean(), "cloud sound: a long one goes in pieces: " + JSON.stringify(fs2));
+  ok(segs.reduce((n, x) => n + x.text.split(" ").length, 0) === spans.length && Math.abs(segs[segs.length - 1].end - spans[spans.length - 1][1]) < 0.07 && segs.some((x) => x.gspk.startsWith("2:")), "cloud sound: no word is lost at the cut and the times fit");
+
+  // 그만하기: 답을 기다리는 중에 멈추고, 올린 소리는 지운다
+  await knobs({ stt_hold: 8 });
+  cloudJs.put({ blob: { audio: beeps(5, [[1, 2]]) }, name: "가" }); req("POST", "/api/reset");
+  req("POST", "/api/start?name=a.webm&quality=cloud&auto=none", new Uint8Array([120]));
+  while (!(await asks()).length) await sleep(20);
+  ok(/구글의 AI가 받아쓰는 중/.test(jobNow().note), "cloud sound: says what it is doing: " + jobNow().note);
+  const t1 = Date.now(); req("POST", "/api/cancel"); cloudJs.halt();
+  ok((await over()).status === "cancelled" && Date.now() - t1 < 3000 && await clean(), "cloud sound: cancel is quick and deletes the upload");
+  // 안 되는 때들
+  await knobs({ rate: 2, busy: 1, up_busy: 1, stt_lang: true });
+  ok((await listen({ audio: beeps(5, [[1, 2]]) })).status === "done" && await clean(), "cloud sound: waits and tries again");
+  for (const [knob, say] of [[{ gone: ["gemini-3.5-transcribe"] }, /이 키로는 아직 구글의 받아쓰기를 쓸 수 없어요/], [{ day: true }, /무료 한도를 다 쓴/], [{ key: "other" }, /키를 받아 주지 않았어요/], [{ busy: 99 }, /붐벼서 받아쓰지 못했어요/], [{ up_cut: 99 }, /연결하지 못했어요/]]) {
+    await knobs(knob);
+    j = await listen({ audio: beeps(5, [[1, 2]]) });
+    ok(j.status === "error" && say.test(j.error) && !j.record_id && await clean(), "cloud sound: explained: " + j.error);
+  }
+  for (const url of ["https://evil.example/upload/v1beta/files?upload_id=x", GOOGLE + "/v1beta/files", ""]) {
+    await knobs({ up_url: url });
+    j = await listen({ audio: beeps(5, [[1, 2]]) });
+    ok(/구글의 AI로 받아쓰지 못했어요/.test(j.error) && (await seen()).length === 1 && await clean(), "cloud sound: an address that is not Google's upload place gets nothing: " + url);
+  }
+  await knobs();
+  ok(/열 수 없어요/.test((await listen({ bad: true })).error) && /말소리를 찾지 못했어요/.test((await listen({ audio: beeps(5, []) })).error) && (await seen()).length === 0 && await clean(), "cloud sound: a file that cannot be opened and a silent one send nothing");
+  post("/api/cloud/key", { key: "" });
+  ok(req("GET", "/api/state").json.engines.cloud.ready === false && (await listen({ audio: beeps(5, [[1, 2]]) })).code === 400 && (await seen()).length === 0, "cloud sound: refused without a key");
+  post("/api/cloud/key", { key: KEY }); req("POST", "/api/reset");
+  ok(req("GET", "/api/state").json.engines.cloud.ready === true && !/upload_id/.test(calls.logs.join()), "cloud sound: offered with a key; no upload address in the log");
+
   google.kill(); await sleep(200);
   ok(/연결하지 못했어요/.test((await start(id, "summary")).error), "cloud: no connection is explained");
+  ok(/연결하지 못했어요/.test((await listen({ audio: beeps(5, [[1, 2]]) })).error) && !cloudJs.open(), "cloud sound: no connection is explained"); req("POST", "/api/reset");
 
   // 키는 내보내는 것에도 일지에도 없고, 브라우저 저장소의 설정 파일 한 곳에만 있다
   const out = ["/api/state?ai=1", "/api/settings", "/api/record?id=" + id, "/api/record/export?id=" + id, "/api/record/share.html?id=" + id, "/api/record/export.md?id=" + id, "/api/records", "/api/voices"].map((u) => req("GET", u).text).join("\n");
@@ -1329,7 +1409,7 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   ok(files.join() === "_settings.json", "cloud: the key is in the settings file only: " + files.join());
   ok(post("/api/cloud/key", { key: "" }).json.cloud.has_key === false && !req("GET", "/api/state?ai=1").json.ai.choices.some((c) => c.tag === "cloud") && !new TextDecoder().decode(py.FS.readFile(dir + "_settings.json")).includes(KEY), "cloud: removing the key hides the choice");
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
-  ok(/L\.cloudBase\(window\.location, SEARCH\.get\("cloud_base"\)\) \+ path/.test(src) && /redirect: "error"/.test(src) && /name === "\/api\/cloud\/test"/.test(src) && /chat: chat,\n {4}cloud: cloud/.test(src), "cloud: backend.js sends only where lib.js allows");
+  ok(/var GOOGLE = L\.cloudBase\(window\.location, SEARCH\.get\("cloud_base"\)\);/.test(src) && src.split("realFetch(").length === 6 && /realFetch\(GOOGLE \+ path/.test(src) && /send\(GOOGLE \+ "\/upload/.test(src) && /if \(!L\.cloudUploadOk\(url, GOOGLE\)\)/.test(src) && src.split('redirect: "error"').length === 3 && /name === "\/api\/cloud\/test"/.test(src) && /chat: chat,\n {4}cloud: cloud/.test(src), "cloud: backend.js sends only where lib.js allows");
 }
 
 // ---- 다시 받아쓰기: 새 소리를 받지 않고 기록에 딸린 녹음으로, 다 받아쓴 뒤에만 기록을 바꾼다
@@ -1528,7 +1608,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       sessionStorage: o.session ? store(o.session) : undefined,
       AudioContext: class { decodeAudioData() { const sr = 16000, x = Float32Array.from({ length: sr * 3 }, (_, i) => Math.sin(i / 8) * 0.3); return Promise.resolve({ sampleRate: sr, numberOfChannels: 1, getChannelData: () => x }); } close() {} },
       localStorage: store(br.ls, true),
-      fetch: (u) => Promise.resolve(new Response(old ? (String(u).startsWith("app/") ? old.py : old.web) : readFileSync(path.join(root, String(u).startsWith("app/") ? "pkg/Sorigul/app/sorigul.py" : "web/sorigul_web.py")))),
+      fetch: (u, p) => tab.google && String(u).startsWith("https://generativelanguage.googleapis.com/") ? tab.google(String(u), p) : Promise.resolve(new Response(old ? (String(u).startsWith("app/") ? old.py : old.web) : readFileSync(path.join(root, String(u).startsWith("app/") ? "pkg/Sorigul/app/sorigul.py" : "web/sorigul_web.py")))),
       pyodideModule: { loadPyodide: async () => {
         globalThis.indexedDB = files;        // 예전 판의 backend.js 를 이 시험으로 돌려 볼 때 진짜 IDBFS 가 쓴다
         return tab.py = await loadPyodide();
@@ -1649,6 +1729,21 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
   ok(x && x.done === 1, "no locks: offered when the sign of life is old");
   ok((await b.start(x)).code === 200 && (await b.done()).status === "done" && !JSON.parse(br.ls.get("sorigul.web.docs_beat"))[RID] && (await b.docs()).length === 0, "no locks: continued to the end");
   b.kill();
+
+  // 쉬게 둔 구글 모델: 만드는 도중에 새로 고쳐도 남고, 키를 바꾸면 다른 탭에서도 지워진다
+  {
+    const NOTE = "_cloud_rest.json", key = (t, k) => t.fetch("/api/cloud/key", { method: "POST", body: JSON.stringify({ key: k }), headers: { "Content-Type": "application/json" } }), rests = (t) => t.py.runPython("import sorigul\n','.join(sorigul.cloud_rests())");
+    br = browser(); a = await open(br); await key(a, "test-key-0123456789");
+    a.py.runPython("import sorigul\nsorigul.cloud_rest('gemini-3.8-flash', 600, 'test-key-0123456789')");
+    await until(() => br.disk.has(NOTE), "resting models reach browser storage by themselves");
+    a.kill(); b = await open(br); c = await open(br);
+    ok(rests(b) === "gemini-3.8-flash" && !new TextDecoder().decode(br.disk.get(NOTE)).includes("test-key"), "resting models: known in a new tab, without the key");
+    ok((await key(b, "test-key-9876543210")).ok, "resting models: another key");
+    await until(() => !br.disk.has(NOTE), "resting models are gone from storage");
+    await c.send("GET", "/api/settings");
+    ok(rests(b) === "" && rests(c) === "", "resting models: another key starts afresh in every tab");
+    b.kill(); c.kill();
+  }
 
   // 다시 받아쓰기: 화면은 소리를 보내지 않고, backend.js 가 저장소에서 꺼내 받아쓰는 일꾼에 넘긴다
   {
@@ -1993,6 +2088,33 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         ok((await a.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200, "kept: tried again"); j = await over(a); await a.send("POST", "/api/reset"); await calm(); r = await recs(a);
         ok(j.status === "done" && r.length === 1 && /소리는 저장 공간이 모자라서 보관하지 못했어요/.test(r[0].why) && await sound(a, r[0].id) === await b64(tone(29)) && /녹음 소리를 보관하지 못했어요/.test(tell(a).storage), "kept: a sound that could not go with its record can still be saved: " + J([j.status, r, tell(a)]));
         br.sounds.refuse = null; a.web.closeNotice("storage"); a.see(false); await calm(); ok(!tell(a).storage, "kept: the notice about the sound goes when it is closed"); a.kill();
+        // 클라우드 AI로 받아쓰던 것 (구글은 여기서 흉내 낸다): 안 되면 남고, 기기 안에서 하라고 하거나 키를 지웠으면 이 브라우저의 엔진으로
+        a = await open(br, { session: S }); a.noModel = false; await a.post("/api/cloud/key", { key: "test-key-0123456789" });
+        const sent = [], G = "https://generativelanguage.googleapis.com"; let day = true;
+        a.google = async (u, p) => {
+          sent.push([p.method, u, p.headers["x-goog-api-key"], p.body && p.body.byteLength]);
+          if (u === G + "/upload/v1beta/files") return new Response("", { headers: { "x-goog-upload-url": G + "/upload/v1beta/files?upload_id=1" } });
+          if (u.includes("upload_id")) return new Response(J({ file: { name: "files/x1", uri: G + "/v1beta/files/x1", state: "ACTIVE" } }));
+          if (p.method === "DELETE") return new Response("{}");
+          return day ? new Response(J({ error: { code: 429, message: "limit: 5", details: [{ violations: [{ quotaId: "PerDay" }] }] } }), { status: 429 })
+            : new Response(J({ status: "completed", steps: [{ content: [{ text: "구글이 받아쓴 말", annotations: [{ text: "구글이", start_offset: "0.5s", end_offset: "1s", speaker: "spk_1" }] }] }] }));
+        };
+        const cloudGo = async (name) => { sent.length = 0; await a.fetch("/api/start?name=" + enc(name) + "&lang=ko&quality=cloud&auto=none&live=1", { method: "POST", body: tone(31) }); const x = await over(a); await a.send("POST", "/api/reset"); await calm(); return x; };
+        j = await cloudGo("구글 하나.webm"); r = await recs(a);
+        ok(j.status === "error" && /무료 한도/.test(j.error) && r.length === 1 && r[0].cloud === true && sent.map((x) => x[0]).join() === "POST,POST,POST,DELETE" && sent[1][2] === undefined && sent[1][3] === 44 + 3 * 32000, "kept (cloud): stays, and says it would go to Google again: " + J([j, r, sent]));
+        let n = a.heard.length; sent.length = 0;
+        ok((await a.send("POST", "/api/unfinished/resume?id=" + r[0].id + "&device=1")).code === 200, "kept (cloud): on the device when asked"); j = await over(a); await a.send("POST", "/api/reset"); await calm();
+        ok(j.status === "done" && j.quality === "cohere" && a.heard.length === n + 1 && sent.length === 0 && (await recs(a)).length === 0, "kept (cloud): with this browser's default, nothing is sent: " + J([j.quality, sent]));
+        day = false; j = await cloudGo("구글 둘.webm"); r = (await get(a, j.record_id));
+        ok(j.status === "done" && r.engine === "cloud" && /구글이 받아쓴 말/.test(r.script) && a.heard.length === n + 1 && r.has_audio, "kept (cloud): done by Google: " + J([j.status, j.error, r.script]));
+        day = true; await cloudGo("구글 셋.webm"); await a.post("/api/cloud/key", { key: "" }); r = await recs(a); sent.length = 0;
+        ok(r[0].cloud_gone === true && !r[0].cloud && (await a.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200 && (await over(a)).quality === "cohere" && sent.length === 0, "kept (cloud): without the key it goes on in this browser: " + J(r)); await a.send("POST", "/api/reset"); await calm();
+        // 받아쓰는 중에 그만하기: 통신을 끊고, 올린 소리는 지운다
+        await a.post("/api/cloud/key", { key: "test-key-0123456789" }); sent.length = 0; const fake = a.google;
+        a.google = (u, p) => u.endsWith("/interactions") ? (sent.push(["POST", u]), new Promise((_, no) => p.signal.addEventListener("abort", () => no(new Error("aborted"))))) : fake(u, p);
+        await a.fetch("/api/start?name=x.webm&lang=ko&quality=cloud&auto=none", { method: "POST", body: tone(33) }); await until(() => sent.some((x) => x[1].endsWith("/interactions")), "cloud: listening");
+        await a.send("POST", "/api/cancel"); ok((await over(a)).status === "cancelled" && sent[sent.length - 1][0] === "DELETE", "cancel (cloud): stops the call, deletes the upload: " + J(sent)); await a.send("POST", "/api/reset"); await calm(); a.kill();
+        for (const t of ["구글 하나", "구글 둘", "구글 셋"]) { const id = (await look(br, list)).records.find((x) => x.title === t).id; await look(br, async (b2) => { await b2.post("/api/record/delete?id=" + id + "&forever=1"); await calm(); }); }
         ok((await look(br, list)).records.filter((x) => /녹음$|새로 고침|파일/.test(x.title)).map((x) => x.title).sort().join() === ["파일", "둘째 녹음", "끊긴 녹음", "자리가 난 녹음"].sort().join(), "kept: each finished one is a record: " + J((await look(br, list)).records.map((x) => x.title)));
       },
     };

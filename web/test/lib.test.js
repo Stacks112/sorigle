@@ -36,9 +36,27 @@ function covers(ws, total) {
   const bad = ["https://evil.example", "http://evil.example", "http://localhost.evil.example", "http://user:pw@127.0.0.1:5000", "http://127.0.0.1@evil.example", "//evil.example", "javascript:alert(1)", "http://localhost:80\\@evil.example", "localhost", "https://127.0.0.1", null, undefined];
   check("cloud: even a local page sends only to this machine or Google", bad.every((u) => [G, "http://localhost"].includes(L.cloudBase(page("http://localhost/"), u))), bad.map((u) => L.cloudBase(page("http://localhost/"), u)));
   check("cloud: no page, no test address", L.cloudBase(null, T) === G);
-  check("cloud: only the two calls are allowed", L.cloudPathOk("/v1beta/models?pageSize=1000") && L.cloudPathOk("/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse") &&
+  check("cloud: only the known calls are allowed", L.cloudPathOk("/v1beta/models?pageSize=1000") && L.cloudPathOk("/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse") &&
     ["/v1beta/models?key=abc", "@evil.example/v1beta/models?pageSize=1000", ".evil.example/", "/v1beta/models/../files:streamGenerateContent?alt=sse", "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse&key=abc",
-      "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse\n", "/v1beta/models/other:streamGenerateContent?alt=sse"].every((p) => !L.cloudPathOk(p)));
+      "/v1beta/models/gemini-3.8-flash:streamGenerateContent?alt=sse\n", "/v1beta/models/other:streamGenerateContent?alt=sse",
+      "/v1beta/interactions?key=abc", "/v1beta/interactions/a/b", "/v1beta/interactions/../files", "/v1beta/files", "/v1beta/files/", "/v1beta/files/a?key=b", "/v1beta/files/a.b", "/upload/v1beta/files"].every((p) => !L.cloudPathOk(p)));
+  check("cloud sound: each call only with its own method", L.cloudPathOk("/v1beta/interactions", "POST") && L.cloudPathOk("/v1beta/interactions/a-1_B", "GET") && L.cloudPathOk("/v1beta/files/a-1", "GET") && L.cloudPathOk("/v1beta/files/a-1", "DELETE") &&
+    !L.cloudPathOk("/v1beta/interactions", "GET") && !L.cloudPathOk("/v1beta/files/a-1", "POST") && !L.cloudPathOk("/v1beta/interactions/a", "DELETE") && !L.cloudPathOk("/v1beta/models?pageSize=1000", "POST") && !L.cloudPathOk("/v1beta/models?pageSize=1000", "DELETE"));
+  const up = G + "/upload/v1beta/files?upload_id=abc&upload_protocol=resumable";
+  check("cloud sound: the bytes go only to Google's upload place", L.cloudUploadOk(up, G) && L.cloudUploadOk(T + "/upload/x", T) &&
+    [null, undefined, 3, "", "http" + up.slice(5), up.replace("googleapis.com", "googleapis.com.evil.example"), up.replace("https://", "https://a@"), up.replace("/upload/", "/v1beta/"), up.replace(".com/", ".com:444/"),
+      "https://evil.example/upload/v1beta/files", "//evil.example/upload/", "/upload/v1beta/files", up + " x", up + "\n", T + "/upload/x"].every((u) => !L.cloudUploadOk(u, G)));
+  check("cloud sound: a remembered choice counts only with a key, and is never the default", L.pickQuality({ quality: "cloud" }, { ok: true }, true) === "cloud" && L.pickQuality({ quality: "cloud", qset: L.QUALITY_SET }, { ok: true }, false) === "cohere" &&
+    L.pickQuality({ quality: "cloud", qset: L.QUALITY_SET }, { ok: false }) === "accurate" && L.pickQuality({}, { ok: true }, true) === "cohere" && L.pickQuality({ quality: "fast", qset: L.QUALITY_SET }, { ok: true }, true) === "fast");
+  const q = "name=quality%3Dcloud&lang=ko&quality=cloud&live=1";
+  check("cloud sound: a kept question can be turned to the device", L.byCloud(q) && L.byCloud("quality=cloud") && !L.byCloud("quality=clouds") && !L.byCloud("name=quality%3Dcloud") && !L.byCloud("") && L.onDevice(q, "cohere") === "name=quality%3Dcloud&lang=ko&quality=cohere&live=1" && L.onDevice("quality=fast", "cohere") === "quality=fast");
+  const x = Float32Array.from({ length: 16000 * 2 + 700 }, (_, i) => i < 16000 ? 0 : 0.5 * Math.sin(i / 5)); x[0] = 3; x[1] = -3;
+  const pcm = L.toPcm16(x), lev = L.soundLevels(x, 16000), wav = L.wavPiece(pcm, 16000, 32000, 16000), d = new DataView(wav.buffer);
+  check("cloud sound: 16-bit samples, clipped", pcm[0] === 32767 && pcm[1] === -32767 && pcm[2] === 0 && Math.abs(pcm[16100] - x[16100] * 32767) < 1);
+  check("cloud sound: loudness every 0.1 s", lev.length === 20 && lev[5] === 0 && Math.abs(lev[15] - 0.3536) < 0.01 && Math.abs(lev[0] - Math.sqrt(18 / 1600)) < 0.001, lev);
+  check("cloud sound: a WAV of the piece", wav.length === 44 + 32000 && String.fromCharCode(...wav.slice(0, 4), ...wav.slice(8, 16), ...wav.slice(36, 40)) === "RIFFWAVEfmt data" && d.getUint32(4, true) === 36 + 32000 && d.getUint16(20, true) === 1 && d.getUint16(22, true) === 1 &&
+    d.getUint32(24, true) === 16000 && d.getUint32(28, true) === 32000 && d.getUint16(32, true) === 2 && d.getUint16(34, true) === 16 && d.getUint32(40, true) === 32000 && d.getInt16(44 + 200, true) === pcm[16100]);
+  check("cloud sound: a piece past the end is shorter", L.wavPiece(pcm, 32000, 99999, 16000).length === 44 + 700 * 2 && L.wavPiece(pcm, 99999, 5, 16000).length === 44);
   const got = [], feed = L.lineFeed((l) => got.push(l));
   ["da", "ta: {\"a\":", "1}\r", "\n\r\nda", "ta: 둘\n\n: 숨\ndata: 끝"].forEach((x) => feed.push(x));
   check("cloud: lines cut anywhere come out whole", got.join("|") === 'data: {"a":1}|data: 둘|: 숨', got);

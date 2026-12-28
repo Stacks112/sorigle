@@ -62,8 +62,10 @@
    * 기억해 둔 선택(opts = {quality, qset})과 기기를 보고 고를 엔진.
    * 기본이 Cohere 로 바뀌기 전에 저장된 선택(qset 이 없음)은 그래픽 가속이 있는 기기에서 한 번 새 기본으로 바꿉니다.
    * 그 뒤에 직접 고른 값(qset 이 QUALITY_SET)은 그대로 따릅니다.
+   * 클라우드 AI(녹음의 소리를 구글로 보냄)는 직접 고른 것을 기억해 둔 때이고 지금 키가 있을 때(cloud)만입니다. 기본이 되는 일은 없습니다.
    */
-  function pickQuality(opts, gpu) {
+  function pickQuality(opts, gpu, cloud) {
+    if (cloud === true && opts && opts.quality === "cloud") return "cloud";
     var q = opts && opts.quality, known = q === "fast" || q === "accurate" || q === "cohere";
     if (known && (opts.qset === QUALITY_SET || !(gpu && gpu.ok))) return q;
     return defaultQuality(gpu);
@@ -1057,6 +1059,10 @@
     var rest = String(q || "").split("&").filter(function (x) { return x && x.indexOf("folder=") !== 0; });
     return rest.concat(name ? ["folder=" + encodeURIComponent(name)] : []).join("&");
   }
+  /** 받아쓰기를 시작할 때의 물음이 클라우드 AI로 받아쓰라는 것인지 (소리가 구글로 나갑니다). */
+  function byCloud(q) { return /(?:^|&)quality=cloud(?:&|$)/.test(String(q || "")); }
+  /** 그 물음을 기기 안의 방식(quality)으로 바꾼 것. 다른 칸은 글자 그대로 둔다. */
+  function onDevice(q, quality) { return String(q || "").replace(/(^|&)quality=cloud(?=&|$)/, "$1quality=" + quality); }
   function resumePlan(o) {
     o = o || {};
     if (!o.slept) return null;
@@ -1571,9 +1577,42 @@
     } catch (e) { /* 주소가 아니면 무시 */ }
     return CLOUD_HOST;
   }
-  // 부르는 주소는 모델 목록과 글 만들기 두 가지뿐입니다
-  function cloudPathOk(path) {
-    return path === "/v1beta/models?pageSize=1000" || /^\/v1beta\/models\/gemini-[a-z0-9.\-]{1,80}:streamGenerateContent\?alt=sse$/.test(String(path));
+  // 부르는 주소는 이것들뿐입니다: 모델 목록, 글 만들기, 받아쓰기(부탁하고 다시 묻기), 올린 소리(상태 보기와 지우기). 소리를 올리는 주소는 cloudUploadOk
+  var CLOUD_PATHS = [
+    ["GET", /^\/v1beta\/models\?pageSize=1000$/], ["POST", /^\/v1beta\/models\/gemini-[a-z0-9.\-]{1,80}:streamGenerateContent\?alt=sse$/],
+    ["POST", /^\/v1beta\/interactions$/], ["GET", /^\/v1beta\/interactions\/[A-Za-z0-9_\-]{1,200}$/],
+    ["GET", /^\/v1beta\/files\/[A-Za-z0-9_\-]{1,100}$/], ["DELETE", /^\/v1beta\/files\/[A-Za-z0-9_\-]{1,100}$/]
+  ];
+  function cloudPathOk(path, method) {
+    return CLOUD_PATHS.some(function (x) { return (method === undefined || x[0] === method) && x[1].test(String(path)); });
+  }
+  // 구글이 알려 준 올릴 주소가 정말 구글의 올리는 곳인지. 아니면 소리도 키도 보내지 않습니다 (설치판의 cloud_upload_ok 와 같은 규칙)
+  function cloudUploadOk(url, base) {
+    return typeof url === "string" && url.indexOf(base + "/upload/") === 0 && /^[\x21-\x7e]{1,4000}$/.test(url);
+  }
+  // 클라우드 AI로 받아쓸 소리: 0.1초마다의 크기(자를 자리를 파이썬이 고름), 16비트로 바꾸기, 한 조각을 WAV 파일로
+  function soundLevels(audio, sampleRate) {
+    var hop = Math.round(sampleRate / 10), n = Math.floor(audio.length / hop), out = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var sum = 0;
+      for (var j = i * hop, end = j + hop; j < end; j++) sum += audio[j] * audio[j];
+      out[i] = Math.round(Math.sqrt(sum / hop) * 1e5) / 1e5;
+    }
+    return out;
+  }
+  function toPcm16(audio) {
+    var out = new Int16Array(audio.length);
+    for (var i = 0; i < out.length; i++) { var v = audio[i]; out[i] = v >= 1 ? 32767 : v <= -1 ? -32767 : v * 32767; }
+    return out;
+  }
+  function wavPiece(pcm, from, to, sampleRate) {
+    from = Math.max(0, Math.min(from, pcm.length)); to = Math.max(from, Math.min(to, pcm.length));
+    var size = (to - from) * 2, out = new Uint8Array(44 + size), d = new DataView(out.buffer);
+    [[0, "RIFF"], [8, "WAVEfmt "], [36, "data"]].forEach(function (x) { for (var i = 0; i < x[1].length; i++) out[x[0] + i] = x[1].charCodeAt(i); });
+    d.setUint32(4, 36 + size, true); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+    d.setUint32(24, sampleRate, true); d.setUint32(28, sampleRate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); d.setUint32(40, size, true);
+    new Int16Array(out.buffer, 44).set(pcm.subarray(from, to));
+    return out;
   }
   // 흘러오는 글을 줄로 나눕니다. 한 줄이 두 덩어리로 잘려 와도 다 온 뒤에 넘깁니다.
   function lineFeed(onLine) {
@@ -1589,7 +1628,8 @@
   }
 
   return {
-    CLOUD_HOST: CLOUD_HOST, cloudBase: cloudBase, cloudPathOk: cloudPathOk, lineFeed: lineFeed,
+    CLOUD_HOST: CLOUD_HOST, cloudBase: cloudBase, cloudPathOk: cloudPathOk, cloudUploadOk: cloudUploadOk, lineFeed: lineFeed,
+    soundLevels: soundLevels, toPcm16: toPcm16, wavPiece: wavPiece,
     TJS_VERSION: TJS_VERSION, TJS_URL: TJS_URL, SAMPLE_RATE: SAMPLE_RATE, LEVELS: LEVELS, LEVEL_KEYS: LEVEL_KEYS,
     levelPlan: levelPlan, sizeText: sizeText, QUALITY_SET: QUALITY_SET, defaultQuality: defaultQuality, pickQuality: pickQuality,
     wordsToChunks: wordsToChunks, splitSentences: splitSentences, isUnsupportedModelError: isUnsupportedModelError,
@@ -1612,7 +1652,7 @@
     fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
     RESCUE: RESCUE, liftQuiet: liftQuiet,
-    RESUME: RESUME, SUMMARY_FORMS: SUMMARY_FORMS, knownForm: knownForm, againOf: againOf, folderIn: folderIn, withFolder: withFolder, resumePlan: resumePlan, missingDocs: missingDocs,
+    RESUME: RESUME, SUMMARY_FORMS: SUMMARY_FORMS, knownForm: knownForm, againOf: againOf, folderIn: folderIn, withFolder: withFolder, byCloud: byCloud, onDevice: onDevice, resumePlan: resumePlan, missingDocs: missingDocs,
     DOCS_JOB: DOCS_JOB, docsHeldIn: docsHeldIn, docsOffer: docsOffer,
     SLOT_LOCK: SLOT_LOCK, lockHeld: lockHeld, slotOf: slotOf, slotOver: slotOver, isRecordFile: isRecordFile, sameMark: sameMark, fileStep: fileStep, filePlan: filePlan, filesDirty: filesDirty,
     legacyStep: legacyStep, soundOver: soundOver, unitOf: unitOf, dirtyUnits: dirtyUnits, quickHash: quickHash, oldMark: oldMark, roomFor: roomFor, SOUND_SPARE: SOUND_SPARE,

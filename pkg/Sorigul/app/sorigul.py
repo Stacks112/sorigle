@@ -5,7 +5,7 @@
 음성 인식은 공개 모델(Whisper)을 faster-whisper 로 돌립니다.
 요약·회의록·할 일은 이 컴퓨터에 설치한 무료 AI 프로그램(Ollama)에게 시킵니다.
 녹음 파일은 밖으로 나가지 않습니다. 글도 나가지 않습니다. 다만 사용자가 본인의 구글 키를 넣고
-'클라우드 AI'를 직접 고른 때에는 받아쓴 글을 구글(Gemini)로 보냅니다 (1.7.0, cloud_chat).
+'클라우드 AI'를 직접 고른 때에는 받아쓴 글을, 받아쓰는 방식으로 고른 때에는 녹음의 소리를 구글(Gemini)로 보냅니다 (1.7.0, cloud_chat, cloud_stt).
 """
 import array
 import collections
@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -569,7 +570,13 @@ def cohere_installed():
 
 
 def engines_view():
-    return {"cohere": {"installed": cohere_installed()}}
+    # cloud: 구글의 키를 넣어 두어 '클라우드 AI로 받아쓰기'를 고를 수 있는가 (cloud_stt)
+    return {"cohere": {"installed": cohere_installed()}, "cloud": {"ready": bool(cloud_key())}}
+
+
+def engine_of(quality):
+    """그 방식으로 받아쓰는 엔진의 이름: "whisper", "cohere", "cloud". 모르는 방식이면 ""."""
+    return CLOUD if quality == CLOUD else MODELS.get(quality, {}).get("engine", "")
 
 
 def engine_langs(quality):
@@ -580,8 +587,9 @@ def engine_langs(quality):
 
 
 def fit_engine(lang, quality):
-    """고른 방식이 그 말을 받아쓰지 못하면 받아쓸 수 있는 방식으로 바꾼다. (방식, 까닭 한 줄. 바꾸지 않았으면 "")"""
-    if lang in engine_langs(quality):
+    """고른 방식이 그 말을 받아쓰지 못하면 받아쓸 수 있는 방식으로 바꾼다. (방식, 까닭 한 줄. 바꾸지 않았으면 "")
+    바꿔 가는 곳은 늘 기기 안의 방식이다. 소리를 구글로 보내는 방식(cloud)으로 저절로 바꾸지 않는다."""
+    if quality == CLOUD or lang in engine_langs(quality):
         return quality, ""
     other = next(q for q in ("accurate", "cohere", "fast") if lang in engine_langs(q))
     why = "말하는 언어를 스스로 알아내지 못해서" if lang == "auto" else LANG_NAMES[lang] + "를 알아듣지 못해서"
@@ -1120,6 +1128,8 @@ class Job:
         self.asked = {}           # /api/start 로 받은 선택지 (다시 받아쓸 때 그대로 쓴다)
         self.again = again        # 이미 있는 기록을 다시 받아쓰는 일이면 그 기록의 id. 이때 path 는 기록이 보관한 녹음이라 지우거나 옮기지 않는다
         self.engine_note = engine_note      # 고른 방식이 그 말을 받아쓰지 못해 다른 방식으로 바꾼 까닭 (화면에 한 줄로)
+        self.note = ""            # 클라우드 AI로 받아쓸 때: 지금 하는 일 (몇 번째 조각을 올리는 중, 무료 한도 때문에 기다리는 중 등)
+        self.conn = None          # 클라우드 AI로 받아쓸 때: 지금 구글과 이어진 연결 (stop 이 끊는다)
         self.marks = list(marks or [])  # 녹음하면서 책갈피를 꽂은 때(초). 기록을 만들 때 그때의 문단에 맞춘다
         self.refs_token = refs    # 맡아 둔 참고 자료의 번호 (stage_refs). 일이 끝나면 치운다
         self.refs = load_staged(refs)       # 새 기록에 넣을 참고 자료
@@ -1172,6 +1182,9 @@ class Job:
     def active(self):
         return self.status not in ("done", "error", "cancelled")
 
+    def stop(self):
+        AiJob.stop(self)          # 표시를 하고, 구글의 답을 기다리는 중이면 그 연결도 끊어 바로 멈춘다
+
     def snapshot(self, since=0):
         with self.lock:
             now = time.time()
@@ -1185,14 +1198,14 @@ class Job:
                 "elapsed": round(elapsed, 1), "eta": None if eta is None else round(eta),
                 "error": self.error, "result_file": self.result_file, "record_id": self.record_id,
                 "dl_done": self.dl_done, "dl_total": self.dl_total,
-                "n_segments": len(self.segments), "segments": self.segments[since:],
+                "n_segments": len(self.segments), "segments": [{k: v for k, v in s.items() if k != "gspk"} for s in self.segments[since:]],
                 "quality": self.quality, "lang": self.lang,
                 "folder": self.folder, "vocab": bool(self.vocab), "auto": self.auto,
                 "auto_started": self.auto_started, "form": self.form,
                 "speakers": self.speakers, "spk_progress": round(self.spk_progress, 3),
                 "spk_count": self.spk_count, "spk_error": self.spk_error,
                 "terms": len(self.terms), "level": bool(self.level),
-                "again": self.again, "engine_note": self.engine_note, "kept": self.kept,
+                "again": self.again, "engine_note": self.engine_note, "note": self.note, "kept": self.kept,
             }
             if FAKE:
                 view["hotwords"] = self.hotwords
@@ -1371,6 +1384,12 @@ def drop_work_file(name):
         pass
 
 
+def unfinished_cloud(x):
+    """클라우드 AI로 받아쓰던 것이면 화면이 먼저 알려야 한다: cloud 는 이어서 하면 소리가 다시 구글로 나간다는 뜻,
+    cloud_gone 은 그사이 키를 지워서 기기 안의 방식으로 받아쓴다는 뜻."""
+    return {} if x["q"].get("quality") != CLOUD else {"cloud": True} if cloud_key() else {"cloud_gone": True}
+
+
 def unfinished_view():
     """화면에 보낼 모양. 지금(또는 막 끝난) 일은 끊긴 것이 아니므로 뺀다."""
     cur = _current
@@ -1378,7 +1397,7 @@ def unfinished_view():
     for x in load_unfinished():
         if cur is not None and x["id"] == cur.id or "why" in x:
             continue
-        item = {"id": x["id"], "name": x["name"], "created": x["created"]}
+        item = dict({"id": x["id"], "name": x["name"], "created": x["created"]}, **unfinished_cloud(x))
         if x["q"].get("again"):         # 이미 있는 기록을 다시 받아쓰던 일: 그 기록의 제목으로 보인다
             item.update(again=x["q"]["again"], name=load_record(x["q"]["again"]).get("title") or x["name"])
         out.append(item)
@@ -1388,7 +1407,8 @@ def unfinished_view():
 # ----------------------------------------------------------------------------
 def failed_view():
     """받아쓰지 못한 녹음 (keep_failed). 화면이 다시 받아쓰기, 저장, 버리기를 보인다."""
-    return [{"id": x["id"], "name": x["name"], "created": x["created"], "why": str(x["why"])} for x in load_unfinished() if "why" in x][:1]
+    return [dict({"id": x["id"], "name": x["name"], "created": x["created"], "why": str(x["why"])}, **unfinished_cloud(x))
+            for x in load_unfinished() if "why" in x][:1]
 
 
 # 끝내지 못한 글 만들기 (요약·회의록·할 일): 위와 같은 방법으로 기록/_unfinished_docs.json 에 적어 둔다. 웹판도 함께 쓴다.
@@ -1509,8 +1529,9 @@ def job_failed(job, status, error=""):
 
 
 def run_job(job):
+    engine = engine_of(job.quality)
     try:
-        model = ensure_model(job, job.quality)
+        model = None if engine == CLOUD else ensure_model(job, job.quality)     # 클라우드 AI로 받아쓸 때는 이 기기에서 돌릴 모델이 없다
         if job.cancel.is_set():
             raise Cancelled()
 
@@ -1531,7 +1552,7 @@ def run_job(job):
         heard = audio       # 받아쓰기 모델에 들려줄 소리 (말한 사람 나누기는 원래 소리로 한다)
         if job.level:
             # Cohere 는 웹판처럼 말소리 찾기로, Whisper 는 소리 크기로 말이 있는 조각을 가린다
-            by_vad = MODELS[job.quality]["engine"] == "cohere"
+            by_vad = engine == "cohere"
             try:
                 t0 = time.time()
                 heard, job.level_n = lift_audio(audio, detect_speech if by_vad else energy_speech, rescue=by_vad, cancel=job.cancel)
@@ -1541,7 +1562,10 @@ def run_job(job):
             except Exception:
                 heard = audio
                 log("lifting failed, using the sound as it is:", traceback.format_exc())
-        if MODELS[job.quality]["engine"] == "cohere":
+        if engine == CLOUD:
+            cloud_stt(job, CloudSound(heard))       # 조각마다 job.segments 에 넣는다. 잘못되면 UserError
+            segments = ()
+        elif engine == "cohere":
             # 시험용 엔진: 말소리 찾기와 30초 창 나누기는 엔진 안에서 한다. 단어장(hotwords)은 없다.
             def on_progress(p):
                 with job.lock:
@@ -1774,7 +1798,7 @@ def keep_audio(job, rid):
 def heard(job):
     """받아쓴 결과로 기록에 적는 칸들 (새 기록과 다시 받아쓰기가 함께 쓴다)."""
     v = {"duration": round(job.duration, 1), "lang": job.lang, "quality": job.quality,
-         "engine": MODELS.get(job.quality, {}).get("engine", ""),
+         "engine": engine_of(job.quality),
          "segments": list(job.segments), "script": to_text(job.segments, timestamps=True)}
     if job.level_n is not None:
         v["level"], v["level_n"] = True, job.level_n        # 작은 소리 키우기를 켰고, 그만큼의 조각을 키웠다
@@ -3761,7 +3785,8 @@ def start_ollama():
 # ----------------------------------------------------------------------------
 # 클라우드 AI (1.7.0, 선택): 사용자가 직접 만든 구글 Gemini 의 무료 키로 구글의 큰 AI를 쓴다
 #   기본은 늘 이 기기 안의 AI다. 받아쓴 글이 구글 서버로 나가므로, 요청이 model=cloud 라고 분명히 말하거나
-#   사용자가 '클라우드 AI를 기본으로 쓰기'(cloud_default, 기본은 꺼짐)를 켠 때에만 쓴다. 받아쓰기는 언제나 기기 안에서 한다.
+#   사용자가 '클라우드 AI를 기본으로 쓰기'(cloud_default, 기본은 꺼짐)를 켠 때에만 쓴다. 받아쓰기도 기기 안에서 하고,
+#   받아쓰는 방식으로 '클라우드 AI'(quality=cloud)를 고른 때에만 녹음의 소리를 보낸다 (아래 cloud_stt). cloud_default 와는 상관없다.
 #   키는 설정 파일의 cloud_key 한 칸에만 있다. 화면·내보내기·일지에 넣지 않고(cloud_view, mask_secrets),
 #   주소가 아니라 머리말(x-goog-api-key)로만 보낸다.
 #   웹판은 cloud_chat 등의 쌍둥이를 만들어 쓰고, 통신(cloud_call)과 기다리기(cloud_wait)만 바꿔 끼운다 (sorigul_web.py).
@@ -3780,10 +3805,13 @@ CLOUD_THINK = "low"         # 글 정리는 깊이 생각할 일이 아니다. �
 CLOUD_BUSY_SEC = 6.0        # 붐빈다는 답에 같은 모델로 한 번 더 해 보기 전에 쉬는 시간
 CLOUD_REST = 600            # 붐비거나 답이 늦었던 모델은 이만큼(초) 쉬게 둔다
 CLOUD_DAY_REST = 6 * 3600   # 하루 한도를 다 쓴 모델은 이만큼
+CLOUD_GONE_REST = 24 * 3600     # 이 키로는 못 쓴다고 한 모델은 이만큼. 나중에 쓸 수 있게 될 수도 있어 끝없이 두지는 않는다
+CLOUD_REST_PATH = RUNTIME_DIR / "cloud_rest.json"    # 쉬게 둔 모델 {"rest": {이름: 언제까지}}. 다시 켜도 느린 모델부터 기다리지 않게. 키는 적지 않는다
 CLOUD_FIRST_MAX = 150.0     # 글이 길수록 첫 글자가 늦게 나온다: 2,000자에 1초씩 더 기다리되 이만큼까지만
 CLOUD_WAITS = 6             # 무료 한도 때문에 기다렸다 다시 하는 횟수
 CLOUD_WAIT_SEC = 20.0       # 얼마나 기다릴지 알려 주지 않았을 때
 CLOUD_WAIT_MAX = 65.0
+CLOUD_DAY_WAIT = 900.0      # 이보다 오래 기다리라고 하면 잠깐의 한도가 아니라 하루 한도로 본다
 CLOUD_TIMEOUT = 300         # 답이 이만큼(초) 끊기면 그만둔다. 긴 글은 첫 글자가 나올 때까지 오래 걸린다
 CLOUD_KEY_RE = re.compile(r"^[A-Za-z0-9._\-]{8,300}\Z")
 CLOUD_ID_RE = re.compile(r"^gemini-[a-z0-9.\-]{1,80}\Z")
@@ -3812,7 +3840,7 @@ CLOUD_WAIT_NOTE = "구글의 무료 한도 때문에 잠깐 기다리는 중이�
 CLOUD_BUSY_NOTE = "구글의 AI가 붐벼서 잠깐 기다리는 중이에요."
 CLOUD_SWAP_NOTE = "구글의 AI가 붐벼서 다른 모델로 다시 하는 중이에요."
 
-# 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 생각의 깊이를 못 정하는 모델, 쉬게 둔 모델(언제까지. 못 쓰는 모델은 끝없이)
+# 이번에 켜 둔 동안만: 모델 목록, 답의 길이 한도, 생각의 깊이를 못 정하는 모델, 파일(CLOUD_REST_PATH)에 적지 못한 쉬게 둔 모델
 _cloud = {"models": None, "limits": {}, "plain": set(), "rest": {}}
 
 
@@ -3859,7 +3887,42 @@ def save_cloud_key(key):
 
 
 def cloud_forget():
-    _cloud.update(models=None, limits={}, plain=set(), rest={})
+    """키가 바뀌면 모델에 대해 알던 것을 모두 잊는다: 키마다 쓸 수 있는 모델과 남은 한도가 다르다."""
+    with _settings_lock:
+        _cloud.update(models=None, limits={}, plain=set(), rest={})
+        try:
+            file_retry(os.remove, CLOUD_REST_PATH)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log("cloud rest file not removed:", type(e).__name__, e)
+
+
+def cloud_rests():
+    """쉬게 둔 모델 {이름: 언제까지}. 때가 지난 것과 이상한 것은 뺀다. 파일이 없거나 망가졌으면 쉬는 모델이 없는 것으로 친다."""
+    rest, now = {}, time.time()
+    try:
+        with open(CLOUD_REST_PATH, "r", encoding="utf-8") as f:
+            rest.update(json.load(f)["rest"])
+    except Exception:
+        pass
+    rest.update(_cloud["rest"])
+    return {m: t for m, t in rest.items() if CLOUD_ID_RE.match(str(m)) and isinstance(t, (int, float)) and now < t <= now + CLOUD_GONE_REST}
+
+
+def cloud_rest(model, sec, key):
+    """이 모델을 sec 초 동안 쉬게 둔다: 그동안은 다른 모델부터 해 본다. 묻는 사이에 키가 바뀌었으면(key 는 물을 때의 키) 적지 않는다."""
+    with _settings_lock:
+        if key != cloud_key():
+            return
+        rest = dict(cloud_rests(), **{model: int(time.time() + sec)})
+        try:
+            write_json(CLOUD_REST_PATH, {"rest": rest})
+            _cloud["rest"] = {}
+        except Exception as e:      # 적지 못하면 이번에 켜 둔 동안만 기억한다
+            log("cloud rest save failed:", type(e).__name__, e)
+            _cloud["rest"] = rest
+    part_saved()        # 웹판: 만드는 중에 새로 고쳐도 남게 바로 브라우저 저장소로
 
 
 def cloud_default(d=None):
@@ -3982,7 +4045,10 @@ def cloud_why(status, data):
         if re.search(r"limit:\s*0(?![\d.])", low) or re.search(r"free[ _-]?tier[^.]{0,40}not (?:available|supported)", low):
             return "zero"
         quota = " ".join(str(v.get("quotaId") or "") for x in details for v in (x.get("violations") or []) if isinstance(v, dict))
-        return "day" if "PerDay" in quota else "rate"
+        # 하루 한도는 표시(quotaId) 없이 글로만 알려 줄 때도 있다: "… 25 requests per day … Please retry in 17h30m45s"
+        waits = [float(m.group(1)) for x in details for m in [re.match(r"^(\d+(?:\.\d+)?)s$", str(x.get("retryDelay") or ""))] if m]
+        long_wait = any(w > CLOUD_DAY_WAIT for w in waits) or bool(re.search(r"retry in \d+h", low))
+        return "day" if "PerDay" in quota or re.search(r"per[ _-]?day|daily", low) or long_wait else "rate"
     return "busy" if status in (500, 502, 503, 504) else "other"
 
 
@@ -4007,18 +4073,19 @@ def cloud_wait(job, sec):
         raise Cancelled()
 
 
-def cloud_call(job, method, path, payload=None, on_line=None, first=None):
+def cloud_call(job, method, path, payload=None, on_line=None, first=None, idle=None, key=None, heads=None, back=None):
     """구글에 한 번 묻는다: (상태 코드, 답). on_line 을 주면 잘 된 답은 줄마다 넘기고 {} 를 돌려준다.
     연결이 안 되면 UserError. job 이 있으면 그만하기로 바로 끊는다.
-    first(초)를 주면 그 안에 답이 시작되지 않을 때 (0, {"slow": True}) 를 돌려준다."""
-    key = cloud_key()
+    first(초)를 주면 그 안에 답이 시작되지 않을 때 (0, {"slow": True}) 를 돌려준다. idle: 끊긴 것으로 치는 시간(초)을 따로 정한다.
+    key: 지금 넣어 둔 키 대신 쓸 키(일을 시작할 때의 것). heads: 더 보낼 머리말, back: 답의 머리말을 담아 줄 dict."""
+    key = key or cloud_key()
     if not key:
         raise UserError(CLOUD_NO_KEY)
     u = urllib.parse.urlsplit(cloud_base())
     make = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
     conn = make(u.hostname, u.port, timeout=20)
     began = False
-    usual = CLOUD_TIMEOUT if job is not None else 30
+    usual = idle or (CLOUD_TIMEOUT if job is not None else 30)
     try:
         conn.connect()
         conn.sock.settimeout(first or usual)
@@ -4026,13 +4093,15 @@ def cloud_call(job, method, path, payload=None, on_line=None, first=None):
             job.conn = types.SimpleNamespace(sock=conn.sock)    # AiJob.stop 이 이 소켓을 닫아 기다리는 읽기를 깨운다
             if job.cancel.is_set():
                 raise Cancelled()
-        headers = {"x-goog-api-key": key}
+        headers = dict(heads or {}, **{"x-goog-api-key": key})
         body = None
         if payload is not None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             headers["Content-Type"] = "application/json"
         conn.request(method, path, body=body, headers=headers)
         resp = conn.getresponse()
+        if back is not None:
+            back.update((k.lower(), v) for k, v in resp.getheaders())
         if resp.status == 200 and on_line is not None:
             while True:
                 line = resp.readline()
@@ -4104,7 +4173,7 @@ def cloud_candidates(job):
                 raise
     fixed = cloud_view()["model"]
     ids = ["" if fixed == "auto" else fixed] + cloud_order(_cloud["models"] or [CLOUD_MODEL_FALLBACK])
-    ids, now, rest = list(dict.fromkeys(x for x in ids if x)), time.time(), _cloud["rest"]
+    ids, now, rest = list(dict.fromkeys(x for x in ids if x)), time.time(), cloud_rests()
     ready = [x for x in ids if rest.get(x, 0) <= now]
     return (ready + sorted((x for x in ids if x not in ready), key=lambda x: rest[x]))[:CLOUD_TRIES]
 
@@ -4144,6 +4213,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
         if think:
             gen["thinkingConfig"] = {"thinkingLevel": CLOUD_THINK}
         got.update(text=[], finish="", blocked=False, error=None)
+        key = cloud_key()
         status, data = cloud_call(job, "POST", "/v1beta/models/%s:streamGenerateContent?alt=sse" % model, {
             "system_instruction": {"parts": [{"text": system}]}, "contents": contents, "generationConfig": gen}, on_line, first=first)
         job.set(note="")
@@ -4162,7 +4232,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                 _cloud["plain"].add(model)
                 continue
             if why in ("next", "zero", "day"):      # 무료 한도는 모델마다 따로다
-                _cloud["rest"][model] = time.time() + CLOUD_DAY_REST if why == "day" else float("inf")
+                cloud_rest(model, CLOUD_DAY_REST if why == "day" else CLOUD_GONE_REST, key)
                 tried += 1
                 if tried >= len(models):
                     raise UserError(CLOUD_QUOTA if why == "day" else CLOUD_NO_MODEL)
@@ -4178,7 +4248,7 @@ def cloud_chat(job, prompt, max_tokens, live=True, turns=()):
                     job.set(note="")
                 continue
             if why in ("busy", "slow"):         # 계속 붐비거나 답이 시작되지 않는다: 다음 모델로
-                _cloud["rest"][model] = time.time() + CLOUD_REST
+                cloud_rest(model, CLOUD_REST, key)
                 tried, busy = tried + 1, 0
                 if tried >= len(models):
                     raise UserError(CLOUD_BUSY)
@@ -4225,6 +4295,545 @@ def cloud_test():
         return 200, {"ok": True, "model": ids[0] if view["model"] == "auto" else view["model"], "cloud": view}
     except UserError as e:
         return 400, {"error": str(e)}
+
+
+# ----------------------------------------------------------------------------
+# 클라우드 AI로 받아쓰기 (1.7.0, 선택): 받아쓰는 방식으로 '클라우드 AI'(quality=cloud)를 고른 때에만, 녹음의 소리를 구글의 받아쓰기 모델에 보낸다.
+#   키가 없으면 고를 수 없고(/api/start 가 400), 기본이 되거나 다른 방식에서 저절로 바뀌어 오지 않는다 (fit_engine).
+#   소리는 조각(cloud_cuts)마다 올리고(cloud_put), 받아쓰게 하고(cloud_hear), 곧바로 지운다(cloud_drop: 멈추거나 잘못된 때에도).
+#   답의 낱말 시각으로 다른 엔진과 같은 모양의 조각을 만든다(cloud_segments). 말한 사람의 번호는 다른 엔진처럼 이 기기에서 나눈 것을 쓰고,
+#   구글이 붙인 사람 표시는 조각의 "gspk"("<보낸 차례, 1부터>:<표시>")에 적어만 둔다: 화면·내보내기에 넣지 않는다 (Job.snapshot, record_file).
+#   웹판은 cloud_stt, cloud_stt_piece, cloud_put, cloud_hear, cloud_drop 의 쌍둥이를 만들어 쓰고, 소리를 올리는 cloud_upload 만 JS 로 바꿔 끼운다.
+#   그래서 이 다섯 함수에서는 통신과 기다리기를 cloud_call(job, … / cloud_wait(job, … 꼴로만 부른다. cloud_stt 는 numpy 도 쓰지 않는다.
+# ----------------------------------------------------------------------------
+CLOUD_STT_MODEL = "gemini-3.5-transcribe"
+CLOUD_STT_PIECE = 600       # 한 번에 보내는 소리의 길이(초). 구글은 낱말 시각을 달라고 하면 30분까지 받지만, 실제로는 20분쯤부터 낱말 시각이 끊기고 없는 말을 지어냈다
+CLOUD_STT_TAIL = 30         # 조각의 끝에서 이만큼(초) 넘게 받아쓴 말이 없는데
+CLOUD_STT_TAIL_LOUD = 8     # 거기에 소리가 이만큼(초)은 있으면, 그 뒷부분만 한 번 더 받아쓰게 한다
+CLOUD_STT_THIN = 0.3        # 소리가 있는 시간에 견준 글의 양이 다른 조각들(가운뎃값)의 이만큼도 안 되는 조각은
+CLOUD_STT_THIN_LOUD = 60    # 소리가 이만큼(초)은 있을 때, 둘로 나눠 한 번 더 받아쓰게 한다 (진짜 구글이 10분 조각 하나를 거의 비워서 돌려준 일이 있다)
+CLOUD_STT_THIN_MAX = 4      # 녹음 하나에서 그렇게 다시 하는 횟수
+CLOUD_STT_THIN_SPAN = 120   # 나눈 반쪽이 이보다(초) 짧으면 더 나누지 않는다
+CLOUD_STT_AGAIN = "글이 적게 나온 곳을 다시: "
+CLOUD_STT_SEEK = 60         # 조각의 끝에서 이만큼(초) 앞까지 쉬는 자리를 찾아 거기서 자른다
+CLOUD_STT_SPLIT = 240       # 답이 중간에 잘리거나 오지 않으면, 이보다 긴 조각은 반으로 나눠 다시 한다
+CLOUD_STT_WAIT = 660        # 조각 하나의 답을 기다리는 시간(초)의 최대. 짧은 조각은 그만큼 덜 기다린다 (cloud_stt_wait)
+CLOUD_STT_TRIES = 3         # 붐비거나 연결이 끊겼을 때 조각마다 다시 해 보는 횟수 (6, 12, 24초 쉬고)
+CLOUD_STT_LOUD = 30         # 소리가 이만큼(초)은 있는 조각인데 답이 비었으면 받아쓰지 못한 것으로 본다
+CLOUD_FILE_WAIT = 60        # 올린 소리를 구글이 다 읽기를 기다리는 시간(초)
+CLOUD_STT_LANGS = {"ko": "ko-KR", "en": "en-US", "ja": "ja-JP"}     # 구글에 알려 줄 말. 여기 없는 말은 구글이 스스로 알아내게 한다
+CLOUD_SEG_GAP = 0.8         # 낱말 사이가 이만큼(초) 벌어지면 새 조각
+CLOUD_SEG_SOFT = (6.0, 50)  # 이보다 길어진(초, 글자) 조각은 문장이 끝나는 곳에서 나누고
+CLOUD_SEG_HARD = (30.0, 200)        # 문장이 끝나지 않아도 이보다 길어지지는 않게 한다
+CLOUD_FILE_RE = re.compile(r"^files/[A-Za-z0-9_\-]{1,100}\Z")
+
+CLOUD_STT_ELSE = "기기 안의 방식(‘정확하게’ 등)으로 받아써 주세요."
+CLOUD_STT_OFFLINE = "구글 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요. 인터넷 없이 하려면 " + CLOUD_STT_ELSE
+CLOUD_STT_LOST = "구글이 받아쓴 글이 제때 오지 않았어요. 인터넷 연결을 확인하고 다시 하거나, " + CLOUD_STT_ELSE
+CLOUD_STT_QUOTA = "오늘 쓸 수 있는 구글의 무료 한도를 다 쓴 것 같아요. 내일 다시 하거나, " + CLOUD_STT_ELSE
+CLOUD_STT_BUSY = "지금 구글의 AI가 붐벼서 받아쓰지 못했어요. 잠시 뒤에 다시 하거나, " + CLOUD_STT_ELSE
+CLOUD_STT_NO_MODEL = "이 키로는 아직 구글의 받아쓰기를 쓸 수 없어요. " + CLOUD_STT_ELSE
+CLOUD_STT_BLOCKED = "구글의 안전 기준에 걸려 받아쓰지 못했어요. 이 녹음은 " + CLOUD_STT_ELSE
+CLOUD_STT_EMPTY = "구글의 AI가 빈 답을 돌려줬어요. 다시 해 보거나, " + CLOUD_STT_ELSE
+CLOUD_STT_FAILED = "구글의 AI로 받아쓰지 못했어요. 잠시 뒤에 다시 하거나, " + CLOUD_STT_ELSE
+CLOUD_STT_NOTHING = "녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요."
+CLOUD_STT_UP = "소리를 구글 서버로 올리는 중이에요."
+CLOUD_STT_HEAR = "구글의 AI가 받아쓰는 중이에요. 몇 분 걸릴 수 있어요."
+
+
+class CloudSound:
+    """구글로 보낼 소리 (16kHz 한 채널). 웹판에서는 소리가 JS 쪽에 있어서 같은 모양(duration, rms)의 다른 것을 쓴다."""
+
+    def __init__(self, audio):
+        self.audio, self.duration = audio, len(audio) / float(SR)
+
+    def rms(self):
+        """0.1초마다의 소리 크기."""
+        return [float(x) for x in frame_rms(self.audio)]
+
+    def wav(self, a, b):
+        """a~b 초의 소리를 16비트 WAV 로 (복사본은 이것 하나뿐)."""
+        import numpy as np
+        x = self.audio[int(round(a * SR)):int(round(b * SR))]
+        out = np.empty(22 + len(x), dtype="<i2")
+        out[:22] = np.frombuffer(struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + 2 * len(x), b"WAVE", b"fmt ", 16, 1, 1, SR, SR * 2, 2, 16,
+                                             b"data", 2 * len(x)), dtype="<i2")
+        for i in range(0, len(x), SR * 60):
+            out[22 + i:22 + i + SR * 60] = np.clip(x[i:i + SR * 60], -1, 1) * 32767
+        return memoryview(out).cast("B")
+
+
+def cloud_pause(rms, lo, hi, frame=0.1):
+    """lo~hi 초 사이에서 가장 길게 쉬는 자리의 한가운데(초). 쉬는 자리가 없으면 가장 조용한 자리. 소리가 없으면 None."""
+    i, j = max(0, int(math.ceil(lo / frame - 1e-6))), min(int(hi / frame + 1e-6), len(rms))
+    part = [float(x) for x in rms[i:j]]
+    if not part:
+        return None
+    base = max(min(part), 3e-4)         # -70dB 아래는 다 같은 조용함으로 본다
+    for quiet in (base * 2, base * 4, sorted(part)[len(part) // 10] * 2):
+        best, start = (0, 0), None
+        for k, x in enumerate(part + [float("inf")]):
+            if x < quiet:
+                start = k if start is None else start
+            elif start is not None:
+                best, start = max(best, (k - start, -start)), None      # 길이가 같으면 앞의 것
+        if best[0] >= 3:                # 0.3초보다 짧은 것은 낱말 안의 막힌 소리일 수 있다
+            return (i - best[1] + best[0] / 2.0) * frame
+    return _quiet_cut(rms, frame, lo, hi)
+
+
+def cloud_cuts(rms, a, b, limit):
+    """a~b 초를 limit 초를 넘지 않는 조각들로 나눈다 [(시작, 끝), ...]. 빈틈도 겹침도 없다."""
+    out = []
+    while b - a > limit:
+        cut = cloud_pause(rms, a + limit - min(CLOUD_STT_SEEK, limit / 2.0), a + limit)
+        if cut is None or not a < cut <= a + limit:
+            cut = a + limit
+        cut = round(cut, 2)
+        out.append((a, cut))
+        a = cut
+    out.append((a, b))
+    return out
+
+
+def cloud_loud(rms, a, b, frame=0.1):
+    """a~b 초에서 소리가 있는(말이 없다고 볼 만큼 조용하지 않은) 시간(초)."""
+    return sum(1 for x in rms[int(a / frame):int(math.ceil(b / frame))] if x >= LEVEL_SILENCE) * frame
+
+
+def cloud_todo(rms, a, b, limit):
+    """보낼 조각들. 아무 소리도 없는 조각은 보내지 않는다."""
+    return [(x, y) for x, y in cloud_cuts(rms, a, b, limit) if cloud_loud(rms, x, y) > 0]
+
+
+def cloud_stt_wait(sec):
+    return min(CLOUD_STT_WAIT, 120 + sec * 0.4)
+
+
+def cloud_up_limit(size):
+    """그 크기를 올리는 데 기다려 줄 시간(초): 1초에 50KB 는 가는 것으로 친다."""
+    return 120 + size / 50000.0
+
+
+def cloud_upload_ok(url):
+    """구글이 알려 준 올릴 주소가 정말 구글의 올리는 곳인가. 아니면 소리도 키도 보내지 않는다 (웹판의 L.cloudUploadOk 와 같은 규칙)."""
+    return isinstance(url, str) and url.startswith(cloud_base() + "/upload/") and re.match(r"^[\x21-\x7e]{1,4000}\Z", url) is not None
+
+
+def cloud_upload(job, sound, a, b):
+    """a~b 초의 소리를 올린다 (Files API, 두 번에 나눠 부른다): (상태 코드, 답). 연결이 안 되면 UserError.
+    다 보낸 뒤에는 '그만하기'를 눌러도 답(파일 이름)을 받고 끝낸다: 이름을 모르면 올라간 소리를 지울 수 없다."""
+    wav, back = sound.wav(a, b), {}
+    size = len(wav)
+    status, data = cloud_call(job, "POST", "/upload/v1beta/files", {"file": {"display_name": "sound"}}, idle=60, back=back, heads={
+        "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Header-Content-Length": str(size), "X-Goog-Upload-Header-Content-Type": "audio/wav"})
+    if status // 100 != 2:
+        return status, data
+    url = back.get("x-goog-upload-url")
+    if not cloud_upload_ok(url):
+        log("cloud upload: the address to send to is not Google's, nothing was sent")
+        raise UserError(CLOUD_STT_FAILED)
+    u, end = urllib.parse.urlsplit(url), time.time() + cloud_up_limit(size)
+    make = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    conn = make(u.hostname, u.port, timeout=20)
+    try:
+        conn.connect()
+        conn.sock.settimeout(60)
+        job.conn = types.SimpleNamespace(sock=conn.sock)
+        conn.putrequest("POST", u.path + ("?" + u.query if u.query else ""))
+        for k, v in (("Content-Length", str(size)), ("X-Goog-Upload-Offset", "0"), ("X-Goog-Upload-Command", "upload, finalize")):
+            conn.putheader(k, v)
+        conn.endheaders()
+        for i in range(0, size, 1 << 18):
+            if job.cancel.is_set():
+                raise Cancelled()
+            if time.time() > end:
+                raise socket.timeout("the upload takes too long")
+            conn.sock.sendall(wav[i:i + (1 << 18)])
+        job.conn = None
+        conn.sock.settimeout(120)
+        resp = conn.getresponse()
+        raw = resp.read(1_000_000).decode("utf-8", "replace")
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = {}
+        return resp.status, data if isinstance(data, dict) else {}
+    except (OSError, http.client.HTTPException) as e:
+        if job.cancel.is_set():
+            raise Cancelled()
+        log("cloud upload failed:", type(e).__name__, e)
+        raise UserError(CLOUD_OFFLINE)
+    finally:
+        job.conn = None
+        conn.close()
+
+
+def cloud_drop(name, key):
+    """올린 소리를 구글에서 지운다. 그만하기를 눌렀거나 잘못된 때에도 부른다. 지우지 못해도 하던 일은 그대로 한다."""
+    status = 0
+    for _ in range(2):
+        try:
+            status, _data = cloud_call(None, "DELETE", "/v1beta/" + name, key=key)
+        except UserError:
+            status = 0
+        if status // 100 == 2 or status == 404:
+            return
+    log("cloud: the uploaded sound could not be deleted:", status)
+
+
+def cloud_lost(e):
+    """연결이 끊긴 것이면 (0, {}) 으로 바꿔 다시 해 보게 한다. 다른 까닭(키를 지움 등)이면 그대로 올린다."""
+    if str(e) not in (CLOUD_OFFLINE, CLOUD_CUT):
+        raise e
+    return 0, {}
+
+
+def cloud_failed(data):
+    """받아쓰기의 답(interaction)이 실패라고 할 때: (상태 코드, cloud_error 가 읽는 모양). 까닭을 알 수 없으면 코드는 599."""
+    errs = data.get("errors") if isinstance(data.get("errors"), list) else []
+    e = next((x for x in errs + [data.get("error")] if isinstance(x, dict)), {})
+    code = e.get("code")
+    name = str(e.get("status") or (code if isinstance(code, str) else "")).upper()
+    if isinstance(code, str) and code.isdigit():
+        code = int(code)
+    if not isinstance(code, int) or isinstance(code, bool) or code < 400:
+        code = {"RESOURCE_EXHAUSTED": 429, "UNAVAILABLE": 503, "INTERNAL": 500, "DEADLINE_EXCEEDED": 504, "NOT_FOUND": 404,
+                "PERMISSION_DENIED": 403, "UNAUTHENTICATED": 401, "INVALID_ARGUMENT": 400}.get(name, 599)
+    return code, {"error": {"code": code, "message": str(e.get("message") or data.get("status") or ""), "status": name, "details": e.get("details")}}
+
+
+def cloud_again(job, status, data, seen, lost=CLOUD_STT_OFFLINE):
+    """잘 되지 않은 답을 보고, 다시 해 볼 만하면 얼마나 쉬었다 할지(초)를 돌려준다. 소용없으면 까닭을 UserError 로 알린다.
+    status 0 은 연결이 끊긴 것(그때의 말이 lost). seen: 이 일에서 지금까지 다시 해 본 횟수들."""
+    why = "lost" if status == 0 else "failed" if status == 599 else cloud_why(status, data)
+    msg, name, _details = cloud_error(data)
+    log("cloud transcription failed:", status, name, why, msg[:200])
+    if why == "key":
+        raise UserError(CLOUD_BAD_KEY)
+    if status not in (403, 404) and re.search(r"safety|blocked|prohibited|recitation", (msg + " " + name).lower()):
+        raise UserError(CLOUD_STT_BLOCKED)
+    if why in ("next", "zero"):
+        raise UserError(CLOUD_STT_NO_MODEL)
+    if why == "day":
+        raise UserError(CLOUD_STT_QUOTA)
+    if why == "other":
+        raise UserError(CLOUD_STT_FAILED)
+    if why == "rate":
+        seen["rate"] = seen.get("rate", 0) + 1
+        if seen["rate"] > CLOUD_WAITS:
+            raise UserError(CLOUD_STT_QUOTA)
+        job.set(note=CLOUD_WAIT_NOTE)
+        return cloud_delay(data)
+    seen["busy"] = seen.get("busy", 0) + 1
+    if seen["busy"] > CLOUD_STT_TRIES:
+        raise UserError({"lost": lost, "failed": CLOUD_STT_FAILED}.get(why, CLOUD_STT_BUSY))
+    job.set(note=CLOUD_BUSY_NOTE if why == "busy" else "연결이 끊겨서 잠시 뒤에 다시 해요." if why == "lost" else "잘되지 않아서 잠시 뒤에 다시 해요.")
+    return CLOUD_BUSY_SEC * 2 ** (seen["busy"] - 1)
+
+
+def cloud_put(job, sound, a, b, say, held):
+    """조각의 소리를 올리고, 구글이 그 소리를 다 읽을 때까지 기다린다. 받아쓰기에 넘길 주소를 돌려준다. 지울 때 쓸 이름은 held["name"] 에."""
+    seen = {}
+    while True:
+        job.set(note=say + CLOUD_STT_UP)
+        try:
+            status, data = cloud_upload(job, sound, a, b)
+            f = data.get("file") if isinstance(data.get("file"), dict) else {}
+            name, uri = str(f.get("name") or ""), str(f.get("uri") or "")
+            if CLOUD_FILE_RE.match(name):
+                held["name"] = name
+                uri = uri or CLOUD_HOST + "/v1beta/" + name
+            state, end = str(f.get("state") or ""), time.time() + CLOUD_FILE_WAIT
+            while state == "PROCESSING" and held["name"] and time.time() < end:
+                cloud_wait(job, 1.0)
+                code, got = cloud_call(job, "GET", "/v1beta/" + name)
+                state = str(got.get("state") or "") if code == 200 else state
+            if status // 100 == 2 and uri and state != "FAILED":
+                if not held["name"]:        # 지울 수 없는 소리를 남기지 않게, 첫 실제 사용에서 알아챌 수 있도록 적어 둔다
+                    log("cloud upload: the answer has no usable file name, so the sound cannot be deleted later")
+                return uri
+            if status // 100 == 2:          # 올렸는데 주소가 없거나 읽지 못했다고 한다
+                status, data = 599, {}
+        except UserError as e:
+            status, data = cloud_lost(e)
+        if held["name"]:                    # 다시 올리기 전에 앞의 것을 지운다
+            cloud_drop(held["name"], held["key"])
+            held["name"] = ""
+        cloud_wait(job, cloud_again(job, status, data, seen))
+
+
+def cloud_stt_ask(uri, lang):
+    """받아쓰기 부탁의 몸통. 말한 그대로(verbatim) 받아써야 낱말 시각과 사람 표시가 온다. store=False: 구글에 부탁과 답을 남기지 않는다."""
+    setup = {"mode": {"type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]}}
+    if lang:
+        setup["language_codes"] = [lang]
+    return {"model": CLOUD_STT_MODEL, "input": [{"type": "audio", "uri": uri, "mime_type": "audio/wav"}],
+            "generation_config": {"transcription_config": setup}, "store": False}
+
+
+def cloud_answer_path(data):
+    """아직 받아쓰는 중(in_progress)이라는 답을 다시 물어볼 주소. 물어볼 수 없으면 ""."""
+    m = re.match(r"^(?:interactions/)?([A-Za-z0-9_\-]{1,200})\Z", str(data.get("id") or ""))
+    return "/v1beta/interactions/" + m.group(1) if m and data.get("status") in ("in_progress", "queued") else ""
+
+
+def cloud_hear(job, uri, lang, say, sec, loud):
+    """올려 둔 소리를 받아쓰게 한다: 구글의 답(interaction). 길어서 답이 잘렸으면(또는 길다고 거절하거나, 거듭 오지 않으면) None: 더 짧게 나눠야 한다.
+    sec: 조각의 길이, loud: 그 가운데 소리가 있는 시간."""
+    seen = {}
+    while True:
+        job.set(note=say + CLOUD_STT_HEAR)
+        try:
+            status, data = cloud_call(job, "POST", "/v1beta/interactions", cloud_stt_ask(uri, lang), idle=cloud_stt_wait(sec))
+            end = time.time() + cloud_stt_wait(sec) * CLOUD_WAIT_SCALE
+            while status // 100 == 2 and cloud_answer_path(data) and time.time() < end:
+                cloud_wait(job, 3.0)
+                status, data = cloud_call(job, "GET", cloud_answer_path(data))
+                if status in (403, 404):        # 다시 물어볼 수 없는 답이다: 모델을 못 쓴다는 뜻이 아니므로 끊긴 것으로 보고 새로 부탁한다
+                    status, data = 0, {}
+        except UserError as e:
+            status, data = cloud_lost(e)
+        if status // 100 == 2:
+            state = str(data.get("status") or "completed")
+            if state == "completed":
+                if loud < CLOUD_STT_LOUD or any(text.strip() for text, _words in cloud_blocks(data)):
+                    return data
+                if seen.get("empty"):
+                    raise UserError(CLOUD_STT_EMPTY)
+                seen["empty"] = 1
+                log("cloud transcription: an empty answer, asked once more")
+                continue
+            if state == "incomplete":
+                if sec > CLOUD_STT_SPLIT:
+                    return None
+                log("cloud transcription: the answer was cut short:", round(sec))
+                raise UserError(CLOUD_STT_FAILED)
+            status, data = cloud_failed(data) if state not in ("in_progress", "queued") else (0, {})
+        if status == 400 and lang and cloud_why(status, data) == "other":       # 말의 이름을 받지 않는 것일 수 있다: 스스로 알아내게 한다
+            log("cloud transcription: asked again without the language", lang)
+            lang = ""
+            continue
+        if status in (400, 413) and sec > CLOUD_STT_SPLIT and re.search(r"too (?:long|large)|duration|exceed|token", cloud_error(data)[0].lower()):
+            log("cloud transcription: the piece is too long for Google:", round(sec), cloud_error(data)[0][:200])
+            return None
+        if status == 0:
+            seen["lost"] = seen.get("lost", 0) + 1
+            if seen["lost"] > 1 and sec > CLOUD_STT_SPLIT:
+                return None
+        cloud_wait(job, cloud_again(job, status, data, seen, CLOUD_STT_LOST))
+
+
+def cloud_stt_piece(job, sound, a, b, say, loud):
+    """조각 하나를 올리고, 받아쓰게 하고, 올린 것을 지운다. 답(interaction)이나 None(더 짧게 나눠야 함)을 돌려준다."""
+    held = {"name": "", "key": cloud_key()}     # 지울 때는 올릴 때의 키로: 그사이 키를 지웠어도 올린 소리는 지운다
+    try:
+        uri = cloud_put(job, sound, a, b, say, held)
+        return cloud_hear(job, uri, CLOUD_STT_LANGS.get(job.lang, ""), say, b - a, loud)
+    finally:
+        if held["name"]:
+            cloud_drop(held["name"], held["key"])
+
+
+def cloud_stt(job, sound):
+    """녹음의 소리를 구글의 AI로 받아써 job.segments 에 넣는다. 한 조각이라도 받아쓰지 못하면 UserError: 앞의 조각만으로 기록을 만들지 않는다."""
+    if not cloud_key():
+        raise UserError(CLOUD_NO_KEY)
+    rms, total, done, t0 = sound.rms(), sound.duration, 0, time.time()
+    todo, tails, made = cloud_todo(rms, 0.0, total, CLOUD_STT_PIECE), set(), []
+    roots = {x: x for x in todo}        # 나누거나 뒷부분만 다시 보낸 조각이 처음에 어느 조각이었는지
+    log("cloud transcription: %.0fs in %d pieces, lang %s" % (total, len(todo), job.lang))
+    try:
+        while todo:
+            if job.cancel.is_set():
+                raise Cancelled()
+            a, b = todo[0]
+            say = "%d조각 가운데 %d번째: " % (done + len(todo), done + 1) if done + len(todo) > 1 else ""
+            data = cloud_stt_piece(job, sound, a, b, say, 0 if (a, b) in tails else cloud_loud(rms, a, b))
+            if data is None:
+                log("cloud transcription: a piece of %.0fs is split" % (b - a))
+                todo[:1] = cloud_todo(rms, a, b, (b - a) / 2.0 + CLOUD_STT_SEEK / 2.0)
+                roots.update((x, roots[(a, b)]) for x in todo if x not in roots)
+                continue
+            todo.pop(0)
+            done += 1
+            segs = cloud_segments(data, done, a, b)
+            last = max(s["end"] for s in segs) if segs else a
+            log("cloud transcription: piece %d, %.0f-%.0fs, %d segments, last word at %.0fs, %s" % (done, a, b, len(segs), last, cloud_used(data)))
+            if (segs or (a, b) not in tails) and b - last > CLOUD_STT_TAIL and cloud_loud(rms, last, b) >= CLOUD_STT_TAIL_LOUD:
+                # 답이 조각의 끝까지 오지 않았다: 남은 뒷부분만 다시 부탁한다. 뒷부분만 보낸 것이 빈 답이면 말이 없는 것으로 본다
+                log("cloud transcription: the answer stopped %.0fs early, the rest is asked again" % (b - last))
+                tails.add((last, b))
+                todo.insert(0, (last, b))
+                roots[(last, b)] = roots[(a, b)]
+            made.append((roots[(a, b)], segs))
+            with job.lock:
+                job.segments.extend(segs)
+                job.progress = max(job.progress, min(0.999, last / total))
+        # 글이 유난히 적게 나온 곳: 둘로 나눠 한 번 더 받아쓰게 하고, 글이 더 많이 나온 쪽을 쓴다. 나눈 반쪽이 또 그러면 그 반쪽을 다시 나눈다.
+        # 다시 한 것이 안 되면 처음 것을 그대로 둔다
+        parts = {}
+        for root, segs in made:
+            parts.setdefault(root, []).extend(segs)
+        size = lambda span: sum(len(x["text"]) for x in parts[span])
+        rates = sorted(size(r) / cloud_loud(rms, r[0], r[1]) for r in parts if cloud_loud(rms, r[0], r[1]) >= CLOUD_STT_THIN_LOUD)
+        floor = CLOUD_STT_THIN * rates[len(rates) // 2] if len(rates) >= 3 else 0
+        thin = lambda span: cloud_loud(rms, span[0], span[1]) >= CLOUD_STT_THIN_LOUD and size(span) / cloud_loud(rms, span[0], span[1]) < floor
+        queue, asked = [r for r in sorted(parts) if thin(r)], 0
+        while queue and asked < CLOUD_STT_THIN_MAX:
+            span, new = queue.pop(0), {}
+            asked += 1
+            for x, y in cloud_todo(rms, span[0], span[1], (span[1] - span[0]) / 2.0 + CLOUD_STT_SEEK / 2.0):
+                if job.cancel.is_set():
+                    raise Cancelled()
+                try:
+                    data = cloud_stt_piece(job, sound, x, y, CLOUD_STT_AGAIN, 0)
+                except UserError as e:
+                    log("cloud transcription: a thin piece could not be asked again:", str(e)[:80])
+                    data = None
+                if data is None:
+                    new = None
+                    break
+                done += 1
+                new[(x, y)] = cloud_segments(data, done, x, y)
+                log("cloud transcription: again %d, %.0f-%.0fs, %d segments, %s" % (done, x, y, len(new[(x, y)]), cloud_used(data)))
+            old, got = size(span), sum(len(x["text"]) for segs in (new or {}).values() for x in segs)
+            log("cloud transcription: thin piece %.0f-%.0fs asked again, %d -> %d characters" % (span[0], span[1], old, got))
+            if new and got > old * 1.3:
+                del parts[span]
+                parts.update(new)
+                queue += [h for h in sorted(new) if h[1] - h[0] >= CLOUD_STT_THIN_SPAN and thin(h)]
+                with job.lock:
+                    job.segments[:] = sorted((x for segs in parts.values() for x in segs), key=lambda x: x["start"])
+    finally:
+        job.set(note="")
+    if not any(s["text"] for s in job.segments):
+        raise UserError(CLOUD_STT_NOTHING)
+    log("cloud transcription done: %d requests, %d segments, %.0fs" % (done, len(job.segments), time.time() - t0))
+
+
+def cloud_used(data):
+    """일지에 적을 것: 답의 상태와 쓴 토큰 수 (글은 적지 않는다)."""
+    u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    return "%s in=%s out=%s" % (str(data.get("status") or "")[:20], u.get("total_input_tokens"), u.get("total_output_tokens"))
+
+
+def cloud_sec(v):
+    """답에 적힌 시각(초): 12.3, "12.3s", "12.3", {"seconds": 12, "nanos": …}. 읽을 수 없으면 None."""
+    if isinstance(v, dict):
+        try:
+            v = float(v.get("seconds") or 0) + float(v.get("nanos") or 0) / 1e9
+        except (TypeError, ValueError):
+            return None
+    if isinstance(v, str):
+        m = re.match(r"^\s*(\d+(?:\.\d+)?)\s*s?\s*\Z", v)
+        v = float(m.group(1)) if m else None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v < 1e6 else None
+
+
+def cloud_blocks(data):
+    """답에서 글 덩어리들을 꺼낸다: [(글, [(낱말, 시작, 끝, 사람 표시), ...]), ...]. 없는 칸이 있어도 되는 데까지 읽는다."""
+    items = []
+    for step in data.get("steps") if isinstance(data.get("steps"), list) else []:
+        if isinstance(step, dict) and step.get("type") in (None, "model_output"):
+            got = step.get("content")
+            items += got if isinstance(got, list) else [got]
+    if not items and isinstance(data.get("outputs"), list):     # 이 API 의 예전 모양: 글 덩어리가 바로 들어 있다
+        items = data["outputs"]
+    out = []
+    for c in items:
+        c = {"text": c} if isinstance(c, str) else c
+        if not isinstance(c, dict) or c.get("type") not in (None, "text") or not isinstance(c.get("text"), str) or not c["text"].strip():
+            continue
+        words = []
+        for w in c.get("annotations") if isinstance(c.get("annotations"), list) else []:
+            if not isinstance(w, dict) or w.get("type") not in (None, "word_info") or not isinstance(w.get("text"), str):
+                continue
+            t0, t1 = (cloud_sec(w.get(k)) for k in ("start_offset", "end_offset"))
+            if w["text"].strip() and (t0 is not None or t1 is not None):
+                t0 = t1 if t0 is None else t0
+                words.append((w["text"].strip(), t0, max(t0, t0 if t1 is None else t1), re.sub(r"[^\w\-]", "", str(w.get("speaker") or ""))[:20]))
+        out.append((c["text"], words))
+    return out
+
+
+def _cloud_edge(text, a, b):
+    """앞 낱말이 끝난 자리 a 와 다음 낱말이 시작하는 자리 b 사이에서 글을 나눌 자리: 문장부호는 앞에, 여는 따옴표와 괄호는 뒤에 붙인다."""
+    gap = text[a:b]
+    m = re.search(r"\s(\S+)\Z", gap) or re.search(r"([“‘(\[「『《]+)\Z", gap)
+    return a + m.start(1) if m else b
+
+
+def cloud_split(text, words):
+    """글 덩어리를 낱말 시각으로 조각낸다: ([{"start", "end", "who", "text"}, ...], 마지막 낱말 뒤에 남은 긴 글).
+    낱말을 이어 붙이지 않고 구글이 준 글에서 차례대로 찾아 그대로 잘라 낸다: 띄어쓰기와 문장부호가 그대로 남는다.
+    글에서 찾지 못한 낱말(표기가 다른 것)은 시각만 쓴다."""
+    out, cur, at, room = [], None, 0, 40
+    for word, t0, t1, who in words:
+        i = text.find(word, at, at + room + len(word))
+        if i < 0:
+            room += len(word) + 2
+            if cur:
+                cur["end"] = max(cur["end"], t1)
+            continue
+        if cur:
+            edge = _cloud_edge(text, at, i)
+            said, sec = text[cur["from"]:edge].strip(), cur["end"] - cur["start"]
+            ended = said.rstrip("\"'”’)]」』》").endswith(_END_PUNCT)
+            if (who and cur["who"] and who != cur["who"]) or t0 - cur["end"] >= CLOUD_SEG_GAP - 1e-6 \
+                    or (ended and (sec >= CLOUD_SEG_SOFT[0] or len(said) >= CLOUD_SEG_SOFT[1])) \
+                    or t1 - cur["start"] > CLOUD_SEG_HARD[0] or i + len(word) - cur["from"] > CLOUD_SEG_HARD[1]:
+                cur["text"] = said
+                out.append(cur)
+                cur = None
+        if cur is None:
+            cur = {"start": t0, "end": t1, "who": who, "from": edge if out else 0}
+        cur["end"], cur["who"] = max(cur["end"], t1), cur["who"] or who
+        at, room = i + len(word), 40
+    if cur is None:
+        return [], text
+    if room == 40 and len(text) - at > CLOUD_SEG_HARD[1]:       # 낱말 시각이 도중에 끊긴 답: 시각 없는 뒷글은 버린다 (진짜 구글이 거기서부터 없는 말을 지어냈다). 그 자리의 소리는 cloud_stt 가 다시 받아쓰게 한다
+        text = text[:at + re.match(r"[.?!…。？！．\"'”’)\]」』》]*", text[at:]).end()]
+    cur["text"] = text[cur["from"]:].strip()
+    return out + [cur], ""
+
+
+def cloud_segments(data, piece, a, b):
+    """조각 하나(a~b 초)의 답을 다른 엔진과 같은 모양의 조각들로 만든다. 시각은 녹음 전체의 것으로 옮긴다. piece: 보낸 차례 (gspk 에 쓴다).
+    낱말 시각이 없는 글은 앞뒤 글 사이의 시간에 문장마다 글자 수대로 나눠 놓는다."""
+    length, parts = b - a, []
+    for text, words in cloud_blocks(data):
+        segs, rest = cloud_split(text, words)
+        parts += [segs] if segs else []
+        parts += [rest] if rest.strip() else []
+    raw = []
+    for n, x in enumerate(parts):
+        if isinstance(x, list):
+            raw += x
+            continue
+        lo = raw[-1]["end"] if raw else 0.0
+        nxt = next((y[0]["start"] for y in parts[n + 1:] if isinstance(y, list)), length)
+        hi = lo + max(0.0, nxt - lo) * len(x) / float(sum(len(y) for y in _until_list(parts[n:])))
+        raw += [dict(s, who="") for s in spread_sentences(x, lo, max(lo, hi))]
+    out, last = [], 0.0
+    for s in raw:
+        text = re.sub(r"\s+", " ", s["text"]).strip()
+        if not text:
+            continue
+        t0 = min(max(s["start"], last), length)
+        t1 = min(max(s["end"], t0), length)
+        last = t0
+        seg = {"start": round(a + t0, 2), "end": round(a + t1, 2), "text": text}
+        if s["who"]:
+            seg["gspk"] = "%d:%s" % (piece, s["who"])
+        out.append(seg)
+    return out
+
+
+def _until_list(parts):
+    """시각 없는 글이 잇달아 있는 데까지 (그 사이의 시간을 나눠 갖는다)."""
+    return parts[:next((i for i, y in enumerate(parts) if isinstance(y, list)), len(parts))]
 
 
 # ----------------------------------------------------------------------------
@@ -11046,8 +11655,8 @@ def record_file(rec):
     """기록 파일의 내용: 머리말 + 저장된 기록 그대로 (REC_FILE_SKIP 과 목소리 칸은 뺀다)."""
     out = {k: v for k, v in rec.items() if k not in REC_FILE_SKIP and "voice" not in k}
     out["filename"] = _base_name(out.get("filename"))
-    # 고치기 전에 받아쓴 말("o")은 넣지 않는다: 지운 말이 파일로 나가면 안 된다
-    out["segments"] = [{k: v for k, v in s.items() if k != "o"} for s in out.get("segments") or []]
+    # 고치기 전에 받아쓴 말("o")은 넣지 않는다: 지운 말이 파일로 나가면 안 된다. 구글이 붙인 사람 표시("gspk", cloud_stt)도 이 기기에만 둔다
+    out["segments"] = [{k: v for k, v in s.items() if k not in ("o", "gspk")} for s in out.get("segments") or []]
     for k in ("quiz", "slides"):
         if k in out:
             out[k] = file_made(rec, out[k])
@@ -11151,8 +11760,8 @@ def read_record_file(data):
         "date": _in_line(src.get("date"), 40), "people": _in_line(src.get("people"), 500),
         "duration": 0 if doc else _in_num(src.get("duration"), hi=REC_FILE_MAX_TIME),
         "lang": src["lang"] if isinstance(src.get("lang"), str) and re.match(r"^[a-z]{2,5}\Z", src["lang"]) else "",
-        "quality": src["quality"] if isinstance(src.get("quality"), str) and src["quality"] in MODELS else "",
-        "engine": src["engine"] if src.get("engine") in ("whisper", "cohere") else "",
+        "quality": src["quality"] if isinstance(src.get("quality"), str) and engine_of(src["quality"]) else "",
+        "engine": src["engine"] if src.get("engine") in ("whisper", "cohere", CLOUD) else "",
         "segments": segs, "docs": {}, "folder": _in_line(src.get("folder"), FOLDER_MAX_LEN),
         "star": src.get("star") is True, "memo": _in_str(src.get("memo"), 20000), "audio": "", "terms": [],
         "title_by": "user",         # 가져온 기록의 제목은 AI가 스스로 바꾸지 않는다
@@ -14218,7 +14827,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/cancel":
                 job = _current
                 if job is not None and job.active:
-                    job.cancel.set()
+                    job.stop()
                 return self._send(200, {"ok": True})
             if path == "/api/reset":
                 with _state_lock:
@@ -15431,15 +16040,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, dict({"ok": True, "jobs": unfinished_view()}, **({"recs": failed_view()} if kept is not None and "why" in kept else {})))
         if kept is None:
             return self._send(404, {"error": "맡아 둔 녹음을 찾지 못했어요. 파일을 다시 넣어 주세요."})
-        opts = dict(kept["q"], name=kept["name"])
+        opts, note = dict(kept["q"], name=kept["name"]), ""
+        if opts.get("quality") == CLOUD and (q.get("device") == "1" or not cloud_key()):      # 기기 안에서 받아쓰라고 했거나, 그사이 키를 지웠다
+            opts["quality"] = "accurate"
+            note = "" if cloud_key() else "클라우드 AI의 키를 지워서 %s로 받아써요." % QUALITY_NAMES["accurate"]
         if opts.get("again"):           # 이미 있는 기록을 다시 받아쓰던 일: 녹음은 그 기록의 것을 쓴다
-            return self._start(opts)
+            return self._start(opts, note=note)
         if opts.get("folder") and opts["folder"] not in load_folders():
             opts["folder"] = ""         # 그 사이에 폴더를 지웠다: 폴더 없이 넣는다
-        return self._start(opts, kept)
+        return self._start(opts, kept, note)
 
-    def _start(self, q, kept=None):
-        """받아쓰기 시작. kept 를 주면 올라온 파일 대신 맡아 둔 녹음(끝내지 못한 받아쓰기)을 쓴다.
+    def _start(self, q, kept=None, note=""):
+        """받아쓰기 시작. kept 를 주면 올라온 파일 대신 맡아 둔 녹음(끝내지 못한 받아쓰기)을 쓴다. note 는 받아쓰는 방식을 바꾼 까닭(화면에 한 줄로).
         again(기록 id)이 있으면 올라온 파일 없이, 그 기록이 보관한 녹음을 다시 받아써서 그 기록의 글을 바꾼다."""
         global _current
         drain = self._drain if kept is None else (lambda: None)
@@ -15470,10 +16082,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(413, {"error": "파일이 너무 커요 (8GB까지)."})
         lang = q.get("lang", "ko")
         quality = q.get("quality", "accurate")
-        if lang not in LANGS or quality not in MODELS:
+        if lang not in LANGS or not engine_of(quality):
             drain()
             return self._send(400, {"error": "설정이 올바르지 않아요."})
+        if quality == CLOUD and not cloud_key():        # 키가 없으면 고를 수 없는 방식이다. 말없이 다른 방식으로 바꾸지 않고 알린다
+            drain()
+            return self._send(400, {"error": CLOUD_NO_KEY})
         quality, engine_note = fit_engine(lang, quality)       # 고른 방식이 그 말을 받아쓰지 못하면 되는 방식으로 바꾸고 알린다
+        engine_note = " ".join(x for x in (note, engine_note) if x)
         name = (q.get("name") or "녹음")[:200]
         folder = (q.get("folder") or "").strip()
         vocab = q.get("vocab", "0")
@@ -15512,14 +16128,12 @@ class Handler(BaseHTTPRequestHandler):
         if folder and folder not in load_folders():
             drain()
             return self._send(400, {"error": "그런 폴더가 없어요."})
-        if MODELS[quality]["engine"] == "cohere":
-            if not cohere_installed():
-                drain()
-                return self._send(400, {"error": COHERE_MISSING})
-            vocab = "0"  # 이 엔진은 단어장을 쓰지 못한다
-        # 자료 낱말을 앞에, 단어장을 뒤에 둔다. Cohere 는 낱말을 듣는 데 쓰지 못하고, 받아쓴 뒤 '낱말 바로잡기'에만 쓴다
-        if MODELS[quality]["engine"] == "cohere":
-            hotwords = ""
+        if engine_of(quality) == "cohere" and not cohere_installed():
+            drain()
+            return self._send(400, {"error": COHERE_MISSING})
+        # 자료 낱말을 앞에, 단어장을 뒤에 둔다. Cohere 와 클라우드 AI 는 낱말을 듣는 데 쓰지 못하고, 받아쓴 뒤 '낱말 바로잡기'에만 쓴다
+        if engine_of(quality) != "whisper":
+            vocab = hotwords = ""
         else:
             hotwords = merge_hotwords(terms, load_vocab() if vocab == "1" else [], lang)
         with _state_lock:

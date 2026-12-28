@@ -57,10 +57,10 @@ PATCHES = [
      '              <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere</b><span>회의 녹음에 권해요 · 그래픽 가속이 없는 기기에서는 오래 걸려요</span></label>\n'
      '              <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>다른 엔진 · 문장 시각이 더 정확해요</span></label>\n'
      '              <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>', 1),
-    ('setQuality(qualityOf(o.quality));', 'setQuality(window.SORIGUL_WEB.pickQuality(o));', 1),
+    ('setQuality(qualityOf(o.quality));', 'setQuality(window.SORIGUL_WEB.pickQuality(o, cloudStt()));', 1),
     ('return { lang: $("lang").value, quality: quality(),', 'return { lang: $("lang").value, quality: quality(), qset: window.SORIGUL_WEB.qualitySet,', 1),
     ('usual = "accurate";', 'usual = window.SORIGUL_WEB.pickQuality({});', 1),      # ‘기본과 다른 설정’을 셀 때의 기본 엔진
-    ('lang: o.lang || "ko", quality: qualityOf(o.quality), auto:', 'lang: o.lang || "ko", quality: window.SORIGUL_WEB.pickQuality(o), auto:', 1),
+    ('lang: o.lang || "ko", quality: qualityOf(o.quality), auto:', 'lang: o.lang || "ko", quality: window.SORIGUL_WEB.pickQuality(o, cloudStt()), auto:', 1),
     ('if (q === "cohere") hint += " 시험용이라 단어장은 쓰지 않아요.";',
      'if (q === "cohere") hint += " 단어장은 받아쓴 뒤 ‘낱말 바로잡기’에서 써요.";', 1),
     ('"시험용이에요. 단어장은 쓰지 않아요. 결과가 마음에 들지 않으면 ‘정확하게’로 다시 받아써 보세요."',

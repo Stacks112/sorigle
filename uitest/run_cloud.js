@@ -1,8 +1,9 @@
 // 클라우드 AI 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 구글 + 가짜 Ollama): 설정의 키 칸, 모델 고르기에 나오고 사라지는지,
-// 고르지 않으면 보내지 않는지, 고른 것을 기본으로 기억하지 않는지, 기기 안의 AI가 없는 PC. 시험에 쓰는 글과 키는 모두 지어낸 것이다.
+// 붙여 넣으면 저장하고 확인까지 하는지, 고르지 않으면 보내지 않는지, 고른 것을 기본으로 기억하지 않는지, 기기 안의 AI가 없는 PC. 받아쓰는 방식으로 고르기: 키가 있을 때만 나오는지, 고를 수 있는 곳마다
+// 소리가 구글로 나간다고 알리는지, 키를 지우면 어디서도 사라지는지. 시험에 쓰는 글과 키는 모두 지어낸 것이고, 소리는 시험이 만든 것이다.
 // 쓰는 법: node uitest/run_cloud.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cloud*)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, wav } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -22,7 +23,7 @@ const check = (name, ok, extra) => {
 const procs = [];
 process.on("exit", () => procs.forEach(p => { try { process.kill(p.pid); } catch (e) {} }));
 
-async function open(name, ollama) {
+async function open(name, ollama, keep) {
   const WORK = ROOT + "/tmp-ui/" + name;
   fs.rmSync(WORK, { recursive: true, force: true });
   fs.mkdirSync(WORK + "/Sorigul/app", { recursive: true });
@@ -45,7 +46,9 @@ async function open(name, ollama) {
   const dom = new JSDOM(await (await fetch(base + "/")).text(), {
     url: base + "/", runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc,
     beforeParse(w) {
-      w.fetch = (u, o = {}) => { if (o.method === "POST") posts.push(String(u) + " " + (o.body || "")); return fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : undefined }); };
+      Object.keys(keep || {}).forEach(n => w.localStorage.setItem(n, keep[n]));
+      // 고른 파일(jsdom 의 File)은 진짜 fetch 로 보내지 못하므로, 받아쓰기를 시작할 때는 만든 소리를 대신 보낸다
+      w.fetch = (u, o = {}) => { if (o.method === "POST") posts.push(String(u) + " " + (o.body || "")); return fetch(new URL(u, base), { method: o.method || "GET", headers: o.headers, body: typeof o.body === "string" ? o.body : o.body && /^\/api\/start/.test(u) ? wav(5) : undefined }); };
       w.TextDecoder = TextDecoder;
       answerSure(w, m => { dialogs.push(m); return true; });
       w.alert = m => { dialogs.push(m); };
@@ -76,9 +79,15 @@ async function open(name, ollama) {
   w.sorigul.openSettings(); $("settab-cloud").click();
   await until(() => /아직 넣은 키가 없어요/.test($("cloud-state").textContent), 3000);
   const care = $("set-cloud").textContent;
-  check("settings: the four cautions are always there", ["고른 때에만 받아쓴 글이 구글 서버로 나가요", "사람이 읽을 수도 있어요", "회사 기밀이나 개인 정보", "키는 이 PC에만 저장돼요"].every(x => care.includes(x)) && vis(t.d.querySelector(".cloud-care")));
+  check("settings: the four cautions are always there", ["고른 때에만 받아쓴 글이 구글 서버로 나가요", "다 받아쓰면 올린 소리는 바로 지워요", "글과 소리는", "사람이 읽거나 들을 수도 있어요", "회사 기밀이나 개인 정보", "키는 이 PC에만 저장돼요"].every(x => care.includes(x)) && vis(t.d.querySelector(".cloud-care")));
   check("settings: link and hidden input", $("cloud-link").href === "https://aistudio.google.com/apikey" && $("cloud-link").rel === "noopener" && $("cloud-link").target === "_blank" && $("cloud-key").type === "password");
   check("settings: nothing to press without a key", ["btn-cloud-save", "btn-cloud-clear", "btn-cloud-test", "cloud-model", "set-cloud-default"].every(id => $(id).disabled));
+
+  const steps = Array.from(t.d.querySelectorAll("#cloud-steps > li")), after = (a, b) => !!(a.compareDocumentPosition(b) & 4);
+  check("settings: three steps above the field, the link in the first", steps.length === 3 && steps[0].contains($("cloud-link")) && /로그인/.test(steps[0].textContent) && /키를 복사해요/.test(steps[1].textContent) && /붙여 넣어요/.test(steps[2].textContent)
+    && after($("cloud-steps"), $("cloud-key")) && steps.every(x => /요\.$/.test(x.textContent)), steps.map(x => x.textContent));
+  check("settings: says once that it is free, without a card, one time per device", /무료이고 카드도 필요 없어요\..*한 번만/.test($("cloud-steps").previousElementSibling.textContent) && care.split("카드").length === 2);
+  check("settings: the state is right under the field", $("cloud-key").parentNode.nextElementSibling === $("cloud-state"));
 
   // 넣기
   t.type("cloud-key", "두 줄 이상한 키");
@@ -95,7 +104,7 @@ async function open(name, ollama) {
 
   // 고르기 전에는 보내지 않는다
   check("list: shown with a key, not chosen", await until(() => t.tags().includes("cloud"), 6000) && $("ai-model").value === "gemma3:4b" && !vis("cloud-remind"), t.tags());
-  check("privacy line changes with a key", /클라우드 AI로 만들 때에만 구글 서버로/.test(privacy()), privacy());
+  check("privacy line changes with a key", /클라우드 AI로 받아쓰거나 글을 만들 때에만 구글 서버로/.test(privacy()), privacy());
   await t.knobs();
   $("btn-make").click();
   check("device AI writes the summary", await until(async () => !!((await t.server("/api/record?id=" + RID)).docs.summary), 15000) && (await t.writes()).length === 0);
@@ -179,6 +188,134 @@ async function open(name, ollama) {
   $("btn-make").click();
   check("cloud summary without the device AI", await until(async () => /^cloud:/.test(((await t.server("/api/record?id=" + RID)).docs.summary || {}).model), 15000));
   check("no page errors (no device AI)", t.errors.length === 0, t.errors);
+  w.close();
+
+  // ================================================================ 받아쓰는 방식으로 고르기 (녹음의 소리가 나간다)
+  t = await open("run-cloud3", true, { "sorigul.newOptions": JSON.stringify({ quality: "cloud", auto: "none" }) }); ({ $, vis, w } = t);      // 예전에 골라 둔 적이 있는데 지금은 키가 없다
+  const radio = v => t.d.querySelector('input[name="quality"][value="' + v + '"]'), now = () => t.d.querySelector('input[name="quality"]:checked').value;
+  const choose = v => { radio(v).checked = true; radio(v).dispatchEvent(new w.Event("change", { bubbles: true })); };
+  const has = id => Array.from($(id).options).some(o => o.value === "cloud"), opts = () => JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}");
+  const file = n => { Object.defineProperty($("file"), "files", { value: [new w.File([new Uint8Array(64)], n)], configurable: true }); $("file").dispatchEvent(new w.Event("change", { bubbles: true })); };
+  const starts = () => t.posts.filter(x => x.startsWith("/api/start")), OUT = /녹음의 소리가 구글 서버로 나가요/;
+  const key = v => fetch(t.base + "/api/cloud/key", { method: "POST", body: JSON.stringify({ key: v }) });
+  await until(() => $("ver").textContent, 5000); await sleep(500);
+  w.sorigul.openNew(null);
+  check("sound, no key: not to be seen, a remembered choice goes back to the device", !vis("quality-cloud") && radio("cloud").disabled && now() === "accurate" && !has("ro-quality") && !has("again-quality") && !OUT.test($("model-hint").textContent), [now(), $("model-hint").textContent]);
+  file("키 없이.wav"); $("btn-start").click();
+  check("sound, no key: starts on the device, with no error", await until(() => starts().length === 1, 3000) && /quality=accurate/.test(starts()[0]) && await until(() => vis("view-rec"), 20000), starts());
+  check("sound, no key: that is what is remembered from now on", opts().quality === "accurate");
+
+  // 키를 넣으면 고를 수 있지만 골라져 있지는 않다
+  await t.knobs(); await key(KEY);
+  check("sound, key: offered everywhere", await until(() => !radio("cloud").disabled && has("ro-quality") && has("again-quality"), 8000));
+  w.sorigul.openNew(null);
+  check("sound, key: shown, not chosen", !$("quality-cloud").classList.contains("hidden") && now() === "accurate" && /구글 서버로 나가요/.test($("quality-cloud").textContent) && !OUT.test($("model-hint").textContent));
+  choose("cloud");
+  check("sound: said plainly as soon as it is picked, also with the settings folded", OUT.test($("model-hint").textContent) && vis("model-hint") && !vis("new-adv") && /클라우드 AI \(구글\)/.test($("new-adv-sum").textContent) && /낱말을 쓰지 못해요/.test($("terms-note").textContent), [$("model-hint").textContent, $("new-adv-sum").textContent]);
+  $("lang").value = "th"; $("lang").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("sound: any language can stay", now() === "cloud" && !vis("lang-note"));
+  $("lang").value = "ko"; $("lang").dispatchEvent(new w.Event("change", { bubbles: true }));
+  await t.knobs({ stt_hold: 2 });
+  file("지어낸 회의.wav"); $("btn-start").click();
+  check("sound: the choice is sent", await until(() => starts().length === 2, 3000) && /quality=cloud/.test(starts()[1]) && !/vocab=1/.test(starts()[1]), starts());
+  check("sound: the progress screen says what Google is doing", await until(() => vis("run-note") && /구글의 AI가 받아쓰는 중이에요/.test($("run-note").textContent) && /받아쓰는 중…$/.test($("run-status").textContent), 8000), [$("run-note").textContent, $("run-status").textContent]);
+  check("sound: the record says who transcribed it", await until(() => vis("view-rec") && /받아쓰기 엔진: 클라우드 AI\(구글\)/.test($("rec-sub").textContent), 15000) && /달빛보드/.test($("text").value) && !/spk_/.test($("text").value + $("script-body").textContent), [$("rec-sub").textContent, $("text").value]);
+  check("sound: went to Google once", (await t.writes()).filter(x => x.path === "/v1beta/interactions").length === 1);
+
+  // 다시 받아쓰기: 구글로 받아쓴 기록이어도 창을 열 때 골라 두지 않는다
+  $("btn-again").click();
+  check("again: offered, but the device is picked", vis("dlg-again") && has("again-quality") && $("again-quality").value === "accurate" && !OUT.test($("again-quality-note").textContent), $("again-quality").value);
+  t.pick("again-quality", "cloud");
+  check("again: said plainly when picked", OUT.test($("again-quality-note").textContent) && vis("again-quality-note"));
+  await t.knobs({ day: true });
+  $("again-go").click();
+  check("again: the free limit is explained and the record stays", await until(() => vis("view-rec") && /무료 한도를 다 쓴/.test(t.d.body.textContent) && /받아쓰기 엔진: 클라우드/.test($("rec-sub").textContent), 15000));
+  await until(async () => !(await t.server("/api/state")).job, 5000);
+
+  // 새 받아쓰기 창은 고른 것을 기억하고, 열 때마다 알린다. 녹음도 그것을 따라가되 녹음 화면에 적는다
+  await t.knobs(); w.sorigul.openNew(null);
+  check("sound: remembered with the notice", now() === "cloud" && OUT.test($("model-hint").textContent));
+  $("new-close").click(); w.sorigul.openRecorder();
+  check("recorder: says where the sound will go before it starts", await until(() => vis("rec-set-note") && /구글 서버로 나가요/.test($("rec-set-note").textContent) && /클라우드 AI \(구글\)/.test($("rec-set-text").textContent), 4000), [$("rec-set-note").textContent, $("rec-set-text").textContent]);
+  $("btn-rec-opts").click();
+  check("recorder settings: the same choice and notice", $("ro-quality").value === "cloud" && OUT.test($("ro-quality-note").textContent) && vis("ro-quality-note"), $("ro-quality-note").textContent);
+  t.pick("ro-quality", "fast"); t.pick("ro-quality", "cloud");      // 녹음에만 따로 기억하게 한다
+  $("ro-done").click();
+
+  // 마이크로 녹음한 것이 구글에서 안 됐을 때: 같은 방식으로만 되풀이하지 않게 기기 안에서 받아쓸 수 있다
+  await t.knobs({ day: true });
+  await fetch(t.base + "/api/start?name=" + encodeURIComponent("녹음 1.wav") + "&lang=ko&quality=cloud&auto=none&live=1", { method: "POST", body: wav(5) });
+  await until(async () => (await t.server("/api/unfinished")).recs.length === 1, 10000);
+  w.sorigul.home();
+  const row = () => t.d.querySelector("#kept-rec .unf-row");
+  check("kept: tells the reason and that trying again sends the sound again", await until(() => row() && /무료 한도를 다 쓴/.test(row().textContent) && /또 구글 서버로 나가요/.test(row().textContent), 8000), row() && row().textContent);
+  await until(async () => !(await t.server("/api/state")).job, 5000); await t.knobs();
+  row().querySelector(".js-kept-device").click();
+  check("kept: transcribed on the device instead", await until(() => vis("view-rec") && /받아쓰기 엔진: 기본\(정확하게\)/.test($("rec-sub").textContent), 20000) && (await t.writes()).length === 0, $("rec-sub").textContent);
+
+  // 키 지우기: 고른 것도, 기억한 것도 사라진다
+  w.sorigul.openNew(null);
+  check("before removing: still picked", now() === "cloud");
+  w.sorigul.openSettings();
+  await until(() => !$("btn-cloud-clear").disabled, 3000); $("btn-cloud-clear").click();
+  check("key removed: the choice is gone from every place at once", await until(() => !vis("quality-cloud") && radio("cloud").disabled && !has("ro-quality") && !has("again-quality"), 4000) && now() === "accurate" && !OUT.test($("model-hint").textContent), now());
+  check("key removed: forgotten, so that a new key does not bring it back by itself", opts().quality !== "cloud" && !/"quality":"cloud"/.test(w.localStorage.getItem("sorigul.recorder") || JSON.stringify(Object.assign({}, w.localStorage))));
+  $("set-done").click();
+  file("키 지운 뒤.wav"); $("btn-start").click();
+  const n = starts().length;
+  check("key removed: the next one is transcribed on the device", await until(() => starts().length > n - 1 && /quality=accurate/.test(starts()[starts().length - 1]), 3000) && await until(() => vis("view-rec") && /기본\(정확하게\)/.test($("rec-sub").textContent), 20000) && (await t.writes()).length === 0, starts().slice(-1));
+  await key(KEY); await until(() => !radio("cloud").disabled, 8000); w.sorigul.openNew(null);
+  check("a new key: offered again, not picked", now() === "accurate" && !$("quality-cloud").classList.contains("hidden"));
+
+  // 여러 파일: 기다리는 사이에 키를 지우면 남은 것은 기기 안에서
+  choose("cloud"); await t.knobs({ stt_hold: 1.5 });
+  Object.defineProperty($("file"), "files", { value: ["하나.wav", "둘.wav"].map(x => new w.File([new Uint8Array(64)], x)), configurable: true }); $("file").dispatchEvent(new w.Event("change", { bubbles: true }));
+  const m = starts().length; $("btn-start").click();
+  check("batch: the first one goes to Google", await until(async () => starts().length === m + 1 && /quality=cloud/.test(starts()[m]) && (await t.writes()).some(x => x.path === "/v1beta/interactions"), 8000), starts().slice(m));
+  await key(""); await until(() => radio("cloud").disabled, 8000);
+  check("batch: with the key gone the next one stays on the device, and it is said", await until(() => starts().length === m + 2, 20000) && /quality=accurate/.test(starts()[m + 1]) && await until(() => /클라우드 AI의 키를 지워서/.test($("queue-fails").textContent), 8000), [starts().slice(m), $("queue-fails").textContent]);
+  check("sound: no alert, no confirm, no page errors", t.dialogs.length === 0 && t.errors.length === 0, [t.dialogs, t.errors]);
+  w.close();
+
+  // 붙여 넣으면 저장과 연결 확인까지
+  t = await open("run-cloud4", true); ({ $, vis, w } = t);
+  await until(() => vis("view-home"), 5000);
+  w.sorigul.openSettings(); $("settab-cloud").click();
+  await until(() => /아직 넣은 키가 없어요/.test($("cloud-state").textContent), 3000);
+  const states = []; new w.MutationObserver(() => states.push($("cloud-state").textContent)).observe($("cloud-state"), { childList: true });
+  const input = (v, o) => { $("cloud-key").value = v; $("cloud-key").dispatchEvent(new w.InputEvent("input", Object.assign({ bubbles: true, inputType: "insertFromPaste" }, o))); };
+  const sentCloud = () => t.posts.filter(x => x.startsWith("/api/cloud/")).map(x => x.split(" ")[0].split("/").pop()).join(), start = () => { t.posts.length = states.length = 0; };
+  const settle = async re => { const ok = await until(() => re.test($("cloud-state").textContent), 6000); await sleep(300); return ok; }, hidden = key => !t.d.documentElement.outerHTML.includes(key) && $("cloud-key").value === "";
+  for (let i = 1; i <= KEY.length; i++) input(KEY.slice(0, i), { inputType: "insertText", data: KEY[i - 1] });
+  t.type("cloud-key", KEY); await sleep(200);        // 브라우저가 암호 칸을 스스로 채운 것도 이렇게 온다
+  check("typed by hand: nothing goes until the button is pressed", sentCloud() === "" && $("cloud-key").value === KEY && !$("btn-cloud-save").disabled, t.posts);
+  input("두 줄 이상한 키"); await sleep(200);
+  check("pasted, but not a key: says so, sends nothing", sentCloud() === "" && /모양이 올바르지 않아요/.test($("cloud-state").textContent), t.posts);
+  $("btn-cloud-clear").click();
+  check("and it can be cleared", $("cloud-key").value === "" && /아직 넣은 키가 없어요/.test($("cloud-state").textContent), $("cloud-state").textContent);
+
+  start(); input(" " + KEY + " ");
+  check("pasted: the field is empty at once, busy", $("cloud-key").value === "" && /저장하는 중/.test($("cloud-state").textContent) && $("btn-cloud-test").disabled);
+  check("pasted: saved and checked without a button", await settle(/^연결됐어요\. gemini-3\.10-flash .*‘클라우드 AI’를 고를 수 있어요\.$/), $("cloud-state").textContent);
+  check("pasted: one save, one check", sentCloud() === "key,test" && JSON.parse(t.posts.find(x => x.startsWith("/api/cloud/key ")).slice(15)).key === KEY, t.posts);
+  check("pasted: the words on the way", states.join("|").startsWith("저장하는 중…|키를 저장했어요.|구글에 연결해 보는 중…|연결됐어요."), states);
+  check("pasted: the key is nowhere on the page", hidden(KEY) && $("cloud-key").placeholder === "저장돼 있어요");
+
+  const BAD = "test-key-refused-0001"; start(); input(BAD);
+  check("a refused key: a clear message", await settle(/구글이 이 키를 받아 주지 않았어요\. .*키를 다시 넣어 주세요/), $("cloud-state").textContent);
+  check("a refused key: one save, one check, not shown again", sentCloud() === "key,test" && hidden(BAD), t.posts);
+  check("a refused key: can be removed or replaced", !$("btn-cloud-clear").disabled && !$("btn-cloud-test").disabled && !$("cloud-key").disabled);
+  start(); input(KEY, { inputType: "insertText", data: KEY });        // 휴대폰 자판의 붙여넣기 단추
+  check("then the right one, from a phone keyboard's paste button", await settle(/^연결됐어요/) && sentCloud() === "key,test", [$("cloud-state").textContent, t.posts]);
+  start(); await t.knobs({ list_fail: 500 }); input(KEY);
+  check("google is busy: says so, the key stays", await settle(/지금 구글의 AI가 붐벼서/) && (await t.server("/api/settings")).cloud.has_key && sentCloud() === "key,test", $("cloud-state").textContent);
+  $("btn-cloud-clear").click();
+  check("a key put in by pasting can be removed", await settle(/키를 지웠어요/) && !(await t.server("/api/settings")).cloud.has_key);
+  // 웹판에서 브라우저 저장소가 거절하면 그 말을 남겨 둔다
+  start(); await t.knobs(); w.SORIGUL_WEB = { stored: () => Promise.resolve(false) }; input(KEY);
+  check("web, not stored: the warning is not covered by the check", await settle(/^이 브라우저에 저장하지 못했어요/) && sentCloud() === "key", [$("cloud-state").textContent, t.posts]);
+  delete w.SORIGUL_WEB;
+  check("no page errors (pasting)", t.errors.length === 0, t.errors);
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); process.exit(1); });

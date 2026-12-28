@@ -10,7 +10,7 @@
 - `install.js`: 설정의 ‘휴대폰에서 앱처럼 쓰기’ (아래 "홈 화면에 추가").
 - `ai-worker.js`: 요약·회의록·할 일을 쓰는 AI (Gemma, WebGPU. 그래픽 가속이 없으면 작은 모델을 CPU 로).
 
-녹음과 글은 브라우저 밖으로 나가지 않습니다. 사용자가 본인의 구글 키를 넣고 ‘클라우드 AI’를 고른 때만 받아쓴 글이 구글(`generativelanguage.googleapis.com`)로 나갑니다(아래 "클라우드 AI"). 기록은 브라우저 저장소(IndexedDB)에 남고(아래 "기록을 저장하는 곳과 탭이 여럿일 때"), 모델은 처음 쓸 때 한 번 Hugging Face 에서, Pyodide 와 Transformers.js 는 jsDelivr 에서 내려받습니다.
+녹음과 글은 브라우저 밖으로 나가지 않습니다. 사용자가 본인의 구글 키를 넣고 ‘클라우드 AI’를 고른 때만 받아쓴 글이, 받아쓰는 방식으로 고른 때는 녹음의 소리가 구글(`generativelanguage.googleapis.com`)로 나갑니다(아래 "클라우드 AI"). 기록은 브라우저 저장소(IndexedDB)에 남고(아래 "기록을 저장하는 곳과 탭이 여럿일 때"), 모델은 처음 쓸 때 한 번 Hugging Face 에서, Pyodide 와 Transformers.js 는 jsDelivr 에서 내려받습니다.
 
 ## 설치판과 다른 점
 
@@ -44,7 +44,8 @@ PYODIDE_DIR=<npm i pyodide@314.0.8 한 곳>/node_modules/pyodide node web/test/b
 설명과 조심할 것은 맨 위 `README.md` 의 "클라우드 AI". 웹판에서 다른 점만 적습니다.
 
 - 파이썬(Pyodide)은 스스로 통신하지 못하므로 `backend.js` 의 `cloud` 가 `fetch` 로 부릅니다. 무엇을 보낼지, 어느 모델을 쓸지, 얼마나 기다릴지는 설치판 함수의 쌍둥이(`web_cloud_chat` …)가 정합니다.
-- 키는 설정과 같은 파일(`기록/_settings.json`, 브라우저 저장소)에 있습니다. 이 파일은 내보내기에 들어가지 않습니다.
+- 클라우드 AI로 받아쓰기(정확도에서 ‘클라우드 AI (구글)’를 고른 때): `backend.js` 의 `cloudOpen` 이 소리를 읽어 16비트로 쥐고 있다가, `cloudUpload` 가 25분까지의 조각마다 WAV 로 만들어 구글에 올립니다. 올릴 곳으로 알려 준 주소가 구글의 `/upload/` 가 아니면 아무것도 보내지 않습니다(`lib.js` 의 `cloudUploadOk`). 어디서 자를지, 답을 어떻게 읽을지는 설치판 `cloud_stt` 의 쌍둥이가 정하고, 다 받아쓰면 올린 소리를 지웁니다. **진짜 구글에는 아직 한 번도 보내 보지 못했습니다**: 브라우저에서 올릴 때의 허용(CORS, `x-goog-upload-url` 을 읽을 수 있는지)과, 답이 몇 분씩 걸릴 때 브라우저가 기다려 주는지부터 확인하세요.
+- 키는 설정과 같은 파일(`기록/_settings.json`, 브라우저 저장소)에 있습니다. 이 파일은 내보내기에 들어가지 않습니다. 붐비거나 못 써서 쉬게 둔 모델은 그 옆의 `_cloud_rest.json` 에 적어 새로 고쳐도 기억합니다(키는 없음, 키를 바꾸면 지움).
 - 그래픽 가속(WebGPU)이 없는 브라우저에서도 쓸 수 있습니다.
 - 시험용 주소 `?cloud_base=http://127.0.0.1:<포트>` 는 페이지가 `http://localhost` 나 `http://127.0.0.1` 에서 열렸을 때만 듣습니다 (`lib.js` 의 `cloudBase`). 올려 둔 페이지와 휴대폰 앱에서는 무시합니다.
 - 보안 정책(Content-Security-Policy)은 지금 없습니다. 넣게 되면 `connect-src` 에 위 주소 하나를 더해야 합니다.

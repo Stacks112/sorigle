@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """클라우드 AI(구글 Gemini, 본인 키) 시험: 모델 고르는 차례, 긴 글을 한 번에 읽히기, 기본은 기기 안의 AI, 무료 한도에 걸렸을 때 기다리기,
-다음 모델로 넘어가기, 그리고 키가 어디에도 새지 않는지 (화면에 보내는 답, 내보내기, 일지, 주소).
+다음 모델로 넘어가기, 쉬게 둔 모델을 다시 켠 뒤에도 기억하기, 그리고 키가 어디에도 새지 않는지 (화면에 보내는 답, 내보내기, 일지, 주소).
 
 진짜 구글이나 진짜 AI는 쓰지 않는다 (stub/fake_gemini.py, stub/fake_ollama.py). 시험에 쓰는 글과 키는 모두 지어낸 것이다.
 쓰는 법: venv/bin/python -I t/test_cloud.py   (끝에 "RESULT: n passed, m failed")
@@ -103,7 +103,10 @@ class Pick(unittest.TestCase):
                                    (403, e("Your API key was reported"), "key"), (403, e("no access"), "next"), (404, {}, "next"), (429, e("x, limit: 0, model: y"), "zero"),
                                    (429, e("x, limit: 05"), "rate"), (429, e("x, limit: 0.5"), "rate"), (429, e("The free tier is not available for this model"), "zero"),
                                    (429, e("x, limit: 10"), "rate"), (429, {}, "rate"), (503, {}, "busy"), (418, {}, "other"),
-                                   (429, e("x", {"violations": [{"quotaId": "RequestsPerDayPerProject-FreeTier"}]}), "day")):
+                                   (429, e("x", {"violations": [{"quotaId": "RequestsPerDayPerProject-FreeTier"}]}), "day"),
+                                   (429, e("Rate limit exceeded for model m (limit: 25 requests per day on Free Tier). Please retry in 17h30m45s."), "day"),
+                                   (429, e("Rate limit exceeded for model m (limit: 10000 input tokens per minute on Free Tier). Please retry in 41s."), "rate"),
+                                   (429, e("x, limit: 10", {"retryDelay": "63045s"}), "day"), (429, e("x, limit: 10", {"retryDelay": "300s"}), "rate")):
             self.assertEqual(s.cloud_why(status, data), want, (status, data))
         for x, want in (("7s", 7), ("23.5s", 23.5), ("300s", 65), ("0s", 1), ("", 20), (None, 20), ("abc", 20)):
             self.assertEqual(s.cloud_delay(e("m", {"retryDelay": x})), want, x)
@@ -133,6 +136,79 @@ class Pick(unittest.TestCase):
         self.assertNotIn(KEY, s.SETTINGS_PATH.read_text(encoding="utf-8"))
 
 
+class Rest(unittest.TestCase):
+    """쉬게 둔 모델을 적어 두는 파일 (서버 없이)."""
+    A, B = "gemini-3.10-flash", "gemini-3.8-flash"
+
+    def setUp(self):
+        s.save_cloud_key(KEY)
+        self.assertFalse(s.CLOUD_REST_PATH.exists())
+        self.addCleanup(s.save_cloud_key, "")
+
+    def left(self):
+        now = time.time()
+        return {m: round((t - now) / 60) for m, t in s.cloud_rests().items()}
+
+    def forget(self):
+        """프로그램을 껐다 켠 것처럼: 기억만 잊고 파일은 그대로."""
+        s._cloud.update(models=None, limits={}, plain=set(), rest={})
+
+    def order(self):
+        s._cloud["models"] = [self.A, self.B, "gemini-3.5-flash"]
+        return s.cloud_candidates(None)
+
+    def test_read_again_after_a_restart(self):
+        self.assertEqual(self.order()[0], self.A)
+        s.cloud_rest(self.A, s.CLOUD_REST, KEY)
+        s.cloud_rest(self.B, s.CLOUD_GONE_REST, KEY)
+        self.forget()
+        self.assertEqual(self.left(), {self.A: 10, self.B: 24 * 60})
+        self.assertEqual(self.order(), ["gemini-3.5-flash", self.A, self.B])        # 빨리 깨는 것부터
+        raw = s.CLOUD_REST_PATH.read_text(encoding="utf-8")
+        self.assertEqual(list(json.loads(raw)), ["rest"])
+        self.assertNotIn(KEY, raw)
+        self.assertNotIn("inf", raw.lower())
+
+    def test_old_and_odd_entries_are_dropped(self):
+        now = time.time()
+        s.CLOUD_REST_PATH.write_text(json.dumps({"rest": {
+            self.A: now - 1, self.B: now + 300, "gemini-3.5-flash": now + s.CLOUD_GONE_REST + 60, "gemini-1-flash": float("inf"), "gemini-2-flash": float("nan"),
+            "gemini-3-flash": "내일", "gemini-4-flash": None, "gemini-5-flash": True, "../이상한 것": now + 300}}), encoding="utf-8")
+        self.assertEqual(self.left(), {self.B: 5})
+        s.cloud_rest(self.A, 60, KEY)
+        self.assertEqual(sorted(json.loads(s.CLOUD_REST_PATH.read_text(encoding="utf-8"))["rest"]), [self.A, self.B])      # 다음에 적을 때 파일에서도 빠진다
+
+    def test_a_broken_file_is_ignored(self):
+        for bad in ("", "{", "[]", "null", '{"rest": 3}', '{"rest": [1]}', '{"rest": [[1, 2]]}', '{"다른 것": {}}', "\ud55c\x00"):
+            s.CLOUD_REST_PATH.write_text(bad, encoding="utf-8")
+            self.assertEqual((self.left(), self.order()[0]), ({}, self.A), bad)
+        s.CLOUD_REST_PATH.write_bytes(b"\xff\xfe\x00")
+        self.assertEqual(self.left(), {})
+        s.cloud_rest(self.A, 60, KEY)
+        self.assertEqual(self.left(), {self.A: 1})
+
+    def test_another_key_starts_afresh(self):
+        for key in ("test-key-9876543210", ""):
+            s.save_cloud_key(KEY)
+            s.cloud_rest(self.A, 60, KEY)
+            s.save_cloud_key(key)
+            self.assertEqual((s.CLOUD_REST_PATH.exists(), s.cloud_rests()), (False, {}), key)
+            s.cloud_rest(self.A, 60, KEY)           # 그사이에 온, 앞의 키로 물은 답
+            self.assertFalse(s.CLOUD_REST_PATH.exists(), key)
+
+    def test_a_disk_that_refuses(self):
+        real, s.write_json = s.write_json, lambda *_a: (_ for _ in ()).throw(OSError("자리가 없음"))
+        try:
+            s.cloud_rest(self.A, 60, KEY)
+            s.cloud_rest(self.B, 120, KEY)
+        finally:
+            s.write_json = real
+        self.assertEqual((s.CLOUD_REST_PATH.exists(), self.left()), (False, {self.A: 1, self.B: 2}))       # 켜 둔 동안만 기억한다
+        s.cloud_rest("gemini-3.5-flash", 180, KEY)
+        self.forget()
+        self.assertEqual(self.left(), {self.A: 1, self.B: 2, "gemini-3.5-flash": 3})
+
+
 class Server:
     """진짜 서버 하나 + 가짜 구글 + (ollama=True 면) 가짜 Ollama."""
     def __init__(self, ollama=True, wait="0.002"):
@@ -150,10 +226,24 @@ class Server:
         self.procs = [subprocess.Popen([sys.executable, str(ROOT / "stub" / "fake_gemini.py"), str(self.gport)], **quiet)]
         if ollama:
             self.procs.append(subprocess.Popen([sys.executable, str(ROOT / "stub" / "fake_ollama.py"), str(self.oport), "gemma3:4b"], **quiet))
-        env = dict(os.environ, SORIGUL_FAKE="1", SORIGUL_OLLAMA="http://127.0.0.1:%d" % self.oport, SORIGUL_CLOUD_URL=self.google, SORIGUL_CLOUD_WAIT=wait, SORIGUL_CLOUD_FIRST="3", PATH="/nonexistent")
-        self.procs.append(subprocess.Popen([sys.executable, str(self.dir / "Sorigul" / "app" / "sorigul.py"), "--no-browser", "--port", str(self.port)],
-                                           env=env, stdout=self.out, stderr=subprocess.STDOUT))
-        for url in (self.google + "/_log", self.base + "/api/ping") + (("http://127.0.0.1:%d/api/version" % self.oport,) if ollama else ()):
+        self.env = dict(os.environ, SORIGUL_FAKE="1", SORIGUL_OLLAMA="http://127.0.0.1:%d" % self.oport, SORIGUL_CLOUD_URL=self.google, SORIGUL_CLOUD_WAIT=wait, SORIGUL_CLOUD_FIRST="3", PATH="/nonexistent")
+        self.procs.append(self.start())
+        self.up(self.google + "/_log", self.base + "/api/ping", *(["http://127.0.0.1:%d/api/version" % self.oport] if ollama else []))
+
+    def start(self):
+        return subprocess.Popen([sys.executable, str(self.dir / "Sorigul" / "app" / "sorigul.py"), "--no-browser", "--port", str(self.port)],
+                                env=self.env, stdout=self.out, stderr=subprocess.STDOUT)
+
+    def restart(self):
+        """프로그램만 껐다가 다시 켠다 (가짜 구글은 그대로)."""
+        self.procs[-1].terminate()
+        self.procs[-1].wait(timeout=10)
+        self.procs[-1] = self.start()
+        self.up(self.base + "/api/ping")
+
+    @staticmethod
+    def up(*urls):
+        for url in urls:
             for _ in range(100):
                 try:
                     urllib.request.urlopen(url, timeout=5).read()
@@ -416,6 +506,27 @@ class Flow(Base):
         self.assertEqual(job["note"], "")
         self.assertEqual(self.srv.get("/api/record?id=" + RID_DOC)["docs"]["summary"]["model"], "cloud:gemini-3.8-flash")
 
+    def test_resting_models_stay_so_after_a_restart(self):
+        note = self.srv.dir / "Sorigul" / "runtime" / "cloud_rest.json"
+        self.srv.make()
+        self.assertFalse(note.exists())                     # 잘 되었으면 적을 것이 없다
+        self.srv.knobs(busy_models=["gemini-3.10-flash"], zero=["gemini-3.8-flash"])
+        self.srv.make()
+        self.assertEqual(self.names(), ["gemini-3.10-flash", "gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.8-flash-lite"])
+        self.assertNotIn(KEY.encode(), note.read_bytes())
+        self.assertEqual({m: round((t - time.time()) / 600) for m, t in json.loads(note.read_bytes())["rest"].items()}, {"gemini-3.10-flash": 1, "gemini-3.8-flash": 144})
+        was = note.stat()
+        self.srv.restart()
+        self.srv.knobs()
+        self.srv.make(kinds="summary,minutes")
+        self.assertEqual(self.names(), ["gemini-3.8-flash-lite"] * 2)                   # 붐비던 모델을 다시 기다려 보지 않는다
+        self.assertEqual((note.stat().st_mtime_ns, note.stat().st_ino), (was.st_mtime_ns, was.st_ino))      # 달라진 것이 없으면 다시 적지 않는다
+        self.srv.post("/api/cloud/key", {"key": "test-key-9876543210"})
+        self.assertFalse(note.exists())
+        self.srv.knobs(key="test-key-9876543210")
+        self.srv.make()
+        self.assertEqual(self.names(), ["gemini-3.10-flash"])
+
     def test_fixed_model(self):
         self.assertEqual(self.srv.post("/api/settings", {"cloud_model": "https://evil.example"})[0], 400)
         self.assertEqual(self.srv.post("/api/settings", {"cloud_model": "gemini-3.8-pro"})[1]["cloud"]["model"], "gemini-3.8-pro")
@@ -447,7 +558,9 @@ class Flow(Base):
 
     def test_zz_key_is_nowhere(self):
         """(이름순으로 맨 뒤) 지금까지 화면에 보낸 모든 답과 내보내기, 일지에 키가 없다."""
+        self.srv.knobs(gone=["gemini-3.10-flash"])
         self.srv.make(RID_ASK)
+        self.assertTrue((self.srv.dir / "Sorigul" / "runtime" / "cloud_rest.json").is_file())
         self.srv.post("/api/cloud/test")
         self.assertEqual(self.srv.post("/api/cloud/key", {"key": KEY + " 망가진 것"}), (400, {"error": s.CLOUD_KEY_ODD}))
         for path in ("/api/state?ai=1", "/api/settings", "/api/record?id=" + RID_ASK, "/api/record/export?id=" + RID_ASK, "/api/record/share.html?id=" + RID_ASK,

@@ -739,7 +739,8 @@
   .set-sec + .set-sec { border-top: 1px solid var(--line); padding-top: 18px; }
   .set-sec h3 { font-size: 15px; margin-bottom: 10px; }
   .cloud-care { margin: 10px 0 14px; padding: 10px 14px 10px 30px; border: 1px solid var(--line-strong); border-radius: 12px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
-  .cloud-care li + li { margin-top: 4px; }
+  .cloud-steps { margin: 6px 0 0; padding-left: 22px; font-size: 13.5px; line-height: 1.55; color: var(--soft); }
+  .cloud-care li + li, .cloud-steps li + li { margin-top: 4px; }
   .cloud-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
   .cloud-row input[type="password"], .cloud-row select { flex: 1 1 180px; width: auto; min-width: 0; max-width: 100%; }
   .cloud-row label { font-size: 13.5px; color: var(--soft); }
@@ -1768,6 +1769,7 @@
               <label class="on"><input type="radio" name="quality" value="accurate" checked><b>정확하게</b><span>권장 · 시간이 더 걸려요</span></label>
               <label><input type="radio" name="quality" value="fast"><b>빠르게</b><span>급할 때 · 조금 덜 정확해요</span></label>
               <label class="trial"><input type="radio" name="quality" value="cohere"><b>Cohere (시험용)</b><span>다른 공개 음성 인식 모델로 받아써 봐요 · 한 번 따로 설치해야 해요 · 단어장은 쓰지 않아요</span></label>
+              <label class="trial hidden" id="quality-cloud"><input type="radio" name="quality" value="cloud" disabled><b>클라우드 AI (구글)</b><span>본인의 무료 키로 구글의 AI가 받아써요 · 녹음의 소리가 구글 서버로 나가요 · 단어장은 쓰지 않아요</span></label>
             </div>
           </div>
           <div class="field hidden" id="auto-form-field">
@@ -1982,31 +1984,37 @@
       <div class="setgrp-body hidden" id="setgrp-cloud" role="tabpanel" aria-label="클라우드 AI (선택)">
       <div class="set-sec" id="set-cloud">
         <h3 id="cloud-label">구글의 큰 AI 쓰기</h3>
-        <p class="optnote">처음에는 이 기기 안의 AI만 써요. 긴 녹음을 더 꼼꼼하게 정리하고 싶으면, 본인이 만든 구글의 무료 키로 구글의 큰 AI(Gemini)를 골라 쓸 수 있어요. 받아쓰기는 늘 이 기기 안에서 해요.</p>
+        <p class="optnote">처음에는 이 기기 안의 AI만 써요. 긴 녹음을 더 꼼꼼하게 정리하고 싶으면, 본인이 만든 구글의 무료 키로 구글의 큰 AI(Gemini)를 골라 쓸 수 있어요. 받아쓰기도 이 기기 안에서 하고, 정확도에서 ‘클라우드 AI (구글)’를 직접 고른 때에만 구글이 받아써요.</p>
         <ul class="cloud-care">
           <li>이 선택지를 켜고 고른 때에만 받아쓴 글이 구글 서버로 나가요. 기록에 넣어 둔 참고 자료가 있으면 자료의 글도 함께 나가요.</li>
-          <li>구글의 무료 키로 보낸 글은 구글이 서비스를 고치는 데 쓸 수 있고, 사람이 읽을 수도 있어요(구글의 약관).</li>
+          <li>받아쓰는 방식으로 고른 때에는 녹음의 소리가 구글 서버로 나가요. 다 받아쓰면 올린 소리는 바로 지워요.</li>
+          <li>구글의 무료 키로 보낸 글과 소리는 구글이 서비스를 고치는 데 쓸 수 있고, 사람이 읽거나 들을 수도 있어요(구글의 약관).</li>
           <li>회사 기밀이나 개인 정보가 담긴 녹음에는 PC 안의 AI를 쓰세요.</li>
           <li>키는 이 PC에만 저장돼요.</li>
         </ul>
-        <a class="cloud-link" id="cloud-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 키 만들기</a>
+        <p class="optnote">키는 무료이고 카드도 필요 없어요. 쓰는 기기나 브라우저마다 한 번만 넣으면 돼요.</p>
+        <ol class="cloud-steps" id="cloud-steps">
+          <li><a class="cloud-link" id="cloud-link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">무료 키 만들기</a>를 눌러 구글 페이지를 열고, 구글 계정으로 로그인해요.</li>
+          <li>그 페이지에서 키를 만드는 단추를 누르고, 나온 키를 복사해요.</li>
+          <li>아래 칸에 붙여 넣어요. 그러면 저절로 저장하고 연결까지 확인해요.</li>
+        </ol>
         <div class="cloud-row">
           <label class="sr-only" for="cloud-key">구글 Gemini 키</label>
           <input type="password" id="cloud-key" maxlength="300" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="만든 키를 여기에 붙여 넣으세요">
           <button type="button" class="primary" id="btn-cloud-save">저장</button>
           <button type="button" id="btn-cloud-clear">지우기</button>
         </div>
+        <p class="optnote" id="cloud-state" role="status" style="margin-top:8px"></p>
         <div class="cloud-row">
           <button type="button" id="btn-cloud-test">연결 확인</button>
           <label for="cloud-model">모델</label>
           <select id="cloud-model"></select>
         </div>
-        <p class="optnote" id="cloud-state" role="status" style="margin-top:8px"></p>
         <div class="toggle-row" style="margin-top:10px">
           <label for="set-cloud-default"><b>클라우드 AI를 기본으로 쓰기</b></label>
           <span class="switch"><input type="checkbox" id="set-cloud-default" role="switch" aria-describedby="cloud-default-note"><span></span></span>
         </div>
-        <p class="optnote" id="cloud-default-note" style="margin-top:6px">켜면 질문, 번역, 퀴즈, 보낼 글, 슬라이드, 제목 짓기와 받아쓴 뒤 저절로 만드는 요약까지 모두 구글로 보내서 만들어요. 꺼 두면 문서를 만들 때 직접 고른 때에만 보내요.</p>
+        <p class="optnote" id="cloud-default-note" style="margin-top:6px">켜면 질문, 번역, 퀴즈, 보낼 글, 슬라이드, 제목 짓기와 받아쓴 뒤 저절로 만드는 요약까지 모두 구글로 보내서 만들어요. 꺼 두면 문서를 만들 때 직접 고른 때에만 보내요. 받아쓰는 방식은 이것과 상관없이 따로 골라요.</p>
       </div>
       </div>
       </section>
@@ -2836,7 +2844,8 @@
       go.setAttribute("aria-label", "‘" + x.name + "’ 이어서 받아쓰기"); no.setAttribute("aria-label", "‘" + x.name + "’ 받아쓰기 그만두기");
       go.addEventListener("click", function () { resumeUnfinished(x, [go, no]); });
       no.addEventListener("click", function () { dropUnfinished(x, [go, no]); });
-      row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + (x.again ? " · 다시 받아쓰던 기록이에요. 원래 글은 그대로 있어요." : "")));
+      row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + (x.again ? " · 다시 받아쓰던 기록이에요. 원래 글은 그대로 있어요." : "") +
+        (x.cloud ? " · 이어서 받아쓰면 녹음의 소리가 다시 구글 서버로 나가요." : x.cloud_gone ? " · 클라우드 AI의 키를 지워서, 이어서 받아쓰면 기기 안의 방식으로 받아써요." : "")));
       var acts = el("div", "row"); acts.appendChild(go); acts.appendChild(no); row.appendChild(acts);
       box.appendChild(row);
     });
@@ -2890,20 +2899,24 @@
   function keptRow(x) {
     var row = el("div", "unf-row"), bad = el("p", "notice hidden"), acts = el("div", "row");
     var go = el("button", "primary js-kept-retry", "다시 받아쓰기"), save = el("button", "js-kept-save", "녹음 파일 저장"), no = el("button", "js-kept-drop", "녹음 버리기"), all = [go, save, no];
+    if (x.cloud) all.splice(1, 0, el("button", "js-kept-device", "기기 안에서 받아쓰기"));      // 구글로 받아쓰다 안 된 것: 같은 방식으로만 되풀이하지 않게
     var say = function (msg) { bad.textContent = msg || ""; bad.classList.toggle("hidden", !msg); }, free = function (off) { all.forEach(function (b) { b.disabled = off; }); };
     bad.setAttribute("role", "alert");
     all.forEach(function (b) { b.type = "button"; b.setAttribute("aria-label", "‘" + x.name + "’ " + b.textContent); acts.appendChild(b); });
-    row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + " · " + x.why + " 녹음한 소리는 그대로 남아 있어요."));
+    row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + " · " + x.why + " 녹음한 소리는 그대로 남아 있어요." +
+      (x.cloud ? " 다시 받아쓰면 녹음의 소리가 또 구글 서버로 나가요." : x.cloud_gone ? " 클라우드 AI의 키를 지워서, 다시 받아쓰면 기기 안의 방식으로 받아써요." : "")));
     row.appendChild(acts); row.appendChild(bad);
-    go.addEventListener("click", function () {
+    var retry = function (more) {
       if (queueBusy()) { say("지금 받아쓰는 파일이 끝난 뒤에 눌러 주세요."); return; }
       say(""); free(true);
-      postJSON("/api/unfinished/resume?id=" + enc(x.id)).then(function (res) {
+      postJSON("/api/unfinished/resume?id=" + enc(x.id) + more).then(function (res) {
         free(false);
         if (!res.ok) { say(res.j.error || "다시 시작하지 못했어요. 잠시 뒤에 다시 눌러 주세요."); if (res.status === 404) loadUnfinished(); return; }
         renderKept([]); followJob(x.name, res.j.id);
       }).catch(function () { free(false); say("다시 시작하지 못했어요. 잠시 뒤에 다시 눌러 주세요."); });
-    });
+    };
+    go.addEventListener("click", function () { retry(""); });
+    if (x.cloud) all[1].addEventListener("click", function () { retry("&device=1"); });
     save.addEventListener("click", function () {
       say(""); free(true);
       api("GET", "/api/unfinished/sound?id=" + enc(x.id)).then(function (r) { if (!r.ok) throw 0; return r.blob(); }).then(function (blob) {
@@ -4042,8 +4055,33 @@
       l.classList.toggle("on", l.querySelector("input").checked);
     });
   }
+  // 클라우드 AI로 받아쓰기: 구글의 키를 넣어 둔 때에만 고를 수 있다(서버가 engines.cloud 로 알려 준다). 저절로 골라지는 일은 없고,
+  // 고를 수 있는 곳마다 소리가 구글로 나간다고 알린다(qualityHint). 키를 지우면 고른 것도 기억해 둔 것도 기기 안의 방식으로 돌아간다.
+  var CLOUD_STT = "녹음의 소리가 구글 서버로 나가요. 회사 기밀이나 개인 정보가 담긴 녹음에는 다른 방식을 고르세요. 긴 녹음은 나눠서 보내고, 무료로 쓸 수 있는 양을 넘으면 끝까지 받아쓰지 못할 수 있어요.";
+  function cloudStt() { return !!(engines && engines.cloud && engines.cloud.ready); }
+  function deviceQuality() { return window.SORIGUL_WEB ? window.SORIGUL_WEB.pickQuality({}) : "accurate"; }
+  function renderCloudStt() {
+    var on = cloudStt(), box = $("quality-cloud"), radio = box.querySelector("input");
+    box.classList.toggle("hidden", !on); radio.disabled = !on;
+    ["ro-quality", "again-quality"].forEach(function (id) {
+      var o = $(id).querySelector('option[value="cloud"]');
+      if (on && !o) { o = el("option", null, box.querySelector("b").textContent); o.value = "cloud"; $(id).appendChild(o); }
+      else if (!on && o) $(id).removeChild(o);
+    });
+    if (on) return;
+    forgetCloudStt();
+    if (radio.checked) { wantQuality = deviceQuality(); setQuality(wantQuality); fitNewLang(); renderTermsOption(); }
+    if (againWant === "cloud") { againWant = deviceQuality(); renderAgainDialog(); }
+  }
+  // 키가 없으면(지웠으면) 기억해 둔 방식에서도 뺀다. 키를 다시 넣어도 저절로 구글로 가지 않는다
+  function forgetCloudStt() {
+    var o = loadOpts();
+    if (o.quality === "cloud") { delete o.quality; saveOpts(o); }
+    if (recPref.own && recPref.own.quality === "cloud") { delete recPref.own.quality; saveRecPref(); }
+  }
   function cohereMissing() { return !!engines && !(engines.cohere && engines.cohere.installed); }
   function qualityHint(q) {
+    if (q === "cloud") return CLOUD_STT;
     if (q === "cohere" && cohereMissing()) return "Cohere 엔진이 아직 설치되지 않았어요. 소리글을 닫고, 소리글 폴더에 있는 ‘Cohere 엔진 설치’를 두 번 눌러 설치해 주세요.";
     if (models[q] === false) {
       var mb = modelMb[q] || 0, size = mb >= 1000 ? (mb / 1000).toFixed(1) + "GB" : mb + "MB";
@@ -4079,7 +4117,7 @@
     $("lang-note").textContent = fit.note; $("lang-note").classList.toggle("hidden", !fit.note);
   }
   $("lang").addEventListener("change", function () { fitNewLang(); renderTermsOption(); });
-  function qualityOf(v) { return v === "fast" || v === "cohere" ? v : "accurate"; }
+  function qualityOf(v) { return v === "fast" || v === "cohere" || (v === "cloud" && cloudStt()) ? v : "accurate"; }
   function renderVocabOption() {
     var n = vocab.words.length, box = $("use-vocab");
     box.disabled = !n;
@@ -4554,6 +4592,10 @@
       qu.notes.push({ name: item.name, why: "‘" + item.o.folder + "’ 폴더가 없어져서 폴더 없이 넣어요." });
       item.o = Object.assign({}, item.o, { folder: "" });
     }
+    if (item.o.quality === "cloud" && !cloudStt()) {      // 기다리는 사이에 클라우드 AI의 키를 지웠다: 기기 안의 방식으로 받아쓰고, 알린다
+      item.o = Object.assign({}, item.o, { quality: fitEngine(item.o.lang, deviceQuality()).quality });
+      qu.notes.push({ name: item.name, why: "클라우드 AI의 키를 지워서 " + ENGINE_NAME[item.o.quality] + "로 받아써요." });
+    }
     startUpload(item.blob, item.name, item.o, function (msg, status) {
       if (status === 409) { queuePutBack(item); return; }       // 그 사이에 다른 일이 시작됐다: 끝나면 다시
       if (status) { queueFail(msg); return; }
@@ -4672,7 +4714,7 @@
     else if (job.status === "decoding") s = "녹음을 읽는 중…";
     else if (job.status === "transcribing") {
       busy = job.progress <= 0; pct = job.progress * 100;
-      s = "받아쓰는 중… " + Math.floor(pct) + "%";
+      s = "받아쓰는 중…" + (busy && job.quality === "cloud" ? "" : " " + Math.floor(pct) + "%");
       d = (job.filename || "") + (job.duration ? " · 녹음 길이 " + fmtDur(job.duration) : "") +
           (job.eta != null ? " · 약 " + fmtDur(Math.max(60, job.eta)) + " 남음" : "");
     }
@@ -4683,7 +4725,7 @@
     }
     if ($("btn-cancel").disabled && job.status !== "opening") s = "멈추는 중…";
     $("run-status").textContent = s; $("run-sub").textContent = d;
-    var side = [job.engine_note, job.again ? "기록의 글은 다 받아쓴 뒤에 바뀌어요. 그만하면 지금 기록이 그대로 남아요." : ""].filter(Boolean).join(" ");
+    var side = [job.note, job.engine_note, job.again ? "기록의 글은 다 받아쓴 뒤에 바뀌어요. 그만하면 지금 기록이 그대로 남아요." : ""].filter(Boolean).join(" ");
     $("run-note").textContent = side; $("run-note").classList.toggle("hidden", !side);
     bar.classList.toggle("busy", busy); fill.style.width = busy ? "" : pct.toFixed(1) + "%";
     var showPct = (job.status === "transcribing" || job.status === "speakers") && !busy;
@@ -4708,7 +4750,7 @@
     api("GET", "/api/state?since=" + nSeg + (wantAi() ? "&ai=1" : "")).then(function (r) { return r.json(); }).then(function (st) {
       fails = 0; $("gone").classList.add("hidden");
       if (st.version) { version = st.version; $("ver").textContent = "소리글 " + version; }
-      models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) engines = st.engines;
+      models = st.models || {}; modelMb = st.model_mb || {}; if (st.engines) { engines = st.engines; renderCloudStt(); }
       if (st.langs) { var knew = !!langs; langs = st.langs; if (!knew && dlgStack.indexOf("dlg-new") >= 0) fitNewLang(); }
       updateHint();
       if (st.ai) { var was = aiReady() + "|" + cloudOn(); ai = st.ai; if (was !== aiReady() + "|" + cloudOn()) renderAutoNote(); renderPrivacy(); renderHomeAi(); renderInstall(); }
@@ -4751,7 +4793,7 @@
         if (mine) { qu.cur.phase = "after"; qu.cur.rid = job.record_id; if (job.spk_error) qu.notes.push({ name: qu.cur.name, why: job.spk_error }); }
         var note = (job.again ? "다시 받아썼어요" : "다 받아썼어요") + " · 걸린 시간 " + fmtDur(job.elapsed) + (job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "") +
                    (job.spk_count ? " · 참석자 " + job.spk_count + "명으로 나눴어요" : "") + (job.spk_error ? " · " + job.spk_error : "") +
-                   (job.terms && job.quality !== "cohere" ? " · 자료 낱말 " + job.terms + "개를 썼어요" : "");
+                   (job.terms && job.quality !== "cohere" && job.quality !== "cloud" ? " · 자료 낱말 " + job.terms + "개를 썼어요" : "");
         if (many) {      // 여러 파일: 진행 화면에 머물거나 홈으로. 기록은 최근 기록과 알림에서 연다
           loadRecords(); queueSettle();
           toast("‘" + (job.filename || "녹음") + "’ 을(를) 다 받아썼어요.", "열기", function () { openRecord(job.record_id, { note: note }).then(function () { offerFix(job); }); });
@@ -4842,6 +4884,7 @@
     }).catch(function () { toast("기록을 열지 못했어요."); goHome(null); });
   }
   function engineLabel(r) {
+    if (r.engine === "cloud") return "클라우드 AI(구글)";
     if (r.engine === "cohere") return "Cohere(시험용)";
     if (r.engine === "whisper") return r.quality === "fast" ? "기본(빠르게)" : "기본(정확하게)";
     return "";
@@ -8270,6 +8313,7 @@
     if (!n) note = "기획서나 안건 같은 자료를 넣으면 제품 이름·사람 이름 같은 낱말을 뽑아서, 이 녹음을 받아쓸 때 더 잘 알아듣게 해요.";
     else note = "낱말 " + n + "개를 이 녹음에 써요: " + newTerms.slice(0, 6).join(", ") + (n > 6 ? " 외 " + (n - 6) + "개" : "") + ".";
     if (quality() === "cohere") note += " Cohere(시험용)는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
+    if (quality() === "cloud") note += " 클라우드 AI는 받아쓰는 동안에는 낱말을 쓰지 못해요. 받아쓴 뒤 기록 화면의 ‘낱말 바로잡기’에서 써요.";
     $("terms-note").textContent = note;
     $("btn-terms").lastChild.textContent = n ? "낱말 고치기" : "자료 넣기";
     renderNewSum();
@@ -8779,7 +8823,7 @@
   function openAgain(o) {      // o: 시작하지 못해 다시 여는 때 고른 값
     if (!rec || !rec.has_audio || isDocRec()) return;
     var last = loadOpts(), had = rec.speakers > 0;
-    o = o || { lang: langName(rec.lang) ? rec.lang : last.lang, quality: ["accurate", "fast", "cohere"].indexOf(rec.quality) >= 0 ? rec.quality : last.quality,
+    o = o || { lang: langName(rec.lang) ? rec.lang : last.lang, quality: ["accurate", "fast", "cohere"].indexOf(rec.quality) >= 0 ? rec.quality : rec.quality === "cloud" || last.quality === "cloud" ? deviceQuality() : last.quality,      // 구글로 보내는 방식은 창을 열 때 골라 두지 않는다
       vocab: !!last.vocab, level: !!rec.level, speakers: had ? "auto" : "" };
     $("again-lang").value = o.lang || "ko"; if (!$("again-lang").value) $("again-lang").value = "ko";
     againWant = qualityOf(o.quality); $("again-quality").value = againWant;
@@ -8824,7 +8868,7 @@
   (function () {
     LANG_LIST.forEach(function (x) { var o = el("option", null, x[1]); o.value = x[0]; $("again-lang").appendChild(o); });
     Array.prototype.forEach.call($("spk-count").options, function (o) { $("again-spk-count").appendChild(o.cloneNode(true)); });
-    Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]:not([value="cloud"])'), function (r) {      // cloud 는 renderCloudStt 가 넣고 뺀다
       var o = el("option", null, r.parentNode.querySelector("b").textContent); o.value = r.value; $("again-quality").appendChild(o);
     });
     $("again-quality").addEventListener("change", function () { againWant = $("again-quality").value; renderAgainDialog(); });
@@ -8938,37 +8982,51 @@
     sel.value = c.model || "auto"; sel.disabled = cloudBusy || !c.has_key;
     $("set-cloud-default").checked = !!c.default_on; $("set-cloud-default").disabled = !c.has_key;
     if (msg !== "") $("cloud-state").textContent = msg;
-    else if (!cloudBusy && !$("cloud-state").textContent) $("cloud-state").textContent = c.has_key ? "키가 저장돼 있어요. 기록 화면의 AI 모델에서 ‘클라우드 AI’를 고를 수 있어요." : "아직 넣은 키가 없어요.";
+    else if (!cloudBusy && !$("cloud-state").textContent) $("cloud-state").textContent = c.has_key ? "키가 저장돼 있어요. 기록 화면의 AI 모델이나 새 받아쓰기의 정확도에서 ‘클라우드 AI’를 고를 수 있어요." : "아직 넣은 키가 없어요.";
   }
   function renderPrivacy() {
-    var text = cloudKey() ? "녹음 파일은 이 컴퓨터 밖으로 나가지 않아요. 글은 클라우드 AI로 만들 때에만 구글 서버로 나가요."
+    var text = cloudKey() ? "녹음과 글은 이 컴퓨터 밖으로 나가지 않아요. 클라우드 AI로 받아쓰거나 글을 만들 때에만 구글 서버로 나가요."
                           : "녹음 파일과 받아쓴 글, 요약과 회의록은 이 컴퓨터 밖으로 나가지 않아요.";
     eachEl(".js-privacy", function (e) { if (e.textContent !== text) e.textContent = text; });
   }
   function cloudPost(url, body, busyText, done) {
     cloudBusy = true; renderCloud(busyText);
     return postJSON(url, body).then(function (res) {
-      cloudBusy = false;
-      if (res.ok) settings.cloud = res.j.cloud || cloudSet();
-      var text = res.ok ? done(res.j) : res.j.error || "저장하지 못했어요.";
-      if (res.ok && window.SORIGUL_WEB && url !== "/api/cloud/test") { renderCloud(busyText); stored("_settings.json", function (ok) { renderCloud(ok ? text : NOT_STORED); }); } else renderCloud(text);
+      if (res.ok) {
+        settings.cloud = res.j.cloud || cloudSet();
+        if (engines) { engines.cloud = { ready: !!settings.cloud.has_key }; renderCloudStt(); }      // 다음 확인을 기다리지 않는다
+      }
       schedule(0);
-      return res.ok;
+      return new Promise(function (then) {      // 웹판: 저장소에 정말 들어간 다음에 말하고, 연결 확인도 그 뒤에 한다 (저장하지 못했다는 말을 덮지 않게)
+        if (res.ok && url !== "/api/cloud/test") stored("_settings.json", then); else then(true);
+      }).then(function (kept) {
+        cloudBusy = false;
+        renderCloud(!kept ? NOT_STORED : res.ok ? done(res.j) : res.j.error || "저장하지 못했어요.");
+        return res.ok && kept;
+      });
     }).catch(function () { cloudBusy = false; renderCloud("소리글에 연결하지 못했어요. 다시 해 주세요."); return false; });
   }
   function cloudTest() {
-    return cloudPost("/api/cloud/test", {}, "구글에 연결해 보는 중…", function (j) { return "연결됐어요. " + j.model + " 모델을 써요. 기록 화면의 AI 모델에서 ‘클라우드 AI’를 고를 수 있어요."; });
+    return cloudPost("/api/cloud/test", {}, "구글에 연결해 보는 중…", function (j) { return "연결됐어요. " + j.model + " 모델을 써요. 기록 화면의 AI 모델이나 새 받아쓰기의 정확도에서 ‘클라우드 AI’를 고를 수 있어요."; });
   }
   function cloudSaveKey(key) {
     $("cloud-key").value = "";
     return cloudPost("/api/cloud/key", { key: key }, "저장하는 중…", function () { return key ? "키를 저장했어요." : "키를 지웠어요. 이제 기기 안의 AI만 써요."; });
   }
-  $("cloud-key").addEventListener("input", function () { renderCloud(""); });
-  $("btn-cloud-save").addEventListener("click", function () {
+  function cloudTakeKey() {
     var key = $("cloud-key").value.trim();
-    if (key) cloudSaveKey(key).then(function (ok) { if (ok) cloudTest(); });      // 저장하고 바로 쓸 수 있는지 확인한다 (글은 보내지 않는다)
+    if (key && !cloudBusy) cloudSaveKey(key).then(function (ok) { if (ok) cloudTest(); });      // 저장하고 바로 쓸 수 있는지 확인한다 (글은 보내지 않는다)
+  }
+  var CLOUD_KEY_RE = /^[A-Za-z0-9._\-]{8,300}$/, CLOUD_KEY_ODD = "키의 모양이 올바르지 않아요. 구글에서 만든 키를 빠짐없이 그대로 붙여 넣어 주세요.";      // sorigul.py 와 같다
+  $("cloud-key").addEventListener("input", function (e) {
+    // 붙여 넣은 것이면 단추를 누르지 않아도 저장하고 확인한다. 휴대폰 자판의 붙여넣기 단추는 여러 글자를 한 번에 친 것으로 온다. 브라우저가 스스로 채운 암호는 여기에 들지 않는다
+    var key = this.value.trim(), pasted = e.inputType === "insertFromPaste" || (e.inputType === "insertText" && String(e.data || "").length >= 8);
+    if (!pasted || !key || cloudBusy) renderCloud("");
+    else if (CLOUD_KEY_RE.test(key)) cloudTakeKey();
+    else renderCloud(CLOUD_KEY_ODD);
   });
-  $("btn-cloud-clear").addEventListener("click", function () { if (cloudSet().has_key) cloudSaveKey(""); else { $("cloud-key").value = ""; renderCloud(""); } });
+  $("btn-cloud-save").addEventListener("click", cloudTakeKey);
+  $("btn-cloud-clear").addEventListener("click", function () { if (cloudSet().has_key) cloudSaveKey(""); else { $("cloud-key").value = $("cloud-state").textContent = ""; renderCloud(""); } });
   $("btn-cloud-test").addEventListener("click", cloudTest);
   $("cloud-model").addEventListener("change", function () { saveSetting({ cloud_model: $("cloud-model").value }); });
   $("set-cloud-default").addEventListener("change", function () { saveSetting({ cloud_default: $("set-cloud-default").checked }).then(function () { schedule(0); }); });
@@ -9106,6 +9164,7 @@
   function recPlan() {
     var c = recChoice(), o = startOpts(c), notes = [];
     if (o.engineNote) notes.push(o.engineNote);
+    if (o.quality === "cloud") notes.push("녹음을 끝내면 녹음의 소리가 구글 서버로 나가요.");
     if (o.quality === "cohere" && cohereMissing()) { o.quality = "accurate"; notes.push("Cohere 엔진이 설치돼 있지 않아서 ‘정확하게’로 받아써요."); }
     if (c.folder && !o.folder) notes.push("‘" + c.folder + "’ 폴더가 없어서 폴더 없이 넣어요.");
     if (c.speakers && !o.speakers && spk) notes.push("말한 사람 나누기가 준비되지 않아서 나누지 않고 받아써요.");
@@ -9200,7 +9259,7 @@
     [["lang", "ro-lang"], ["auto", "ro-auto"], ["auto-lang", "ro-doc-lang"], ["spk-count", "ro-spk-count"]].forEach(function (x) {
       Array.prototype.forEach.call($(x[0]).options, function (o) { $(x[1]).appendChild(o.cloneNode(true)); });
     });
-    Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]'), function (r) {
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="quality"]:not([value="cloud"])'), function (r) {
       var o = el("option", null, r.parentNode.querySelector("b").textContent); o.value = r.value; $("ro-quality").appendChild(o);
     });
     var src = document.querySelector('input[name="rec-src"][value="' + (recPref.src === "screen" || recPref.src === "both" ? recPref.src : "mic") + '"]');
