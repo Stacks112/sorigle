@@ -277,10 +277,14 @@ struct Persons: View {
             else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("참석자 \(library.people.count)명").face(14, .regular, Look.sub).padding(.leading, 16)
+                        HStack(spacing: 4) {
+                            Text("참석자 \(library.people.count)명").face(14, .regular, Look.sub); Spacer()
+                            Pic("waveform").face(12, .regular, Look.sub); Text("목소리 기억 \(Text("\(library.people.count { $0.match })").foregroundStyle(Look.blueText))명").face(14, .regular, Look.sub)
+                        }
+                        .padding(.horizontal, 16).accessibilityElement(children: .combine)
                         ForEach(list) { p in
                             Button { nav.go(.person(p)) } label: {
-                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16); if p.me { Text("나").face(10, .regular, Look.sub).frame(width: 25, height: 22).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
+                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, p.match ? Look.blueText : Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16); if p.me { Text("나").face(10, .regular, Look.sub).frame(width: 25, height: 22).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
                                     .padding(.horizontal, 16).frame(height: 72).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
                             }
                             .buttonStyle(Pressed())
@@ -305,12 +309,16 @@ struct PersonEdit: View {
     var body: some View {
         let ready = !p.name.trimmingCharacters(in: .whitespaces).isEmpty
         VStack(spacing: 0) {
-            Header(title: old == nil ? "참석자 추가" : "참석자 정보") { if let old { IconButton("trash", "삭제") { stage.dialog { AskBox(title: "참석자를 삭제할까요?", message: "이미 받아쓴 글의 이름은 그대로 남아요.", yes: "삭제", tone: .red) { library.people.removeAll { $0.id == old.id }; nav.back() } } } } }
+            Header(title: old == nil ? "참석자 추가" : "참석자 정보") { if let old { IconButton("trash", "삭제") { stage.dialog { AskBox(title: "참석자를 삭제할까요?", message: "이미 받아쓴 글의 이름은 그대로 남아요.", yes: "삭제", tone: .red) { Ears.shared.forget(old.id); library.people.removeAll { $0.id == old.id }; nav.back() } } } } }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Group20 { field("이름", "이름을 입력해 주세요", $p.name, 60).focused($naming) }
                     Group20(title: "선택 정보") { field("소속", "소속을 입력해 주세요", $p.org, 60); Divide(side: 16); field("직급", "직급을 입력해 주세요", $p.rank, 30); Divide(side: 16); field("직무", "직무를 입력해 주세요", $p.job, 60); Divide(side: 16); field("이메일", "이메일을 입력해 주세요", $p.email, 100, .emailAddress); Divide(side: 16); field("연락처", "연락처를 입력해 주세요", $p.phone, 30, .phonePad) }
                     Group20 { CardSwitch(title: "나로 표시", detail: "소리챗에서 ‘내가 한 말’을 찾을 때 써요", on: $p.me) }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Group20 { CardSwitch(icon: "waveform", title: "목소리 기억", detail: "다음 받아쓰기부터 이 사람의 이름을 저절로 붙여요", on: $p.match) }
+                        Notes(lines: [heard, "목소리 정보는 이 기기 안에만 두고, 끄거나 참석자를 지우면 바로 지워요.", "다른 사람의 목소리는 그 사람에게 먼저 물어보고 켜 주세요."], size: 12)
+                    }
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 40)
             }
@@ -319,11 +327,16 @@ struct PersonEdit: View {
                 p.name = p.name.trimmingCharacters(in: .whitespaces)
                 if p.me { for i in library.people.indices { library.people[i].me = false } }
                 if let i = library.people.firstIndex(where: { $0.id == p.id }) { library.people[i] = p } else { library.people.append(p) }
+                if !p.match { Ears.shared.forget(p.id) } else if old?.match != true || old?.name != p.name { Task { [p, library] in await Ears.shared.learn(p, library) } }
                 nav.back(); stage.say(old == nil ? "참석자를 추가했어요" : "저장했어요")
             }
             .foot()
         }
         .background(Look.ground.ignoresSafeArea()).onAppear { if let old { p = old } else { naming = true } }
+    }
+    private var heard: String {
+        let n = Ears.shared.count(p.id)
+        return n == 0 ? "켠 뒤에 스크립트에서 이 이름을 골라 주면 그 목소리를 기억해요. 여러 녹음에서 고를수록 더 잘 알아봐요." : "녹음 \(n)개에서 이 목소리를 기억했어요. 여러 녹음에서 고를수록 더 잘 알아봐요."
     }
     private func field(_ t: String, _ hint: String, _ v: Binding<String>, _ limit: Int, _ kind: UIKeyboardType = .default) -> some View {
         HStack(spacing: 4) { Text(t).face(16, .regular, Look.sub); TextField("", text: Binding { v.wrappedValue } set: { v.wrappedValue = String($0.prefix(limit)) }, prompt: Text(hint).foregroundStyle(Look.faint)).face(16).multilineTextAlignment(.trailing).keyboardType(kind).textInputAutocapitalization(.never).accessibilityLabel(t) }.padding(.horizontal, 20).frame(height: 48)
@@ -361,7 +374,7 @@ struct Privacy: View {
             }) }
             Group20(title: "소리글이 지키는 것") {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(["녹음과 받아쓴 글은 이 기기 안에만 두어요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
+                    ForEach(["녹음과 받아쓴 글은 이 기기 안에만 두어요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
                 }
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }

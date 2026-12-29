@@ -244,6 +244,11 @@ extension [String: Any] {
     /// 받아쓴 기록(보드)인가. 퀴즈·슬라이드·번역은 저마다의 목록에만 나온다.
     var isBoard: Bool { [.record, .file, .youtube].contains(kind) }
 
+    /// 기억해 둔 목소리로 이름이 저절로 붙은 사람들. 사용자가 이름을 고르면 빠진다.
+    var guessed: [Int] {
+        get { (raw["spk_guess"] as? [NSNumber] ?? []).map(\.intValue) }
+        set { raw["spk_guess"] = newValue.isEmpty ? nil : newValue }
+    }
     var speakers: [Int] { Array(Set(segments.compactMap(\.spk))).sorted() }
     func name(_ spk: Int?) -> String { let n = spk ?? 1; return names[String(n)] ?? "참석자 \(n)" }
 

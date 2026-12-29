@@ -14,12 +14,10 @@ enum Voices {
     private static let sizes = [600, 400, 300, 200, 150, 100, 60]   // Voice 모델이 받는 길이(10ms 단위)
     private static let sets: [[Int]] = [[], [0], [1], [2], [0, 1], [0, 2], [1, 2]]
 
-    static func models() throws -> Models {
-        func load(_ name: String) throws -> MLModel {
-            guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else { throw Trouble("말한 사람을 나누는 파일을 찾지 못했어요.") }
-            return try MLModel(contentsOf: url)
-        }
-        return Models(turns: try load("Turns"), voice: try load("Voice"))
+    static func models() throws -> Models { Models(turns: try load("Turns"), voice: try load("Voice")) }
+    static func load(_ name: String) throws -> MLModel {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "mlmodelc") else { throw Trouble("말한 사람을 나누는 파일을 찾지 못했어요.") }
+        return try MLModel(contentsOf: url)
     }
 
     private struct Item { var base: Int, active: [Bool], print: [Float]? = nil, weight = 0.0 }
@@ -63,16 +61,19 @@ enum Voices {
             var item = Item(base: Int((Double(start) / Double(hop)).rounded()), active: active[w])
             let mask = alone * hop >= rate * 8 / 10 ? solo[w] : any * hop >= rate * 16 / 10 ? active[w] : nil
             if let mask {
-                let part = gather(sound, mask, 6 * rate), feats = Fbank.shared.run(part)
-                let n = feats.count / Fbank.bins
-                if n >= 60, let size = sizes.first(where: { $0 <= n }) {
-                    let v = try run(m.voice, "feats", Array(feats[..<(size * Fbank.bins)]), [1, size, Fbank.bins], "voice")
-                    item.print = unit(v); item.weight = min(6, Double(part.count) / Double(rate))
-                }
+                let part = gather(sound, mask, 6 * rate)
+                if let v = try mark(part, m.voice) { item.print = v; item.weight = min(6, Double(part.count) / Double(rate)) }
             }
             out.append(item)
         }
         return out
+    }
+
+    /// 0.6초에서 6초까지의 소리에서 목소리의 지문을 뽑는다.
+    private static func mark(_ part: [Float], _ m: MLModel) throws -> [Float]? {
+        let feats = Fbank.shared.run(part), n = feats.count / Fbank.bins
+        guard n >= 60, let size = sizes.first(where: { $0 <= n }) else { return nil }
+        return unit(try run(m, "feats", Array(feats[..<(size * Fbank.bins)]), [1, size, Fbank.bins], "voice"))
     }
 
     private static func run(_ m: MLModel, _ name: String, _ x: [Float], _ shape: [Int], _ out: String) throws -> [Float] {
@@ -280,6 +281,45 @@ extension Voices {
     }
 }
 
+// MARK: 기억해 둔 목소리로 알아보기
+extension Voices {
+    struct Known: Sendable { let name: String, voice: [Float] }
+
+    /// 한 사람이 말한 대목들에서 목소리의 지문 하나를 뽑는다. 긴 대목부터 most 초까지 쓰고, 말이 least 초보다 적으면 nil.
+    static func tone(_ url: URL, _ spans: [(Double, Double)], _ m: MLModel, most: Double = 60, least: Double = 6) throws -> [Float]? {
+        let sound = try Sound16(url)
+        var got: [(v: [Float], w: Float)] = [], sum = 0.0
+        for (a, b) in spans.sorted(by: { $0.1 - $0.0 > $1.1 - $1.0 }) where sum < most {
+            var s = a
+            while b - s >= 1.5, s - a < 18, sum < most {
+                try Task.checkCancellation()
+                let long = min(6, b - s)
+                if let v = try autoreleasepool(invoking: { try mark(sound.read(at: s, Int(long * Double(rate))), m) }) { got.append((v, Float(long))); sum += long }
+                s += long
+            }
+        }
+        guard sum >= least else { return nil }
+        func middle(_ list: [(v: [Float], w: Float)]) -> [Float] { unit(list.reduce([Float](repeating: 0, count: got[0].v.count)) { vDSP.add($0, vDSP.multiply($1.w, $1.v)) }) }
+        // 다른 사람의 말이 섞인 조각은 가운데에서 멀다. 먼 넷 가운데 하나를 빼고 다시 잡는다
+        let first = middle(got), near = got.sorted { vDSP.dot($0.v, first) > vDSP.dot($1.v, first) }
+        return middle(Array(near.prefix(max(1, near.count * 3 / 4))))
+    }
+
+    /// 여러 녹음에서 얻은 지문의 가운데
+    static func blend(_ list: [[Float]]) -> [Float]? {
+        guard let first = list.first else { return nil }
+        return unit(list.dropFirst().reduce(first) { $0.count == $1.count ? vDSP.add($0, $1) : $0 })
+    }
+
+    /// 사람 번호마다 기억해 둔 목소리 가운데 가장 닮은 이름. 한 이름은 한 사람에게만 붙이고, 닮은 정도가 limit 에 못 미치면 붙이지 않는다.
+    static func match(_ heard: [Int: [Float]], _ known: [Known], limit: Float = 0.55) -> [Int: String] {
+        var pairs: [(Float, Int, String)] = [], out: [Int: String] = [:]
+        for (who, v) in heard { for k in known where k.voice.count == v.count { pairs.append((vDSP.dot(v, k.voice), who, k.name)) } }
+        for (like, who, name) in pairs.sorted(by: { $0.0 > $1.0 }) where like >= limit && out[who] == nil && !out.values.contains(name) { out[who] = name }
+        return out
+    }
+}
+
 /// 소리 파일을 16kHz 한 줄로 조금씩 읽는다. 긴 녹음도 한꺼번에 올리지 않는다.
 private final class Sound16 {
     private let file: AVAudioFile, conv: AVAudioConverter, out: AVAudioFormat
@@ -291,6 +331,12 @@ private final class Sound16 {
         out = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Voices.rate), channels: 1, interleaved: false)!
         guard let c = AVAudioConverter(from: file.processingFormat, to: out) else { throw Trouble("이 파일의 소리를 읽지 못했어요.") }
         conv = c; conv.downmix = true
+    }
+    /// 가운데 어디서든 읽는다.
+    func read(at start: Double, _ count: Int) throws -> [Float] {
+        file.framePosition = max(0, min(file.length, AVAudioFramePosition(start * file.processingFormat.sampleRate)))
+        conv.reset(); done = false
+        return try read(count)
     }
     func read(_ count: Int) throws -> [Float] {
         var all: [Float] = []

@@ -350,6 +350,8 @@ struct Markdown: View {
 struct Face: View {
     let spk: Int
     var size: CGFloat = 24
+    /// 기억해 둔 목소리로 이름이 저절로 붙었다는 표시
+    var guess = false
     /// 어두운 화면과 밝은 화면의 바탕
     static let colors: [(UInt32, UInt32)] = [(0x174B43, 0x9BD3C8), (0x0F3357, 0x9ABEE1), (0x3C2162, 0xC6ADEB), (0x1C686C, 0xA4F1F5), (0x28225B, 0xB1AEE5), (0x5E3320, 0xEBC0AC), (0x582440, 0xEBB4CB), (0x43521C, 0xCFDDA4)]
     var body: some View {
@@ -360,6 +362,10 @@ struct Face: View {
             Group { Circle().frame(width: 7.8 * k, height: 7.8 * k).offset(y: -2.7 * k); Ellipse().frame(width: 19 * k, height: 14 * k).offset(y: 11.5 * k) }.foregroundStyle(Look.page.mix(with: c, by: 0.18))
         }
         .frame(width: size, height: size).clipShape(.circle)
+        .overlay(alignment: .bottomTrailing) {
+            if guess { Text("AI").font(.system(size: 7 * k, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 2.5 * k).frame(height: 10 * k).background(Look.blue, in: .capsule).overlay(Capsule().stroke(Look.page, lineWidth: 1)).offset(x: 4 * k, y: 1 * k) }
+        }
+        .accessibilityLabel(guess ? "목소리로 알아본 이름" : "").accessibilityHidden(!guess)
     }
 }
 
@@ -447,7 +453,7 @@ private struct ScriptPane: View {
                 HStack(spacing: 8) {
                     if let page = p.page { Text("\(page)쪽").face(13, .semibold, Look.sub) }
                     else {
-                        Face(spk: p.spk ?? 1).padding(.trailing, 4)
+                        Face(spk: p.spk ?? 1, guess: p.spk.map(record.guessed.contains) ?? false).padding(.trailing, 4)
                         if p.spk != nil { Text(record.name(p.spk)).face(15, .bold) }
                         Text(clock(p.start)).face(13, .regular, Look.sub).monospacedDigit()
                     }
@@ -510,7 +516,7 @@ private struct PeopleSheet: View {
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(record.speakers, id: \.self) { s in
-                        Button { if let p = record.paragraphs.first(where: { $0.spk == s }) { stage.close { nav.go(.people(record, p.id)) } } } label: { HStack(spacing: 8) { Face(spk: s); Text(record.name(s)).face(15); Spacer() }.padding(.horizontal, 24).frame(height: 48).contentShape(.rect) }.buttonStyle(RowPressed())
+                        Button { if let p = record.paragraphs.first(where: { $0.spk == s }) { stage.close { nav.go(.people(record, p.id)) } } } label: { HStack(spacing: 8) { Face(spk: s, guess: record.guessed.contains(s)); Text(record.name(s)).face(15); Spacer() }.padding(.horizontal, 24).frame(height: 48).contentShape(.rect) }.buttonStyle(RowPressed())
                     }
                 }
             }

@@ -3,12 +3,14 @@ import SwiftUI
 struct Person: Identifiable, Codable, Hashable {
     var id = UUID().uuidString, name = "", org = "", email = "", note = ""
     var rank = "", job = "", phone = "", me = false
+    /// 목소리를 기억해 다음 받아쓰기에서 알아본다
+    var match = false
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         func s(_ k: CodingKeys) -> String { (try? c.decode(String.self, forKey: k)) ?? "" }
         id = s(.id); name = s(.name); org = s(.org); email = s(.email); note = s(.note); rank = s(.rank); job = s(.job); phone = s(.phone)
-        me = (try? c.decode(Bool.self, forKey: .me)) ?? false
+        me = (try? c.decode(Bool.self, forKey: .me)) ?? false; match = (try? c.decode(Bool.self, forKey: .match)) ?? false
     }
 }
 
@@ -158,6 +160,7 @@ struct GoneFolder: Codable, Identifiable {
 
     func rename(_ spk: Int, _ name: String, in r: Record) {
         if name.isEmpty { r.names.removeValue(forKey: String(spk)) } else { r.names[String(spk)] = name }
+        r.guessed.removeAll { $0 == spk }
         save(r)
     }
 

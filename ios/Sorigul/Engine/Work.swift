@@ -72,7 +72,13 @@ import UserNotifications
                 }
                 if !setup.people { segs = segs.map { var s = $0; s.spk = nil; return s } }
                 r.segments = segs
-                r.names = r.names.filter { k, _ in segs.contains { $0.spk == Int(k) } }
+                r.names = r.names.filter { k, _ in segs.contains { $0.spk == Int(k) } && !r.guessed.contains(Int(k) ?? 0) }
+                r.guessed = []
+                let known = Ears.shared.known(library.people)
+                if setup.people, !known.isEmpty, let url = library.audio(r) {
+                    r.stage = "아는 목소리를 찾는 중"
+                    for (who, name) in (try? await Hearing.names(url, segs, known)) ?? [:] where r.names[String(who)] == nil { r.names[String(who)] = name; r.guessed.append(who) }
+                }
                 library.save(r)
                 tell(r.title, "받아쓰기가 끝났어요", r.id)
                 if AI.place != .none {

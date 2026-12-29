@@ -37,6 +37,23 @@ enum Hearing {
         return lines(said)
     }
 
+    /// 받아쓴 글에서 who 번호의 사람이 말한 대목으로 목소리의 지문을 얻는다.
+    static func tone(_ url: URL, _ segs: [Segment], _ who: Set<Int>) async throws -> [Float]? {
+        let sound = try await soundOnly(url)
+        defer { if sound != url { try? FileManager.default.removeItem(at: sound) } }
+        return try Voices.tone(sound, spans(segs, who), Voices.load("Voice"))
+    }
+    /// 받아쓴 글의 사람들을 기억해 둔 목소리와 견주어 이름을 찾는다.
+    static func names(_ url: URL, _ segs: [Segment], _ known: [Voices.Known]) async throws -> [Int: String] {
+        let sound = try await soundOnly(url)
+        defer { if sound != url { try? FileManager.default.removeItem(at: sound) } }
+        let model = try Voices.load("Voice")
+        var heard: [Int: [Float]] = [:]
+        for who in Set(segs.compactMap(\.spk)) { heard[who] = try Voices.tone(sound, spans(segs, [who]), model) }
+        return Voices.match(heard, known)
+    }
+    private static func spans(_ segs: [Segment], _ who: Set<Int>) -> [(Double, Double)] { segs.filter { $0.spk.map(who.contains) ?? false }.map { ($0.start, $0.end) } }
+
     static func hear(_ sound: URL, lang: String, words: [String], step: @escaping Step) async throws -> [Word] {
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: sound) } catch { throw Trouble("이 파일의 소리를 읽지 못했어요. 다른 형식(m4a, mp3, wav)으로 다시 해 주세요.") }

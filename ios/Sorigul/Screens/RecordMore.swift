@@ -116,14 +116,15 @@ struct PickSheet: View {
 
 // MARK: 내보내기
 enum Export {
-    static let types = ["txt", "docx", "smi", "vtt", "srt", "xml", "sorigul"]
+    static let types = ["txt", "hwpx", "docx", "smi", "vtt", "srt", "xml", "sorigul"]
     static func name(_ t: String) -> String { t == "sorigul" ? "소리글 기록 (.sorigul.json)" : t }
 
     @MainActor static func file(_ r: Record, _ type: String, people: Bool, stamps: Bool, _ library: Library) throws -> URL {
         if type == "sorigul" { return try library.exportFile(r) }
         let u = URL.temporaryDirectory.appending(path: Library.safe(r.title) + "." + type)
-        if type == "docx" {
-            try Docx.write([(r.title, .title), (dayText(r.created), .plain)] + r.paragraphs.map { p in ((stamps && p.page == nil ? "[\(clock(p.start))] " : "") + (people && p.spk != nil ? r.name(p.spk) + ": " : "") + p.text, Docx.Style.plain) }).write(to: u, options: .atomic)
+        if type == "docx" || type == "hwpx" {
+            let rows = [(r.title, Docx.Style.title), (dayText(r.created), .plain)] + r.paragraphs.map { p in ((stamps && p.page == nil ? "[\(clock(p.start))] " : "") + (people && p.spk != nil ? r.name(p.spk) + ": " : "") + p.text, Docx.Style.plain) }
+            try (type == "docx" ? Docx.write(rows) : Hwpx.write(r.title, rows)).write(to: u, options: .atomic)
             return u
         }
         let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") }
@@ -145,11 +146,12 @@ enum Export {
 /// 가장 단순한 워드 문서. 압축하지 않은 zip 하나에 세 파일을 담는다.
 enum Docx {
     enum Style { case title, head, plain }
+    /// XML 안에 넣을 수 있게 다듬는다.
+    static func clean(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").filter { $0 == "\t" || $0.unicodeScalars.first!.value >= 32 } }
     static func write(_ rows: [(String, Style)]) -> Data {
-        let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").filter { $0 == "\t" || $0.unicodeScalars.first!.value >= 32 } }
         let body = rows.flatMap { r in r.0.components(separatedBy: "\n").map { ($0, r.1) } }.map { t, s in
             let size = s == .title ? 36 : s == .head ? 28 : 21
-            return "<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr>\(s == .plain ? "" : "<w:b/>")<w:sz w:val=\"\(size)\"/></w:rPr><w:t xml:space=\"preserve\">\(esc(t))</w:t></w:r></w:p>"
+            return "<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr>\(s == .plain ? "" : "<w:b/>")<w:sz w:val=\"\(size)\"/></w:rPr><w:t xml:space=\"preserve\">\(clean(t))</w:t></w:r></w:p>"
         }.joined()
         let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
         return zip([
@@ -342,7 +344,7 @@ struct Rename: View {
         let name = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)), spk = spk
         guard !name.isEmpty else { return }
         if all {
-            record.names[String(spk)] = name
+            record.names[String(spk)] = name; record.guessed.removeAll { $0 == spk }
         } else if let p = record.paragraphs.first(where: { $0.id == para }) {
             let to = record.speakers.first { record.name($0) == name } ?? ((record.speakers.max() ?? 0) + 1)
             guard to <= 99 else { return }
@@ -354,6 +356,7 @@ struct Rename: View {
         }
         if !library.people.contains(where: { $0.name == name }), !record.speakers.contains(where: { name == "참석자 \($0)" }) { var p = Person(); p.name = name; library.people.append(p) }
         library.save(record)
+        if let p = library.people.first(where: { $0.name == name && $0.match }) { Task { [record, library] in await Ears.shared.learn(p, from: record, library) } }
         typing = false; stage.say("참석자 이름이 변경되었어요"); nav.back()
     }
 }
