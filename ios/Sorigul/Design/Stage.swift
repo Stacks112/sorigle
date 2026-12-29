@@ -161,7 +161,8 @@ private struct LayerView: View {
             if layer.shown { content }
         }
         .onAppear { if !layer.shown { withAnimation(layer.motion) { layer.shown = true } } }
-        .accessibilityAddTraits(.isModal)
+        // 단추가 하나뿐인 판에서 읽어 주기의 테두리가 화면만큼 커지지 않게 묶음으로 둔다
+        .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
     }
 
     @ViewBuilder private var content: some View {
