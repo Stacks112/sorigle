@@ -8,35 +8,35 @@ struct WorkTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("내 작업").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    row("pdf", "PDF 분석") { nav.go(.pdfs) }
-                    row("quiz", "AI 퀴즈") { nav.go(.quizzes) }
-                    row("slides", "AI 슬라이드") { nav.go(.decks) }
-                    row("trans", "AI 문서 번역") { nav.go(.translations) }
-                    Text("받아쓰기").face(12, .regular, Look.sub).frame(height: 16).padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 12)
-                    row("board", "전체 보드") { nav.go(.boards(.all)) }
-                    row("star", "중요 보드") { nav.go(.boards(.star)) }
-                    HStack(spacing: 0) {
-                        row(open ? "chevron.down" : "chevron.right", "폴더", 44) { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }.accessibilityValue(open ? "펼침" : "접힘")
-                        small("plus", "폴더 추가") { stage.dialog { FolderBox() } }
-                    }
-                    .padding(.vertical, 2)
-                    if open {
-                        ForEach([""] + library.folders, id: \.self) { f in
-                            HStack(spacing: 0) {
-                                Button { nav.go(.boards(.folder(f))) } label: { Text(f.isEmpty ? Library.base : f).face(15).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 56).frame(height: 44).contentShape(.rect) }.buttonStyle(RowPressed())
-                                small("ellipsis", "폴더 더보기") { stage.sheet { FolderMenu(name: f) } }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                    }
-                    row("trash", "휴지통") { nav.go(.boards(.trash)) }
+        Text("내 작업").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                row("pdf", "PDF 분석") { nav.go(.pdfs) }
+                row("quiz", "AI 퀴즈") { nav.go(.quizzes) }
+                row("slides", "AI 슬라이드") { nav.go(.decks) }
+                row("trans", "AI 문서 번역") { nav.go(.translations) }
+                Text("받아쓰기").face(12, .regular, Look.sub).frame(height: 16).padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 12)
+                row("board", "전체 보드") { nav.go(.boards(.all)) }
+                row("star", "중요 보드") { nav.go(.boards(.star)) }
+                HStack(spacing: 0) {
+                    row(open ? "chevron.down" : "chevron.right", "폴더", 44) { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }.accessibilityValue(open ? "펼침" : "접힘")
+                    small("plus", "폴더 추가") { stage.dialog { FolderBox() } }
                 }
-                .padding(.top, 12).padding(.bottom, 150)
+                .padding(.vertical, 2)
+                if open {
+                    ForEach([""] + library.folders, id: \.self) { f in
+                        HStack(spacing: 0) {
+                            Button { nav.go(.boards(.folder(f))) } label: { Text(f.isEmpty ? Library.base : f).face(15).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 56).frame(height: 44).contentShape(.rect) }.buttonStyle(RowPressed())
+                            small("ellipsis", "폴더 더보기") { stage.sheet { FolderMenu(name: f) } }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+                row("trash", "휴지통") { nav.go(.boards(.trash)) }
             }
-            .scrollIndicators(.hidden)
+            .padding(.top, 12).padding(.bottom, 150)
+        }
+        .askAware(.work)
         }
         .background(Look.page.ignoresSafeArea())
     }
@@ -61,7 +61,7 @@ struct FolderBox: View {
         NameBox(title: "폴더 추가", hint: "새로운 폴더", limit: 48, start: "") { name in
             if library.folders.contains(where: { $0.lowercased() == name.lowercased() }) || name == Library.base { stage.say("같은 이름의 폴더가 이미 있어요") }
             else if library.folders.count >= Library.maxFolders { stage.say("폴더는 30개까지 만들 수 있어요") }
-            else { library.folders.append(name); done(name) }
+            else { library.folders.append(name); stage.say("폴더가 생성되었어요"); done(name) }
         }
     }
 }
@@ -80,8 +80,7 @@ struct FolderMenu: View {
                 } } }
             }
             if !name.isEmpty { SheetRow(icon: "trash", title: "삭제", tint: Look.red) {
-                let drop = { if nav.path.last == .boards(.folder(name)) { nav.back() }; library.dropFolder(name); stage.say("폴더를 삭제했어요") }
-                if library.boards.contains(where: { $0.folder == name }) { stage.close { stage.dialog { AskBox(title: "폴더를 삭제할까요?", message: "폴더 안의 보드는 지워지지 않고\n‘\(Library.base)’로 옮겨져요", yes: "삭제", tone: .red, onYes: drop) } } } else { stage.close(then: drop) }
+                stage.close { if nav.path.last == .boards(.folder(name)) { nav.back() }; library.dropFolder(name); stage.say(TrashBox.said) }
             } }
         }
         .padding(.top, 8).padding(.bottom, 24)
@@ -89,11 +88,14 @@ struct FolderMenu: View {
 }
 
 enum Sort: String, CaseIterable {
-    case name = "이름순", made = "생성일순", changed = "최근 수정일순"
-    @MainActor func of(_ base: [Record], _ up: Bool) -> [Record] {
-        let s = base.sorted { a, b in
-            switch self { case .name: a.title.localizedStandardCompare(b.title) == .orderedDescending; case .made: a.created > b.created; case .changed: a.updated > b.updated }
-        }
+    case name = "이름순", made = "생성일순", changed = "최근 수정일순", dropped = "삭제일순"
+    typealias Keys = (name: String, made: Double, changed: Double, gone: Double)
+    @MainActor func of(_ base: [Record], _ up: Bool) -> [Record] { of(base, up) { ($0.title, $0.created, $0.updated, $0.trashed ?? 0) } }
+    @MainActor func of<T>(_ base: [T], _ up: Bool, _ keys: (T) -> Keys) -> [T] {
+        let s = base.map { ($0, keys($0)) }.sorted { x, y in
+            let a = x.1, b = y.1
+            return switch self { case .name: a.name.localizedStandardCompare(b.name) == .orderedDescending; case .made: a.made > b.made; case .changed: a.changed > b.changed; case .dropped: a.gone > b.gone }
+        }.map(\.0)
         return up ? s.reversed() : s
     }
 }
@@ -103,9 +105,10 @@ struct Boards: View {
     @Environment(Nav.self) private var nav
     @Environment(Stage.self) private var stage
     @Environment(Library.self) private var library
-    @State private var sort = Sort.made
+    @State private var sort: Sort
     @State private var up = false
     @State private var picked: Set<String> = []
+    init(list: BoardList) { self.list = list; _sort = State(initialValue: list == .trash ? .dropped : .made) }
 
     private var items: [Record] {
         let base: [Record] = switch list {
@@ -114,28 +117,33 @@ struct Boards: View {
         case .folder(let f): library.boards.filter { $0.folder == f || (f.isEmpty && !library.folders.contains($0.folder)) }
         case .trash: library.trash
         }
-        if list == .trash { return base }
         return sort.of(base, up)
     }
+    private var gone: [Gone] {
+        sort.of(library.gone.map(Gone.folder) + library.trash.map(Gone.board), up) {
+            switch $0 { case .folder(let g): (g.name, g.made, g.gone, g.gone); case .board(let r): (r.title, r.created, r.updated, r.trashed ?? 0) }
+        }
+    }
+    private var bare: Bool { list == .trash ? gone.isEmpty : items.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
             if nav.picking {
                 Header(title: "\(picked.count)개 선택", closeMark: true, onBack: { stop() }) { if list != .trash { IconButton("trash", "삭제") { askTrash(chosen) } } }
             } else {
-                Header(title: list.name, center: false, onTitle: list == .trash ? nil : { stage.sheet { BoardPicker(now: list) } }) {
+                Header(title: list.name, center: false, onTitle: { stage.sheet { BoardPicker(now: list) } }) {
                     switch list {
                     case .trash:
-                        Button("비우기") { stage.dialog { AskBox(title: "휴지통을 비울까요?", message: "보드 \(items.count)개와 그 녹음이 모두 지워지고\n되돌릴 수 없어요.", yes: "비우기", tone: .red) { library.trash.forEach(library.erase) } } }
-                            .font(.system(size: 15)).foregroundStyle(items.isEmpty ? Look.faint : Look.ink).disabled(items.isEmpty).padding(.trailing, 20)
+                        Button("비우기") { stage.dialog { AskBox(title: "휴지통을 비우시겠어요?", message: "삭제한 항목은 복구할 수 없어요", yes: "비우기", tone: .red) { library.emptyTrash() } } }
+                            .font(.system(size: 15)).foregroundStyle(bare ? Look.faint : Look.ink).disabled(bare).padding(.trailing, 20)
                     default:
                         IconButton("magnifyingglass", "검색") { stage.swap { Search() } }
                         if case .folder(let f) = list { IconButton("ellipsis", "더보기") { stage.sheet { FolderMenu(name: f) } }.rotationEffect(.degrees(90)) }
                     }
                 }
             }
-            if list != .trash, !nav.picking { SortButton(sort: $sort, up: $up).padding(.trailing, 16) }
-            if items.isEmpty {
+            if bare {
+                if !nav.picking { SortButton(sort: $sort, up: $up, trash: list == .trash).padding(.trailing, 16) }
                 switch list {
                 case .star: Empty(icon: "star.fill", title: "중요 보드가 비어있어요")
                 case .trash: Empty(icon: "trash", title: "휴지통이 비어있어요")
@@ -143,15 +151,21 @@ struct Boards: View {
                 }
             } else {
                 ScrollView {
+                    VStack(spacing: 0) {
+                    if !nav.picking { SortButton(sort: $sort, up: $up, trash: list == .trash).padding(.trailing, 16) }
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(groups.enumerated()), id: \.element.0) { i, g in
+                        if list == .trash {
+                            Color.clear.frame(height: 7)
+                            ForEach(gone) { TrashCard(item: $0).padding(.bottom, 12) }
+                        } else { ForEach(Array(groups.enumerated()), id: \.element.0) { i, g in
                             if !g.0.isEmpty { Text(g.0).face(12, .regular, Look.sub).frame(height: 18).frame(height: 24, alignment: .top).padding(.top, i == 0 ? 0 : 6) }
                             ForEach(g.1) { r in card(r).padding(.bottom, 12) }
-                        }
+                        } }
                     }
                     .padding(.horizontal, 18).padding(.bottom, 150)
+                    }
                 }
-                .scrollIndicators(.hidden)
+                .askAware()
             }
             if nav.picking { bottom }
         }
@@ -160,7 +174,7 @@ struct Boards: View {
     }
 
     private var groups: [(String, [Record])] {
-        if list == .trash || sort == .name { return [("", items)] }
+        if sort == .name || sort == .dropped { return [("", items)] }
         var out: [(String, [Record])] = []
         let cal = Calendar.current, now = Date()
         for r in items {
@@ -174,15 +188,10 @@ struct Boards: View {
     }
 
     private func card(_ r: Record) -> some View {
-        BoardCard(record: r, pick: nav.picking ? picked.contains(r.id) : nil) {
-            if list == .trash { stage.sheet { TrashMenu(record: r) } } else { stage.sheet { BoardMenu(record: r) { begin(r) } } }
-        }
-        .onTapGesture {
-            if nav.picking { if picked.remove(r.id) == nil { picked.insert(r.id) } }
-            else if list == .trash { stage.sheet { TrashMenu(record: r) } } else { nav.go(r.route) }
-        }
-        .onLongPress { if !nav.picking, list != .trash { begin(r) } }
-        .accessibilityElement(children: .contain)
+        BoardCard(record: r, pick: nav.picking ? picked.contains(r.id) : nil) { stage.sheet { BoardMenu(record: r) { begin(r) } } }
+            .onTapGesture { if nav.picking { if picked.remove(r.id) == nil { picked.insert(r.id) } } else { nav.go(r.route) } }
+            .onLongPress { if !nav.picking { begin(r) } }
+            .accessibilityElement(children: .contain)
     }
 
     private func begin(_ r: Record) { picked = [r.id]; nav.picking = true }
@@ -260,10 +269,10 @@ struct BoardMenu: View {
             Divide()
             VStack(spacing: 0) {
                 SheetRow(icon: "pencil", title: "이름 변경") { stage.close { stage.dialog { RenameBox(record: record) } } }
-                SheetRow(icon: record.star ? "star.slash" : "star", title: record.star ? "중요 보드 해제" : "중요 보드 등록") { record.star.toggle(); library.save(record); let on = record.star; stage.close { stage.say(on ? "중요 보드에 등록했어요" : "중요 보드에서 뺐어요") } }
+                SheetRow(icon: record.star ? "star.slash" : "star", title: record.star ? "중요 보드 해제" : "중요 보드 등록") { record.star.toggle(); library.save(record); let on = record.star; stage.close { stage.say(on ? "중요 보드에 등록되었어요" : "중요 보드에서 해제되었어요") } }
                 if let pick { SheetRow(icon: "checkmark.circle", title: "선택") { stage.close(then: pick) } }
                 SheetRow(icon: "folder", title: "폴더 이동") { stage.close { stage.sheet { MoveSheet(records: [record]) } } }
-                SheetRow(icon: "trash", title: "삭제", tint: Look.red) { stage.close { stage.dialog { TrashBox(records: [record]) } } }
+                SheetRow(icon: "trash", title: "삭제", tint: Look.red) { stage.close { library.toTrash([record]); stage.say(TrashBox.said) } }
             }
             .padding(.top, 12)
         }
@@ -279,28 +288,88 @@ struct RenameBox: View {
     }
 }
 
+/// 여러 개를 지울 때만 묻는다. 하나는 바로 옮기고, 휴지통에서 되돌릴 수 있다.
 struct TrashBox: View {
+    static let said = "휴지통으로 이동되었어요"
     let records: [Record]
     var done: () -> Void = {}
     @Environment(Library.self) private var library
     @Environment(Stage.self) private var stage
+    private var title: String { switch records.first?.kind { case .quiz: "퀴즈를 삭제할까요?"; case .slides: "슬라이드를 삭제할까요?"; case .trans: "번역을 삭제할까요?"; default: "선택한 보드를 삭제할까요?" } }
     var body: some View {
-        AskBox(title: records.count == 1 ? "보드를 삭제할까요?" : "보드 \(records.count)개를 삭제할까요?", message: "휴지통으로 옮겨지고\n30일 뒤에 완전히 지워져요.", yes: "삭제", tone: .red) { library.toTrash(records); stage.say("휴지통으로 옮겼어요"); done() }
+        AskBox(title: title, message: "휴지통으로 옮겨지고\n30일 뒤에 완전히 지워져요.", yes: "삭제", tone: .red) { library.toTrash(records); stage.say(TrashBox.said); done() }
     }
 }
 
+enum Gone: Identifiable {
+    case folder(GoneFolder), board(Record)
+    var id: String { switch self { case .folder(let g): g.id; case .board(let r): r.id } }
+    var title: String { switch self { case .folder(let g): g.name; case .board(let r): r.title } }
+    var made: Double { switch self { case .folder(let g): g.made; case .board(let r): r.created } }
+    var isFolder: Bool { if case .folder = self { true } else { false } }
+    @MainActor func back(_ library: Library, _ stage: Stage) {
+        switch self { case .folder(let g): library.restore(g); case .board(let r): library.restore([r]) }
+        stage.say("복원이 완료되었어요")
+    }
+    @MainActor func erase(_ library: Library) { switch self { case .folder(let g): library.erase(g); case .board(let r): library.erase(r) } }
+}
+
+/// 휴지통의 카드에는 이름과 날짜만 있다. 폴더에는 폴더라고 적는다.
+private struct TrashCard: View {
+    let item: Gone
+    @Environment(Library.self) private var library
+    @Environment(Stage.self) private var stage
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                if item.isFolder { HStack(spacing: 6) { Pic("folder.fill").font(.system(size: 11)); Text("폴더") }.face(12, .regular, Look.faint).frame(height: 18).padding(.bottom, -4) }
+                Text(item.title).face(16, .semibold).lineLimit(1).frame(height: 22)
+                Text(dayText(item.made)).face(12, .regular, Look.sub).frame(height: 18)
+            }
+            Spacer(minLength: 0)
+            Button(action: more) { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기")
+        }
+        .padding(.leading, 16).frame(height: item.isFolder ? 100 : 86).background(Look.card, in: .rect(cornerRadius: 12)).contentShape(.rect(cornerRadius: 12)).accessibilityElement(children: .contain)
+        .onTapGesture { let what = item.isFolder ? "폴더" : "보드"; stage.dialog { AskBox(title: "\(what)를 열 수 없어요", message: "\(what) 복원 후 확인해 주세요", yes: "복원") { item.back(library, stage) } } }
+        .onLongPress(more)
+    }
+    private func more() { stage.sheet { TrashMenu(item: item) } }
+}
+
 private struct TrashMenu: View {
-    let record: Record
+    let item: Gone
+    @State private var looking = false
     @Environment(Library.self) private var library
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(record.title).face(16, .medium).lineLimit(2).padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 16)
-            Divide()
-            SheetRow(icon: "arrow.uturn.backward", title: "복원") { library.restore([record]); stage.close { stage.say("보드를 되돌렸어요") } }.padding(.top, 10)
-            SheetRow(icon: "trash", title: "완전히 삭제", tint: Look.red) { stage.close { stage.dialog { AskBox(title: "완전히 삭제할까요?", message: "녹음과 글이 모두 지워지고\n되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.erase(record) } } } }
+            if looking, case .folder(let g) = item { boards(library.inside(g)) } else {
+                if item.isFolder { SheetRow(icon: "board", title: "보드 보기") { looking = true } }
+                SheetRow(icon: "arrow.counterclockwise", title: "복원하기") { stage.close { item.back(library, stage) } }
+                SheetRow(icon: "trash", title: "영구 삭제", tint: Look.red) { stage.close { stage.dialog { AskBox(title: "영구 삭제하시겠어요?", message: "삭제한 항목은 복구할 수 없어요", yes: "영구 삭제", tone: .red) { item.erase(library) } } } }
+            }
         }
         .padding(.bottom, 24)
+    }
+    @ViewBuilder private func boards(_ list: [Record]) -> some View {
+        ZStack(alignment: .leading) {
+            Text("보드 보기").face(16, .semibold).frame(maxWidth: .infinity)
+            Button { looking = false } label: { Pic("arrow.left").face(18).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("뒤로").padding(.leading, 8)
+        }
+        .frame(height: 48).padding(.bottom, 4)
+        if list.isEmpty { Text("보드가 비어있어요").face(14, .regular, Look.sub).frame(maxWidth: .infinity).frame(height: 62) }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(list) { r in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(r.title).face(15, .medium).lineLimit(1).frame(height: 22)
+                        Text(dayText(r.created)).face(11, .regular, Look.sub).frame(height: 16)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).frame(height: 62)
+                }
+            }
+        }
+        .frame(height: CGFloat(min(list.count, 8)) * 62)
     }
 }
 
@@ -308,9 +377,10 @@ private struct TrashMenu: View {
 struct SortButton: View {
     @Binding var sort: Sort
     @Binding var up: Bool
+    var trash = false
     @Environment(Stage.self) private var stage
     var body: some View {
-        Button { stage.sheet { SortSheet(sort: $sort, up: $up) } } label: {
+        Button { stage.sheet { SortSheet(sort: $sort, up: $up, trash: trash) } } label: {
             HStack(spacing: 10) { Text(sort.rawValue); Pic("chevron.down").font(.system(size: 12)) }.face(14).frame(height: 24).contentShape(.rect)
         }
         .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 8).accessibilityLabel("정렬").accessibilityValue(sort.rawValue)
@@ -320,11 +390,12 @@ struct SortButton: View {
 struct SortSheet: View {
     @Binding var sort: Sort
     @Binding var up: Bool
+    var trash = false
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("정렬").face(14, .regular, Look.sub).frame(height: 20).padding(.horizontal, 24).padding(.vertical, 12)
-            ForEach(Sort.allCases, id: \.self) { s in
+            ForEach(Sort.allCases.filter { trash || $0 != .dropped }, id: \.self) { s in
                 SheetRow(title: s.rawValue, mark: s == sort ? (up ? "arrow.up" : "arrow.down") : nil) { if s == sort { up.toggle() } else { sort = s; up = false }; stage.close() }
             }
         }
@@ -369,7 +440,7 @@ struct MoveSheet: View {
             .face(13, .regular, Look.sub).frame(height: 18).padding(.leading, 12).padding(.top, 12).padding(.bottom, 12) }
             ScrollView { VStack(spacing: 0) { ForEach(([""] + library.folders).filter { $0 != now }, id: \.self) { f in SheetRow(title: f.isEmpty ? Library.base : f, mark: to == f ? "checkmark" : nil) { to = f } } } }
                 .frame(height: CGFloat(min(8, library.folders.count + (now == nil ? 1 : 0))) * 48)
-            PillButton(title: "이동", on: to != nil) { let f = to!; library.move(records, to: f); stage.close { done(); stage.say("‘\(f.isEmpty ? Library.base : f)’로 옮겼어요") } }.padding(.horizontal, 22).padding(.top, 24)
+            PillButton(title: "이동", on: to != nil) { let f = to!; library.move(records, to: f); stage.close { done(); stage.say("보드가 이동되었어요") } }.padding(.horizontal, 22).padding(.top, 24)
         }
         .padding(.bottom, 24)
     }

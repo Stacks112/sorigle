@@ -23,6 +23,9 @@ enum BoardList: Hashable {
     var jump: Jump?                 // 답의 시각 표시를 누르면 그 기록의 그 자리로 간다
     var picking = false             // 보드를 고르는 동안에는 탭 막대가 숨는다
     var moving = false
+    /// 맨 위에서 내려와 있는 화면들. 거기서는 묻기 단추가 동그랗게 줄어든다.
+    var low: [String: Bool] = [:]
+    func spot(_ t: Tab? = nil) -> String { t.map { "\($0.rawValue)/0" } ?? "\(tab.rawValue)/\(path.count)" }
 
     var path: [Route] { paths[tab] ?? [] }
     var barHidden: Bool { picking || (path.last?.hidesBar ?? false) }
@@ -36,7 +39,7 @@ enum BoardList: Hashable {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         paths[tab, default: []].append(r)
     }
-    func back() { _ = paths[tab]?.popLast() }
+    func back(_ n: Int = 1) { let have = paths[tab]?.count ?? 0; paths[tab]?.removeLast(min(n, have)) }
     func replace(_ r: Route) { if paths[tab]?.isEmpty == false { paths[tab]![paths[tab]!.count - 1] = r } else { go(r) } }
     /// 위에 쌓인 화면 몇 장을 걷고 새 화면을 연다.
     func swap(_ n: Int, _ r: Route) { var p = paths[tab] ?? []; p.removeLast(min(n, p.count)); p.append(r); paths[tab] = p }
@@ -73,7 +76,7 @@ struct Root: View {
                     .opacity(nav.tab == tab ? 1 : 0).allowsHitTesting(nav.tab == tab).accessibilityHidden(nav.tab != tab)
                 }
                 if nav.askShown {
-                    HStack { Spacer(); AskButton { stage.sheet(tall: true) { AskSheet(record: nil) } } }
+                    HStack { Spacer(); AskButton(slim: nav.low[nav.spot()] ?? false) { stage.sheet(tall: true) { AskSheet(record: nil) } } }
                         .padding(.trailing, 20).padding(.bottom, size == .compact ? 94 : 77)   // 좁은 화면에서는 탭 막대 위로 올린다
                         .transition(.identity)
                 }
@@ -99,7 +102,7 @@ private struct Page: View {
     let route: Route
     var body: some View {
         switch route {
-        case .boards(let b): Boards(list: b)
+        case .boards(let b): Boards(list: b).id(b)
         case .record(let r): RecordView(record: r)
         case .recordMore(let r): RecordMore(record: r)
         case .download(let r): Download(records: [r])
@@ -218,20 +221,53 @@ private struct GlassBar: UIViewRepresentable {
 
 struct AskButton: View {
     var small = false
+    var slim = false
     let action: () -> Void
     var body: some View {
         Button(action: action) {
             Group {
-                if small { Spark(size: 44) } else {
-                    HStack(spacing: 5) { Spark(size: 20); Text("소리챗").face(15, .medium) }
-                        .frame(width: 112, height: 44).background(Look.page, in: .capsule)
-                        .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1.5))
-                }
+                if small { Spark(size: 44) } else { AskShape(t: slim ? 1 : 0).animation(.easeInOut(duration: 0.27), value: slim) }
             }
             .shadow(color: .black.opacity(0.06), radius: 6, y: 1)
         }
         .buttonStyle(Pressed()).accessibilityLabel("소리챗")
     }
+}
+
+/// 긴 알약(0)에서 동그라미(1)로. 오른쪽부터 줄어들고, 절반쯤부터 서로 겹쳐 바뀐다.
+private struct AskShape: View, Animatable {
+    var t: CGFloat
+    var animatableData: CGFloat { get { t } set { t = newValue } }
+    var body: some View {
+        let fade = min(1, max(0, (t - 0.4) / 0.5))
+        ZStack(alignment: .bottomTrailing) {
+            HStack(spacing: 5) { Spark(size: 20); Text("소리챗").face(15, .medium).fixedSize() }
+                .frame(width: 112).frame(width: 112 - 62 * t, height: 44 + 6 * t, alignment: .leading).clipShape(.capsule).background(Look.page, in: .capsule)
+                .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1.5))
+                .opacity(1 - fade)
+            Spark(size: 42)
+                .overlay { Circle().fill(.white).frame(width: 16, height: 16).overlay { Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.rainbow) }.offset(x: 15, y: -12) }
+                .shadow(color: .black.opacity(0.14), radius: 8, y: 3).padding(4).opacity(fade)
+        }
+        .contentShape(.rect)
+    }
+}
+
+/// 스크롤이 맨 위에서 내려왔는지 알려서 묻기 단추를 줄이고 늘린다.
+private struct AskAware: ViewModifier {
+    let tab: Nav.Tab?
+    @Environment(Nav.self) private var nav
+    @State private var spot: String?
+    @State private var low = false
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, now in low = now; if let spot { nav.low[spot] = now } }
+            .onAppear { let s = nav.spot(tab); spot = s; nav.low[s] = low }
+            .onDisappear { if let spot { nav.low[spot] = nil } }
+    }
+}
+extension View {
+    func askAware(_ tab: Nav.Tab? = nil) -> some View { modifier(AskAware(tab: tab)) }
 }
 
 /// 소리글의 묻기 표시: 무지개 동그라미 안의 말소리 물결

@@ -23,6 +23,12 @@ struct Chat: Identifiable, Codable, Hashable {
     var title: String { name.isEmpty ? turns.first?.q ?? "새 채팅" : name }
 }
 
+struct GoneFolder: Codable, Identifiable {
+    var id: String, name: String
+    var made: Double, gone: Double
+    var boards: [String]
+}
+
 /// 이 기기에 든 모든 기록. 파일 하나에 기록 하나씩, 앱의 문서 폴더 안 '기록' 에 둔다.
 @MainActor @Observable final class Library {
     /// 폴더를 고르지 않은 보드가 있는 곳의 이름. 바꿀 수 있다.
@@ -30,7 +36,15 @@ struct Chat: Identifiable, Codable, Hashable {
     static let maxFolders = 30, maxWords = 50, trashDays = 30.0
 
     private(set) var all: [Record] = []
-    var folders: [String] = [] { didSet { write(["folders": folders], "_folders.json") } }
+    var folders: [String] = [] { didSet {
+        let now = Date().timeIntervalSince1970
+        made = Dictionary(uniqueKeysWithValues: Set(folders).map { ($0, made[$0] ?? now) })
+        write(["folders": folders, "made": made], "_folders.json")
+    } }
+    /// 폴더를 만든 때
+    @ObservationIgnored private var made: [String: Double] = [:]
+    /// 휴지통에 있는 폴더. 안에 있던 보드도 함께 휴지통에 있다.
+    private(set) var gone: [GoneFolder] = [] { didSet { writeCodable("gone", gone, "_gone.json") } }
     var words: [String] = [] { didSet { write(["words": words], "_vocab.json") } }
     var people: [Person] = [] { didSet { writeCodable("people", people, "_people.json") } }
     var lessons: [Lesson] = [] { didSet { writeCodable("lessons", lessons, "_lessons.json") } }
@@ -46,7 +60,9 @@ struct Chat: Identifiable, Codable, Hashable {
     }
 
     private func load() {
+        made = read("_folders.json")["made"] as? [String: Double] ?? [:]
         folders = read("_folders.json")["folders"] as? [String] ?? []
+        gone = readCodable("gone", "_gone.json")
         words = read("_vocab.json")["words"] as? [String] ?? []
         people = readCodable("people", "_people.json"); lessons = readCodable("lessons", "_lessons.json"); chats = readCodable("chats", "_chats.json")
         let files = (try? FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil)) ?? []
@@ -56,6 +72,7 @@ struct Chat: Identifiable, Codable, Hashable {
             all.append(r)
         }
         loading = false
+        for g in gone where Date().timeIntervalSince1970 - g.gone > Library.trashDays * 86400 { erase(g) }
         sort()
     }
 
@@ -64,7 +81,9 @@ struct Chat: Identifiable, Codable, Hashable {
     // MARK: 보기
     var alive: [Record] { all.filter { $0.trashed == nil } }
     var boards: [Record] { alive.filter(\.isBoard) }
-    var trash: [Record] { all.filter { $0.trashed != nil }.sorted { $0.trashed! > $1.trashed! } }
+    /// 휴지통에 따로 보이는 것. 폴더째 지운 보드는 폴더 안에 있다.
+    var trash: [Record] { let inside = Set(gone.flatMap(\.boards)); return all.filter { $0.trashed != nil && !inside.contains($0.id) } }
+    func inside(_ g: GoneFolder) -> [Record] { all.filter { $0.trashed != nil && g.boards.contains($0.id) } }
     func kind(_ k: Record.Kind) -> [Record] { alive.filter { $0.kind == k } }
     func find(_ id: String) -> Record? { all.first { $0.id == id } }
 
@@ -108,18 +127,31 @@ struct Chat: Identifiable, Codable, Hashable {
         for u in [path(r), audio(r), attached(r)].compactMap({ $0 }) { try? FileManager.default.removeItem(at: u) }
         all.removeAll { $0.id == r.id }
     }
+    func erase(_ g: GoneFolder) { inside(g).forEach(erase); gone.removeAll { $0.id == g.id } }
+    func emptyTrash() { gone.forEach(erase); trash.forEach(erase) }
 
     func renameFolder(_ old: String, _ new: String) {
         if old.isEmpty { UserDefaults.standard.set(new, forKey: "base-folder"); let f = folders; folders = f; return }
+        made[new] = made[old]
         folders = folders.map { $0 == old ? new : $0 }
         for r in all where r.folder == old { r.folder = new; save(r, touch: false) }
     }
     /// 수업과 이름이 같은 폴더를 만든다. 이미 있거나 자리가 없으면 그대로 둔다.
     func folder(for l: Lesson) { if !folders.contains(l.name), folders.count < Library.maxFolders { folders.append(l.name) } }
 
+    /// 폴더를 안에 있는 보드와 함께 휴지통으로 옮긴다.
     func dropFolder(_ name: String) {
+        let list = boards.filter { $0.folder == name }, now = Date().timeIntervalSince1970
+        gone.append(GoneFolder(id: Record.newID(), name: name, made: made[name] ?? now, gone: now, boards: list.map(\.id)))
+        toTrash(list)
         folders.removeAll { $0 == name }
-        for r in all where r.folder == name { r.folder = ""; save(r, touch: false) }
+    }
+    func restore(_ g: GoneFolder) {
+        let list = inside(g)
+        if !folders.contains(g.name) { made[g.name] = g.made; folders.append(g.name) }
+        list.forEach { $0.folder = g.name }
+        restore(list)
+        gone.removeAll { $0.id == g.id }
     }
 
     func rename(_ spk: Int, _ name: String, in r: Record) {

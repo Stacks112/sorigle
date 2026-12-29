@@ -7,50 +7,48 @@ struct MoreTab: View {
     @Environment(Prefs.self) private var prefs
     @Environment(Library.self) private var library
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    Button { nav.go(.space) } label: {
-                        HStack(spacing: 14) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                HStack(spacing: 8) { Text(prefs.space).face(20, .semibold).lineLimit(1); Text(AI.place == .none ? "AI 키 없음" : AI.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: 0x1B6B43)).padding(.horizontal, 7).frame(height: 20).background(Color(hex: 0xD9F2E4), in: .capsule) }.frame(height: 28)
-                                Text("보드 \(library.boards.count)개 · 폴더 \(library.folders.count + 1)개").face(14).frame(height: 20).padding(.top, 4)
-                                HStack(spacing: 4) { Pic("iphone.gen3").font(.system(size: 11)).frame(width: 16); Text("기록은 이 기기 안에만 있어요") }.face(13, .regular, Look.sub).frame(height: 18).padding(.top, 8)
-                            }
-                            Spacer(); Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Button { nav.go(.space) } label: {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 8) { Text(prefs.space).face(20, .semibold).lineLimit(1); Text(AI.place == .none ? "AI 키 없음" : AI.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: 0x1B6B43)).padding(.horizontal, 7).frame(height: 20).background(Color(hex: 0xD9F2E4), in: .capsule) }.frame(height: 28)
+                            Text("보드 \(library.boards.count)개 · 폴더 \(library.folders.count + 1)개").face(14).frame(height: 20).padding(.top, 4)
+                            HStack(spacing: 4) { Pic("iphone.gen3").font(.system(size: 11)).frame(width: 16); Text("기록은 이 기기 안에만 있어요") }.face(13, .regular, Look.sub).frame(height: 18).padding(.top, 8)
                         }
-                        .padding(16).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
+                        Spacer(); Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24)
                     }
-                    .buttonStyle(Pressed())
-                    Group20(title: "AI") {
-                        LinkRow(icon: "spark", title: "AI 키와 모델", value: AI.place == .none ? "넣지 않음" : AI.name) { nav.go(.ai) }
-                        LinkRow(icon: "gift", title: "앱 알려 주기", last: true) { nav.go(.spread) }
-                    }
-                    Group20(title: "스페이스") { LinkRow(icon: "gearshape", title: "일반", last: true) { nav.go(.space) } }
-                    Group20(title: "앱 설정") {
-                        LinkRow(icon: "circle.lefthalf.filled", title: "테마", value: prefs.theme.name) { stage.sheet { ThemeSheet() } }
-                        LinkRow(icon: "bell", title: "알림") { nav.go(.noticeSetup) }
-                        LinkRow(icon: "globe", title: "언어", value: "한국어") { stage.dialog { AskBox(title: "서비스 언어 설정", message: "앱의 언어는 기기 설정을 따라요", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
-                        LinkRow(icon: "square.grid.2x2", title: "기능") { nav.go(.features) }
-                        LinkRow(icon: "share", title: "연결", last: true) { nav.go(.links) }
-                    }
-                    Group20(title: "데이터 및 정보") {
-                        LinkRow(icon: "lock", title: "개인 정보 보호") { nav.go(.privacy) }
-                        LinkRow(icon: "antenna.radiowaves.left.and.right", title: "모바일 네트워크", value: prefs.cellular ? "켬" : "끔") { nav.go(.network) }
-                        LinkRow(icon: "internaldrive", title: "저장 공간", last: true) { nav.go(.storage) }
-                    }
-                    Group20(title: "도움") {
-                        LinkRow(icon: "megaphone", title: "공지사항") { nav.go(.notices) }
-                        LinkRow(icon: "book", title: "사용 가이드") { nav.go(.guide) }
-                        LinkRow(icon: "questionmark.bubble", title: "의견 보내기") { UIApplication.shared.open(URL(string: "https://github.com/Stacks112/sorigle/issues")!) }
-                        LinkRow(icon: "info.circle", title: "서비스 정보", last: true) { nav.go(.about) }
-                    }
+                    .padding(16).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
                 }
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
+                .buttonStyle(Pressed())
+                Group20(title: "AI") {
+                    LinkRow(icon: "spark", title: "AI 키와 모델", value: AI.place == .none ? "넣지 않음" : AI.name) { nav.go(.ai) }
+                    LinkRow(icon: "gift", title: "앱 알려 주기", last: true) { nav.go(.spread) }
+                }
+                Group20(title: "스페이스") { LinkRow(icon: "gearshape", title: "일반", last: true) { nav.go(.space) } }
+                Group20(title: "앱 설정") {
+                    LinkRow(icon: "circle.lefthalf.filled", title: "테마", value: prefs.theme.name) { stage.sheet { ThemeSheet() } }
+                    LinkRow(icon: "bell", title: "알림") { nav.go(.noticeSetup) }
+                    LinkRow(icon: "globe", title: "언어", value: "한국어") { stage.dialog { AskBox(title: "서비스 언어 설정", message: "앱의 언어는 기기 설정을 따라요", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
+                    LinkRow(icon: "square.grid.2x2", title: "기능") { nav.go(.features) }
+                    LinkRow(icon: "share", title: "연결", last: true) { nav.go(.links) }
+                }
+                Group20(title: "데이터 및 정보") {
+                    LinkRow(icon: "lock", title: "개인 정보 보호") { nav.go(.privacy) }
+                    LinkRow(icon: "antenna.radiowaves.left.and.right", title: "모바일 네트워크", value: prefs.cellular ? "켬" : "끔") { nav.go(.network) }
+                    LinkRow(icon: "internaldrive", title: "저장 공간", last: true) { nav.go(.storage) }
+                }
+                Group20(title: "도움") {
+                    LinkRow(icon: "megaphone", title: "공지사항") { nav.go(.notices) }
+                    LinkRow(icon: "book", title: "사용 가이드") { nav.go(.guide) }
+                    LinkRow(icon: "questionmark.bubble", title: "의견 보내기") { UIApplication.shared.open(URL(string: "https://github.com/Stacks112/sorigle/issues")!) }
+                    LinkRow(icon: "info.circle", title: "서비스 정보", last: true) { nav.go(.about) }
+                }
             }
-            .scrollIndicators(.hidden)
+            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
         }
+        .safeAreaBar(edge: .top, alignment: .leading, spacing: 0) { Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56) }
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Look.ground.ignoresSafeArea())
     }
 }
@@ -366,7 +364,7 @@ struct Storage: View {
                 LinkRow(title: "기기에 저장된 녹음", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), arrow: false) {}.disabled(true)
                 LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: true) {}.disabled(true)
             }
-            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요."], size: 14, tint: Look.ink, gap: 7, pad: 18).padding(.top, -16)
+            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요.", "휴지통으로 옮긴 보드는 30일 뒤에 완전히 지워져요."], size: 14, tint: Look.ink, gap: 7, pad: 18).padding(.top, -16)
             PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
         }
         .onAppear { bytes = library.soundBytes }

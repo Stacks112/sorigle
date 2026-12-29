@@ -71,7 +71,8 @@ enum Maker: String, CaseIterable, Identifiable {
         guard let top else { return }
         let v = UIActivityViewController(activityItems: items, applicationActivities: nil)
         v.popoverPresentationController?.sourceView = top.view
-        v.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 80, width: 1, height: 1)
+        v.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        v.popoverPresentationController?.permittedArrowDirections = []
         top.present(v, animated: true)
     }
 }
@@ -103,61 +104,65 @@ struct Home: View {
     @Environment(Work.self) private var work
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Button { stage.sheet { SpaceSheet() } } label: {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Banners().padding(.top, 20)
+                ScrollView(.horizontal) {
                     HStack(spacing: 8) {
-                        SpaceMark(size: 30)
-                        Text(prefs.space).face(20, .bold).lineLimit(1)
-                        Pic("chevron.down").face(14, .medium)
-                    }
-                    .padding(.leading, 8).frame(height: 48).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
-                }
-                .buttonStyle(.plain).accessibilityLabel("스페이스 선택")
-                IconButton("bell", "알림") { nav.go(.notices) }
-                IconButton("calendar", "캘린더") { stage.sheet { ScheduleSheet() } }
-            }
-            .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Banners().padding(.top, 20)
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(Maker.allCases.filter { !prefs.hidden.contains($0.rawValue) }) { m in
-                                Button { start(m) } label: {
-                                    VStack(alignment: .leading, spacing: 8) { ToolMark(tool: m.rawValue, size: 18); Text(m.long).face(15, .medium) }
-                                        .padding(.horizontal, 15.7).frame(height: 70).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
-                                }
-                                .buttonStyle(Pressed())
+                        ForEach(Maker.allCases.filter { !prefs.hidden.contains($0.rawValue) }) { m in
+                            Button { start(m) } label: {
+                                VStack(alignment: .leading, spacing: 8) { ToolMark(tool: m.rawValue, size: 18); Text(m.long).face(15, .medium) }
+                                    .padding(.horizontal, 15.7).frame(height: 70).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
                             }
-                            Button { stage.sheet { HomeSetup() } } label: { Pic("gearshape").face(18).frame(width: 44, height: 44).hairline(.circle).contentShape(.circle) }.buttonStyle(Pressed()).accessibilityLabel("홈 사용자 지정").padding(.leading, 8)
+                            .buttonStyle(Pressed())
                         }
-                        .padding(.leading, 16).padding(.trailing, 24)
+                        Button { stage.sheet { HomeSetup() } } label: { Pic("gearshape").face(18).frame(width: 44, height: 44).hairline(.circle).contentShape(.circle) }.buttonStyle(Pressed()).accessibilityLabel("홈 사용자 지정").padding(.leading, 8)
                     }
-                    .scrollIndicators(.hidden).modifier(EdgeFade()).padding(.top, 24)
-                    Text("최근 작업 내역").face(16, .bold).padding(.horizontal, 16).padding(.top, 28).padding(.bottom, 1.5)
-                    if recent.isEmpty {
-                        VStack(spacing: 6) {
-                            Text("아직 작업한 내역이 없어요").face(15, .medium)
-                            Text("녹음하거나 파일을 올리면 여기에 모여요").face(13, .regular, Look.sub)
-                        }
-                        .frame(maxWidth: .infinity).frame(height: 160)
-                    }
-                    LazyVStack(spacing: 8) {
-                        ForEach(recent) { r in
-                            Button { nav.go(r.route) } label: { RecentRow(record: r) }.buttonStyle(Pressed())
-                                .onLongPress { stage.sheet { BoardMenu(record: r) } }
-                        }
-                    }
-                    .padding(.horizontal, 16).padding(.top, 16)
+                    .padding(.leading, 16).padding(.trailing, 24)
                 }
-                .padding(.bottom, 150)
+                .scrollIndicators(.hidden).modifier(EdgeFade()).padding(.top, 24)
+                Text("최근 작업 내역").face(16, .bold).padding(.horizontal, 16).padding(.top, 28).padding(.bottom, 1.5)
+                if recent.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("아직 작업한 내역이 없어요").face(15, .medium)
+                        Text("녹음하거나 파일을 올리면 여기에 모여요").face(13, .regular, Look.sub)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 160)
+                }
+                LazyVStack(spacing: 8) {
+                    ForEach(recent) { r in
+                        Button { nav.go(r.route) } label: { RecentRow(record: r) }.buttonStyle(Pressed())
+                            .onLongPress { stage.sheet { BoardMenu(record: r) } }
+                    }
+                    if library.alive.count > recent.count {
+                        Button { nav.tab = .work } label: { Text("내 작업 더보기").face(15, .medium).padding(.horizontal, 20).frame(height: 44).background(Look.note, in: .capsule) }.buttonStyle(Pressed())
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 16)
             }
-            .scrollIndicators(.hidden)
+            .padding(.bottom, 150)
         }
+        .safeAreaBar(edge: .top, spacing: 0) { top }.scrollEdgeEffectStyle(.hard, for: .top).askAware(.home)
         .background(Look.page.ignoresSafeArea())
     }
-    private var recent: [Record] { Array(library.alive.sorted { $0.updated > $1.updated }.prefix(20)) }
+    /// 내리면 뒤로 지나가는 내용이 흐리게 비치는 위 줄
+    private var top: some View {
+        HStack(spacing: 0) {
+            Button { stage.sheet { SpaceSheet() } } label: {
+                HStack(spacing: 8) {
+                    SpaceMark(size: 30)
+                    Text(prefs.space).face(20, .bold).lineLimit(1)
+                    Pic("chevron.down").face(14, .medium)
+                }
+                .padding(.leading, 8).frame(height: 48).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain).accessibilityLabel("스페이스 선택")
+            IconButton("bell", "알림") { nav.go(.notices) }
+            IconButton("calendar", "캘린더") { stage.sheet { ScheduleSheet() } }
+        }
+        .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
+    }
+    private var recent: [Record] { Array(library.alive.sorted { $0.updated > $1.updated }.prefix(10)) }
     private var start: Start { Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work) }
 }
 
@@ -174,7 +179,7 @@ extension Record {
     }
     var tool: String { ["record": "record", "file": "file", "youtube": "youtube", "pdf": "pdf", "quiz": "quiz", "slides": "slides", "trans": "trans"][kind.rawValue]! }
     var kindName: String { ["record": "녹음", "file": "파일", "youtube": "YouTube", "pdf": "PDF", "quiz": "AI 퀴즈", "slides": "AI 슬라이드", "trans": "문서 번역"][kind.rawValue]! }
-    var kindIcon: String { ["record": "mic.fill", "file": "folder.fill", "youtube": "play.rectangle.fill", "pdf": "doc.fill", "quiz": "checkmark.square.fill", "slides": "rectangle.fill.on.rectangle.fill", "trans": "character.bubble.fill"][kind.rawValue]! }
+    var kindIcon: String { ["record": "mic.fill", "file": "doc.clip", "youtube": "play.rectangle.fill", "pdf": "doc.fill", "quiz": "checkmark.square.fill", "slides": "rectangle.fill.on.rectangle.fill", "trans": "character.bubble.fill"][kind.rawValue]! }
 }
 
 private struct RecentRow: View {

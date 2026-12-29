@@ -440,7 +440,7 @@ struct PDFList: View {
             Header(title: "PDF 분석") { if !items.isEmpty { IconButton("plus", "PDF 추가") { start(.pdf) } } }
             SortButton(sort: $sort, up: $up).padding(.trailing, 16)
             if items.isEmpty { Empty(icon: "doc.text.fill", title: "보드가 비어있어요", detail: "PDF에서 궁금한 내용을 물어보고\n원하는 정보를 찾아보세요", button: "PDF 분석", plus: true) { start(.pdf) } }
-            else { ScrollView { LazyVStack(spacing: 12) { ForEach(items) { r in BoardCard(record: r) { stage.sheet { BoardMenu(record: r) } }.onTapGesture { nav.go(r.route) } } }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150) } }
+            else { ScrollView { LazyVStack(spacing: 12) { ForEach(items) { r in BoardCard(record: r) { stage.sheet { BoardMenu(record: r) } }.onTapGesture { nav.go(r.route) } } }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150) }.askAware() }
         }
         .background(Look.ground.ignoresSafeArea())
     }
@@ -458,7 +458,7 @@ private struct ItemList: View {
         VStack(spacing: 0) {
             Header(title: title, center: !items.isEmpty) { if !items.isEmpty || kind == .slides { IconButton("plus", "새로 만들기") { nav.go(to) } } }
             if items.isEmpty { Empty(icon: icon, title: empty, detail: detail, button: button, plus: plus) { nav.go(to) } }
-            else { ScrollView { LazyVStack(spacing: kind == .slides ? 0 : 8) { if prefs.first(tip) { HoldTip { withAnimation(.easeInOut(duration: 0.25)) { prefs.done(tip) } }.padding(.bottom, kind == .slides ? 20 : 8) }; ForEach(items) { ItemRow(record: $0) } }.padding(.top, 8).padding(.bottom, 150) } }
+            else { ScrollView { LazyVStack(spacing: kind == .slides ? 0 : 8) { if prefs.first(tip) { HoldTip { withAnimation(.easeInOut(duration: 0.25)) { prefs.done(tip) } }.padding(.bottom, kind == .slides ? 20 : 8) }; ForEach(items) { ItemRow(record: $0) } }.padding(.top, 8).padding(.bottom, 150) }.askAware() }
         }
         .background(Look.page.ignoresSafeArea())
     }

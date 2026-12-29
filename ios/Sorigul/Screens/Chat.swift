@@ -509,7 +509,7 @@ struct ChatTab: View {
                     }
                     .padding(.horizontal, 18).padding(.bottom, 150)
                 }
-                .scrollIndicators(.hidden)
+                .askAware(.chat)
             } else if let brains {
                 if brains.isEmpty { Empty(icon: "sparkles", title: "채팅에는 AI가 필요해요", detail: "구글의 무료 키를 넣으면\n여러 모델과 이야기할 수 있어요", button: "AI 키 넣기") { nav.go(.ai) } }
                 else {

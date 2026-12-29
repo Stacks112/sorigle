@@ -16,6 +16,7 @@ struct RecordView: View {
     @State private var one = Pane.summary
     @State private var player = Player()
     @State private var video = Video()
+    @State private var memo = Pad()
     @State private var finding = false
     @State private var query = ""
     @State private var saveTask: Task<Void, Never>?
@@ -117,7 +118,7 @@ struct RecordView: View {
     @ViewBuilder private func pane(_ p: Pane) -> some View {
         switch p {
         case .summary: SummaryPane(record: record)
-        case .memo: MemoPad(text: $record.memo)
+        case .memo: MemoPad(text: $record.memo, kept: memo)
         case .script:
             VStack(spacing: 0) {
                 ScriptPane(record: record, video: video, now: now, playing: record.kind == .youtube || player.on, pull: pull, query: finding ? query : "", jump: { jump($0, play: true) })
@@ -194,8 +195,8 @@ private struct SummaryPane: View {
                     HStack(spacing: 8) { Ring(size: 14); Shimmer(text: live.isEmpty ? "내용을 읽고 있어요" : "요약하고 있어요"); Spacer(); Button("멈추기") { work.stopSummary(record) }.font(.system(size: 13)).foregroundStyle(Look.sub) }.padding(.bottom, 18)
                     Markdown(text: Work.tidy(live))
                 } else if let doc {
-                    Markdown(text: doc.text).textSelection(.enabled)
-                        .contextMenu { Button("전체 복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = doc.text; stage.say("요약을 복사했어요") } }
+                    Markdown(text: doc.text).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                        .onTapGesture { stage.sheet { SheetRow(icon: "doc.on.clipboard", title: "전체 복사") { UIPasteboard.general.string = doc.text; stage.close { stage.say("요약이 전체 복사되었어요") } }.padding(.bottom, 24) } }
                     next.padding(.top, 32)
                 } else { wait }
             }
@@ -381,10 +382,10 @@ private struct ScriptPane: View {
                 }
                 .frame(maxHeight: .infinity)
             } else {
-                if !record.speakers.isEmpty { people }
                 let kept = ScriptMark.ids(record)
                 ScrollViewReader { scroll in
                     ScrollView {
+                        if !record.speakers.isEmpty { people }
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(record.paragraphs) { p in
                                 Row(record: record, p: p, now: here(p) ? max(now, p.start) : nil, query: query).background(kept.contains(p.id) ? Look.kept : .clear).id(p.id)
@@ -484,10 +485,10 @@ private struct ParaMenu: View {
             if para.page == nil {
                 SheetRow(icon: "person.crop.circle", title: "참석자 이름 변경") { stage.close { nav.go(.people(record, para.id)) } }
                 SheetRow(icon: "pencil", title: "스크립트 편집") { stage.close { nav.go(.edit(record, para.id)) } }
-                SheetRow(icon: ScriptMark.on(para, record) ? "bookmark" : "bookmark.plus", title: ScriptMark.on(para, record) ? "북마크 지우기" : "북마크 추가") { stage.close { ScriptMark.toggle(para, record, library) } }
+                SheetRow(icon: ScriptMark.on(para, record) ? "bookmark" : "bookmark.plus", title: ScriptMark.on(para, record) ? "북마크 삭제" : "북마크 추가") { stage.close { let off = ScriptMark.on(para, record); ScriptMark.toggle(para, record, library); if off { stage.say("북마크가 삭제되었어요") } } }
             }
-            SheetRow(icon: "doc.on.doc", title: "단락 복사") { UIPasteboard.general.string = para.text; stage.close { stage.say("단락을 복사했어요") } }
-            SheetRow(icon: "doc.on.clipboard", title: "스크립트 전체 복사") { UIPasteboard.general.string = record.script; stage.close { stage.say("스크립트를 모두 복사했어요") } }
+            SheetRow(icon: "doc.on.doc", title: "단락 복사") { UIPasteboard.general.string = para.text; stage.close { stage.say("단락이 복사되었어요") } }
+            SheetRow(icon: "doc.on.clipboard", title: "스크립트 전체 복사") { UIPasteboard.general.string = record.script; stage.close { stage.say("스크립트가 전체 복사되었어요") } }
         }
         .padding(.bottom, 24)
     }

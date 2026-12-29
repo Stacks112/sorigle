@@ -21,10 +21,11 @@ struct RecordMore: View {
                 Divide(side: 16)
                 VStack(spacing: 0) {
                     row("pencil", "이름 변경") { stage.dialog { RenameBox(record: record) } }
-                    row(record.star ? "star.slash" : "star", record.star ? "중요 보드 해제" : "중요 보드 등록") { record.star.toggle(); library.save(record); stage.say(record.star ? "중요 보드에 등록했어요" : "중요 보드에서 뺐어요") }
+                    row(record.star ? "star.slash" : "star", record.star ? "중요 보드 해제" : "중요 보드 등록") { record.star.toggle(); library.save(record); stage.say(record.star ? "중요 보드에 등록되었어요" : "중요 보드에서 해제되었어요") }
                     row("folder", "폴더 이동") { stage.sheet { MoveSheet(records: [record]) } }
+                    if let u = library.audio(record) { row("waveform", "음성 다운로드") { sound(u) } }
                     if !record.segments.isEmpty { row("doc.text", record.isDoc ? "본문 다운로드" : "스크립트 다운로드") { nav.go(.download(record)) } }
-                    row("trash", "삭제", Look.red) { stage.dialog { TrashBox(records: [record]) { nav.home() } } }
+                    row("trash", "삭제", Look.red) { nav.back(2); library.toTrash([record]); stage.say(TrashBox.said) }
                 }
                 if record.isBoard {
                     HStack(spacing: 6) {
@@ -38,6 +39,12 @@ struct RecordMore: View {
             }
         }
         .background(Look.page.ignoresSafeArea())
+    }
+    /// 녹음을 기록 이름으로 베껴 공유 판을 연다.
+    private func sound(_ from: URL) {
+        let ext = from.pathExtension, name = Library.safe(record.title)
+        let to = URL.temporaryDirectory.appending(path: name.lowercased().hasSuffix("." + ext.lowercased()) ? name : name + "." + ext)
+        do { try? FileManager.default.removeItem(at: to); try FileManager.default.copyItem(at: from, to: to); FilePicker.share([to]) } catch { stage.say("파일을 만들지 못했어요") }
     }
     private func row(_ icon: String, _ title: String, _ tint: Color = Look.ink, _ go: @escaping () -> Void) -> some View {
         Button(action: go) { HStack(spacing: 8) { Pic(icon).face(18, .regular, tint).frame(width: 24); Text(title).face(16, .regular, tint); Spacer() }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
@@ -269,7 +276,9 @@ struct Rename: View {
     @Environment(Stage.self) private var stage
     @State private var all = false
     @State private var text = ""
+    @State private var picked: String?
     @FocusState private var typing: Bool
+    private var ready: Bool { picked != nil || !clean.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -277,31 +286,32 @@ struct Rename: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(names, id: \.self) { n in
-                        Button { use(n) } label: {
+                        let now = n == record.name(spk)
+                        Button { picked = n; text = ""; typing = false } label: {
                             HStack(spacing: 8) {
-                                Text(String(n.prefix(1))).face(12, .regular, Look.sub).frame(width: 24, height: 24).background(Look.edge, in: .circle)
-                                Text(n).face(15).lineLimit(1)
+                                Text(String(n.prefix(1))).face(12, now ? .medium : .regular, now ? Look.page : Look.sub).frame(width: 24, height: 24).background(now ? Look.blue : Look.edge, in: .circle)
+                                Text(n).face(15, .regular, now ? Look.blueText : Look.ink).lineLimit(1)
                                 if library.people.contains(where: { $0.me && $0.name == n }) { Text("나").face(10, .regular, Look.sub).frame(width: 24, height: 22).background(Look.well, in: .capsule) }
                                 Spacer(minLength: 0)
-                                if n == record.name(spk) { Pic("checkmark").face(15, .medium, Look.blueText) }
+                                if now { Text("선택됨").face(12, .regular, Look.blueText) }
                             }
-                            .padding(.horizontal, 24).frame(height: 48).contentShape(.rect)
+                            .padding(.horizontal, 16).frame(height: 52).background(picked == n ? Look.note : .clear, in: .rect(cornerRadius: 8)).contentShape(.rect)
                         }
-                        .buttonStyle(RowPressed())
+                        .buttonStyle(.plain).disabled(now).accessibilityAddTraits(now || picked == n ? .isSelected : []).padding(.horizontal, 8)
                     }
                     if names.isEmpty { Text(clean.isEmpty ? "아래 칸에 이름을 적어 넣어 주세요" : "'\(clean)'에 대한 검색 결과가 없어요").face(16, .regular, Look.faint).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 4) }
                     if clean.isEmpty, record.names[String(spk)] != nil { SheetRow(icon: "arrow.uturn.backward", title: "‘참석자 \(spk)’(으)로 되돌리기", tint: Look.sub) { library.rename(spk, "", in: record); nav.back() } }
                 }
-                .padding(.top, 10)
+                .padding(.top, 12)
             }
             .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
             Divide(side: 0)
             HStack(spacing: 0) { choice(false, "이 구간만"); choice(true, "전체 구간") }.padding(.horizontal, 12).frame(height: 56)
             HStack(spacing: 8) {
                 Pic("magnifyingglass").face(14, .regular, Look.faint).frame(width: 20)
-                TextField("", text: $text, prompt: Text("참석자를 검색 또는 새로 추가").foregroundStyle(Look.faint)).face(15).focused($typing).submitLabel(.done).onSubmit { use(text) }
+                TextField("", text: $text, prompt: Text("참석자를 검색 또는 새로 추가").foregroundStyle(Look.faint)).face(15).focused($typing).submitLabel(.done).onSubmit { use(text) }.onChange(of: text) { if !text.isEmpty { picked = nil } }
                 if !text.isEmpty { Button { text = "" } label: { Pic("xmark.circle.fill").face(15, .regular, Look.faint).frame(width: 28, height: 32).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("입력 내용 지우기") }
-                Button { use(text) } label: { Text("추가").face(14, .medium, clean.isEmpty ? Look.faint : Look.mainInk).frame(width: 57, height: 32).background(clean.isEmpty ? Look.off : Look.main, in: .capsule) }.buttonStyle(Pressed()).disabled(clean.isEmpty)
+                Button { use(picked ?? text) } label: { Text(picked == nil ? "추가" : "변경").face(14, .medium, picked != nil ? .white : clean.isEmpty ? Look.faint : Look.mainInk).frame(width: 57, height: 32).background(picked != nil ? Look.blue : clean.isEmpty ? Look.off : Look.main, in: .capsule) }.buttonStyle(Pressed()).disabled(!ready)
             }
             .padding(.horizontal, 16).frame(height: 56)
         }
@@ -344,7 +354,7 @@ struct Rename: View {
         }
         if !library.people.contains(where: { $0.name == name }), !record.speakers.contains(where: { name == "참석자 \($0)" }) { var p = Person(); p.name = name; library.people.append(p) }
         library.save(record)
-        typing = false; stage.say("이름을 바꿨어요"); nav.back()
+        typing = false; stage.say("참석자 이름이 변경되었어요"); nav.back()
     }
 }
 
@@ -433,7 +443,7 @@ struct EditScript: View {
             }
         }
         record.segments = segs
-        library.save(record); stage.say("고친 글을 저장했어요"); nav.back()
+        library.save(record); nav.back()
     }
 }
 
