@@ -73,7 +73,7 @@ struct FolderMenu: View {
     @Environment(Nav.self) private var nav
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) { Pic("folder.solid").face(12, .regular, Look.edge); Text(name.isEmpty ? Library.base : name).face(12, .regular, Look.faint) }.frame(height: 18).padding(.horizontal, 24).padding(.bottom, 12)
+            HStack(spacing: 4) { Pic("folder.solid").face(12, .regular, Look.haze); Text(name.isEmpty ? Library.base : name).face(12, .regular, Look.faint) }.frame(height: 18).padding(.horizontal, 24).padding(.bottom, 12)
             SheetRow(icon: "pencil", title: "이름 변경") {
                 stage.close { stage.dialog { NameBox(title: "이름 변경", hint: "폴더 이름", limit: 48, start: name.isEmpty ? Library.base : name) { new in
                     if library.folders.contains(new) { stage.say("같은 이름의 폴더가 이미 있어요") } else { library.renameFolder(name, new); if nav.path.last == .boards(.folder(name)) { nav.replace(.boards(.folder(new))) } }
@@ -216,14 +216,14 @@ struct Boards: View {
 struct BoardCard: View {
     let record: Record
     var pick: Bool?
-    var chosen = false
+    var chosen = false, menu = true
     let more: () -> Void
     @State private var words: [String] = []
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) { Pic(record.kindIcon).face(12, .regular, Look.edge); Text(record.kindName).face(12, .regular, Look.faint) }.frame(height: 18)
+                HStack(spacing: 4) { Pic(record.kindIcon).face(12, .regular, Look.haze); Text(record.kindName).face(12, .regular, Look.faint) }.frame(height: 18)
                 HStack(spacing: 6) {
                     if record.star { Pic("star.fill").font(.system(size: 12)).foregroundStyle(Color(hex: 0xF5BE2E)) }
                     Text(record.title).face(16, .semibold).lineLimit(1)
@@ -243,7 +243,7 @@ struct BoardCard: View {
             Spacer(minLength: 8)
             if let pick {
                 Pic(pick ? "checkmark.square.fill" : "square").face(18, .regular, pick ? Look.blue : Look.sub).frame(width: 48, height: 48).padding(.top, 7).accessibilityLabel(pick ? "선택함" : "선택 안 함")
-            } else {
+            } else if menu {
                 Button(action: more) { Pic("more").face(18.6, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).accessibilityLabel("더보기")
             }
         }
@@ -263,7 +263,7 @@ struct BoardMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { Pic("folder.solid").face(12, .regular, Look.edge); Text(record.folder.isEmpty ? Library.base : record.folder).face(12, .regular, Look.faint) }.frame(height: 18)
+                HStack(spacing: 4) { Pic("folder.solid").face(12, .regular, Look.haze); Text(record.folder.isEmpty ? Library.base : record.folder).face(12, .regular, Look.faint) }.frame(height: 18)
                 Text(record.title).face(16, .semibold).lineLimit(2).frame(minHeight: 24)
                 Text(dayText(record.created)).face(14, .regular, Look.faint).frame(height: 20)
             }

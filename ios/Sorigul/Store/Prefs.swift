@@ -6,7 +6,7 @@ import Security
     enum Theme: String, CaseIterable {
         case auto, light, dark
         var name: String { switch self { case .auto: "자동 (기기 설정)"; case .light: "라이트"; case .dark: "다크" } }
-        var icon: String { switch self { case .auto: "circle.lefthalf.filled"; case .light: "sun.max"; case .dark: "moon" } }
+        var icon: String { switch self { case .auto: "half"; case .light: "sun.max"; case .dark: "moon" } }
         var style: UIUserInterfaceStyle { switch self { case .auto: .unspecified; case .light: .light; case .dark: .dark } }
     }
     static let homeTools = ["record", "file", "youtube", "pdf", "slides", "quiz", "trans", "chat"]

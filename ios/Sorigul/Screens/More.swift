@@ -27,16 +27,16 @@ struct MoreTab: View {
                 }
                 Group20(title: "스페이스") { LinkRow(icon: "gearshape", title: "일반", last: true) { nav.go(.space) } }
                 Group20(title: "앱 설정") {
-                    LinkRow(icon: "circle.lefthalf.filled", title: "테마", value: prefs.theme.name) { stage.sheet { ThemeSheet() } }
+                    LinkRow(icon: "half", title: "테마", value: prefs.theme.name) { stage.sheet { ThemeSheet() } }
                     LinkRow(icon: "bell", title: "알림") { nav.go(.noticeSetup) }
                     LinkRow(icon: "globe", title: "언어", value: "한국어") { stage.dialog { AskBox(title: "서비스 언어 설정", message: "앱의 언어는 기기 설정을 따라요", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
                     LinkRow(icon: "square.grid.2x2", title: "기능") { nav.go(.features) }
                     LinkRow(icon: "share", title: "연결", last: true) { nav.go(.links) }
                 }
                 Group20(title: "데이터 및 정보") {
-                    LinkRow(icon: "lock", title: "개인 정보 보호") { nav.go(.privacy) }
-                    LinkRow(icon: "antenna.radiowaves.left.and.right", title: "모바일 네트워크", value: prefs.cellular ? "켬" : "끔") { nav.go(.network) }
-                    LinkRow(icon: "internaldrive", title: "저장 공간", last: true) { nav.go(.storage) }
+                    LinkRow(icon: "shield.lock", title: "개인 정보 보호") { nav.go(.privacy) }
+                    LinkRow(icon: "bars", title: "모바일 네트워크", value: prefs.cellular ? "켬" : "끔") { nav.go(.network) }
+                    LinkRow(icon: "drive", title: "저장 공간", last: true) { nav.go(.storage) }
                 }
                 Group20(title: "도움") {
                     LinkRow(icon: "megaphone", title: "공지사항") { nav.go(.notices) }

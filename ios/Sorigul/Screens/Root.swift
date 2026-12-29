@@ -80,7 +80,7 @@ struct Root: View {
                         .padding(.trailing, 20).padding(.bottom, size == .compact ? 94 : 77)   // 좁은 화면에서는 탭 막대 위로 올린다
                         .transition(.identity)
                 }
-                if !nav.barHidden { Bar().transition(.opacity) }
+                if !nav.barHidden { VStack(spacing: 0) { Spacer(minLength: 0); Bar() }.ignoresSafeArea(edges: .bottom).transition(.opacity) }
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             StageView()
@@ -171,13 +171,15 @@ private struct Bar: View {
                 if tab == nav.tab { nav.home() } else { nav.tab = tab }
             }
             Button { stage.sheet { NewSheet() } } label: {
-                Pic("plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 43, height: 43).background(Look.blue, in: .circle)
-                    .padding(2.5).background(Look.page, in: .circle)
+                Pic("plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 42, height: 42).background(Look.blue, in: .circle)
+                    .padding(3).background(Look.page, in: .circle)
             }
-            .buttonStyle(Pressed()).accessibilityLabel("새로 만들기").padding(.top, 7)
+            .buttonStyle(Pressed()).accessibilityLabel("새로 만들기").padding(.top, 6.75)
         }
-        .frame(height: 77).padding(.bottom, 2).ignoresSafeArea(edges: .bottom)
+        .frame(height: Self.high)
     }
+    /// 화면 맨 아래부터 잰 막대 높이. 유리 62 아래에 아이패드는 15, 아이폰은 21이 빈다.
+    private static let high: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 77 : 83
 }
 
 private struct GlassBar: UIViewRepresentable {
@@ -188,21 +190,35 @@ private struct GlassBar: UIViewRepresentable {
     func makeUIView(context: Context) -> UITabBar {
         let bar = UITabBar()
         bar.traitOverrides.horizontalSizeClass = .compact
-        let names = [("홈", "house"), ("내 작업", "archivebox"), ("", ""), ("AI 채팅", "message"), ("더보기", "ellipsis")]
-        // 기본 크기는 견줄 화면보다 커서, 그림을 20pt 칸에 직접 그려 넣는다
-        let draw = { (name: String) -> UIImage? in
-            guard let s = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)) else { return nil }
-            return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in s.draw(at: CGPoint(x: (24 - s.size.width) / 2, y: (24 - s.size.height) / 2)) }.withRenderingMode(.alwaysTemplate)
-        }
+        let names = [("홈", "tab.home"), ("내 작업", "tab.box"), ("", ""), ("AI 채팅", "tab.talk"), ("더보기", "tab.more")]
         bar.items = names.enumerated().map { i, n in
-            let item = UITabBarItem(title: n.0, image: draw(n.1), selectedImage: draw(n.1 == "ellipsis" ? n.1 : n.1 + ".fill"))
+            let item = UITabBarItem(title: n.0, image: Self.draw(n.1, false), selectedImage: Self.draw(n.1, true))
             item.tag = i; item.isEnabled = i != 2
             item.isAccessibilityElement = i != 2
             return item
         }
-        bar.tintColor = UIColor(Look.ink); bar.unselectedItemTintColor = UIColor(Look.ink)
+        bar.tintColor = UIColor(Look.pick); bar.unselectedItemTintColor = .label
         bar.delegate = context.coordinator
         return bar
+    }
+    func sizeThatFits(_ size: ProposedViewSize, uiView: UITabBar, context: Context) -> CGSize? { size.replacingUnspecifiedDimensions(by: CGSize(width: 375, height: 77)) }
+    /// 24x24 칸의 선 그림. 고르면 속을 채우고, 문과 이음매는 비운다.
+    private static func draw(_ name: String, _ on: Bool) -> UIImage? {
+        if name == "tab.more" {
+            return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in
+                let r = on ? 2.35 : 1.6, step = on ? 6.85 : 6.4
+                for k in -1...1 { UIBezierPath(ovalIn: CGRect(x: 12 + Double(k) * step - r, y: 12 - r, width: r * 2, height: r * 2)).fill() }
+            }.withRenderingMode(.alwaysTemplate)
+        }
+        guard let shell = Glyph.all[name]?.lines.first?.path else { return nil }
+        let gaps = Glyph.all[name + ".gaps"]?.lines.first?.path
+        return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { c in
+            let g = c.cgContext; g.setLineWidth(1.5); g.setLineCap(.round); g.setLineJoin(.round)
+            g.addPath(shell.cgPath); g.drawPath(using: on ? .fillStroke : .stroke)
+            if on { g.setBlendMode(.clear) }
+            if on, name == "tab.home" { g.addPath(UIBezierPath(roundedRect: CGRect(x: 9.6, y: 13.5, width: 4.8, height: 12), cornerRadius: 1.2).cgPath); g.fillPath() }
+            else if let gaps { g.addPath(gaps.cgPath); g.strokePath() }
+        }.withRenderingMode(.alwaysTemplate)
     }
     func updateUIView(_ bar: UITabBar, context: Context) {
         context.coordinator.pick = pick
@@ -243,7 +259,7 @@ private struct AskShape: View, Animatable {
         ZStack(alignment: .bottomTrailing) {
             HStack(spacing: 5) { Spark(size: 20); Text("소리챗").face(15, .medium).fixedSize() }
                 .frame(width: 112).frame(width: 112 - 62 * t, height: 44 + 6 * t, alignment: .leading).clipShape(.capsule).background(Look.page, in: .capsule)
-                .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1.5))
+                .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1))
                 .opacity(1 - fade)
             Spark(size: 42)
                 .overlay { Circle().fill(.white).frame(width: 16, height: 16).overlay { Image(systemName: "sparkle").font(.system(size: 9, weight: .bold)).foregroundStyle(Look.rainbow) }.offset(x: 15, y: -12) }

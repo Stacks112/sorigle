@@ -27,10 +27,10 @@ struct Sources: View {
             Header("")
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("\(what)에 쓸\n자료를 추가해 주세요").face(24, .semibold).lineSpacing(3.4).frame(minHeight: 64).padding(.bottom, 16)
+                    Text("\(what)에 쓸\n자료를 추가해 주세요").face(24, .bold).lineSpacing(3.4).frame(minHeight: 64).padding(.bottom, 16)
                     HStack(spacing: 8) {
-                        card("rectangle.leftthird.inset.filled", "보드") { nav.go(.pickBoards(basket, false)) }
-                        card("doc.text.fill", "PDF 분석") { nav.go(.pickBoards(basket, true)) }
+                        card("panel", "보드") { nav.go(.pickBoards(basket, false)) }
+                        card("pdf.solid", "PDF 분석") { nav.go(.pickBoards(basket, true)) }
                         card("paperclip", "파일") { FilePicker.shared.open([.pdf, .plainText, .rtf]) { add($0) } }
                     }
                     ForEach(basket.ids.compactMap(library.find)) { r in row(r) }
@@ -44,14 +44,15 @@ struct Sources: View {
     }
     private func card(_ icon: String, _ t: String, _ go: @escaping () -> Void) -> some View {
         Button { if basket.left < 1 { stage.say("자료는 \(Basket.most)개까지 넣을 수 있어요") } else { go() } } label: {
-            VStack(spacing: 5) { Pic(icon).face(18).frame(height: 24); Text(t).face(14).frame(height: 20) }
+            VStack(spacing: 5) { Self.mark(icon, icon == "paperclip" ? 15.6 : 18).frame(height: 24); Text(t).face(14).frame(height: 20) }
                 .frame(maxWidth: .infinity).frame(height: 80).background(Look.well, in: .rect(cornerRadius: 16)).contentShape(.rect)
         }
         .buttonStyle(Pressed())
     }
+    private static func mark(_ icon: String, _ size: CGFloat) -> some View { Pic(icon).face(size).overlay { if icon == "pdf.solid" { Text("PDF").font(Look.font(size * 0.36, .bold)).foregroundStyle(Look.well).fixedSize() } } }
     private func row(_ r: Record) -> some View {
         HStack(spacing: 12) {
-            Pic(r.isDoc ? "doc.text.fill" : "rectangle.leftthird.inset.filled").font(.system(size: 17)).foregroundStyle(Look.blueText).frame(width: 48, height: 48).background(Look.mark, in: .rect(cornerRadius: 8))
+            Pic(r.isDoc ? "doc.text.fill" : "panel").font(.system(size: 17)).foregroundStyle(Look.blueText).frame(width: 48, height: 48).background(Look.mark, in: .rect(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 0) { Text(r.title).face(14, .medium).lineLimit(1).frame(height: 20); Text(r.kindName).face(12, .regular, Look.faint).frame(height: 18) }
             Spacer(minLength: 8)
             IconButton("xmark", "삭제", size: 15) { basket.ids.removeAll { $0 == r.id } }
@@ -69,7 +70,7 @@ struct Sources: View {
 private struct Count: View {
     let left: Int
     var body: some View {
-        HStack(spacing: 4) { Text("추가 가능한 자료").foregroundStyle(Look.sub); Text("\(left)개").fontWeight(.semibold).foregroundStyle(Look.blueText); Text("/ \(Basket.most)개").foregroundStyle(Look.sub) }
+        HStack(spacing: 4) { Text("추가 가능한 자료").foregroundStyle(Look.sub); HStack(spacing: 0) { Text("\(left)개").fontWeight(.semibold).foregroundStyle(Look.blueText); Text("/ \(Basket.most)개").foregroundStyle(Look.sub) } }
             .font(Look.font(14)).frame(height: 20).accessibilityElement(children: .combine)
     }
 }
@@ -91,7 +92,7 @@ struct PickBoards: View {
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         ForEach(items) { r in
-                            BoardCard(record: r, chosen: mine.contains(r.id)) { stage.sheet { BoardMenu(record: r) } }
+                            BoardCard(record: r, chosen: mine.contains(r.id), menu: false) {}
                                 .onTapGesture {
                                     if let i = mine.firstIndex(of: r.id) { mine.remove(at: i) }
                                     else if mine.count < basket.left { mine.append(r.id) } else { stage.say("자료는 \(Basket.most)개까지 넣을 수 있어요") }

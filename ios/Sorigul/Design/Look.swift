@@ -10,8 +10,10 @@ enum Look {
     static let wipe = pair(0x494A4C, 0xC4C7CC)       // 입력 칸의 지우기 그림
     static let line = pair(0x3A3B3E, 0xEAEBEF)
     static let edge = pair(0x3A3B3E, 0xEAEBEF)       // 알약과 카드의 테두리
+    static let haze = pair(0x3A3B3E, 0xD6D8DD)       // 카드의 갈래 앞 옅은 그림
     static let rim = pair(0x2C2D31, 0xF3F4F7)        // 홈 목록의 옅은 테두리
     static let ink = pair(0xD6D8DC, 0x1D1F23)
+    static let pick = pair(0xE7E9EE, 0x141519)       // 고른 탭
     static let head = pair(0xFFFFFF, 0x000000)       // 요약의 큰 제목
     static let tick = pair(0xEFF0F2, 0x1D1F23)       // 고른 탭의 밑줄
     static let sub = pair(0x96989D, 0x575B63)
@@ -34,7 +36,7 @@ enum Look {
     static let keep = Color(hex: 0x00C2B4)           // 북마크 표시
 
     /// 묻기 단추와 묻는 칸의 무지개 테두리
-    static let rainbow = LinearGradient(colors: [Color(hex: 0x8FCBE6), Color(hex: 0x3E6FD0), Color(hex: 0x8F6FC4), Color(hex: 0xD98C95)], startPoint: .leading, endPoint: .trailing)
+    static let rainbow = LinearGradient(stops: [.init(color: Color(hex: 0xA1DBFB), location: 0.2), .init(color: Color(hex: 0x99D5FB), location: 0.26), .init(color: Color(hex: 0x6CB8F9), location: 0.32), .init(color: Color(hex: 0x529EF8), location: 0.385), .init(color: Color(hex: 0x377BF6), location: 0.48), .init(color: Color(hex: 0x4476F2), location: 0.51), .init(color: Color(hex: 0x786EEB), location: 0.57), .init(color: Color(hex: 0xBC67E5), location: 0.64), .init(color: Color(hex: 0xD982BE), location: 0.695), .init(color: Color(hex: 0xF09C9C), location: 0.755)], startPoint: .leading, endPoint: .trailing)
 
     /// 앱의 글꼴. 프리텐다드(OFL)를 앱에 담아 쓴다.
     static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .custom(fontName(weight), fixedSize: size) }

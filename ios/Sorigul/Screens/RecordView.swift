@@ -226,7 +226,7 @@ private struct SummaryPane: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("이 내용으로 다른 자료도 만들어 볼까요?").face(15).frame(height: 22)
             VStack(spacing: 0) {
-                HStack(spacing: 6) { Pic("square.grid.2x2").face(11); Text("이어서 만들기").face(14, .medium); Spacer() }.padding(.leading, 12).frame(height: 36).background(Look.well)
+                HStack(spacing: 6) { Pic("grid.mix").face(11); Text("이어서 만들기").face(14, .medium); Spacer() }.padding(.leading, 12).frame(height: 36).background(Look.well)
                 VStack(spacing: 0) {
                     card(.slides, "발표 자료로 만들어요") { nav.go(.deck(work.slides(topic: "", from: [record], lang: "ko", web: false))) }
                     card(.quiz, "문제를 풀며 복습해요") { stage.cover { QuizOptions { l, s, n in consent(stage, prefs) { nav.go(.quiz(work.quizPack(from: [record], level: l, short: s, lang: n))) } } } }
@@ -242,7 +242,7 @@ private struct SummaryPane: View {
                 ToolMark(tool: m.rawValue, size: 20).frame(width: 40, height: 40).background(Look.well, in: .circle)
                 VStack(alignment: .leading, spacing: 2) { Text(m.short).face(14, .medium).frame(height: 20); Text(about).face(13, .regular, Look.sub).lineLimit(1).frame(height: 18) }
                 Spacer(minLength: 0)
-                Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24)
+                Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24)
             }
             .padding(.leading, 20).padding(.trailing, 20).frame(height: 56).contentShape(.rect)
         }

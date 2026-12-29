@@ -13,7 +13,7 @@ struct RecordMore: View {
             Header("더보기")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 4) { Pic("folder.solid").face(15, .regular, Look.edge); Text(record.folder.isEmpty ? Library.base : record.folder).face(13, .regular, Look.faint).padding(.top, 1) }.frame(height: 18)
+                    HStack(spacing: 4) { Pic("folder.solid").face(15, .regular, Look.haze); Text(record.folder.isEmpty ? Library.base : record.folder).face(13, .regular, Look.faint).padding(.top, 1) }.frame(height: 18)
                     Text(record.title).face(18, .semibold).padding(.top, 13)
                     Text(dayText(record.created)).face(13, .regular, Look.faint).padding(.top, 9)
                 }
