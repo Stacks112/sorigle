@@ -115,6 +115,8 @@
 | `stub/fake_gemini.py` | 시험용 가짜 구글 Gemini (클라우드 AI) |
 | `uitest/` | 화면 시험(jsdom), 서버 없이 보는 미리보기 만들기 |
 | `web/` | 설치 없는 **웹판** (설치판 화면과 뒷부분을 브라우저 안에서 돌림). 아래 "웹판" 참고 |
+| `mobile/` | 웹판을 앱 틀(Capacitor)에 담은 휴대폰 앱. `mobile/README.md` 참고 |
+| `ios/` | SwiftUI 로 만든 아이패드·아이폰 앱. 만드는 법, 자료가 있는 곳, 확인한 것과 못 한 것은 `ios/README.md` 참고 |
 
 ## 개발 준비
 
