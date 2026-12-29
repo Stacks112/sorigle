@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """책갈피 시험: 스크립트 줄에 책갈피를 켜고 끄기 (POST /api/record/mark), GET /api/record 의 marks,
-글을 고친 뒤 맞는 줄이 없어진 책갈피 버리기, 개수 한도, 잘못된 요청. 녹음하면서 꽂은 책갈피(/api/start 의 marks)가
+글을 고친 뒤 맞는 줄이 없어진 책갈피 버리기, ‘문단마다 시간 표시’를 껐다 켜도 책갈피가 남는 것, 개수 한도, 잘못된 요청. 녹음하면서 꽂은 책갈피(/api/start 의 marks)가
 그때 말하던 문단의 책갈피가 되는지 (받아쓰기가 끊겼다가 이어서 했을 때는 t/test_unfinished.py).
 
 여기 나오는 회의 글은 모두 시험하려고 지어낸 것이다.
@@ -95,6 +95,21 @@ class SplitAgain(unittest.TestCase):
         rec, starts = self.split(segs, [0], [(0.0, 6.0, 0), (6.0, 12.0, 1), (12.0, 18.0, 0), (18.0, 24.0, 1)])
         self.assertEqual((starts, rec["marks"]), ([0, 6, 12, 18], [0]))
 
+    def test_split_while_the_times_are_off(self):
+        rid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
+        segs = self.segs([1, 2, 1, 2])
+        s.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
+        (s.RECORDS_DIR / (rid + ".wav")).write_bytes(b"0")
+        s.save_record({"id": rid, "title": "t", "filename": "a.wav", "created": time.time(), "duration": 24, "audio": rid + ".wav",
+                       "segments": segs, "script": s.to_text(segs), "docs": {}, "marks": [6, 18]})
+        keep, s.diarize = s.diarize, lambda audio, speakers, cancel, on_progress=None: [(0.0, 12.0, 0), (12.0, 24.0, 1)]
+        try:
+            s.run_spk_job(s.SpkJob(rid, "auto"))
+        finally:
+            s.diarize = keep
+        rec = s.load_record(rid)
+        self.assertEqual((s.script_starts(rec["script"]), rec["marks"]), ([0, 12], [0, 12]))      # 나누면 시각이 다시 붙고, 책갈피도 제 문단에 있다
+
     def test_without_bookmarks(self):
         rec, _ = self.split(self.segs([1, 2, 1]), [], [(0.0, 18.0, 0)])
         self.assertFalse(rec.get("marks"))
@@ -111,6 +126,29 @@ class Unit(unittest.TestCase):
         self.assertEqual(s.record_marks(rec), [12, 65, 3723])
         self.assertEqual(s.record_marks({"script": SCRIPT}), [])
         self.assertEqual(s.record_marks({"script": SCRIPT, "marks": "12"}), [])
+
+    def test_without_any_time_nothing_is_dropped(self):
+        """줄 앞에 시각이 하나도 없으면(시간 표시를 끈 글) 맞는 줄이 없는 것이 아니라 알 수 없는 것이다: 모두 그대로 둔다."""
+        plain = "\n\n".join(LINES)
+        self.assertEqual(s.record_marks({"script": plain, "marks": [65, 12, 3723]}), [12, 65, 3723])
+        self.assertEqual(s.record_marks({"script": plain, "marks": [65, 65, "12", True, None, -1, 360001, float("nan"), float("inf")]}), [65])      # 이상한 값은 그래도 버린다
+        self.assertEqual(s.record_marks({"script": "", "marks": [12]}), [12])
+        self.assertEqual(s.record_marks({"script": "[00:00] 가\n\n나", "marks": [0, 12]}), [0])                 # 시각이 하나라도 있으면 예전처럼 맞는 것만
+        self.assertEqual(s.record_marks({"script": plain + " 가운데 [00:12] 표시", "marks": [12, 65]}), [12, 65])   # 줄 가운데의 시각은 줄의 시각이 아니다
+
+    def test_times_off_and_on_again(self):
+        rid = new_record()
+        s.set_mark(rid, 12, True)
+        s.set_mark(rid, 3723, True)
+        s.update_record(rid, lambda r: r.update(script="\n\n".join(LINES)))          # 시간 표시를 끈다
+        self.assertEqual(s.load_record(rid)["marks"], [12, 3723])
+        self.assertEqual(s.record_view(s.load_record(rid))["marks"], [12, 3723])
+        s.update_record(rid, lambda r: r.update(memo="그사이 다른 것을 저장해도"))
+        with self.assertRaises(s.UserError):
+            s.set_mark(rid, 65, True)               # 꺼 둔 동안에는 어느 줄인지 몰라 새로 꽂지 못한다. 있던 것은 그대로
+        self.assertEqual(s.load_record(rid)["marks"], [12, 3723])
+        s.update_record(rid, lambda r: r.update(script=SCRIPT))                         # 다시 켠다
+        self.assertEqual(s.load_record(rid)["marks"], [12, 3723])
 
     def test_set_and_unset(self):
         rid = new_record()
@@ -228,7 +266,7 @@ class Server:
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
                 raw = r.read().decode("utf-8")
-                return r.status, (json.loads(raw) if raw.startswith(("{", "[")) else raw)
+                return r.status, (json.loads(raw) if r.headers.get_content_type() == "application/json" else raw)      # 글은 "[00:00]" 으로 시작할 수 있다
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read().decode("utf-8"))
 
@@ -274,6 +312,24 @@ class Api(unittest.TestCase):
         self.assertEqual(srv.call("GET", "/api/record?id=" + rid)[1]["marks"], [12])
         on_disk = json.loads(srv.record_file(rid).read_text(encoding="utf-8"))
         self.assertEqual(on_disk["marks"], [12])
+
+    def test_time_display_switch(self):
+        """화면의 ‘문단마다 시간 표시’가 하는 그대로: 시각을 뺀 글을 받아 저장하고, 나중에 시각을 넣은 글을 받아 저장한다."""
+        srv = self.srv
+        segs = [{"start": a, "end": a + 5, "text": t, "spk": i % 2 + 1} for i, (a, t) in enumerate(zip((0, 12, 65), LINES))]
+        rid = time.strftime("%Y%m%d-%H%M%S-") + os.urandom(3).hex()
+        p = srv.record_file(rid)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"id": rid, "title": "봄 장터", "filename": "a.m4a", "created": time.time(), "duration": 70,
+                                 "segments": segs, "script": s.to_text(segs, timestamps=True), "docs": {}}, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.mark(rid, 12, 1)[1]["marks"], [12])
+        self.assertEqual(self.mark(rid, 65, 1)[1]["marks"], [12, 65])
+        for ts in ("0", "1", "0", "1"):
+            code, text = srv.call("GET", "/api/record/text?id=%s&ts=%s" % (rid, ts))
+            self.assertEqual((code, bool(s.script_starts(text))), (200, ts == "1"))
+            self.assertEqual(srv.call("POST", "/api/record/save?id=" + rid, {"script": text})[0], 200)
+            self.assertEqual(srv.call("GET", "/api/record?id=" + rid)[1]["marks"], [12, 65], ts)
+            self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["marks"], [12, 65], ts)
 
     def test_marks_made_while_recording(self):
         """가짜 받아쓰기는 3초짜리 문장 셋마다 2.5초를 쉬므로 문단은 0초, 11.9초, 23.8초에 시작한다."""

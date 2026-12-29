@@ -430,7 +430,7 @@ longScript = false;
   req("POST", "/api/reset"); req("POST", "/api/ai/reset");
 }
 
-// ---- 녹음에 물어보기 (질문 탭): 같은 AI 자리를 쓰고, 잠들었다 깨도 다시 묻거나 문서를 다시 만들지 않는다
+// ---- 녹음 하나에 물어보기: 같은 AI 자리를 쓰고, 잠들었다 깨도 다시 묻거나 문서를 다시 만들지 않는다
 {
   const J = (o) => new TextEncoder().encode(JSON.stringify(o));
   const marks0 = calls.marks.filter(m => m[0] === "ai_inflight").length, nChat = calls.chat.length, persist0 = calls.persist;
@@ -475,7 +475,7 @@ longScript = false;
   ok(req("POST", "/api/ask/clear", J({ id: rid }), "application/json").code === 200 && req("GET", "/api/record?id=" + rid).json.asks.length === 0, "clear empties the list");
 }
 
-// ---- 이어서 묻기 (질문 탭): 앞의 대화가 쌍둥이를 거쳐 부탁 앞에 붙는다
+// ---- 이어서 묻기 (녹음 하나에): 앞의 대화가 쌍둥이를 거쳐 부탁 앞에 붙는다
 {
   const J = (o) => new TextEncoder().encode(JSON.stringify(o));
   const ask = async (o) => {

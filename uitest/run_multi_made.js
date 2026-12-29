@@ -18,10 +18,10 @@ const script = (tag, n) => Array.from({ length: n }, (_, i) => "[" + clock(i * 3
   const real = w.fetch; w.fetch = (u, p) => { if (/\/api\/ai\/start/.test(String(u))) urls.push(new URL(String(u), S.base).searchParams); return real(u, p); };
   const row = n => all("#pick-rows li").filter(x => x.getAttribute("data-id") === ID(n))[0].querySelector("input"), choose = (...ns) => ns.forEach(n => row(n).click());
   const change = (id, v) => P.set(id, v), idle = () => until(async () => { const j = (await S.get("/api/state")).ai_job; return !j; }, 60000).then(() => sleep(1300));
-  const make = id => { w.sorigul.home(); $("btn-make-new").click(); $(id).click(); };
+  const make = id => { w.sorigul.home(); $("nav-make").click(); $(id).click(); };
   await until(async () => (await S.get("/api/state?ai=1")).ai.running, 10000); await until(() => !$("home-ai-ok").classList.contains("hidden"), 8000);
 
-  // ================================================================ 새로 만들기 메뉴 → 퀴즈
+  // ================================================================ 새 작업 → 퀴즈
   make("make-quiz");
   check("chooser: any number of records, with count, type and level", vis("dlg-pick") && all("#pick-rows input").every(x => x.type === "checkbox") && Array.from($("pick-quiz-level").options).map(o => o.textContent).join() === "쉬움,보통,어려움" && $("pick-quiz-level").value === "normal" &&
     Array.from($("pick-quiz-n").options).map(o => o.value).join() === "5,10,20" && /여러 개를 고르면 함께 읽어/.test(text("pick-lead")));
@@ -78,11 +78,10 @@ const script = (tag, n) => Array.from({ length: n }, (_, i) => "[" + clock(i * 3
 
   // ================================================================ 기록 목록에서 골라서 → 슬라이드
   w.sorigul.home(); $("nav-records").click(); await until(() => vis("view-records") && all("#rec-rows tr").length === 8, 5000);
-  $("btn-select").click();
-  check("list: 만들기 waits for a choice", vis("sel-make") && $("sel-make").disabled);
+  check("list: 만들기 waits for a choice", !vis("sel-make"));
   [3, 2, 5].forEach(n => { const tr = all("#rec-rows tr").filter(x => x.getAttribute("data-id") === ID(n))[0]; tr.querySelector("input.selbox").click(); });
   $("sel-make").click();
-  check("list: 만들기 offers a quiz and slides", !$("sel-make").disabled && all("#menu .mitem").map(b => b.textContent).join() === "퀴즈 만들기,슬라이드 초안 만들기" && /고른 기록 3개로/.test(text("menu")));
+  check("list: 만들기 offers a quiz, slides and asking", vis("sel-make") && !$("sel-make").disabled && all("#menu .mitem").map(b => b.textContent).join() === "퀴즈 만들기,슬라이드 초안 만들기,이 기록들에 묻기" && /고른 기록 3개로/.test(text("menu")));
   $("sel-make-slides").click();
   check("list: the chooser opens with them chosen, on top", vis("dlg-pick") && text("pick-title") === "슬라이드 초안 만들기" && all("#pick-rows li").slice(0, 3).every(li => li.querySelector("input").checked) && all("#pick-rows input:checked").length === 3 && /‘2강’ 기록의 슬라이드 탭/.test(d.querySelector(".js-made-note").textContent));
   choose(6); check("slides: title and closing slides are counted off", $("pick-ok").disabled && text("pick-count") === "5장으로는 기록을 3개까지 고를 수 있어요.", text("pick-count"));

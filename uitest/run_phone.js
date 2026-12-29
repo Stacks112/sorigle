@@ -135,39 +135,39 @@ async function partOne(base) {
     check(width + ": left rail and phone-only parts off", at(width, ".rail", "flex-direction") === "column" && !at(width, ".rail", "grid-area") && at(width, ".app", "grid-template-columns").indexOf("88px") === 0 &&
       ["#pane-sw", "#sort-phone", ".home-quiet"].every(s => at(width, s, "display") === "none") && at(width, "footer.quiet", "display") === "flex" && at(width, "#view-rec .pane + .pane", "display") === "flex");
   }
-  check("menu names stay whole for screen readers", ["홈", "새로 만들기", "새 받아쓰기", "내 기록", "묻기", "단어장", "사람 목록", "받아쓰는 중", "설정"].join() === Array.from(d.querySelectorAll(".nav")).map(b => b.textContent.trim()).join());
-  // 새 받아쓰기 자리는 휴대폰에서만 '새로 만들기'가 맡는다 (모든 일을 한 메뉴에서). 넓은 창에서는 홈의 단추가 같은 메뉴를 연다
-  for (const width of [360, 390, 640]) check(width + ": 'make' takes the place of 'new' in the bar", at(width, "#nav-make", "display") === "inline-flex" && at(width, "#nav-new", "display") === "none" && at(width, "#btn-make-new", "display") === "none");
-  check("wide: 'new' stays in the rail, 'make' is on the home screen", at(1280, "#nav-make", "display") === "none" && at(1280, "#nav-new", "display") !== "none" && at(1280, "#btn-make-new", "display") !== "none");
-  $("nav-make").click(); check("menu: make", vis("menu") && $("nav-make").getAttribute("aria-expanded") === "true" && !!$("make-file")); $("make-file").click(); check("menu: make, new file", vis("dlg-new") && !vis("menu")); $("new-close").click();
-  $("nav-new").click(); check("menu: new", vis("dlg-new")); $("new-close").click();
-  $("nav-people").click(); check("menu: people", vis("dlg-people")); $("people-close").click();
-  $("nav-settings").click(); check("menu: settings", vis("dlg-settings")); $("set-close").click();
-  $("nav-vocab").click(); check("menu: words", vis("view-vocab") && $("nav-vocab").getAttribute("aria-current") === "page");
+  check("menu names stay whole for screen readers", ["홈", "새 작업", "내 기록", "묻기", "달력", "받아쓰는 중", "설정"].join() === Array.from(d.querySelectorAll(".nav")).map(b => b.textContent.trim()).join());
+  // 여섯 단추는 휴대폰에서도 그대로다. 목록 위의 ‘새 받아쓰기’는 넓은 창에서만 보이고, 휴대폰에서는 새 작업의 ‘파일 받아쓰기’가 그 일을 한다
+  const bar = ["nav-home", "nav-make", "nav-records", "nav-ask", "nav-cal", "nav-settings"];
+  for (const width of [360, 390, 640]) check(width + ": the same six buttons in the bar, no divider, no round 묻기 button, no second 'new' above the list", bar.every(id => at(width, "#" + id, "display") !== "none") && at(width, ".rail-line", "display") === "none" && at(width, "#ask-fab", "display") === "none" && at(width, "#nav-new", "display") === "none", [at(width, ".rail-line", "display"), at(width, "#ask-fab", "display"), at(width, "#nav-new", "display")]);
+  check("wide: 'new' above the list and the round 묻기 button on a record", bar.every(id => at(1280, "#" + id, "display") !== "none") && at(1280, "#nav-new", "display") !== "none" && at(1280, "#ask-fab", "display") !== "none");
+  $("nav-make").click(); check("menu: make", vis("make-panel") && $("nav-make").getAttribute("aria-expanded") === "true" && vis("make-file")); $("make-file").click(); check("menu: make, new file", vis("dlg-new") && !vis("make-panel")); $("new-close").click();
+  $("nav-settings").click(); check("menu: settings", vis("dlg-settings"));
+  $("nav-people").click(); check("settings: people", vis("dlg-people")); $("people-back").click(); check("settings: back from people", !vis("dlg-people") && vis("dlg-settings"));
+  $("nav-vocab").click(); check("settings: words", vis("view-vocab") && !vis("dlg-settings") && $("nav-settings").getAttribute("aria-current") === "page"); $("vocab-back").click(); check("settings: back from words", vis("dlg-settings") && vis("nav-vocab")); $("set-close").click();
   $("nav-records").click(); check("menu: records", vis("view-records") && $("nav-records").getAttribute("aria-current") === "page");
   await until(() => d.querySelectorAll("#rec-rows tr").length === 20, 4000);
 
   // 녹음: 톱니바퀴가 카드의 글을 가리지 않게 자리를 비우고, 단추 줄은 줄을 바꾸고, 긴 마이크 이름은 칸 안에서 잘린다
   for (const width of [360, 390, 640]) {
-    check(width + ": recording settings button has its own room on the home card", at(width, ".start-rec .rec-gear", "position") === "absolute" && at(width, ".start-rec .rec-gear", "right") === "8px" && at(width, ".start-rec .start-card", "padding-right") === "56px",
+    check(width + ": recording settings button has its own room on the home card", at(width, ".start-rec .rec-gear", "position") === "absolute" && at(width, ".start-rec .rec-gear", "right") === "8px" && at(width, ".start-rec .start-card", "padding-right") === "96px" && at(width, ".start-rec > .tip-btn", "right") === "48px" && at(width, ".start-wrap > .tip-btn", "position") === "absolute",
       [at(width, ".start-rec .rec-gear", "right"), at(width, ".start-rec .start-card", "padding-right")]);
     check(width + ": the recorder's buttons get a full row and may wrap", at(width, ".recbar", "flex-wrap") === "wrap" && at(width, ".recbtns", "flex") === "1 1 100%" && at(width, ".recbtns", "flex-wrap") === "wrap" && at(width, "#btn-rec-mark", "flex") === "1 1 auto" && at(width, ".recmarks", "flex-wrap") === "wrap",
       [at(width, ".recbtns", "flex"), at(width, "#btn-rec-mark", "flex")]);
     check(width + ": microphone select stays inside its field however long the name", at(width, "#ro-mic", "min-width") === "0px" && at(width, "#ro-mic", "width") === "100%" && at(width, "#ro-mic", "text-overflow") === "ellipsis", [at(width, "#ro-mic", "min-width"), at(width, "#ro-mic", "width")]);
     check(width + ": the settings line next to its button can shrink", at(width, ".recset > div", "min-width") === "0px" && at(width, ".recset > div", "overflow-wrap") === "anywhere" && at(width, "#btn-rec-opts", "flex") === "0 0 auto", [at(width, ".recset > div", "min-width"), at(width, ".recset > div", "overflow-wrap"), at(width, "#btn-rec-opts", "flex")]);
   }
-  const rows = () => Array.from(d.querySelectorAll("#rec-rows tr")), first = rows()[0];
+  const rows = () => Array.from(d.querySelectorAll("#rec-rows tr")), first = rows()[0], cellOf = c => first.querySelector("td." + c);
   check("list row: one small line with date, length and folder", /^\d+월 \d+일 \d\d:\d\d · .+ · 골목 장터 모임$/.test(first.querySelector(".meta").textContent), first.querySelector(".meta").textContent);
   check("list row: no empty folder mark", !/—/.test(rows()[2].querySelector(".meta").textContent));
-  check("list row: phone uses the line, desktop the cells", at(390, first.querySelector(".meta"), "display") === "block" && at(390, first.children[1], "display") === "none" && at(390, first.children[2], "display") === "none" &&
-    at(390, first, "display") === "grid" && at(1280, first.querySelector(".meta"), "display") === "none" && !at(1280, first.children[1], "display") && !at(1280, first, "display"));
-  check("list row: star and menu stay", at(390, first.querySelector(".star-btn"), "display") !== "none" && at(390, first.lastChild, "display") === "block");
+  check("list row: phone uses the line, desktop the cells", at(390, first.querySelector(".meta"), "display") === "block" && at(390, cellOf("num"), "display") === "none" && at(390, cellOf("fold"), "display") === "none" &&
+    at(390, first, "display") === "grid" && at(1280, first.querySelector(".meta"), "display") === "none" && !at(1280, cellOf("num"), "display") && !at(1280, first, "display"));
+  check("list row: checkbox, star and menu stay", at(390, first.querySelector("input.selbox"), "display") !== "none" && at(390, first.firstElementChild, "display") !== "none" && at(390, first.querySelector(".star-btn"), "display") !== "none" && at(390, first.lastChild, "display") === "block");
   const top = first.getAttribute("data-id"), sel = $("sort-phone");
   sel.value = "asc"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
   check("order select turns the list around, header arrow follows", rows()[0].getAttribute("data-id") !== top && $("sort-arrow").textContent === "↑" && $("th-created").getAttribute("aria-sort") === "ascending");
   $("sort-created").click();
   check("header button and select stay in step", rows()[0].getAttribute("data-id") === top && sel.value === "desc");
-  $("vw-cal").click(); check("no order select in the calendar", !vis(sel)); $("vw-list").click(); check("order select back in the list", vis(sel));
+  $("nav-cal").click(); check("no order select in the calendar", !vis(sel)); $("nav-records").click(); check("order select back in the list", vis(sel));
 
   await w.sorigul.openRecord(MAIN);
   const pane = () => ($("view-rec").getAttribute("data-pane") || "script") + ($("pane-docs").getAttribute("aria-pressed") === "true" ? "+docs" : "+script");
@@ -202,13 +202,13 @@ async function phone(page, base, W, H) {
     const m = await js(() => {
       const shown = e => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(e).visibility !== "hidden"; };
       const rail = document.querySelector(".rail").getBoundingClientRect(), wide = innerWidth;
-      const boxes = Array.from(document.querySelectorAll(".view, .askp, .askp-body, .askp-foot, .askp-head, .dialog, .dlg-body, .dlg-foot, .tabs, .rec-top, .dlg-head, .pane-foot, .pane-head, .player")).filter(shown);
+      const boxes = Array.from(document.querySelectorAll(".view, .askp, .askp-body, .askp-foot, .askp-head, .dialog, .dlg-body, .dlg-foot, .tabs, .rec-top, .dlg-head, .doc-bar, .doc-opts, .pane-head, .find, .player, .pop, .tip")).filter(shown);
       const who = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "." + e.className);
       return { doc: document.documentElement.scrollWidth, wide,
         side: boxes.filter(e => e.scrollWidth > e.clientWidth + 1).map(e => who(e) + " " + e.scrollWidth + ">" + e.clientWidth),
         out: Array.from(document.querySelectorAll("button, input, select, textarea, h1, h2, h3, h4, p, b, li, .note")).filter(e => shown(e) && !e.closest(".fcol, .kw-chips, .sr-only, .toast, #print-view"))
           .filter(e => { const r = e.getBoundingClientRect(); return r.left < -1 || r.right > wide + 1; }).slice(0, 5).map(who),
-        over: Array.from(document.querySelectorAll("#player, #event-notice > *, .toast.show, .dialog, .menu, .askp, .view")).filter(shown).filter(e => {
+        over: Array.from(document.querySelectorAll("#player, #event-notice > *, .toast.show, .dialog, .menu, .pop, .tip, .askp, .view")).filter(shown).filter(e => {
           const r = e.getBoundingClientRect(); return r.bottom > rail.top + 1 && r.top < rail.bottom - 1; }).filter(e => !e.closest(".view") || e.classList.contains("view")).map(who) };
     });
     check(name(title + ": no sideways scrolling"), m.doc <= m.wide && !m.side.length && !m.out.length, m);
@@ -234,10 +234,10 @@ async function phone(page, base, W, H) {
     return { id: b.id, w: r.width, h: r.height, l: r.left, r: r.right, b: r.bottom, sw: b.scrollWidth, cw: b.clientWidth, hit: !!hit && b.contains(hit) }; }));
   const bar = await js(() => { const r = document.querySelector(".rail").getBoundingClientRect(); return [r.top, r.bottom, r.width, innerHeight, innerWidth]; });
   check(name("the menu sits at the bottom, full width"), Math.abs(bar[1] - bar[3]) < 1 && bar[0] > bar[3] - 90 && bar[2] === bar[4], bar);
-  check(name("seven menu items, all on screen, 44px or more, none cut"), nav.length === 7 && nav.every(n => n.hit && n.h >= 44 && n.w >= 44 && n.l >= 0 && n.r <= W && n.b <= H && n.sw <= n.cw + 1), nav);
+  check(name("six menu items, all on screen, 44px or more, none cut"), nav.length === 6 && nav.every(n => n.hit && n.h >= 44 && n.w >= 44 && n.l >= 0 && n.r <= W && n.b <= H && n.sw <= n.cw + 1), nav);
   const newFile = async () => { await tap("#nav-make"); await tap("#make-file"); };
-  await tap("#nav-make"); await look("make menu", "make-menu"); await tap("#make-file"); check(name("the make menu opens a new file"), await seen("#dlg-new")); await tap("#new-close");
-  for (const [id, sel, close] of [["records", "#view-records"], ["vocab", "#view-vocab"], ["people", "#dlg-people", "#people-close"], ["settings", "#dlg-settings", "#set-close"], ["home", "#view-home"]]) {
+  await tap("#nav-make"); await look("make menu", "make-menu"); await tap("#make-file"); check(name("the 새 작업 panel opens a new file"), await seen("#dlg-new")); await tap("#new-close");
+  for (const [id, sel, close] of [["records", "#view-records"], ["cal", "#cal"], ["settings", "#dlg-settings", "#set-close"], ["home", "#view-home"]]) {
     await tap("#nav-" + id); check(name("menu opens " + id), await seen(sel)); if (close) await tap(close);
   }
 
@@ -286,54 +286,59 @@ async function phone(page, base, W, H) {
   await page.selectOption("#sort-phone", "asc"); check(name("records can be sorted"), await js(id => document.querySelector("#rec-rows tr").getAttribute("data-id") !== id, before)); await page.selectOption("#sort-phone", "desc");
   await tap("#rec-rows tr:nth-child(6) td:last-child button"); await look("record menu", "records-menu"); await page.keyboard.press("Escape");
   // 골라 보기의 날짜 칸, 여러 기록을 고를 때 아래에 붙는 막대
-  await page.selectOption("#flt-when", "pick"); await look("records, picking days", "records-days"); await page.selectOption("#flt-when", "");
-  await tap("#btn-select"); await js(() => [0, 1].forEach(i => document.querySelectorAll("#rec-rows tr")[i].click())); await look("records, choosing", "records-select");
+  await tap("#btn-filter"); await page.selectOption("#flt-when", "pick"); await look("records, picking days", "records-days"); await page.selectOption("#flt-when", ""); await tap("#btn-filter");
+  await js(() => [0, 1].forEach(i => document.querySelectorAll("#rec-rows input.selbox")[i].click())); await look("records, choosing", "records-select");
   check(name("records, choosing: the bar fits the screen and stays above the tabs"), await js(() => {
     const b = document.getElementById("selbar").getBoundingClientRect(), tabs = document.querySelector(".rail").getBoundingClientRect().top;
     return b.left >= 0 && b.right <= innerWidth + 0.5 && b.bottom <= tabs + 0.5 && Array.from(document.querySelectorAll(".selacts button")).every(x => x.scrollWidth <= x.clientWidth + 1);
   }));
   await tap("#sel-close");
-  if (!await seen("#askall-body")) await tap("#btn-askall-toggle");
-  await wait("#askall-list .askall-item"); await look("ask all records", "ask-all"); await js(() => { const l = document.getElementById("askall-list"); l.scrollTop = l.scrollHeight; }); await look("ask all records, follow-up", "ask-all-follow");
-  await tap("#btn-askall-toggle");
   await js(() => Array.from(document.querySelectorAll("#fixed-filters .pick")).find(b => /휴지통/.test(b.textContent)).click()); await wait("#trash-list .rrow"); await look("trash", "trash");
   await js(() => document.querySelector("#fixed-filters .pick").click());
-  await tap("#vw-cal"); await tap("#cal-today"); await until(() => js(() => !!document.querySelector(".cal-ev")), 4000);
+  await tap("#nav-cal"); await tap("#cal-today"); await until(() => js(() => !!document.querySelector(".cal-ev")), 4000);
   const cells = await js(() => Array.from(document.querySelectorAll(".cal-cell")).map(c => c.getBoundingClientRect().width));
   check(name("calendar: wide cells with event marks"), Math.min(...cells) >= (W >= 390 ? 44 : 40) && await seen(".cal-ev"), Math.min(...cells));
-  await look("calendar", "calendar"); await toEnd("calendar", "#view-records", "#events-box p"); await look("calendar, end", "calendar-end"); await tap("#vw-list");
+  await look("calendar", "calendar"); await toEnd("calendar", "#view-records", "#events-box button"); await look("calendar, end", "calendar-end"); await tap("#nav-records");
 
   // 기록 화면
   await js(id => window.sorigul.openRecord(id), MAIN); await wait("#player"); await look("record", "record");
+  // 기록 정보, 보기 설정, ⋯ 메뉴와 ⓘ 설명: 화면 밖으로 나가지 않는다
+  for (const [btn, box, file] of [["#btn-script-view", "#script-view", "record-view"], ["#btn-script-more", "#script-tools", "record-tools"]]) {
+    await tap(btn); check(name("record: " + box + " opens"), await seen(box)); await look("record, " + box, file); await page.keyboard.press("Escape"); check(name("record: Escape closes " + box), !await seen(box));
+  }
+  await tap("#btn-rec-more"); await look("record, its menu", "record-menu"); await tap("#btn-rec-info"); check(name("record: 기록 정보 opens"), await seen("#rec-info")); await look("record, 기록 정보", "record-info");
+  await tap("#rec-people-field .tip-btn"); check(name("record: an ⓘ shows its words"), await js(() => { const t = document.querySelector("#rec-people-field .tip").getBoundingClientRect(); return t.height > 20 && t.left >= 0 && t.right <= innerWidth; }));
+  await look("record, a tip", "record-tip"); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
   check(name("record: script text has room"), await js(() => document.querySelector("#script-rows .stext").getBoundingClientRect().width >= innerWidth - 60));
   check(name("record: speaker, bookmark and pencil do not overlap the text"), await js(() => Array.from(document.querySelectorAll("#script-rows .srow")).slice(0, 8).every(r => {
     const t = r.querySelector(".stext").getBoundingClientRect(), k = r.querySelector(".spk").getBoundingClientRect(), b = r.querySelector(".line-btn").getBoundingClientRect(), m = r.querySelector(".mark-btn").getBoundingClientRect();
     return [k, b, m].every(x => x.bottom <= t.top + 3) && k.right <= b.left && b.right <= m.left + 1; })));
   await js(() => { document.getElementById("view-rec").scrollTop = 900; }); await look("record, further down", "record-script");
   check(name("record: switch and player stay in reach"), await js(() => { const s = document.getElementById("pane-sw").getBoundingClientRect(), p = document.getElementById("player").getBoundingClientRect(), v = document.getElementById("view-rec").getBoundingClientRect();
-    return Math.abs(s.top - v.top) < 2 && Math.abs(p.top - s.bottom) < 2; }));
+    return Math.abs(s.top - v.top) < 2 && Math.abs(p.bottom - v.bottom) < 2 && p.height > 60 && p.height < 130; }));
   await js(() => document.querySelectorAll("#script-rows .line-btn")[4].click()); await look("record, one line open", "record-line"); await page.keyboard.press("Escape");
   await js(() => document.querySelectorAll("#script-rows button.spk")[1].click()); await look("record, speaker menu", "record-speaker"); await page.keyboard.press("Escape");
-  await page.fill("#script-q", "천막"); await look("record, search", "record-search"); await page.fill("#script-q", "");
-  await toEnd("record script", "#view-rec", ".pane:first-child .pane-foot"); await look("record, end of script", "record-end"); await toTop("#view-rec");
+  await tap("#btn-script-find"); await page.fill("#script-q", "천막"); await look("record, search", "record-search"); await tap("#script-find-close");
+  await toEnd("record script", "#view-rec", "#player"); await look("record, end of script", "record-end"); await toTop("#view-rec");
   await tap("#btn-export"); await look("export menu", "record-export"); await js(() => document.querySelectorAll("#menu .mitem.sub")[1].click()); await look("export menu, one group", "record-export-group"); await page.keyboard.press("Escape");
   await tap("#pane-docs"); check(name("record: documents reachable"), await js(() => document.getElementById("tab-summary").getBoundingClientRect().height > 0 && document.getElementById("script-body").getBoundingClientRect().height === 0));
   await js(() => { document.getElementById("view-rec").scrollTop = document.querySelector(".rec-head").offsetHeight; }); await wait("#ai-ready", 12000);
-  for (const t of ["summary", "minutes", "tasks", "ask", "quiz", "slides", "memo"]) {
+  for (const t of ["summary", "minutes", "tasks", "memo", "marks", "quiz", "slides"]) {      // 퀴즈와 슬라이드 탭은 만들어 둔 것이 있어서 보인다
     await tap("#tab-" + t); await look("tab " + t, "tab-" + t);
-    await toEnd("tab " + t, "#view-rec", t === "ask" ? ".askfoot" : t === "memo" ? "#memo" : t === "quiz" ? ".quizcard" : t === "slides" ? ".slidecard" : "#doc-foot"); await look("tab " + t + ", end", "tab-" + t + "-end");
+    await toEnd("tab " + t, "#view-rec", t === "marks" ? "#marks-list li, #marks-none" : t === "memo" ? "#memo" : t === "quiz" ? ".quizcard" : t === "slides" ? ".slidecard" : "#doc-view > *, #people > *, #rewrite-box"); await look("tab " + t + ", end", "tab-" + t + "-end");
   }
-  await tap("#tab-summary"); await tap("#btn-doc-copy-more"); await look("copy menu", "record-copy"); await page.keyboard.press("Escape");
+  await tap("#tab-summary"); await tap("#opt-pill"); await look("summary, form menu", "record-forms"); await page.keyboard.press("Escape"); await tap("#btn-doc-opts"); await look("summary, settings open", "record-options"); await tap("#btn-doc-opts");
+  await tap("#btn-doc-more"); await look("document menu", "record-doc-menu"); await tap("#btn-doc-copy-more"); await look("copy menu", "record-copy"); await page.keyboard.press("Escape");
   await tap("#btn-rewrite"); await look("rewrite menu", "record-rewrite"); await page.keyboard.press("Escape");
   await js(() => document.querySelector("#doc-view .stamp").click()); await sleep(400);
   check(name("a time mark in the summary shows that line of the script"), await js(() => { const r = document.querySelector("#script-rows .srow.now"), b = r && r.getBoundingClientRect(); return !!b && b.height > 0 && b.top >= 0 && b.bottom <= document.querySelector(".rail").getBoundingClientRect().top; }));
+  await tap("#btn-rec-more"); check(name("record: the ⋯ menu also makes slides and a quiz"), await seen("#rec-more-slides") && await seen("#rec-more-quiz")); await page.keyboard.press("Escape");
   await js(id => window.sorigul.openRecord(id), DOC); await look("document record", "document");
 
   // 단어장, 사람, 설정, 알림
-  await tap("#nav-vocab"); await look("words", "words"); await toEnd("words", "#view-vocab", ".vbox");
-  await tap("#nav-people"); await look("people", "people"); await tap("#people-close");
-  await tap("#nav-settings"); await look("settings", "settings");
-  for (const k of ["stt", "ai", "cloud", "people", "notify", "data", "about"]) { await tap("#sethead-" + k); check(name("settings: " + k + " unfolds"), await seen("#setgrp-" + k)); await look("settings, " + k, "settings-" + k); }
+  await tap("#nav-settings"); await look("settings", "settings"); await tap("#nav-vocab"); await look("words", "words"); await toEnd("words", "#view-vocab", ".vbox");
+  await tap("#vocab-back"); await tap("#nav-people"); await look("people", "people"); await tap("#people-back"); check(name("settings: back from the people list"), await seen("#dlg-settings"));
+  for (const k of ["tools", "stt", "ai", "cloud", "people", "notify", "data", "about"]) { await tap("#sethead-" + k); check(name("settings: " + k + " unfolds"), await seen("#setgrp-" + k)); await look("settings, " + k, "settings-" + k); }
   await js(() => { const b = document.querySelector("#dlg-settings .dlg-body"); b.scrollTop = b.scrollHeight; }); await look("settings, end", "settings-end"); await tap("#set-close");
 
   // 묻기 판: 위가 조금 보이고 탭 막대는 가리지 않는다. 화면을 옮기면 이름 줄만 남는다
@@ -352,7 +357,7 @@ async function phone(page, base, W, H) {
   await page.setInputFiles("#file", ["첫째.m4a", "둘째.m4a", "셋째.m4a"].map(n => ({ name: n, mimeType: "audio/mp4", buffer: fs.readFileSync(ROOT + "/t/녹음_테스트.m4a") })));
   await js(() => { const a = document.getElementById("auto"); a.value = "none"; a.dispatchEvent(new Event("change")); }); await tap("#btn-start");
   check(name("progress screen"), await wait("#view-run")); await look("progress", "progress");
-  check(name("eight menu items still fit while writing"), await js(() => { const n = Array.from(document.querySelectorAll(".nav:not(.hidden)")).filter(b => b.offsetWidth); return n.length === 8 && n.every(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth); }));
+  check(name("seven menu items still fit while writing"), await js(() => { const n = Array.from(document.querySelectorAll(".nav:not(.hidden)")).filter(b => b.offsetWidth); return n.length === 7 && n.every(b => b.scrollWidth <= b.clientWidth + 1 && b.getBoundingClientRect().right <= innerWidth); }));
   await toEnd("progress", "#view-run", ".run-card, #queue");
   await until(() => js(() => { const s = window.sorigul.queueState(); return !s.running && !s.waiting.length; }), 90000);
 }
@@ -364,6 +369,7 @@ async function desktop(page, base) {
   await page.click("#nav-records"); await sleep(500);
   check("1280x800 records are still a table", await page.evaluate(() => getComputedStyle(document.querySelector("#rec-rows tr")).display === "table-row" && getComputedStyle(document.querySelector("#rec-table thead")).display === "table-header-group" && getComputedStyle(document.getElementById("sort-phone")).display === "none"));
   await page.evaluate(id => window.sorigul.openRecord(id), MAIN); await sleep(500);
+  check("1280x800 the round 묻기 button is at the bottom right, clear of the player", await page.evaluate(() => { const f = document.getElementById("ask-fab").getBoundingClientRect(), p = document.getElementById("player").getBoundingClientRect(); return f.width >= 44 && innerWidth - f.right < 40 && innerHeight - f.bottom < 80 && (f.left >= p.right - 1 || f.bottom <= p.top + 1); }));
   check("1280x800 script and documents side by side", await page.evaluate(() => { const p = Array.from(document.querySelectorAll("#view-rec .pane")).map(e => e.getBoundingClientRect()); return p[0].width > 300 && p[1].width > 300 && p[1].left >= p[0].right - 1 && document.getElementById("pane-sw").offsetHeight === 0; }));
 }
 

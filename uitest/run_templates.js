@@ -22,10 +22,14 @@ const PICKERS = ["sum-form", "auto-form", "ro-form", "doc-form"];
   await P.w.sorigul.openRecord(rid);
   await until(() => P.vis("form-row"), 8000);
   check("record: the remembered 내 틀 is chosen and its headings are named", P.$("sum-form").value === "custom" && /소제목 2개\(배운 것, 남은 것\) 아래에/.test(P.text("sum-form-note")), P.text("sum-form-note"));
-  check("every picker has a 틀 관리 link next to it", ["form-row", "auto-form-field", "ro-form-field", "doc-form-field"].every(id => P.$(id).querySelector("button.js-forms").textContent === "틀 관리"));
+  check("every picker in a dialog has a 틀 관리 link next to it", ["auto-form-field", "ro-form-field", "doc-form-field"].every(id => P.$(id).querySelector("button.js-forms").textContent === "틀 관리"));
+  // 기록 화면에서는 이름이 적힌 단추가 곧 고르는 메뉴다. 메뉴의 줄을 이름으로 누른다
+  const pillMenu = () => { if (!P.vis("menu")) P.$("opt-pill").click(); return Array.from(P.d.querySelectorAll("#menu .mitem")); };
+  const pill = name => pillMenu().filter(b => b.textContent === name)[0].click();
+  check("record: the button says the chosen form; its menu lists every form, then 틀 관리", P.text("opt-pill-name") === "내 틀" && pillMenu().map(b => b.textContent).join() === BUILT.concat("내 틀", "틀 관리").join() && pillMenu().filter(b => b.getAttribute("aria-current") === "true").map(b => b.textContent).join() === "내 틀", pillMenu().map(b => b.textContent));
 
   // ================================================================ 만들기
-  P.$("form-row").querySelector(".js-forms").click();
+  pill("틀 관리");
   check("dialog: opens with the old own form first and the built-in ones below", await until(() => names() === "내 틀" && rows("forms-built").length === 14) && P.text("forms-count") === "1 / 10" && P.text("forms-title") === "틀 관리");
   check("dialog: built-in rows show their headings and can only be copied", /이야기한 내용 · 결정된 것/.test(rows("forms-built")[0].textContent) && rows("forms-built").every(li => li.querySelectorAll("button").length === 1));
   P.$("btn-form-new").click();
@@ -62,18 +66,29 @@ const PICKERS = ["sum-form", "auto-form", "ro-form", "doc-form"];
 
   // ================================================================ 지우기와 되돌리기
   P.$("forms-done").click();
-  P.set("sum-form", fid);
-  check("record: the own form is chosen, its instructions are mentioned", P.opts().sumForm === fid && /소제목 2개/.test(P.text("sum-form-note")) && /부탁에 맞춰/.test(P.text("sum-form-note")), P.text("sum-form-note"));
-  P.$("form-row").querySelector(".js-forms").click();
+  pill("우리 주간 보고");
+  check("record: the own form is chosen, its instructions are mentioned", P.text("opt-pill-name") === "우리 주간 보고" && P.$("sum-form").value === fid && P.opts().sumForm === fid && /소제목 2개/.test(P.text("sum-form-note")) && /부탁에 맞춰/.test(P.text("sum-form-note")), P.text("sum-form-note"));
+  pill("틀 관리");
   row("우리 주간 보고").querySelector(".js-form-del").click();
   check("delete: gone at once, no question asked", await until(() => names() === "내 틀|주간 회의 (내 것)") && P.st.confirms.length === 0);
-  check("delete: the picker falls back to 회의, the toast offers to undo", P.$("sum-form").value === "meeting" && /지웠어요/.test(P.text("toast-text")) && P.text("toast-btn") === "되돌리기", P.text("toast-text"));
+  check("delete: the picker falls back to 회의, the toast offers to undo", P.$("sum-form").value === "meeting" && P.text("opt-pill-name") === "회의" && /지웠어요/.test(P.text("toast-text")) && P.text("toast-btn") === "되돌리기", P.text("toast-text"));
   P.$("toast-btn").click();
   check("undo: back in its place, chosen again", await until(() => names() === "내 틀|우리 주간 보고|주간 회의 (내 것)") && P.$("sum-form").value === fid && (await S.get("/api/forms")).forms[1].ask.length === 19);
 
+  // 목록을 새로 받는 사이에 지우면: 늦게 온 답(지우기 전의 목록)이 지운 틀을 되살려 놓지 않는다
+  P.$("forms-done").click();
+  const plain = P.w.fetch, old = { answer: null };
+  P.w.fetch = async (u, p) => { const r = await plain(u, p); if (String(u) === "/api/forms") { P.w.fetch = plain; await new Promise(done => { old.answer = done; }); } return r; };      // 답을 받아 두고 붙잡는다
+  pill("틀 관리"); await until(() => old.answer);
+  row("주간 회의 (내 것)").querySelector(".js-form-del").click(); await until(() => names() === "내 틀|우리 주간 보고");
+  old.answer(); await sleep(150);
+  check("delete: a list asked for before does not bring it back", names() === "내 틀|우리 주간 보고" && !pillMenu().some(b => b.textContent === "주간 회의 (내 것)"), names());
+  P.$("opt-pill").click(); P.$("toast-btn").click();
+  check("undo: works then too", await until(() => names() === "내 틀|우리 주간 보고|주간 회의 (내 것)"), names());
+
   // 한도
   for (let i = 0; i < 7; i++) await S.post("/api/forms/save", { name: "틀 " + i, ask: "짧게" });
-  P.$("forms-close").click(); P.$("form-row").querySelector(".js-forms").click();
+  P.$("forms-close").click(); pill("틀 관리");
   check("limit: ten forms, no more can be made or copied", await until(() => P.text("forms-count") === "10 / 10") && P.$("btn-form-new").disabled && P.vis("forms-full") && rows("forms-built").concat(rows("forms-mine")).every(li => li.querySelector(".js-form-copy").disabled));
   row("틀 0").querySelector(".js-form-del").click();
   check("limit: room again after deleting one", await until(() => !P.$("btn-form-new").disabled) && !P.vis("forms-full"));
@@ -95,7 +110,7 @@ const PICKERS = ["sum-form", "auto-form", "ro-form", "doc-form"];
   await S.post("/api/forms/delete", { id: fid });
   await P.w.sorigul.openRecord(rid);
   check("summary: keeps the name it was made with after the form is gone", P.text("doc-note") === "‘우리 주간 보고’ 틀로 만든 요약이에요.", P.text("doc-note"));
-  P.set("sum-form", "custom"); await until(() => !P.$("btn-make").disabled, 15000); P.$("btn-make").click();
+  pill("내 틀"); await until(() => !P.$("btn-make").disabled, 15000); P.$("btn-make").click();
   check("summary: 내 틀 is worded as before", await until(() => P.text("doc-note") === "‘내 틀’로 만든 요약이에요.", 30000), P.text("doc-note"));
   let keep = P.close();
 

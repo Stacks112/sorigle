@@ -330,7 +330,7 @@ class Api(unittest.TestCase):
         j, job = self.ask("/api/ask", id=R_MEET, q="견적서는 언제까지인가요?", chat="new")
         cid = j["chat"]
         self.assertEqual((cid, job["kinds"], job["rid"]), (j["id"], ["ask"], R_MEET))
-        saved = srv.get("/api/record?id=" + R_MEET)["asks"][-1]                      # 기록의 질문 탭에도 그대로 있다
+        saved = srv.get("/api/record?id=" + R_MEET)["asks"][-1]                      # 그 기록에도 그대로 있다
         self.assertEqual((saved["id"], saved["chat"], saved["thread"], len(saved["next"]) > 0), (j["id"], cid, j["id"], True))
         self.assertEqual((self.chats()[cid]["scope"]["rid"], self.chats()[cid]["pin"]), (R_MEET, False))
         # 폴더로 범위를 바꿔 이어서 묻기: 앞의 대화가 함께 가고, 답은 폴더에서만 찾는다
@@ -357,7 +357,7 @@ class Api(unittest.TestCase):
         items = srv.get("/api/ask/chat?id=" + cid)["items"]
         self.assertEqual(([x["id"] for x in items][-1], len(items), items[0]["rid"], "rid" in items[1]), (three["id"], 7, R_MEET, False))
         self.assertEqual([x["made"] for x in items], sorted(x["made"] for x in items))
-        # 질문 탭에서 그 답에 이어 물어도 같은 대화에 들고, 범위는 그대로다
+        # 대화를 밝히지 않고 그 답에 이어 물어도 같은 대화에 들고, 범위는 그대로다
         _, job = self.ask("/api/ask", id=R_MEET, q="또 누가 있었지?", after=three["id"])
         self.assertEqual((job["chat"], self.chats()[cid]["count"], self.chats()[cid]["scope"]["rid"]), (cid, 8, R_MEET))
 

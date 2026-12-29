@@ -38,8 +38,9 @@ PATCHES = [
     # 웹에는 '받아쓴 글' 폴더가 없다
     ('(job.result_file ? " · ‘받아쓴 글’ 폴더에도 저장했어요" : "")', '""', 1),
     (',\n        { text: "저장 폴더 열기", icon: "folder", id: "btn-folder", run: openResults }', '', 1),
-    ('<p class="optnote" style="margin-bottom:10px">받아쓴 글은 ‘받아쓴 글’ 폴더에도 글 파일로 저장돼요.</p>',
-     '<p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니, '
+    # (설치판에서는 ⓘ 설명이지만, 웹에서는 글이 지워질 수 있다는 알림이라 늘 보이게 둔다)
+    ('<div class="lb"><h3>저장 위치</h3><span class="tip optnote" data-tip="저장 위치">받아쓴 글은 ‘받아쓴 글’ 폴더에도 글 파일로 저장돼요.</span></div>',
+     '<h3>저장 위치</h3>\n        <p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니, '
      '남겨 둘 글은 기록 화면의 ‘내보내기’로 내려받아 두세요.</p>', 1),
     # 설정의 '화면·정보'에 홈 화면에 추가하는 법 (단추는 install.js 가 보이고 감춘다)
     ('      <div class="set-sec" id="set-about">\n', '@INSTALL@      <div class="set-sec" id="set-about">\n', 1),
@@ -71,7 +72,6 @@ PATCHES = [
     ('창을 닫아도 계속해요.', '끝날 때까지 이 창을 닫지 말아 주세요.', 1),
     # 받아쓰는 동안: 소리글 안의 다른 화면은 봐도 되지만 탭은 열어 두어야 한다 (backend.js 의 안내 막대와 같은 말)
     ('받아쓰는 동안 다른 기록을 보거나 창을 내려 두어도 계속해요.', '받아쓰는 동안 다른 기록을 봐도 계속해요. 끝날 때까지 이 탭은 화면에 열어 두세요.', 1),
-    ('PC 안의 작은 AI가 답한 글이라', '브라우저 안의 작은 AI가 답한 글이라', 1),
     ('이 PC 안의 AI를 확인하는 중…', 'AI를 확인하는 중…', 1),
     ('이 PC 안에만 저장돼요', '이 브라우저 안에만 저장돼요', 2),
     ('녹음에는 PC 안의 AI를 쓰세요.', '녹음에는 브라우저 안의 AI를 쓰세요.', 1),
@@ -92,14 +92,13 @@ HEAD = """<link rel="manifest" href="manifest.webmanifest">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">"""
 
 INSTALL = """      <div class="set-sec" id="set-install">
-        <h3>휴대폰에서 앱처럼 쓰기</h3>
+        <div class="lb"><h3>휴대폰에서 앱처럼 쓰기</h3><span class="tip optnote" data-tip="휴대폰에서 앱처럼 쓰기">휴대폰에서는 받아쓰기가 PC보다 훨씬 오래 걸리고, 긴 녹음은 끝까지 받아쓰지 못할 수 있어요.</span></div>
         <div id="install-how">
           <p class="optnote">안드로이드 크롬: 메뉴(⋮) → ‘홈 화면에 추가’ 또는 ‘앱 설치’</p>
           <p class="optnote">아이폰 사파리: 공유 단추 → ‘홈 화면에 추가’</p>
           <button type="button" id="btn-install" class="hidden" style="margin-top:10px">앱으로 설치</button>
         </div>
         <p class="hidden" id="install-done" role="status">앱으로 설치되어 있어요</p>
-        <p class="optnote" style="margin-top:10px">휴대폰에서는 받아쓰기가 PC보다 훨씬 오래 걸리고, 긴 녹음은 끝까지 받아쓰지 못할 수 있어요.</p>
       </div>
 """
 
@@ -108,6 +107,7 @@ INSTALL = """      <div class="set-sec" id="set-install">
 # #set-done-sec: 웹판의 '끝나면 알림 받기'는 일하는 동안의 안내 막대에 있다 (backend.js).
 # 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
 # 묻기 판이 열려 있으면 안내 막대가 묻는 칸이나 접힌 이름 줄을 가리지 않게 비켜 놓는다.
+# 기록 화면에서는 재생 단추를 덮지 않게 그 위로 올리고, 오른쪽 아래의 둥근 묻기 단추(#ask-fab)와 겹치지 않게 좁힌다.
 # 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
@@ -119,14 +119,21 @@ EXTRA_CSS = """<style>
 .dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
 #web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
+body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work { bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important; }
+body:has(> #web-work):has(#view-rec:not(.hidden) #player:not(.hidden)) .toast { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
+#ask-fab { right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(54px + env(safe-area-inset-bottom, 0px)); }
+body:has(> .app.on-rec) #web-work { max-width: min(100vw - 172px, 560px) !important; }
 body:has(> .app.asking) #web-work { left: calc(50% - 200px) !important; max-width: min(100vw - 448px, 560px) !important; }
 }
 @media (max-width: 640px) {
 #web-work { bottom: calc(8px + var(--tab-h)) !important; width: max-content; }
 body:has(> #web-work) .toast { bottom: calc(76px + var(--tab-h)); }
+body:has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) #web-work { bottom: calc(100px + var(--tab-h)) !important; }
+body:has(> #web-work):has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) .toast { bottom: calc(168px + var(--tab-h)); }
 body:has(> #web-work) .askp:not(.mini) .askp-foot { padding-bottom: 76px; }
 body:has(> .app > .askp.mini:not(.hidden)) #web-work { bottom: calc(60px + var(--tab-h)) !important; }
 body:has(> #web-work):has(> .app > .askp.mini:not(.hidden)) .toast { bottom: calc(128px + var(--tab-h)); }
+body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-pane="docs"]) #player:not(.hidden)) #web-work { bottom: calc(153px + var(--tab-h)) !important; }
 }
 </style>
 """

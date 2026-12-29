@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_quiz.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-quiz)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -113,13 +113,15 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("AI ready", await until(() => vis("ai-ready"), 15000));
 
   // 탭과 빈 화면
-  check("quiz tab next to the document tabs", $("tab-quiz") && $("tab-quiz").textContent === "퀴즈" && $("tab-ask").nextElementSibling === $("tab-quiz"));
-  $("tab-quiz").click();
-  check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-foot") && !vis("ask-box") && !vis("trans-doc"));
+  check("no quiz yet: no tab for it, a button on the record's top bar", !vis("tab-quiz") && vis("btn-rec-quiz") && $("btn-rec-quiz").textContent === "퀴즈 만들기" && !$("view-rec").querySelector(".tabs").contains($("btn-rec-quiz")));
+  $("btn-rec-quiz").click();
+  check("the button opens the tab next to the document tabs", vis("tab-quiz") && $("tab-quiz").textContent === "퀴즈" && $("tab-marks").nextElementSibling === $("tab-quiz") && !vis("tab-slides"));
+  check("tab selected, document parts hidden", $("tab-quiz").getAttribute("aria-selected") === "true" && vis("quiz-box") && !vis("doc-view") && !vis("doc-acts") && !vis("marks-panel") && !vis("trans-doc"));
+  $("tab-summary").click(); check("left without making one: the tab goes away again", !vis("tab-quiz") && vis("btn-rec-quiz")); $("btn-rec-quiz").click();
   check("empty state: explanation, count choice and make button", vis("quiz-empty") && /객관식 퀴즈/.test($("quiz-empty").textContent) && vis("quiz-make-row") && !vis("quiz-main"));
   const counts = Array.from($("quiz-n").options).map(o => o.value + "=" + o.textContent).join(",");
   check("5, 10 or 20 questions", counts === "5=5문제,10=10문제,20=20문제", counts);
-  check("make button on when AI is ready, model select shown, make-doc buttons hidden", await until(() => !$("btn-quiz-make").disabled, 3000) && vis("ai-model") && !vis("btn-make") && !vis("btn-make-all") && $("btn-quiz-make").textContent === "퀴즈 만들기");
+  check("make button on when AI is ready, model select behind the settings button, make-doc buttons hidden", await until(() => !$("btn-quiz-make").disabled, 3000) && !vis("ai-model") && openPart(d, "btn-doc-opts") && vis("ai-model") && !vis("form-row") && !vis("lang-row") && !vis("btn-make") && !vis("btn-make-all") && $("btn-quiz-make").textContent === "퀴즈 만들기");
 
   // 만들기 (5문제)
   $("btn-quiz-make").click();
@@ -128,6 +130,7 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("quiz made: five cards", await until(() => vis("quiz-main") && cards().length === 5, 20000), cards().length);
   check("done toast", /퀴즈를 만들었어요/.test($("toast-text").textContent), $("toast-text").textContent);
   check("tab dot", !!$("tab-quiz").querySelector(".dot"));
+  $("tab-summary").click(); check("the tab stays once there is a quiz", vis("tab-quiz")); $("tab-quiz").click();
   check("make row hidden once there is a quiz", !vis("quiz-make-row") && !vis("quiz-empty"));
   check("score line before answering", $("quiz-score").textContent === "5문제가 있어요. 답을 골라 보세요." && $("btn-quiz-reset").disabled);
   const z = (await server("/api/record?id=" + RID)).quiz;

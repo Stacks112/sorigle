@@ -2,7 +2,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_slides.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-slides)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -111,11 +111,11 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   // 탭과 빈 화면
   check("slides tab right after the quiz tab", $("tab-slides") && $("tab-slides").textContent === "슬라이드" && $("tab-quiz").nextElementSibling === $("tab-slides"));
   $("tab-slides").click();
-  check("tab selected, document parts hidden", $("tab-slides").getAttribute("aria-selected") === "true" && vis("slides-box") && !vis("doc-view") && !vis("doc-foot") && !vis("ask-box") && !vis("quiz-box"));
+  check("tab selected, document parts hidden", $("tab-slides").getAttribute("aria-selected") === "true" && vis("slides-box") && !vis("doc-view") && !vis("doc-acts") && !vis("marks-panel") && !vis("quiz-box"));
   check("empty state: explanation, count choice and make button", vis("slides-empty") && /발표 슬라이드 초안/.test($("slides-empty").textContent) && /녹음/.test($("slides-empty").textContent) && vis("slides-make-row") && !vis("slides-main"));
   const counts = Array.from($("slides-n").options).map(o => o.value + "=" + o.textContent).join(",");
   check("5, 8 or 12 slides", counts === "5=5장,8=8장,12=12장", counts);
-  check("make button on when AI is ready, model select shown, make-doc buttons hidden", await until(() => !$("btn-slides-make").disabled, 3000) && vis("ai-model") && !vis("btn-make") && !vis("btn-make-all") && $("btn-slides-make").textContent === "슬라이드 초안 만들기");
+  check("make button on when AI is ready, model select behind the settings button, make-doc buttons hidden", await until(() => !$("btn-slides-make").disabled, 3000) && !vis("ai-model") && openPart(d, "btn-doc-opts") && vis("ai-model") && !vis("form-row") && !vis("lang-row") && !vis("btn-make") && !vis("btn-make-all") && $("btn-slides-make").textContent === "슬라이드 초안 만들기");
 
   // 만들기 (8장)
   $("slides-n").value = "8";

@@ -54,7 +54,7 @@
   function shown(id) { var el = $(id); return !!el && !el.classList.contains("hidden"); }
   function back() {
     var esc = function () { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); };
-    if (document.querySelector(".menu:not(.hidden), .modal:not(.hidden)")) { esc(); return; }
+    if (document.querySelector(".menu:not(.hidden), .modal:not(.hidden), .pop:not(.hidden)")) { esc(); return; }      // 메뉴, 창, 그리고 단추 옆에 뜬 판(새 작업, 기록 정보 …)
     if (window.sorigul && window.sorigul.closeAsk && window.sorigul.closeAsk()) return;                      // 화면 위에 겹쳐 있는 묻기 판
     if (document.querySelector(".view:not(.hidden) .selbar:not(.hidden)")) { esc(); return; }              // 내 기록에서 여러 기록을 고르는 중
     if (shown("view-rec") && $("btn-back")) { $("btn-back").click(); return; }

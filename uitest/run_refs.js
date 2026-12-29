@@ -3,7 +3,7 @@
 // 받아쓰기와 함께 보내기, 글 아래의 자료 이름, 내보내기 메뉴의 워드 파일.
 // 쓰는 법: node uitest/run_refs.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-refs)
 const zlib = require("zlib");
-const { sleep, until, wav, check, start } = require("./kit.js");
+const { sleep, until, wav, check, start, openPart, tipText } = require("./kit.js");
 const AGENDA = "봄 행사 준비 회의 안건\n화분 받침 색 고르기 (상품 이름 WX-200)\n참석: 김민제, 박준오";
 
 // 압축하지 않은 zip 하나에 파일 하나 (지어낸 워드 파일)
@@ -24,7 +24,7 @@ const word = paras => zipOne("word/document.xml", '<?xml version="1.0"?><w:docum
   await S.post("/api/record/save?id=" + rid, { title: "화분 회의" });       // 사람이 적은 제목은 AI가 바꾸지 않는다
   const P = await S.open({ keep: { "sorigul.newOptions": JSON.stringify({ auto: "none" }) } }), { w, d, $, vis } = P;
   const box = id => { const b = $(id); return { b, rows: () => Array.from(b.querySelectorAll(".flist li")), names: () => Array.from(b.querySelectorAll(".flist .nm")).map(x => x.textContent).join("|"),
-    note: () => b.querySelector(".optnote").textContent, err: () => { const e = b.querySelector(".notice"); return e.classList.contains("hidden") ? "" : e.textContent; }, add: b.querySelector(".js-ref-add"),
+    note: () => tipText(d, b.querySelector(".tip")), warn: () => { const e = b.querySelector(".js-ref-warn"); return e.classList.contains("hidden") ? "" : e.textContent; }, err: () => { const e = b.querySelector(".notice"); return e.classList.contains("hidden") ? "" : e.textContent; }, add: b.querySelector(".js-ref-add"),
     put(...files) { const i = b.querySelector(".js-ref-file"); Object.defineProperty(i, "files", { value: files, configurable: true }); i.dispatchEvent(new w.Event("change", { bubbles: true })); } }; };
   const file = (name, data) => new w.File([data], name), sent = p => P.st.posts.filter(x => x[0] === p);
   w.SORIGUL_PDFJS_LOADER = async () => ({ getDocument: () => ({ promise: (async () => ({ numPages: 2, destroy() {}, getPage: async i => ({ getTextContent: async () => { await sleep(60); return { items: [{ str: i === 1 ? "행사 안내서 첫 쪽" : "둘째 쪽 물 주는 요일", transform: [12, 0, 0, 12, 50, 700], width: 200, height: 12 }] }; } }) }))() }) });
@@ -75,7 +75,8 @@ const word = paras => zipOne("word/document.xml", '<?xml version="1.0"?><w:docum
   // ================================================================ 기록 화면
   await w.sorigul.openRecord(rid); await until(() => vis("ai-ready"), 8000);
   const R = box("rec-refs");
-  check("record: a small block on the summary tab", vis("rec-refs") && !R.rows().length && /글만 꺼내서 기록과 함께/.test(R.note()), R.note());
+  check("record: out of sight until the settings are opened", !vis("rec-refs") && openPart(d, "btn-doc-opts").contains($("rec-refs")));
+  check("record: a small block in the summary's settings", vis("rec-refs") && !R.rows().length && /글만 꺼내서 기록과 함께/.test(R.note()), R.note());
   $("tab-minutes").click(); check("record: not on the other tabs", !vis("rec-refs")); $("tab-quiz").click(); check("record: nor on the quiz tab", !vis("rec-refs")); $("tab-summary").click();
   // 만들기는 서버에 바로 맡기고 기록을 다시 연다 (다시 만들 때의 물음은 이 시험이 볼 것이 아니다)
   const make = async () => {
@@ -87,10 +88,10 @@ const word = paras => zipOne("word/document.xml", '<?xml version="1.0"?><w:docum
   check("record: made without them, no names under the document", !!(await S.rec(rid)).docs.summary.text && !vis("doc-refs"));
   R.put(file("명단.docx", word(["참석: 김민제, 박준오"])), file("안건.txt", AGENDA));
   check("record: added and kept with the record", await until(() => R.names() === "명단.docx|안건.txt" && !R.add.disabled, 5000) && (await S.rec(rid)).refs.map(x => x.name).join("|") === "명단.docx|안건.txt" && !R.err(), R.err());
-  check("record: says that the summary does not have them yet", /다시 만들면 새로 넣은 자료도 참고해요/.test(R.note()), R.note());
+  check("record: says that the summary does not have them yet", /다시 만들면 새로 넣은 자료도 참고해요/.test(R.warn()), R.warn());
   await make();
   check("record: names under the document", await until(() => vis("doc-refs") && P.text("doc-refs") === "함께 읽은 참고 자료: 명단.docx, 안건.txt", 4000), P.text("doc-refs"));
-  check("record: and the note goes back to the plain one", /이름과 낱말, 배경을 참고해요/.test(R.note()), R.note());
+  check("record: and nothing more to warn about, the plain note is behind the ⓘ", R.warn() === "" && /이름과 낱말, 배경을 참고해요/.test(R.note()), [R.warn(), R.note()]);
   R.rows()[1].querySelector(".js-ref-words").click();
   check("record words: from the stored text, by its number", vis("dlg-terms") && await until(() => /WX-200/.test(P.text("terms-list")), 4000) && P.text("terms-ok") === "기록에 저장" && sent("/api/terms/extract").slice(-1)[0][1] === "", P.text("terms-list"));
   $("terms-ok").click();

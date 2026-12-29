@@ -4,7 +4,7 @@
 // 쓰는 법: node uitest/run_inline.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-inline)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart } = require("./kit.js");
 const fs = require("fs"), net = require("net");
 const { spawn } = require("child_process");
 
@@ -185,7 +185,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
   // ================================================================ 요약 언어
   await w.sorigul.openRecord(MADE, { tab: "summary" });
   await until(() => vis("ai-ready"), 5000);
-  check("language: default Korean, next to the form", vis("lang-row") && $("doc-lang").value === "ko" && $("doc-lang-label").textContent === "요약 언어" && Array.from($("doc-lang").options).map(o => o.textContent).join() === "한국어,English,日本語,中文" && $("doc-lang-note").textContent === "");
+  check("language: default Korean, next to the form", openPart(d, "btn-doc-opts").contains($("lang-row")) && vis("lang-row") && $("doc-lang").value === "ko" && $("doc-lang-label").textContent === "요약 언어" && Array.from($("doc-lang").options).map(o => o.textContent).join() === "한국어,English,日本語,中文" && $("doc-lang-note").textContent === "");
   w.sorigul.setDocTab("tasks");
   const people = () => Array.from(d.querySelectorAll("#people .person")).map(p => [p.querySelector("h4 span").textContent, p.querySelector("li").textContent]);
   check("to-dos in English are read as a table, 'TBD' last", JSON.stringify(people()) === JSON.stringify([["Minji (1)", "Buy pots · Friday00:00"], ["TBD (1)", "Water the plants"]]), people());

@@ -21,19 +21,22 @@ async function open(hash) {
   check("#home recent rows", vis(o.d, "view-home") && o.d.querySelectorAll("#recent .rrow").length === 6 && o.d.documentElement.dataset.theme === "light");
   o = await open("#records&dark");
   check("#records table + folders, dark", vis(o.d, "view-records") && o.d.querySelectorAll("#rec-rows tr").length === 6 && o.d.querySelectorAll("#folder-list .fitem").length === 2 && o.d.documentElement.dataset.theme === "dark");
+  const line = o.d.querySelector('#rec-rows tr[data-id="20261209-140212-a1b2c3"] .pv').textContent;
   o = await open("#record");
   check("#record rows + summary rendered", vis(o.d, "view-rec") && o.d.querySelectorAll("#script-rows .srow").length === 24 && o.d.querySelector("#doc-view h4").textContent === "한눈에 보기" && vis(o.d, "ai-ready") && vis(o.d, "player"), o.d.querySelectorAll("#script-rows .srow").length);
+  const kws = Array.from(o.d.querySelectorAll("#script-kw-chips button")).map(b => b.firstChild.textContent.trim()).slice(0, 6).join(" · ");
+  check("#records shows the frequent words of the record", kws.length > 0 && line === kws, [line, kws]);
   const tags = () => Array.from(o.d.querySelectorAll("#script-rows button.spk")).map(b => b.textContent);
   check("#record speaker tags on every paragraph", tags().length === 24 && tags()[0] === "참석자 1" && tags()[2] === "박준호" && new Set(tags()).size === 4, tags().slice(0, 4));
   o.d.querySelector('#script-rows button.spk[data-spk="1"]').click(); o.d.getElementById("spk-rename").click();
   o.d.getElementById("name-input").value = "최 팀장"; o.d.getElementById("name-ok").click();
   await sleep(300);
   check("#record rename a speaker", !vis(o.d, "dlg-name") && tags()[0] === "최 팀장" && !tags().includes("참석자 1") && tags()[2] === "박준호", tags().slice(0, 4));
-  o.d.querySelector("#form-row .js-forms").click();
+  o.d.getElementById("opt-pill").click(); o.d.getElementById("opt-forms").click();
   await sleep(100);
   check("#record 틀 관리 lists the demo form and the built-in ones with their headings", vis(o.d, "dlg-forms") && o.d.querySelectorAll("#forms-mine li").length === 1 && o.d.querySelectorAll("#forms-built li").length === 14 &&
     Array.from(o.d.querySelectorAll("#forms-built .optnote")).every(x => x.textContent.split(" · ").length >= 4), o.d.querySelectorAll("#forms-built li").length);
-  o.d.getElementById("btn-again").click();
+  o.d.getElementById("btn-rec-more").click(); o.d.getElementById("btn-again").click();
   check("#record 다시 받아쓰기 opens with the record's language", vis(o.d, "dlg-again") && o.d.getElementById("again-lang").value === "ko" && o.d.getElementById("again-lang").options.length === 36, o.d.getElementById("again-lang").options.length);
   o = await open("#record-tasks");
   check("#record-tasks cards", o.d.querySelectorAll("#people .person").length === 3 && o.d.getElementById("tab-tasks").getAttribute("aria-selected") === "true");

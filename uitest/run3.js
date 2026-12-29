@@ -4,7 +4,7 @@
 // 포트: 서버 47731, 가짜 Ollama 11481, Cohere 가 설치된 것처럼 띄우는 서버 47732, 설치 단추 시험 서버 47733 과 그 가짜 Ollama 11482, 말한 사람 나누기 시험 서버 47734.
 // 시험용 복사본: tmp-ui/run3, tmp-ui/run3c, tmp-ui/run3i, tmp-ui/run3s
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openPart, recMenu, openInfo, tipText } = require("./kit.js");
 const fs = require("fs");
 const path = require("path");
 const { spawn } = require("child_process");
@@ -120,8 +120,10 @@ process.on("exit", stopAll);
   check("Esc closes dialog", !vis("dlg-ai"));
 
   // ================================================================ 단어장
+  $("nav-settings").click();
+  check("the word list and the people list are in the settings, under 기능", vis("dlg-settings") && $("setgrp-tools").contains($("nav-vocab")) && $("setgrp-tools").contains($("nav-people")) && vis("nav-vocab") && vis("nav-people"));
   $("nav-vocab").click();
-  check("vocab view", vis("view-vocab") && $("nav-vocab").getAttribute("aria-current") === "page" && vis("vocab-empty"));
+  check("vocab view", vis("view-vocab") && !vis("dlg-settings") && $("nav-settings").getAttribute("aria-current") === "page" && vis("vocab-empty"));
   type("vocab-input", "김민지"); key($("vocab-input"), "Enter");
   check("vocab add with Enter", await until(() => d.querySelectorAll("#vocab-list .chip").length === 1, 3000) && $("vocab-count").textContent === "1 / 50", $("vocab-count").textContent);
   type("vocab-input", "가"); $("btn-vocab-add").click();
@@ -338,10 +340,11 @@ process.on("exit", stopAll);
 
   // 제목, 날짜, 참석자, 별, 폴더
   type("rec-title", "주간 회의"); type("rec-people", "김민지, 박준호"); type("rec-date", "2026-12-10", "change");
-  $("rec-star").click(); $("rec-folder").value = ""; $("rec-folder").dispatchEvent(new w.Event("change"));
+  recMenu(d, "rec-star").click(); $("rec-folder").value = ""; $("rec-folder").dispatchEvent(new w.Event("change"));
   await savedOk();
   let r = await server("/api/record?id=" + rid);
-  check("autosave title/people/date/star/folder", r.title === "주간 회의" && r.people === "김민지, 박준호" && r.date === "2026-12-10" && r.star === true && r.folder === "" && $("rec-star").getAttribute("aria-pressed") === "true", { t: r.title, s: r.star, f: r.folder, d: r.date });
+  check("autosave title/people/date/star/folder", r.title === "주간 회의" && r.people === "김민지, 박준호" && r.date === "2026-12-10" && r.star === true && r.folder === "" && recMenu(d, "rec-star").textContent === "중요 표시 끄기", { t: r.title, s: r.star, f: r.folder, d: r.date });
+  $("btn-rec-more").click();      // 메뉴를 닫는다
   $("rec-folder").value = "회사"; $("rec-folder").dispatchEvent(new w.Event("change"));
   await savedOk();
   check("folder change saved", (await server("/api/record?id=" + rid)).folder === "회사");
@@ -774,14 +777,14 @@ process.on("exit", stopAll);
   check("speakers: two speakers, first is 참석자 1", tags4()[0].textContent === "참석자 1" && new Set(tags4().map(b => b.textContent)).size === 2, tags4().map(b => b.textContent));
   check("speakers: tag is not part of the paragraph text", rows4().every(r => !/참석자/.test(r.querySelector(".stext").textContent)) && /^시험 문장/.test(rows4()[0].querySelector(".stext").textContent), rows4()[0].querySelector(".stext").textContent);
   check("speakers: tags differ in colour", tags4()[0].style.getPropertyValue("--spk") !== tags4().find(b => b.textContent === "참석자 2").style.getPropertyValue("--spk"));
-  check("speakers: record button says 'again'", vis4("btn-spk") && $4("btn-spk").textContent.trim() === "말한 사람 다시 나누기", $4("btn-spk").textContent);
+  check("speakers: record button says 'again'", openPart(d4, "btn-script-more").contains($4("btn-spk")) && vis4("btn-spk") && $4("btn-spk").textContent.trim() === "말한 사람 다시 나누기", $4("btn-spk").textContent);
 
   // 이름 바꾸기
   tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
   check("rename: name dialog opens with the current name", vis4("dlg-name") && $4("name-title").textContent === "참석자 이름 바꾸기" && $4("name-label").textContent === "이름" && $4("name-input").value === "참석자 2" && $4("name-input").maxLength === 20);
   type4("name-input", "박:준호"); $4("name-ok").click();
   check("rename: bad name refused with the reason", await until(() => vis4("name-error") && $4("name-error").textContent.includes("쌍점"), 3000) && vis4("dlg-name"), $4("name-error").textContent);
-  check("rename: hint says the same name merges two speakers", vis4("name-hint") && $4("name-hint").textContent.includes("한 사람으로 합칠 수 있어요"), $4("name-hint").textContent);
+  check("rename: hint says the same name merges two speakers", tipText(d4, "name-hint").includes("한 사람으로 합칠 수 있어요"), $4("name-hint").textContent);
   // 다른 참석자의 이름을 적으면 합칠지 물어본다. '아니요'면 그대로 둔다.
   w4.__confirm = false;
   type4("name-input", "참석자 1"); $4("name-ok").click();
@@ -849,7 +852,7 @@ process.on("exit", stopAll);
   $4("use-spk").checked = true; $4("use-spk").dispatchEvent(new w4.Event("change", { bubbles: true }));
   $4("btn-start").click();
   check("voice: next recording names the remembered voice", await until(() => vis4("view-rec") && tags4().some(b => b.textContent === "한빛나"), 30000), tags4().map(b => b.textContent));
-  check("voice: recognised note with undo near the attendees line", vis4("voice-note") && /목소리로 알아본 이름이에요/.test($4("voice-note").textContent) &&
+  check("voice: recognised note with undo near the attendees line", openInfo(d4).contains($4("voice-note")) && vis4("voice-note") && /목소리로 알아본 이름이에요/.test($4("voice-note").textContent) &&
     !!$4("voice-note").querySelector("button[data-unvoice]") && $4("voice-note").previousElementSibling.classList.contains("rec-meta"), $4("voice-note").textContent);
   $4("voice-note").querySelector("button[data-unvoice]").click();
   check("voice: undo restores 참석자 N in that record", await until(() => !vis4("voice-note") && !tags4().some(b => b.textContent === "한빛나") && tags4().some(b => b.textContent === "참석자 2"), 4000) &&
@@ -963,7 +966,7 @@ process.on("exit", stopAll);
   check("terms: done note says they were used", await until(() => new RegExp("자료 낱말 " + tq4.length + "개를 썼어요").test(d4.body.textContent), 3000));
 
   // 낱말 바로잡기: 지어낸 글에 비슷하게 틀린 말을 넣어 두고 찾아 바꾼다
-  check("fix: button on the record", vis4("btn-fix") && $4("btn-fix").textContent.trim() === "낱말 바로잡기");
+  check("fix: button on the record", openPart(d4, "btn-script-more").contains($4("btn-fix")) && vis4("btn-fix") && $4("btn-fix").textContent.trim() === "낱말 바로잡기");
   $4("btn-fix").click();
   check("fix: nothing to fix in a clean script", await until(() => vis4("dlg-fix") && vis4("fix-empty") && !vis4("fix-busy"), 4000) && $4("fix-go").disabled && !vis4("fix-undo") && $4("fix-words").textContent.includes("달빛마켓"), [$4("fix-empty").textContent, $4("fix-words").textContent]);
   $4("fix-cancel").click();
@@ -1030,31 +1033,34 @@ process.on("exit", stopAll);
   // ================================================================ 요약 틀 (회의 / 강의·세미나 / 면담·인터뷰 / 통화·상담 / 내 틀)
   await w.sorigul.openRecord(rid);
   w.sorigul.setDocTab("summary");
-  check("form: chooser shown under the make button on the summary tab", await until(() => vis("ai-ready") && vis("form-row") && !$("btn-make").disabled, 15000) &&
+  const pill = () => $("opt-pill-name").textContent, formItems = () => { if (!vis("menu")) $("opt-pill").click(); return Array.from(d.querySelectorAll("#menu .mitem")); };
+  const pickPill = name => formItems().filter(b => b.textContent === name)[0].click(), manage = () => { formItems(); $("opt-forms").click(); };
+  check("form: chooser shown above the summary, its name on the button", await until(() => vis("ai-ready") && vis("form-row") && !$("btn-make").disabled, 15000) && vis("opt-pill") && pill() === "회의" && !openPart(d, "btn-doc-opts").contains($("form-row")) &&
+    formItems().map(b => b.textContent).join("|") === Array.from($("sum-form").options).map(o => o.textContent).concat("틀 관리").join("|") && formItems().filter(b => b.getAttribute("aria-current") === "true").map(b => b.textContent).join() === "회의" &&
     Array.from($("sum-form").options).map(o => o.value).join() === "meeting,lecture,interview,call,weekly,one_on_one,client,talk,class,brainstorm,project,phone,seminar,training" && $("sum-form").value === "meeting" &&
     /결정된 것/.test($("sum-form-note").textContent));
   check("form: existing summary says it was written as a meeting", $("doc-note").textContent === "‘회의’ 틀로 만든 요약이에요.", $("doc-note").textContent);
   w.sorigul.setDocTab("minutes");
-  check("form: chooser hidden on other tabs", !vis("form-row") && $("doc-note").textContent === "");
+  $("opt-pill").click();
+  check("form: chooser hidden on other tabs", openPart(d, "btn-doc-opts") && vis("ai-model") && !vis("form-row") && $("doc-note").textContent === "");
   w.sorigul.setDocTab("summary");
   const nStart = aiStarts.length;
   // 예전에 하나뿐이던 '내 틀'(설정의 summary_heads): 틀 관리에 첫 번째 틀로 들어 있고, 고르는 칸에도 나온다
   await fetch(base + "/api/settings", { method: "POST", body: JSON.stringify({ summary_heads: ["오늘 배운 것", "궁금한 점"] }) });
-  $("form-row").querySelector(".js-forms").click();
+  manage();
   const mine = () => Array.from($("forms-mine").children).map(li => li.getAttribute("data-form") + ":" + li.querySelector("b").textContent + ":" + li.querySelector(".optnote").textContent).join("|");
   check("form: the old own form is in the list", await until(() => mine() === "custom:내 틀:오늘 배운 것 · 궁금한 점", 4000) && $("forms-count").textContent === "1 / 10", mine());
   $("forms-done").click();
-  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
-  check("form: 내 틀 can be chosen and says its headings", $("sum-form").value === "custom" && /소제목 2개\(오늘 배운 것, 궁금한 점\)/.test($("sum-form-note").textContent), $("sum-form-note").textContent);
-  $("sum-form").value = "lecture"; $("sum-form").dispatchEvent(new w.Event("change"));
+  pickPill("내 틀");
+  check("form: 내 틀 can be chosen and says its headings", $("sum-form").value === "custom" && pill() === "내 틀" && /소제목 2개\(오늘 배운 것, 궁금한 점\)/.test($("sum-form-note").textContent), $("sum-form-note").textContent);
+  pickPill("강의·세미나");
   check("form: the note follows a fixed form, choice remembered", /용어/.test($("sum-form-note").textContent) && JSON.parse(w.localStorage.getItem("sorigul.newOptions") || "{}").sumForm === "lecture", w.localStorage.getItem("sorigul.newOptions"));
   $("btn-make").click();
   check("form: start call carries the form", await until(() => aiStarts.length === nStart + 1, 3000) && /&kinds=summary&.*&form=lecture$/.test(aiStarts[nStart]), aiStarts.slice(nStart));
   check("form: lecture summary written and labelled", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "lecture"), 60000) &&
     await until(() => $("doc-note").textContent === "‘강의·세미나’ 틀로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "한눈에 보기|핵심 내용|설명과 예시|나온 용어|기억하거나 찾아볼 것", 4000),
     [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
-  $("sum-form").value = "custom"; $("sum-form").dispatchEvent(new w.Event("change"));
-  $("form-row").querySelector(".js-forms").click();
+  pickPill("내 틀"); manage();
   await until(() => $("forms-mine").querySelector(".js-form-edit"), 3000);
   $("forms-mine").querySelector(".js-form-edit").click();
   type("form-heads", "오늘 배운 것\n\n궁금한 점\n다음 준비\n");
@@ -1066,7 +1072,7 @@ process.on("exit", stopAll);
   check("form: 내 틀 summary under exactly those headings", await until(async () => !vis("ai-run") && ((await server("/api/record?id=" + rid)).docs.summary.form === "custom"), 60000) &&
     await until(() => $("doc-note").textContent === "‘내 틀’로 만든 요약이에요." && Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent).join("|") === "오늘 배운 것|궁금한 점|다음 준비", 4000),
     [$("doc-note").textContent, Array.from($("doc-view").querySelectorAll("h4")).map(h => h.textContent)]);
-  $("sum-form").value = "meeting"; $("sum-form").dispatchEvent(new w.Event("change"));
+  pickPill("회의");
   $("tab-minutes").click(); $("btn-make").click();
   check("form: minutes start without a form", await until(() => aiStarts.length === nStart + 3, 3000) && !/form=/.test(aiStarts[nStart + 2]), aiStarts.slice(nStart));
   // 회의록 만들기가 서버에 닿은 것을 먼저 보고(누른 직후에는 앞의 요약 작업이 '끝남'으로 남아 있다), 그것이 끝나기를 기다린다

@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory() as d:
     check(html.count('<option value="auto">자동으로 알아내기</option>') == 1 and html.count('["auto", "자동으로 알아내기"]') == 1, "자동으로 알아내기는 웹에도 있음 (Cohere 로 받아쓴다: sorigul_web.py 의 WHISPER_AUTO)")
     check("S.WHISPER_AUTO = False" in (out / "sorigul_web.py").read_text(encoding="utf-8"), "웹의 Whisper 는 말하는 언어를 스스로 알아내지 못한다고 알림")
     check("#ro-level-field, #again-level-field { display: none !important; }" in html and html.count('id="again-level-field"') == 1, "다시 받아쓰기 창의 작은 소리 키우기도 웹에서 감춤")
-    check(html.count('id="dlg-again"') == html.count('id="dlg-forms"') == 1 and html.count('class="link js-forms"') == 4, "다시 받아쓰기와 틀 관리는 설치판과 같은 창")
+    check(html.count('id="dlg-again"') == html.count('id="dlg-forms"') == 1 and html.count('class="link js-forms"') == 3 and html.count('id: "opt-forms", run: openForms') == 1, "다시 받아쓰기와 틀 관리는 설치판과 같은 창")
     check('href="/icon.ico"' not in html, "아이콘 주소")
     check("#btn-open-folder, #gone { display: none !important; }" in html, "설치판 전용 단추 감춤")
     check("#level-field, #unfinished, #set-done-sec { display: none !important; }" in html and all(html.count('id="%s"' % k) == 1 for k in ("level-field", "unfinished", "set-done-sec")),
@@ -86,8 +86,13 @@ with tempfile.TemporaryDirectory() as d:
     check("가져온 일정은 이 브라우저에만 있어요." in html and "가져온 일정은 이 PC에만" not in html and 'id="btn-events-import"' in html,
           "일정 파일: 이 브라우저에만 있다고 알림")
 
+    check('<p class="optnote" style="margin-bottom:10px">받아쓴 글과 녹음은 이 브라우저 안에 저장돼요. 브라우저의 사이트 데이터를 지우면 함께 지워지니' in html
+          and 'data-tip="저장 위치"' not in html, "브라우저 자료를 지우면 글도 지워진다는 알림은 ⓘ 뒤로 숨기지 않고 보임")
+    check("body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work" in html and html.count('id="player"') == 1, "안내 막대가 기록 화면의 재생 단추를 덮지 않게 비켜 놓음")
+
     # 묻기 판과 묶은 메뉴·창
-    check(html.count('id="ask-panel"') == html.count('id="nav-ask"') == html.count('id="btn-make-new"') == html.count('id="nav-make"') == 1, "묻기 판과 새로 만들기 메뉴가 그대로 실림")
+    check(html.count('id="ask-panel"') == html.count('id="nav-ask"') == html.count('id="ask-fab"') == html.count('id="make-panel"') == html.count('id="nav-make"') == 1
+          and html.count('class="tile"') == 8, "묻기 판과 새 작업 판이 그대로 실림")
     note = html.split('id="run-stay">')[1].split("</span>")[0]
     check("이 탭은 화면에 열어 두세요" in note and "창을 내려 두어도" not in html, "받아쓰는 화면: 웹에서는 탭을 열어 두어야 한다고 적음")
     check('usual = window.SORIGUL_WEB.pickQuality({});' in html and 'usual = "accurate";' not in html, "‘기본과 다른 설정’은 웹의 기본 엔진과 견줌")
@@ -97,8 +102,12 @@ with tempfile.TemporaryDirectory() as d:
     check(about.index('id="set-install"') < about.index('id="set-about"') and html.count('id="set-install"') == 1, "휴대폰에서 앱처럼 쓰기는 설정의 화면·정보에")
     check("body:has(> #web-work) .askp:not(.mini) .askp-foot" in html and "body:has(> .app.asking) #web-work" in html, "안내 막대가 묻기 판의 묻는 칸을 가리지 않음")
 
+    css = html[html.rindex("<style>"):html.rindex("</style>")]
+    check("body:has(> .app.on-rec) #web-work" in css and css.index(".app.on-rec) #web-work") < css.index(".app.asking) #web-work") and "#ask-fab { right: calc(24px + env(safe-area-inset-right" in css
+          and "button.ask-fab { position: fixed; right: 24px; bottom: 54px;" in html, "안내 막대가 기록 화면의 둥근 묻기 단추와 겹치지 않게 좁히고, 그 단추도 노치를 비켜 놓음")
+
     # 클라우드 AI
-    check(v == "20261227g" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
+    check(v == "20261228e" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
     check(html.count('id="set-cloud"') == 1 and "키는 이 브라우저에만 저장돼요." in html and "녹음에는 브라우저 안의 AI를 쓰세요." in html and "키는 이 PC에만" not in html, "클라우드 AI: 설정과 알림의 말투")
     check('href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"' in html and 'type="password" id="cloud-key"' in html, "클라우드 AI: 키 만들기 주소와 가려진 입력 칸")
     check("generativelanguage" not in html and backend.count("cloud_base") == 1 and "generativelanguage.googleapis.com" in (out / "lib.js").read_text(encoding="utf-8"), "클라우드 AI: 보내는 곳은 lib.js 한 곳에서 정함")

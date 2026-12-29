@@ -4,7 +4,7 @@
 // 쓰는 법: node uitest/run_capture.js   (demo/index.html 을 먼저 새로 만든다)
 process.env.TZ = "Asia/Seoul";
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, tipText } = require("./kit.js");
 const fs = require("fs"), path = require("path");
 const { execFileSync } = require("child_process");
 
@@ -108,10 +108,10 @@ const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < 
   const counts = () => { const o = {}; cells().filter(c => !c.classList.contains("out")).forEach(c => { const n = c.querySelector(".cal-n"); if (n) o[c.getAttribute("data-day")] = Number(n.textContent); }); return o; };
   const dayRows = () => Array.from(d.querySelectorAll("#cal-day-list .rrow")).map(b => [b.querySelector("b").textContent, b.querySelector(".when").textContent, b.querySelector(".len").textContent]);
 
-  check("list view by default", vis("rec-table") && !vis("cal") && $("vw-list").getAttribute("aria-pressed") === "true" && d.querySelectorAll("#rec-rows tr").length === 6);
-  $("vw-cal").click();
-  check("calendar view: table and pager hidden", vis("cal") && !vis("rec-table") && !vis("pager") && $("vw-cal").getAttribute("aria-pressed") === "true");
-  check("choice remembered in localStorage", w.localStorage.getItem("sorigul.listView") === "cal");
+  check("list view by default", vis("rec-table") && !vis("cal") && $("nav-records").getAttribute("aria-current") === "page" && !$("nav-cal").getAttribute("aria-current") && d.querySelectorAll("#rec-rows tr").length === 6);
+  $("nav-cal").click();
+  check("calendar view: table and pager hidden", vis("cal") && !vis("rec-table") && !vis("pager") && $("nav-cal").getAttribute("aria-current") === "page" && !$("nav-records").getAttribute("aria-current"));
+  check("the calendar is a place of its own: nothing to remember about the list", w.localStorage.getItem("sorigul.listView") === null);
   check("month title for the fixed date", $("cal-title").textContent === "2026년 12월", $("cal-title").textContent);
   check("weekday initials start on Sunday", d.querySelector(".cal-week").textContent === "일월화수목금토");
   check("December 2026 grid: 5 weeks from Nov 29 to Jan 2", cells().length === 35 && cells()[0].getAttribute("data-day") === "2026-11-29" && cells()[34].getAttribute("data-day") === "2027-01-02" && cells()[2].getAttribute("data-day") === "2026-12-01",
@@ -163,13 +163,15 @@ const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < 
   q.value = "없는말"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
   check("search with no match: calendar stays, note says so", vis("cal") && !vis("list-empty") && JSON.stringify(counts()) === "{}" && $("cal-day-note").textContent.includes("없는말"), $("cal-day-note").textContent);
   q.value = ""; q.dispatchEvent(new w.Event("input", { bubbles: true }));
-  $("vw-list").click();
-  check("back to the list", vis("rec-table") && !vis("cal") && d.querySelectorAll("#rec-rows tr").length === 6 && w.localStorage.getItem("sorigul.listView") === "list");
+  $("nav-records").click();
+  check("back to the list", vis("rec-table") && !vis("cal") && d.querySelectorAll("#rec-rows tr").length === 6 && $("nav-records").getAttribute("aria-current") === "page");
 
-  // 다시 열면 고른 보기가 남아 있다
+  // 새로 열면: 예전 판이 달력으로 기억해 두었더라도 ‘내 기록’은 목록이고, 달력은 달력 단추로 연다
   w = await open("#records", x => { x.localStorage.setItem("sorigul.listView", "cal"); });
   d = w.document;
-  check("calendar view restored on a new page", vis("cal") && !vis("rec-table") && d.getElementById("vw-cal").getAttribute("aria-pressed") === "true" && d.getElementById("cal-title").textContent === "2026년 12월");
+  check("a new page: 내 기록 is the list whatever an earlier version remembered", vis("rec-table") && !vis("cal") && d.querySelectorAll("#rec-rows tr").length === 6);
+  d.getElementById("nav-cal").click();
+  check("and 달력 opens the calendar on this month", vis("cal") && !vis("rec-table") && d.getElementById("nav-cal").getAttribute("aria-current") === "page" && d.getElementById("cal-title").textContent === "2026년 12월");
 
   // ================================================================ 녹음: 소리 고르기
   w = await open("#recorder", x => fakeMedia(x, { display: false }));
@@ -186,9 +188,10 @@ const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < 
   w = await open("#recorder", x => fakeMedia(x, { display: true }));
   d = w.document;
   const src = v => { const r = d.querySelector('input[name="rec-src"][value="' + v + '"]'); r.checked = true; r.dispatchEvent(new w.Event("change", { bubbles: true })); };
-  check("getDisplayMedia: three choices shown, mic picked", vis("rec-src-wrap") && d.querySelectorAll('input[name="rec-src"]').length === 3 && d.querySelector('input[name="rec-src"]:checked').value === "mic" && !vis("rec-src-hint") && !vis("rec-src-tell"));
+  check("getDisplayMedia: three choices shown, mic picked", vis("rec-src-wrap") && d.querySelectorAll('input[name="rec-src"]').length === 3 && d.querySelector('input[name="rec-src"]:checked').value === "mic" && !vis("rec-src-must") && !vis("rec-src-tell"));
   src("screen");
-  check("screen picked: share hint and tell-others line", vis("rec-src-hint") && vis("rec-src-tell") && d.getElementById("rec-src-hint").textContent.includes("소리도 공유"));
+  check("screen picked: the one thing not to forget and the tell-others line", vis("rec-src-must") && vis("rec-src-tell") && d.getElementById("rec-src-must").textContent.includes("소리도 공유"));
+  check("how sharing works is behind the ⓘ", !vis("rec-src-hint") && /회의가 열린 곳을 고르고.*화면은 남기지 않고 소리만 녹음해요/.test(tipText(d, "rec-src-hint")), tipText(d, "rec-src-hint"));
 
   // 소리 없이 공유하면 시작하지 않는다
   w.__shareAudio = false;

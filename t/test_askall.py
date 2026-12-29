@@ -157,7 +157,7 @@ class Clean(unittest.TestCase):
     def test_good_ones_stay_and_others_go(self):
         self.check("금요일이에요. [기록 1 01:10]\n- 둘째 [기록 2 05:30]\n- 문서 [기록 3 p.2]", "금요일이에요. [기록 1 01:10]\n- 둘째 [기록 2 05:30]\n- 문서 [기록 3 p.2]")
         self.check("가 [기록 4 01:10]\n나 [기록 1 05:30]\n다 [기록 1 9:59:59]\n라 [기록 3 p.9]\n마 [기록 3 01:10]\n바 [기록 1 p.2]\n사 [기록 1].", "가\n나\n다\n라\n마\n바\n사.")
-        self.check("언저리 [기록 1 00:35] 밖 [기록 1 00:25]", "언저리 [기록 1 00:35] 밖")     # 질문 탭과 같은 30초
+        self.check("언저리 [기록 1 00:35] 밖 [기록 1 00:25]", "언저리 [기록 1 00:35] 밖")     # 기록 하나에 물을 때와 같은 30초
 
     def test_shapes_are_repaired(self):
         self.check("가 [기록1 01:10], [기록 2, 05:30].", "가 [기록 1 01:10] [기록 2 05:30].")
@@ -436,7 +436,7 @@ class Api(unittest.TestCase):
         before = len(srv.chats())
         code, j = srv.post("/api/ask/all", {"q": " 견적서는\n언제 보내나요? ", "model": "gemma3:4b"})
         self.assertEqual(code, 200, j)
-        # 쓰는 동안에는 질문 탭과 똑같이 409
+        # 쓰는 동안에는 기록 하나에 물을 때와 똑같이 409
         self.assertEqual(srv.post("/api/ask/all", {"q": "또"}), (409, {"error": s.ASK_BUSY}))
         self.assertEqual(srv.post("/api/ask", {"id": R_SHORT, "q": "또"}), (409, {"error": s.ASK_BUSY}))
         self.assertEqual(srv.post("/api/ask/all/clear", {})[0], 409)

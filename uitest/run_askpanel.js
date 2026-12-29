@@ -3,7 +3,7 @@
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글과 이름은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askpanel.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askpanel)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -98,16 +98,17 @@ function makeRecord(rid, title, script, duration, extra) {
   $("askp-q").value = "";
   key("Escape");
   check("Escape closes it, focus goes back to the button", !vis("ask-panel") && d.activeElement === $("nav-ask") && $("nav-ask").getAttribute("aria-expanded") === "false" && !d.querySelector(".app").classList.contains("asking"));
-  for (const [name, go, view] of [["records list", () => w.sorigul.records(), "view-records"], ["calendar", () => { w.sorigul.records(); $("vw-cal").click(); }, "cal"], ["a record", () => w.sorigul.openRecord(R4), "view-rec"], ["word list", () => w.sorigul.vocab(), "view-vocab"]]) {
+  for (const [name, go, view] of [["records list", () => w.sorigul.records(), "view-records"], ["calendar", () => $("nav-cal").click(), "cal"], ["a record", () => w.sorigul.openRecord(R4), "view-rec"], ["word list", () => w.sorigul.vocab(), "view-vocab"]]) {
     await go(); await until(() => vis(view), 4000);
     $("nav-ask").click();
     check(name + ": opens there too", vis("ask-panel") && vis(view));
     $("askp-close").click();
     check(name + ": the close button closes it", !vis("ask-panel") && d.activeElement === $("nav-ask"));
   }
-  w.sorigul.records(); $("vw-list").click();
+  w.sorigul.records();
   $("nav-ask").click(); const dlg = $("dlg-people");
-  $("nav-people").click(); await sleep(50);
+  $("nav-settings").click(); $("nav-people").click(); await sleep(50);
+  check("the people list, opened from the settings", vis(dlg) && !vis("dlg-settings"));
   key("Escape");
   check("Escape closes a dialog before the panel", !vis(dlg) && vis("ask-panel"));
   $("rec-q").focus(); key("Escape"); check("Escape in another field is left to that field", vis("ask-panel"));
@@ -116,9 +117,9 @@ function makeRecord(rid, title, script, duration, extra) {
 
   // ================================================================ 화면을 옮겨도 남아 있고, 연 기록을 따라간다
   w.sorigul.home(); check("home: stays open", vis("ask-panel") && vis("view-home"));
-  w.sorigul.records(); await until(() => all("#rec-rows tr").length === 4, 4000);
-  check("records: stays open; the box above the list steps aside", vis("ask-panel") && d.querySelector(".app").classList.contains("asking") && w.getComputedStyle($("askall-box")).display === "none");
-  $("vw-cal").click(); check("calendar: stays open", vis("ask-panel") && vis("cal")); $("vw-list").click();
+  $("nav-records").click(); await until(() => all("#rec-rows tr").length === 4, 4000);
+  check("records: stays open beside the list", vis("ask-panel") && vis("rec-table") && d.querySelector(".app").classList.contains("asking"));
+  $("nav-cal").click(); check("calendar: stays open", vis("ask-panel") && vis("cal"));
   await w.sorigul.openRecord(R2);
   check("a record: stays open and the scope follows it", vis("ask-panel") && vis("view-rec") && chip() === "이 기록 · 바깥 회의", chip());
   check("nothing asked about it yet: an empty new conversation", $("askp-title").textContent === "새 대화" && items().length === 0 && vis("askp-empty"));
@@ -144,11 +145,11 @@ function makeRecord(rid, title, script, duration, extra) {
   // ================================================================ 이 기록에 묻고 이어서 묻기
   await until(() => !$("btn-askp").disabled, 8000);
   ask(" 견적서는  언제 보내나요? ");
-  check("one record: the same request as the ask tab, plus the conversation", await until(() => asked.length === 1, 2000) && asked[0][0] === "/api/ask" && asked[0][1].id === R1 && asked[0][1].q === "견적서는 언제 보내나요?" && asked[0][1].model === "gemma3:4b" &&
+  check("one record: the question, the record, the model and the conversation", await until(() => asked.length === 1, 2000) && asked[0][0] === "/api/ask" && asked[0][1].id === R1 && asked[0][1].q === "견적서는 언제 보내나요?" && asked[0][1].model === "gemma3:4b" &&
     asked[0][1].chat === "one1" && asked[0][1].after === "one1" && asked[0][1].pin === false, asked);
   check("progress with a stop button", await until(() => vis("askp-run") && vis("btn-askp-cancel") && $("askp-q").value === "", 5000));
   check("answered below the earlier one", await until(() => items().length === 2 && !d.querySelector("#askp-items .live"), 40000) && await idle() && /견적서는 금요일까지/.test(items()[1].textContent), items().map(x => x.textContent));
-  check("the ask tab of the record has it too", (await server("/api/record?id=" + R1)).asks.length === 2 && ($("tab-ask").click(), await until(() => all("#ask-list .askitem, #ask-list .askq").length > 0 && /견적서는 언제 보내나요/.test($("ask-list").textContent), 4000)));
+  check("kept with the record itself", (await server("/api/record?id=" + R1)).asks.map(a => a.q).join("|") === "예전에 이 기록에 물은 것|견적서는 언제 보내나요?");
   $("audio").currentTime = 0;
   const cite = items()[0].querySelector(".js-askall-cite");
   check("times in the answers are buttons", !!cite && cite.textContent === "02:30" && !!items()[1].querySelector(".js-askall-cite") && items().every(x => !/\[/.test(x.querySelector(".docview").textContent)), items().map(x => x.innerHTML).join().slice(0, 300));
@@ -214,7 +215,7 @@ function makeRecord(rid, title, script, duration, extra) {
   check("request: that person", await until(() => asked.length === 4, 2000) && asked[3][1].person === "p-sky" && !asked[3][1].ids && !asked[3][1].folder, asked[3]);
   check("answered from the records with that person", await until(() => items().length === 1 && !d.querySelector("#askp-items .live") && all(".js-askall-src", items()[0]).length > 0, 40000) && await idle() && all(".js-askall-src", items()[0]).length === 1 && /바깥 회의/.test(items()[0].textContent));
   menu("scope-none");
-  check("no record at all: says what it means", chip() === "기록 없이" && /기록을 읽지 않고/.test($("askp-note").textContent), $("askp-note").textContent);
+  check("no record at all: says what it means", chip() === "기록 없이" && /기록을 읽지 않고/.test(tipText(d, "askp-tip")), $("askp-tip").textContent);
 
   // ================================================================ 여러 대화
   $("askp-chats").click(); await until(() => rows().length === 4, 3000);
@@ -280,7 +281,7 @@ function makeRecord(rid, title, script, duration, extra) {
   backKey(); check("back: then the panel, the record stays", !vis("ask-panel") && vis("view-rec"));
   backKey(); check("back: then the list", vis("view-records"));
   backKey(); check("back: then home", vis("view-home"));
-  $("nav-make").click(); backKey(); check("back: closes the make menu", !vis("menu") && vis("view-home") && sent.length === 0, sent);
+  $("nav-make").click(); check("the 새 작업 panel is open", vis("make-panel")); backKey(); check("back: closes the 새 작업 panel", !vis("make-panel") && vis("view-home") && sent.length === 0, sent);
   backKey(); check("back on home: the app goes to the background", sent.join() === "App.minimizeApp", sent);
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));

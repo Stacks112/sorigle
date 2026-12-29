@@ -132,7 +132,8 @@ check "audio kept as <id>.m4a" "$(ls "$REC" | grep -c "^$RID\.m4a$")" "1"
 check "work dir empty" "$(ls "$WORK/Sorigul/runtime/work" | wc -l)" "0"
 C "$B/api/records" > "$TMPF/recs.json"
 check "records ignore _folders/_vocab/audio" "$(J 'len(d["records"])' < "$TMPF/recs.json")" "1"
-check "brief new keys" "$(J 'sorted(d["records"][0].keys())' < "$TMPF/recs.json")" '["created", "date", "duration", "filename", "folder", "has", "has_audio", "id", "preview", "star", "title"]'
+check "brief new keys" "$(J 'sorted(d["records"][0].keys())' < "$TMPF/recs.json")" '["created", "date", "duration", "filename", "folder", "has", "has_audio", "id", "preview", "star", "title", "words"]'
+check "brief words: a list, empty for a short script" "$(J 'd["records"][0]["words"]' < "$TMPF/recs.json")" '[]'
 check "brief values" "$(J '[d["records"][0]["folder"], d["records"][0]["star"], d["records"][0]["has_audio"], d["records"][0]["filename"]]' < "$TMPF/recs.json")" '["회사", false, true, "주간회의.M4A"]'
 check "brief preview clean" "$(J '(lambda p: "[" not in p and "\n" not in p and 0 < len(p) <= 90)(d["records"][0]["preview"])' < "$TMPF/recs.json")" "true"
 check "brief has docs" "$(J 'd["records"][0]["has"]' < "$TMPF/recs.json")" '{"summary": true, "minutes": true, "tasks": true}'

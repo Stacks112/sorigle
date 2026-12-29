@@ -1,5 +1,5 @@
 // 메뉴와 창을 간단하게 묶은 것의 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama):
-//   '새로 만들기' 메뉴와 기록 고르기, 받아쓰기 창과 녹음 설정의 '자세한 설정'(접기, 다른 점 한 줄, 기억하기), 묶은 내보내기 메뉴, 묶은 설정, 받아쓰는 화면.
+//   메뉴의 '새 작업' 판과 기록 고르기, 받아쓰기 창과 녹음 설정의 '자세한 설정'(접기, 다른 점 한 줄, 기억하기), 묶은 내보내기 메뉴, 묶은 설정, 받아쓰는 화면.
 //   예전에 있던 것이 하나도 빠지지 않았는지도 id 로 센다. 마이크는 흉내, 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_menus.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-menus)
 const { JSDOM, VirtualConsole } = require("jsdom");
@@ -89,23 +89,24 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
       quality: v => { const r = d.querySelector('input[name="quality"][value="' + v + '"]'); r.checked = true; r.dispatchEvent(new w.Event("change", { bubbles: true })); } };
   }
 
-  // ================================================================ 새로 만들기
+  // ================================================================ 새 작업
   let P = await open({ empty: true });
-  P.$("btn-make-new").click();
-  check("no records yet: what needs one is off, starting something new is not", ["make-file", "make-rec", "make-doc"].every(id => !P.$(id).disabled) && ["make-quiz", "make-slides", "make-trans", "make-ask"].every(id => P.$(id).disabled));
+  P.$("nav-make").click();
+  check("no records yet: what needs one is off, starting something new is not", ["make-file", "make-rec", "make-doc", "make-ask", "btn-import-rec"].every(id => !P.$(id).disabled) && ["make-quiz", "make-slides", "make-trans"].every(id => P.$(id).disabled));
   P.w.close();
   P = await open();
   let { w, d, $, vis, all, posts, confirms, key, set, quality } = P;
   const started = kind => posts.filter(u => u.pathname === "/api/ai/start" && u.searchParams.get("kinds") === kind);
   const idle = () => until(async () => { const s = await server("/api/state"); return !s.ai_job && !vis("ai-run"); }, 30000);
   const row = id => $("pick-rows").querySelector('li[data-id="' + id + '"]');
-  check("home: the menu button comes with the three cards", vis("btn-make-new") && ["card-file", "card-rec", "card-doc"].every(id => vis(id)) && $("btn-make-new").getAttribute("aria-haspopup") === "menu");
-  $("btn-make-new").focus(); $("btn-make-new").click();
-  check("the menu lists every job", all("#menu .mitem").map(b => b.textContent).join("|") === "녹음 파일 받아쓰기|지금 녹음하기|문서(PDF) 올리기|퀴즈 만들기|슬라이드 초안 만들기|번역하기|여러 기록에 묻기" && $("btn-make-new").getAttribute("aria-expanded") === "true" && d.activeElement === $("make-file"),
-    all("#menu .mitem").map(b => b.textContent));
-  key("ArrowDown"); check("arrow keys move in it", d.activeElement === $("make-rec"));
-  key("Escape"); check("Escape closes it and goes back to the button", !vis("menu") && d.activeElement === $("btn-make-new") && $("btn-make-new").getAttribute("aria-expanded") === "false");
-  const make = id => { w.sorigul.home(); $("btn-make-new").click(); $(id).click(); };
+  const TILES = ["make-rec", "make-file", "make-doc", "make-trans", "make-quiz", "make-slides", "make-ask", "btn-import-rec"];
+  check("home: two cards and the pills; the button for a new job is in the menu", ["nav-make", "card-file", "card-rec", "card-doc"].every(id => vis(id)) && !$("btn-make-new") && $("nav-make").getAttribute("aria-haspopup") === "dialog");
+  $("nav-make").focus(); $("nav-make").click();
+  check("the panel lists every job", vis("make-panel") && all("#make-panel .tile").map(b => b.textContent).join("|") === "녹음 받아쓰기|파일 받아쓰기|문서 분석|문서 번역|퀴즈 만들기|슬라이드 만들기|AI에 묻기|기록 가져오기" && all("#make-panel .tile").map(b => b.id).join() === TILES.join() && $("nav-make").getAttribute("aria-expanded") === "true" && d.activeElement === $("make-rec"),
+    all("#make-panel .tile").map(b => b.textContent));
+  key("ArrowRight"); check("arrow keys move in it", d.activeElement === $("make-file")); key("ArrowDown"); check("and down a row", d.activeElement === $("make-slides")); key("ArrowUp"); key("ArrowLeft");
+  key("Escape"); check("Escape closes it and goes back to the button", !vis("make-panel") && d.activeElement === $("nav-make") && $("nav-make").getAttribute("aria-expanded") === "false" && vis("view-home"));
+  const make = id => { w.sorigul.home(); $("nav-make").click(); $(id).click(); };
   make("make-file"); check("녹음 파일 받아쓰기: the usual dialog", vis("dlg-new")); $("new-close").click();
   make("make-doc"); check("문서 올리기: the usual dialog", vis("dlg-doc")); $("doc-cancel").click();
   make("make-rec"); check("지금 녹음하기: the recorder, recording", await until(() => vis("view-recorder") && !$("btn-rec-stop").disabled, 4000));
@@ -137,25 +138,27 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   await idle();
   // 여러 기록에 묻기
   make("make-ask");
+  check("AI에 묻기: the ask panel, over all records", vis("ask-panel") && !vis("make-panel") && $("askp-scope-text").textContent === "모든 기록" && vis("view-home"), $("askp-scope-text").textContent);
+  $("askp-scope").click(); $("scope-ids").click();
   check("여러 기록에 묻기: any number of records", vis("dlg-pick") && all("#pick-rows input").every(x => x.type === "checkbox"));
   [R1, DOC].forEach(id => row(id).querySelector("input").click()); $("pick-ok").click();
-  check("여러 기록에 묻기: the ask panel opens with them", vis("ask-panel") && $("askp-scope-text").textContent === "고른 기록 2개" && vis("view-home"), $("askp-scope-text").textContent);
+  check("여러 기록에 묻기: the panel is about them", vis("ask-panel") && $("askp-scope-text").textContent === "고른 기록 2개" && vis("view-home"), $("askp-scope-text").textContent);
   $("askp-close").click();
   make("make-quiz"); key("Escape"); check("Escape closes the chooser", !vis("dlg-pick"));
 
   // ================================================================ 새 받아쓰기 창: 자세한 설정
   const OLD_NEW = ["new-close", "btn-new-doc", "file", "new-title", "lang", "auto", "auto-form", "auto-lang", "new-folder", "use-vocab", "btn-go-vocab", "use-level", "btn-terms", "btn-new-style", "use-spk", "spk-count", "new-attend", "new-memo", "new-cancel", "btn-start"];
   w.sorigul.home(); $("card-file").click();
-  check("dialog: only file, language, speakers, folder and what to make", ["drop", "lang", "use-spk", "new-folder", "auto", "new-adv-btn"].every(vis) && ["quality", "auto-form", "auto-lang", "use-vocab", "use-level", "btn-terms", "btn-new-style", "new-attend", "new-memo"].every(id => !vis(id)));
+  check("dialog: only file, language, what to make, folder, speakers and word list", ["drop", "lang", "use-spk", "new-folder", "auto", "use-vocab", "new-adv-btn"].every(vis) && ["quality", "auto-form", "auto-lang", "use-level", "btn-terms", "btn-new-style", "new-attend", "new-memo"].every(id => !vis(id)));
   check("dialog: nothing that was there is gone", OLD_NEW.every(id => $("dlg-new").contains($(id))) && all('#dlg-new input[name="quality"]').length === 4 && all('#dlg-new input[name="quality"]:not([value="cloud"])').length === 3, OLD_NEW.filter(id => !$("dlg-new").contains($(id))));
   check("dialog: 'all as usual' next to the button", $("new-adv-btn").textContent === "자세한 설정" && $("new-adv-btn").getAttribute("aria-expanded") === "false" && $("new-adv-btn").getAttribute("aria-controls") === "new-adv" && $("new-adv-sum").textContent === "모두 기본 설정이에요.", $("new-adv-sum").textContent);
   $("new-adv-btn").click();
   check("dialog: one press unfolds the rest", $("new-adv-btn").getAttribute("aria-expanded") === "true" && ["quality", "use-vocab", "use-level", "btn-terms", "btn-new-style", "new-attend", "new-memo"].every(vis));
   quality("fast"); set("use-vocab", true); set("use-level", true); set("auto", "summary"); set("auto-form", "lecture"); set("auto-lang", "en"); $("new-memo").value = "화분 이야기"; $("new-memo").dispatchEvent(new w.Event("input", { bubbles: true }));
   const sum = $("new-adv-sum").textContent;
-  check("dialog: the line says what differs, in a few words", sum === "기본과 다른 설정: 정확도 빠르게 · 요약 틀 강의·세미나 · 글의 언어 English · 단어장 쓰기 · 작은 소리 키우기 · 메모 있음", sum);
+  check("dialog: the line says what differs, in a few words", sum === "기본과 다른 설정: 정확도 빠르게 · 요약 틀 강의·세미나 · 글의 언어 English · 작은 소리 키우기 · 메모 있음", sum);
   $("new-adv-btn").click(); check("dialog: folded again, the line stays", !vis("new-memo") && $("new-adv-sum").textContent === sum);
-  set("auto", "none"); check("dialog: what is not made is not mentioned", $("new-adv-sum").textContent === "기본과 다른 설정: 정확도 빠르게 · 단어장 쓰기 · 작은 소리 키우기 · 메모 있음", $("new-adv-sum").textContent);
+  set("auto", "none"); check("dialog: what is not made is not mentioned", $("new-adv-sum").textContent === "기본과 다른 설정: 정확도 빠르게 · 작은 소리 키우기 · 메모 있음", $("new-adv-sum").textContent);
   $("new-adv-btn").click(); $("new-close").click(); $("card-file").click();
   check("dialog: remembers that it was open", vis("new-memo") && $("new-adv-btn").getAttribute("aria-expanded") === "true");
   // 접힌 칸은 Tab 으로도 가지 않는다
@@ -186,7 +189,7 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
 
   // ================================================================ 녹음 설정: 같은 방식
   w.sorigul.home(); $("btn-home-rec-opts").click();
-  check("recording settings: folded the same way", vis("dlg-rec-opts") && ["ro-lang", "ro-spk", "ro-folder", "ro-auto", "ro-adv-btn"].every(vis) && ["ro-quality", "ro-vocab", "ro-level"].every(id => !vis(id)) && $("ro-adv-btn").getAttribute("aria-expanded") === "false");
+  check("recording settings: folded the same way", vis("dlg-rec-opts") && ["ro-lang", "ro-auto", "ro-folder", "ro-spk", "ro-vocab", "ro-adv-btn"].every(vis) && ["ro-quality", "ro-level"].every(id => !vis(id)) && $("ro-adv-btn").getAttribute("aria-expanded") === "false");
   check("recording settings: nothing is gone", ["ro-close", "ro-mic", "ro-lang", "ro-quality", "ro-spk", "ro-spk-count", "ro-folder", "ro-auto", "ro-form", "ro-doc-lang", "ro-vocab", "ro-level", "ro-follow", "ro-done"].every(id => $("dlg-rec-opts").contains($(id))));
   $("ro-adv-btn").click(); check("recording settings: unfolds", ["ro-quality", "ro-vocab", "ro-level"].every(vis));
   set("ro-quality", "fast"); check("recording settings: the same line", $("ro-adv-sum").textContent === "기본과 다른 설정: 정확도 빠르게", $("ro-adv-sum").textContent);
@@ -214,24 +217,24 @@ const QUIZ = { items: [{ q: "무엇을 주문하나요?", choices: ["초록 받�
   await w.sorigul.openRecord(DOC); $("btn-export").click(); subs()[2].click();
   check("export: a document has no captions", !$("btn-srt") && !!$("btn-folder")); key("Escape");
 
-  // ================================================================ 설정: 일곱 묶음
-  const GROUPS = { stt: "받아쓰기", ai: "AI", cloud: "클라우드 AI (선택)", people: "말한 사람", notify: "알림", data: "자료 관리", about: "화면·정보" };
-  const WHERE = { "speed-fast": "ai", "speed-full": "ai", "set-ai-title": "ai", "set-style": "ai", "btn-style-file": "ai", "style-file": "ai", "btn-style-clear": "ai", "btn-style-save": "ai", "cloud-link": "cloud", "cloud-key": "cloud", "btn-cloud-save": "cloud", "btn-cloud-clear": "cloud",
+  // ================================================================ 설정: 여덟 묶음
+  const GROUPS = { tools: "기능", stt: "받아쓰기", ai: "AI", cloud: "클라우드 AI (선택)", people: "말한 사람", notify: "알림", data: "자료 관리", about: "화면·정보" };
+  const WHERE = { "nav-vocab": "tools", "nav-people": "tools", "speed-fast": "ai", "speed-full": "ai", "set-ai-title": "ai", "set-style": "ai", "btn-style-file": "ai", "style-file": "ai", "btn-style-clear": "ai", "btn-style-save": "ai", "cloud-link": "cloud", "cloud-key": "cloud", "btn-cloud-save": "cloud", "btn-cloud-clear": "cloud",
     "btn-cloud-test": "cloud", "cloud-model": "cloud", "set-cloud-default": "cloud", "set-voice-match": "people", "btn-voices-clear": "people", "set-event-notify": "notify", "set-done-notify": "notify", "btn-open-folder": "data", "theme-light": "about", "theme-dark": "about", "ver": "about", "set-keep-audio": "" };
   $("nav-settings").focus(); $("nav-settings").click();
-  check("settings: a list of sections", all("#setnav button").map(b => b.textContent).join("|") === Object.values(GROUPS).join("|") && $("setnav").getAttribute("role") === "tablist" && $("settab-stt").getAttribute("aria-selected") === "true" && vis("setgrp-stt"));
+  check("settings: a list of sections", all("#setnav button").map(b => b.textContent).join("|") === Object.values(GROUPS).join("|") && $("setnav").getAttribute("role") === "tablist" && $("settab-tools").getAttribute("aria-selected") === "true" && vis("setgrp-tools"));
   check("settings: every control is still there, in one section", Object.keys(WHERE).every(id => { const g = $(id).closest(".setgrp-body"); return $("dlg-settings").contains($(id)) && g && (!WHERE[id] || g.id === "setgrp-" + WHERE[id]); }), Object.keys(WHERE).map(id => id + ":" + ($(id).closest(".setgrp-body") || {}).id));
   for (const k of Object.keys(GROUPS)) { $("settab-" + k).click(); check("settings: " + GROUPS[k] + " shows alone", all(".setgrp-body").filter(vis).map(e => e.id).join() === "setgrp-" + k && $("settab-" + k).getAttribute("aria-selected") === "true" && all("#setgrp-" + k + " input, #setgrp-" + k + " button, #setgrp-" + k + " p").length > 0); }
   check("settings: the version is under 화면·정보", vis("ver") && /1\.7\.0/.test($("ver").textContent), $("ver").textContent);
-  $("settab-about").focus(); key("ArrowDown"); check("settings: arrow keys go round the sections", d.activeElement === $("settab-stt") && vis("setgrp-stt")); key("ArrowUp"); check("settings: and back", d.activeElement === $("settab-about"));
+  $("settab-about").focus(); key("ArrowDown"); check("settings: arrow keys go round the sections", d.activeElement === $("settab-tools") && vis("setgrp-tools")); key("ArrowUp"); check("settings: and back", d.activeElement === $("settab-about"));
   key("Escape"); check("settings: Escape closes, focus on the menu", !vis("dlg-settings") && d.activeElement === $("nav-settings"));
-  $("nav-settings").click(); check("settings: opens on the first section", vis("setgrp-stt")); $("set-done").click();
+  $("nav-settings").click(); check("settings: opens on the first section", vis("setgrp-tools")); $("set-done").click();
   const kept = P.keep(); w.close();
 
   // ================================================================ 다시 열었을 때, 휴대폰
   P = await open({ keep: Object.assign(kept, { "sorigul.folds": JSON.stringify({ "new-adv": true }) }), phone: true }); ({ w, d, $, vis, all, posts, confirms, key, set, quality } = P);
   $("nav-make").focus(); $("nav-make").click();
-  check("phone: + in the bar opens the same menu", vis("menu") && all("#menu .mitem").length === 7 && $("nav-make").getAttribute("aria-expanded") === "true" && $("nav-make").textContent.trim() === "새로 만들기");
+  check("phone: + in the bar opens the same panel", vis("make-panel") && all("#make-panel .tile").length === 8 && $("nav-make").getAttribute("aria-expanded") === "true" && $("nav-make").textContent.trim() === "새 작업");
   $("make-file").click(); check("the fold is remembered in a new window, each dialog its own", vis("dlg-new") && vis("new-memo")); $("new-close").click();
   $("btn-home-rec-opts").click(); check("the other dialog stays folded", !vis("ro-quality")); $("ro-close").click();
   $("nav-settings").click();

@@ -2,7 +2,7 @@
 // 직접 고친 제목, ⋯ 메뉴의 'AI로 제목 짓기'. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_title.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-title)
 const { JSDOM, VirtualConsole } = require("jsdom");
-const { answerSure } = require("./kit.js");
+const { answerSure, openInfo, tipText } = require("./kit.js");
 const fs = require("fs");
 const net = require("net");
 const { spawn } = require("child_process");
@@ -78,7 +78,7 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
 
   // 새 받아쓰기 창과 설정
   w.sorigul.openNew(null); $("new-adv-btn").click();      // 메모는 ‘자세한 설정’ 안에 있다
-  check("new dialog: a line says the memo is used", vis("new-memo-hint") && /요약, 회의록, 할 일을 만들 때 반영돼요/.test($("new-memo-hint").textContent) && $("new-memo").getAttribute("aria-describedby") === "new-memo-hint");
+  check("new dialog: a line says the memo is used", /요약, 회의록, 할 일을 만들 때 반영돼요/.test(tipText(d, "new-memo-hint")) && $("new-memo").getAttribute("aria-describedby") === "new-memo-hint");
   d.querySelector("#dlg-new .dlg-head button").click();
   w.sorigul.openSettings(); $("settab-ai").click();
   await sleep(300);
@@ -93,30 +93,32 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
   // 첫 요약
   await w.sorigul.openRecord(RID);
   check("AI ready", await until(() => vis("ai-ready"), 15000));
-  check("before a summary: no note", $("rec-title").value === "화분 회의" && !vis("title-note"));
+  const info = () => openInfo(d), dot = () => $("btn-rec-more").classList.contains("on");
+  info(); check("before a summary: no note, no dot on the ⋯ button", $("rec-title").value === "화분 회의" && vis("rec-date") && !vis("title-note") && !dot());
   $("btn-rec-more").click();
   check("menu item is there but disabled without a summary", vis("menu") && $("btn-ai-title") && $("btn-ai-title").disabled && $("btn-ai-title").textContent === "AI로 제목 짓기");
   $("btn-rec-more").click();
   $("tab-memo").click();
-  check("memo panel: a line says it is used and how to refresh", vis("memo-hint") && /요약, 회의록, 할 일을 만들 때 반영돼요. 메모를 고친 뒤 다시 만들면/.test($("memo-hint").textContent));
+  check("memo panel: a line says it is used and how to refresh", /적는 대로 자동으로 저장돼요.*요약, 회의록, 할 일을 만들 때 반영돼요. 메모를 고친 뒤 다시 만들면/.test(tipText(d, "memo-hint")));
   input("memo", "이서연 이름 확인");
   $("tab-summary").click();
   $("btn-make").click();       // 저장을 기다리지 않고 바로 누른다
   check("title changes after the first summary", await until(() => $("rec-title").value === AI_TITLE, 15000), $("rec-title").value);
-  check("note with the way back", vis("title-note") && /AI가 지은 제목이에요/.test($("title-note").textContent) && $("btn-title-undo").textContent === "원래 제목으로" && $("btn-title-undo").title === "화분 회의");
+  check("a dot on the ⋯ button", dot() && /살펴볼 것/.test($("btn-rec-more").getAttribute("aria-label")));
+  info(); check("note with the way back", vis("title-note") && /AI가 지은 제목이에요/.test($("title-note").textContent) && $("btn-title-undo").textContent === "원래 제목으로" && $("btn-title-undo").title === "화분 회의");
   check("summary shown, window title follows", /견적/.test($("doc-view").textContent) && d.title === AI_TITLE + " · 소리글");
   check("no odd status text while naming", statuses.length > 0 && !statuses.some(t => /undefined|\/1\)/.test(t)), statuses);
   const chats = (await (await fetch("http://127.0.0.1:" + OPORT + "/__log")).json()).filter(x => x.chat);
   check("the memo typed just before pressing was sent", chats[0].memo === "이서연 이름 확인", chats.map(x => x.memo));
   $("btn-title-undo").click();
-  check("undo: the old title is back, note gone", await until(() => $("rec-title").value === "화분 회의", 3000) && !vis("title-note") && d.title === "화분 회의 · 소리글");
+  check("undo: the old title is back, note gone", await until(() => $("rec-title").value === "화분 회의", 3000) && !vis("title-note") && !dot() && d.title === "화분 회의 · 소리글");
   check("undo: saved on the server", (await server("/api/record?id=" + RID)).title === "화분 회의");
 
   // 메뉴에서 직접 짓기
   $("btn-rec-more").click();
   check("menu item enabled with a summary", !$("btn-ai-title").disabled);
   $("btn-ai-title").click();
-  check("named again by hand", await until(() => $("rec-title").value === AI_TITLE && vis("title-note"), 10000));
+  check("named again by hand", await until(() => $("rec-title").value === AI_TITLE && dot() && info() && vis("title-note"), 10000));
   check("toast says so", await until(() => /제목을 새로 지었어요/.test($("toast").textContent), 2000), $("toast").textContent);
   input("rec-title", "내가 고친 제목");
   check("typing in the title hides the note at once", !vis("title-note"));
@@ -152,7 +154,7 @@ const AI_TITLE = "견적서 발송과 회의실 예약";      // stub/fake_ollam
   $("tab-summary").click();
   await until(() => vis("ai-ready"), 8000);
   $("btn-make").click();
-  check("document: named after its first summary", await until(() => $("rec-title").value === AI_TITLE && vis("title-note"), 15000));
+  check("document: named after its first summary", await until(() => $("rec-title").value === AI_TITLE && dot() && info() && vis("title-note"), 15000));
 
   check("no page errors", errors.length === 0, errors);
   console.log("RESULT: " + pass + " passed, " + fail + " failed");

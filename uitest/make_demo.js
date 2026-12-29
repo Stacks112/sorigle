@@ -111,15 +111,16 @@ const DATA = {
   folders: ["회사", "개인"],
   words: ["김민지", "박준호", "이서연", "한빛물산", "소리글", "3분기 로드맵"],
   records: [
-    { id: "20261209-140212-a1b2c3", title: "3분기 신제품 출시 회의", ago: 3, hour: 14, duration: 724, folder: "회사", star: true, has: [1, 1, 1], audio: true, filename: "3분기 신제품 출시 회의.m4a", people: "김민지, 박준호, 이서연" },
+    { id: "20261209-140212-a1b2c3", title: "3분기 신제품 출시 회의", ago: 3, hour: 14, duration: 724, folder: "회사", star: true, has: [1, 1, 1], audio: true, filename: "3분기 신제품 출시 회의.m4a", people: "김민지, 박준호, 이서연",
+      kw: ["출시", "시험", "요금제", "가입", "알림", "B안"] },      // 기록 화면의 자주 나온 낱말과 같게 (check_demo.js 가 견준다)
     { id: "20261205-103011-d4e5f6", title: "고객사 미팅 - 한빛물산", ago: 7, hour: 10, duration: 2290, folder: "회사", star: false, has: [1, 0, 0], audio: true, filename: "한빛물산 미팅.m4a",
-      preview: "오늘 시간 내 주셔서 감사합니다. 지난번에 말씀드린 묶음 가격 건으로 몇 가지 여쭤보려고 왔어요." },
+      preview: "오늘 시간 내 주셔서 감사합니다. 지난번에 말씀드린 묶음 가격 건으로 몇 가지 여쭤보려고 왔어요.", kw: ["묶음", "가격", "견적서", "도입", "교육", "일정"] },
     { id: "20261202-093045-0a1b2c", title: "주간 팀 회의", ago: 10, hour: 9, duration: 1512, folder: "회사", star: false, has: [1, 1, 0], audio: false, filename: "주간회의_1202.mp3",
-      preview: "이번 주 공유할 거 각자 짧게 말해 주세요. 저부터 하면, 고객 문의가 지난주보다 조금 늘었어요." },
+      preview: "이번 주 공유할 거 각자 짧게 말해 주세요. 저부터 하면, 고객 문의가 지난주보다 조금 늘었어요.", kw: ["문의", "배포", "화면", "고객", "디자인"] },
     { id: "20261128-161520-3d4e5f", title: "치과 상담 녹음", ago: 14, hour: 16, duration: 371, folder: "개인", star: false, has: [0, 0, 0], audio: true, filename: "치과 상담.m4a",
-      preview: "오른쪽 아래 어금니는 지금 바로 치료하지 않아도 되고, 석 달 뒤에 다시 사진 찍어 보면 돼요." },
+      preview: "오른쪽 아래 어금니는 지금 바로 치료하지 않아도 되고, 석 달 뒤에 다시 사진 찍어 보면 돼요.", kw: ["어금니", "사진", "치료"] },
     { id: "20261121-201033-6a7b8c", title: "면접 연습", ago: 21, hour: 20, duration: 1034, folder: "", star: true, has: [1, 0, 0], audio: true, filename: "면접연습.webm",
-      preview: "자기소개 한번 해 볼게요. 저는 5년 동안 작은 회사에서 기획 일을 해 왔고, 사용자 이야기를 듣는 걸 좋아해요." },
+      preview: "자기소개 한번 해 볼게요. 저는 5년 동안 작은 회사에서 기획 일을 해 왔고, 사용자 이야기를 듣는 걸 좋아해요.", kw: ["기획", "사용자", "경험", "서비스"] },
     { id: "20261114-190000-9d0e1f", title: "강의 - 데이터 분석 기초 3강", ago: 28, hour: 19, duration: 4335, folder: "", star: false, has: [0, 0, 0], audio: false, filename: "데이터분석 3강.mp4",
       preview: "지난 시간에는 평균과 중앙값을 봤고요, 오늘은 표를 묶어서 보는 방법을 해 볼게요." }
   ]
@@ -157,7 +158,7 @@ const MOCK = `
     KINDS.forEach(function (k, i) { docs[k] = { text: r.has[i] ? (main ? D[k] : "## 한눈에 보기\\n데모용 " + ["요약", "회의록", "할 일"][i] + "이에요. [00:00]\\n") : "" }; });
     if (!main && r.has[2]) docs.tasks = { text: "김민지 | 데모 할 일 | - | [00:00]" };
     return { id: r.id, title: r.title, filename: r.filename, created: c.getTime() / 1000, date: c.toISOString().slice(0, 10),
-             people: r.people || "", duration: r.duration, script: script, docs: docs, has_segments: true,
+             people: r.people || "", kw: r.kw || [], duration: r.duration, script: script, docs: docs, has_segments: true,
              folder: r.folder, star: r.star, memo: main ? D.memo : "", has_audio: r.audio, lang: "ko", quality: "accurate", prev: null,
              speakers: main ? D.speakers.length : 0, speaker_names: main ? D.speakers.map(function (s) { return { n: s.n, name: s.name }; }) : [],
              marks: main ? (D.script.match(/^\\[[0-9:]+\\]/mg) || []).slice(1, 3).map(function (x) { return x.slice(1, -1).split(":").reduce(function (a, b) { return a * 60 + Number(b); }, 0); }) : [] };
@@ -165,7 +166,7 @@ const MOCK = `
   function brief(r) {
     return { id: r.id, title: r.title, created: r.created, date: r.date, duration: r.duration,
              has: { summary: !!r.docs.summary.text, minutes: !!r.docs.minutes.text, tasks: !!r.docs.tasks.text },
-             folder: r.folder, star: r.star, has_audio: r.has_audio, filename: r.filename,
+             folder: r.folder, star: r.star, has_audio: r.has_audio, filename: r.filename, words: r.kw,
              preview: r.script.replace(/\\[[0-9:]+\\]\\s?/g, "").replace(/\\s+/g, " ").trim().slice(0, 90) };
   }
   var people = [{ id: "p1", name: "김민지", org: "마케팅", email: "minji@demo.invalid", note: "", used: 2 }, { id: "p2", name: "박준호", org: "개발", email: "", note: "", used: 1 }], trash = [];
