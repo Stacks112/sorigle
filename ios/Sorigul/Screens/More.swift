@@ -1,0 +1,476 @@
+import SwiftUI
+import UserNotifications
+
+struct MoreTab: View {
+    @Environment(Stage.self) private var stage
+    @Environment(Nav.self) private var nav
+    @Environment(Prefs.self) private var prefs
+    @Environment(Library.self) private var library
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("더보기").face(24, .bold).padding(.horizontal, 16).frame(height: 56)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Button { nav.go(.space) } label: {
+                        HStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 0) {
+                                HStack(spacing: 8) { Text(prefs.space).face(20, .semibold).lineLimit(1); Text(AI.place == .none ? "AI 키 없음" : AI.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: 0x1B6B43)).padding(.horizontal, 7).frame(height: 20).background(Color(hex: 0xD9F2E4), in: .capsule) }.frame(height: 28)
+                                Text("보드 \(library.boards.count)개 · 폴더 \(library.folders.count + 1)개").face(14).frame(height: 20).padding(.top, 4)
+                                HStack(spacing: 4) { Image(systemName: "iphone.gen3").font(.system(size: 11)).frame(width: 16); Text("기록은 이 기기 안에만 있어요") }.face(13, .regular, Look.sub).frame(height: 18).padding(.top, 8)
+                            }
+                            Spacer(); Image(systemName: "chevron.right").face(13, .medium, Look.sub).frame(width: 24)
+                        }
+                        .padding(16).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
+                    }
+                    .buttonStyle(Pressed())
+                    Group20(title: "AI") {
+                        LinkRow(icon: "sparkles", title: "AI 키와 모델", value: AI.place == .none ? "넣지 않음" : AI.name) { nav.go(.ai) }
+                        LinkRow(icon: "gift", title: "앱 알려 주기", last: true) { nav.go(.spread) }
+                    }
+                    Group20(title: "스페이스") { LinkRow(icon: "gearshape", title: "일반", last: true) { nav.go(.space) } }
+                    Group20(title: "앱 설정") {
+                        LinkRow(icon: "circle.lefthalf.filled", title: "테마", value: prefs.theme.name) { stage.sheet { ThemeSheet() } }
+                        LinkRow(icon: "bell", title: "알림") { nav.go(.noticeSetup) }
+                        LinkRow(icon: "globe", title: "언어", value: "한국어") { stage.dialog { AskBox(title: "서비스 언어 설정", message: "앱의 언어는 기기 설정을 따라요", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
+                        LinkRow(icon: "square.grid.2x2", title: "기능") { nav.go(.features) }
+                        LinkRow(icon: "link", title: "연결", last: true) { nav.go(.links) }
+                    }
+                    Group20(title: "데이터 및 정보") {
+                        LinkRow(icon: "lock", title: "개인 정보 보호") { nav.go(.privacy) }
+                        LinkRow(icon: "antenna.radiowaves.left.and.right", title: "모바일 네트워크", value: prefs.cellular ? "켬" : "끔") { nav.go(.network) }
+                        LinkRow(icon: "internaldrive", title: "저장 공간", last: true) { nav.go(.storage) }
+                    }
+                    Group20(title: "도움") {
+                        LinkRow(icon: "megaphone", title: "공지사항") { nav.go(.notices) }
+                        LinkRow(icon: "book", title: "사용 가이드") { nav.go(.guide) }
+                        LinkRow(icon: "questionmark.bubble", title: "의견 보내기") { UIApplication.shared.open(URL(string: "https://github.com/Stacks112/sorigle/issues")!) }
+                        LinkRow(icon: "info.circle", title: "서비스 정보", last: true) { nav.go(.about) }
+                    }
+                }
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
+            }
+            .scrollIndicators(.hidden)
+        }
+        .background(Look.ground.ignoresSafeArea())
+    }
+}
+
+private struct ThemeSheet: View {
+    @Environment(Prefs.self) private var prefs
+    @Environment(Stage.self) private var stage
+    var body: some View {
+        VStack(spacing: 0) { ForEach(Prefs.Theme.allCases, id: \.self) { t in SheetRow(icon: t.icon, title: t.name, mark: t == prefs.theme ? "checkmark" : nil) { stage.close { prefs.theme = t } } } }.padding(.top, 8).padding(.bottom, 24)
+    }
+}
+
+/// 설정 안쪽 화면의 틀: 묶음 바탕에 카드들
+struct Settings<Content: View>: View {
+    let title: String
+    var left = false
+    @ViewBuilder var content: Content
+    var body: some View {
+        VStack(spacing: 0) {
+            Header(title, center: !left)
+            ScrollView { VStack(alignment: .leading, spacing: 24) { content }.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 60) }.scrollDismissesKeyboard(.interactively)
+        }
+        .background(Look.ground.ignoresSafeArea())
+    }
+}
+
+private struct CardSwitch: View {
+    let title: String
+    var detail: String?
+    var last = true
+    @Binding var on: Bool
+    var body: some View {
+        SwitchRow(title: title, detail: detail, height: detail == nil ? 56 : 74, side: 16, on: $on).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
+    }
+}
+
+// MARK: 알림
+@MainActor enum Bell {
+    static func allowed() async -> Bool { await UNUserNotificationCenter.current().notificationSettings().authorizationStatus == .authorized }
+    static func ask(_ stage: Stage) async -> Bool {
+        let c = UNUserNotificationCenter.current()
+        if (try? await c.requestAuthorization(options: [.alert, .sound, .badge])) == true { return true }
+        stage.dialog { AskBox(title: "알림이 꺼져 있어요", message: "기기 설정에서 소리글의 알림을 켜 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) } }
+        return false
+    }
+    /// 수업 시작 1분 전에 해마다가 아니라 주마다 울리게 다시 건다.
+    static func lessons(_ list: [Lesson], on: Bool) {
+        let c = UNUserNotificationCenter.current()
+        Task {
+            let old = await c.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("lesson-") }
+            c.removePendingNotificationRequests(withIdentifiers: old)
+            guard on else { return }
+            for l in list where l.remind {
+                for (i, s) in l.slots.enumerated() {
+                    let m = (s.day * 1440 + s.start - 1 + 10080) % 10080
+                    var d = DateComponents(); d.weekday = (m / 1440 + 1) % 7 + 1; d.hour = m % 1440 / 60; d.minute = m % 60
+                    let n = UNMutableNotificationContent(); n.title = l.name; n.body = "1분 뒤에 수업이 시작돼요" + (l.room.isEmpty ? "" : " · " + l.room); n.sound = .default
+                    try? await c.add(UNNotificationRequest(identifier: "lesson-\(l.id)-\(i)", content: n, trigger: UNCalendarNotificationTrigger(dateMatching: d, repeats: true)))
+                }
+            }
+        }
+    }
+}
+
+struct Notices: View {
+    @Environment(Nav.self) private var nav
+    @Environment(Stage.self) private var stage
+    @Environment(Library.self) private var library
+    @State private var allowed = true
+    var body: some View {
+        let done = library.alive.filter { $0.progress == nil && !$0.segments.isEmpty }.sorted { $0.updated > $1.updated }.prefix(30)
+        VStack(spacing: 0) {
+            Header(title: "알림") { IconButton("gearshape", "알림 설정") { nav.go(.noticeSetup) } }
+            ScrollView {
+                VStack(spacing: 0) {
+                    if !allowed {
+                        HStack(spacing: 12) { Image(systemName: "bell.slash").face(20, .regular, Look.sub); VStack(alignment: .leading, spacing: 4) { Text("기기 알림이 꺼져 있어요").face(15, .medium); Text("켜 두면 받아쓰기가 끝났을 때 알려 드려요").face(13, .regular, Look.sub) }; Spacer(); PillButton(title: "켜기", tone: .main, height: 32, wide: false) { Task { allowed = await Bell.ask(stage) } } }
+                            .padding(16).background(Look.well, in: .rect(cornerRadius: 16)).padding(16)
+                    }
+                    if done.isEmpty { Text("아직 알림이 없어요").face(14, .regular, Look.sub).padding(.top, 120) }
+                    ForEach(done) { r in
+                        Button { nav.go(r.route) } label: {
+                            HStack(alignment: .top, spacing: 12) { Image(systemName: "checkmark.circle.fill").face(20, .regular, Look.green); VStack(alignment: .leading, spacing: 5) { Text(["quiz": "퀴즈가 준비됐어요", "slides": "슬라이드가 준비됐어요", "trans": "번역이 끝났어요", "pdf": "PDF를 읽었어요"][r.kind.rawValue] ?? "받아쓰기가 끝났어요").face(15, .bold); Text(r.title).face(13, .regular, Look.sub).lineLimit(1); Text(dayText(r.updated)).face(12, .regular, Look.faint) }; Spacer() }
+                                .padding(.horizontal, 20).padding(.vertical, 14).contentShape(.rect)
+                        }
+                        .buttonStyle(RowPressed())
+                    }
+                }
+                .padding(.bottom, 40)
+            }
+        }
+        .background(Look.page.ignoresSafeArea()).task { allowed = await Bell.allowed() }
+    }
+}
+
+struct NoticeSetup: View {
+    @Environment(Stage.self) private var stage
+    @Environment(Prefs.self) private var prefs
+    @Environment(Library.self) private var library
+    @State private var allowed = true
+    var body: some View {
+        @Bindable var prefs = prefs
+        Settings(title: "알림") {
+            if !allowed {
+                VStack(alignment: .leading, spacing: 14) { Text("기기 알림이 꺼져 있어요").face(16, .semibold); Text("알림을 받으려면 기기의 알림을 켜 주세요").face(13, .regular, Look.sub); PillButton(title: "기기 알림 켜기", height: 44) { Task { allowed = await Bell.ask(stage) } } }.padding(16).background(Look.card, in: .rect(cornerRadius: 20))
+            }
+            Group20(title: "기능 알림") { CardSwitch(title: "앱 푸시", detail: "받아쓰기, 요약, 퀴즈, 슬라이드, 번역이 끝나면 알려 드려요", on: bind(\.notify)) }
+            Group20(title: "시간표 알림") { CardSwitch(title: "앱 푸시", detail: "수업 1분 전에 알려 드려요", on: Binding { prefs.notifyLesson } set: { on in turn(on, \.notifyLesson) { Bell.lessons(library.lessons, on: $0) } }) }
+        }
+        .task { allowed = await Bell.allowed() }
+    }
+    private func bind(_ k: ReferenceWritableKeyPath<Prefs, Bool>) -> Binding<Bool> { Binding { prefs[keyPath: k] } set: { turn($0, k) { _ in } } }
+    private func turn(_ on: Bool, _ k: ReferenceWritableKeyPath<Prefs, Bool>, _ then: @escaping (Bool) -> Void) {
+        prefs[keyPath: k] = on; then(on)
+        if on { Task { allowed = await Bell.ask(stage); if !allowed { prefs[keyPath: k] = false; then(false) } } }
+    }
+}
+
+// MARK: 기능
+struct Features: View {
+    @Environment(Nav.self) private var nav
+    var body: some View {
+        Settings(title: "기능") {
+            Group20(title: "일정 관리") { LinkRow(icon: "alarm", title: "시간표") { nav.go(.lessons) }; LinkRow(icon: "calendar", title: "캘린더", last: true) { nav.go(.calendar) } }
+            Group20(title: "이용 설정") { LinkRow(icon: "character.book.closed", title: "단어장") { nav.go(.words) }; LinkRow(icon: "textformat", title: "보드 이름 자동 생성") { nav.go(.autoName) }; LinkRow(icon: "person.2", title: "참석자 관리", last: true) { nav.go(.persons) } }
+        }
+    }
+}
+
+struct Words: View {
+    @Environment(Library.self) private var library
+    @Environment(Stage.self) private var stage
+    @State private var text = ""
+    @FocusState private var typing: Bool
+    var body: some View {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        VStack(spacing: 0) {
+            Header("단어장")
+            ScrollView { VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("단어 등록").face(15, .medium).frame(height: 22)
+                    Text("사람 이름, 회사 이름, 전문 용어를 넣으면 더 정확하게 알아들어요").face(12, .regular, Look.faint).frame(height: 18).padding(.top, 5)
+                    HStack(spacing: 16) {
+                        TextField("", text: $text, prompt: Text("단어를 입력해 주세요").foregroundStyle(Look.faint)).face(17).focused($typing).submitLabel(.done).onSubmit { add(clean) }.frame(height: 44).overlay(alignment: .bottom) { Rectangle().fill(typing ? Look.blue : Look.faint).frame(height: 1) }
+                            .onChange(of: text) { if text.count > 30 { text = String(text.prefix(30)) } }
+                        PillButton(title: "등록", height: 44, wide: false, on: !clean.isEmpty) { add(clean) }
+                    }
+                    .padding(.top, 11)
+                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], fill: Look.well, tint: Look.ink, gap: 3.7, pad: 12).padding(.top, 14)
+                }
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                Rectangle().fill(Look.ground).frame(height: 10)
+                HStack(spacing: 5) { Text("등록된 단어").face(15, .medium); (Text("(") + Text("\(library.words.count)").foregroundStyle(Look.blueText) + Text("/50)")).face(15, .medium); Spacer() }.frame(height: 22).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 16)
+                if library.words.isEmpty { VStack(spacing: 4) { Text("등록된 단어가 없어요").face(16, .medium).frame(height: 24); Text("자주 쓰는 낱말을 넣어 두고\n더 정확하게 받아써 보세요").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3) }.padding(.top, 132) }
+                ForEach(library.words, id: \.self) { w in HStack { Text(w).face(15); Spacer(); IconButton("xmark", "\(w) 지우기", size: 13, color: Look.sub) { library.words.removeAll { $0 == w } } }.padding(.leading, 16).frame(height: 48) }
+            } }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .background(Look.page.ignoresSafeArea())
+    }
+    private func add(_ raw: String) {
+        var n = 0
+        for w in raw.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !w.isEmpty && !library.words.contains(w) {
+            guard library.words.count < Library.maxWords else { stage.say("단어는 50개까지 넣을 수 있어요"); break }
+            library.words.insert(w, at: 0); n += 1
+        }
+        if n == 0, !raw.isEmpty, library.words.count < Library.maxWords { stage.say("이미 등록된 단어예요") }
+        text = ""
+    }
+}
+
+struct AutoName: View {
+    @Environment(Prefs.self) private var prefs
+    var body: some View {
+        @Bindable var prefs = prefs
+        Settings(title: "보드 이름 자동 생성") {
+            Notes(lines: ["받아쓰기가 끝나면 내용에 맞는 이름을 지어 줘요.", "직접 지은 이름은 바꾸지 않아요.", "켜기 전에 만든 보드에는 쓰이지 않아요.", "AI 키를 넣었거나 이 기기의 AI를 쓸 수 있을 때 돼요."])
+            Group20 { CardSwitch(title: "보드 이름 자동 생성", last: false, on: $prefs.autoTitle); CardSwitch(title: "받아쓴 뒤 자동으로 요약", on: $prefs.autoSummary) }
+        }
+    }
+}
+
+struct Persons: View {
+    @Environment(Library.self) private var library
+    @Environment(Nav.self) private var nav
+    @State private var find = false
+    @State private var text = ""
+    @FocusState private var typing: Bool
+    var body: some View {
+        let list = library.people.filter { text.isEmpty || ($0.name + $0.org).localizedCaseInsensitiveContains(text) }.sorted { ($0.me ? 0 : 1, $0.name) < ($1.me ? 0 : 1, $1.name) }
+        VStack(spacing: 0) {
+            Header(title: "참석자 관리") { IconButton("plus", "참석자 추가") { nav.go(.person(nil)) } }
+            if find { HStack(spacing: 10) { Image(systemName: "magnifyingglass").face(16, .regular, Look.sub); TextField("", text: $text, prompt: Text("이름으로 찾기").foregroundStyle(Look.faint)).face(15).focused($typing); Button("취소") { find = false; text = "" }.font(.system(size: 14)).foregroundStyle(Look.sub) }.padding(.horizontal, 16).frame(height: 48).background(Look.card, in: .rect(cornerRadius: 12)).padding(.horizontal, 16).padding(.bottom, 8) }
+            if library.people.isEmpty { Empty(icon: "person.2.fill", title: "등록된 참석자가 없어요", detail: "자주 만나는 사람을 넣어 두면\n이름을 빨리 바꿀 수 있어요", button: "참석자 추가", plus: true) { nav.go(.person(nil)) } }
+            else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("참석자 \(library.people.count)명").face(14, .regular, Look.sub).padding(.leading, 16)
+                        ForEach(list) { p in
+                            Button { nav.go(.person(p)) } label: {
+                                HStack(spacing: 12) { Image(systemName: "waveform").face(12, .regular, Look.blueText).frame(width: 24, height: 24).background(Look.mark, in: .circle); Text(p.name).face(16, .medium); if p.me { Text("나").face(11, .medium, Look.sub).padding(.horizontal, 7).frame(height: 20).background(Look.note, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Image(systemName: "chevron.right").face(13, .medium, Look.sub) }
+                                    .padding(.horizontal, 16).frame(height: 72).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
+                            }
+                            .buttonStyle(Pressed())
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 100)
+                }
+            }
+        }
+        .overlay(alignment: .bottomTrailing) { if !library.people.isEmpty, !find { Button { find = true; typing = true } label: { Image(systemName: "magnifyingglass").face(20).frame(width: 56, height: 56).background(Look.card, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).padding(20).accessibilityLabel("찾기") } }
+        .background(Look.ground.ignoresSafeArea())
+    }
+}
+
+struct PersonEdit: View {
+    let old: Person?
+    @Environment(Library.self) private var library
+    @Environment(Nav.self) private var nav
+    @Environment(Stage.self) private var stage
+    @State private var p = Person()
+    var body: some View {
+        let ready = !p.name.trimmingCharacters(in: .whitespaces).isEmpty
+        VStack(spacing: 0) {
+            Header(title: old == nil ? "참석자 추가" : "참석자 정보") { if let old { IconButton("trash", "삭제") { stage.dialog { AskBox(title: "참석자를 삭제할까요?", message: "이미 받아쓴 글의 이름은 그대로 남아요.", yes: "삭제", tone: .red) { library.people.removeAll { $0.id == old.id }; nav.back() } } } } }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Group20 { field("이름", "이름을 입력해 주세요", $p.name, 60) }
+                    Group20(title: "선택 정보") { field("소속", "소속을 입력해 주세요", $p.org, 60); Divide(side: 16); field("직급", "직급을 입력해 주세요", $p.rank, 30); Divide(side: 16); field("직무", "직무를 입력해 주세요", $p.job, 60); Divide(side: 16); field("이메일", "이메일을 입력해 주세요", $p.email, 100, .emailAddress); Divide(side: 16); field("연락처", "연락처를 입력해 주세요", $p.phone, 30, .phonePad) }
+                    Group20 { CardSwitch(title: "나로 표시", detail: "소리챗에서 ‘내가 한 말’을 찾을 때 써요", on: $p.me) }
+                }
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 40)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            PillButton(title: old == nil ? "추가하기" : "저장하기", on: ready && p != old) {
+                p.name = p.name.trimmingCharacters(in: .whitespaces)
+                if p.me { for i in library.people.indices { library.people[i].me = false } }
+                if let i = library.people.firstIndex(where: { $0.id == p.id }) { library.people[i] = p } else { library.people.append(p) }
+                nav.back(); stage.say(old == nil ? "참석자를 추가했어요" : "저장했어요")
+            }
+            .foot()
+        }
+        .background(Look.ground.ignoresSafeArea()).onAppear { if let old { p = old } }
+    }
+    private func field(_ t: String, _ hint: String, _ v: Binding<String>, _ limit: Int, _ kind: UIKeyboardType = .default) -> some View {
+        HStack { Text(t).face(16, .regular, Look.sub); TextField("", text: Binding { v.wrappedValue } set: { v.wrappedValue = String($0.prefix(limit)) }, prompt: Text(hint).foregroundStyle(Look.faint)).face(16).multilineTextAlignment(.trailing).keyboardType(kind).textInputAutocapitalization(.never).accessibilityLabel(t) }.padding(.horizontal, 20).frame(height: 48.3)
+    }
+}
+
+// MARK: 연결, 개인 정보, 저장
+struct Links: View {
+    @Environment(Nav.self) private var nav
+    @Environment(Prefs.self) private var prefs
+    @State private var calendar = Agenda.allowed
+    var body: some View {
+        Settings(title: "연결") {
+            Group20 {
+                row("sparkles", "구글 AI", prefs.hasKey, false) { nav.go(.ai) }
+                row("calendar", "기기 캘린더", calendar, true) { nav.go(.calendar) }
+            }
+            Notes(lines: ["소리글에는 서버가 없어요. 연결한 것만 이 기기에서 바로 써요.", "다른 앱으로 보낼 때는 기록의 ‘공유하기’와 ‘내보내기’를 써 주세요."])
+        }
+        .onAppear { calendar = Agenda.allowed }
+    }
+    private func row(_ icon: String, _ t: String, _ on: Bool, _ last: Bool, _ go: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) { Image(systemName: icon).face(18).frame(width: 28); Text(t).face(15, .medium); Spacer(); PillButton(title: on ? "연결됨" : "연결", tone: on ? .line : .main, height: 32, wide: false, action: go) }.padding(.horizontal, 16).frame(height: 64).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
+    }
+}
+
+struct Privacy: View {
+    @Environment(Prefs.self) private var prefs
+    @Environment(Stage.self) private var stage
+    @Environment(Nav.self) private var nav
+    var body: some View {
+        Settings(title: "개인 정보 보호") {
+            Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아쓰고 말한 사람을 나눠요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
+                if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
+            }) }
+            Group20(title: "소리글이 지키는 것") {
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(["녹음과 받아쓴 글은 이 기기 안에만 두어요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Image(systemName: "checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
+                }
+                .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Group20 { LinkRow(title: "개인정보 안내", last: true) { nav.go(.terms) } }
+        }
+    }
+}
+
+struct Network: View {
+    @Environment(Prefs.self) private var prefs
+    var body: some View {
+        @Bindable var prefs = prefs
+        Settings(title: "모바일 네트워크") { Group20 { CardSwitch(title: "모바일 데이터로 녹음 보내기", detail: "끄면 클라우드 AI로 받아쓸 녹음을 와이파이에서만 보내요", on: $prefs.cellular) } }
+    }
+}
+
+struct Storage: View {
+    @Environment(Library.self) private var library
+    @Environment(Stage.self) private var stage
+    @State private var bytes = 0
+    var body: some View {
+        Settings(title: "저장 공간") {
+            Group20(title: "저장된 데이터") {
+                LinkRow(title: "기기에 저장된 녹음", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), arrow: false) {}.disabled(true)
+                LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: true) {}.disabled(true)
+            }
+            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요."])
+            PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
+        }
+        .onAppear { bytes = library.soundBytes }
+    }
+}
+
+struct SpaceSetup: View {
+    @Environment(Prefs.self) private var prefs
+    @Environment(Stage.self) private var stage
+    @Environment(Nav.self) private var nav
+    var body: some View {
+        Settings(title: "일반") {
+            Group20(title: "스페이스 정보") { LinkRow(title: "이름", value: prefs.space, last: true) { stage.dialog { NameBox(title: "스페이스 이름", hint: "스페이스 이름", limit: 30, start: prefs.space) { prefs.space = $0 } } } }
+            Group20(title: "받아쓰기") { LinkRow(title: "기본 언어", value: Lang.name(prefs.lang)) { stage.sheet { PickSheet(items: Lang.hear, now: prefs.lang) { prefs.lang = $0 } } }; LinkRow(title: "저장 공간", last: true) { nav.go(.storage) } }
+        }
+    }
+}
+
+// MARK: AI 키
+struct AISetup: View {
+    @Environment(Prefs.self) private var prefs
+    @Environment(Stage.self) private var stage
+    @State private var key = ""
+    @State private var busy = false
+    @State private var brains: [Brain] = []
+    @FocusState private var typing: Bool
+    var body: some View {
+        @Bindable var prefs = prefs
+        Settings(title: "AI 키와 모델") {
+            Group20(title: "지금 쓰는 AI") { LinkRow(icon: "sparkles", title: AI.place == .none ? "아직 없어요" : AI.name, value: prefs.hasKey ? "내 구글 키" : AI.hasDevice ? "이 기기 안에서" : nil, arrow: false, last: true) {}.disabled(true) }
+            if prefs.hasKey {
+                Group20(title: "모델") { LinkRow(title: "기본 모델", value: Brain.of(prefs.model).name, last: true) { stage.sheet { BrainSheet(now: prefs.model) { prefs.model = $0.id } } } }
+                Group20 { CardSwitch(title: "받아쓴 뒤 자동으로 요약", last: false, on: $prefs.autoSummary); CardSwitch(title: "보드 이름 자동 생성", on: $prefs.autoTitle) }
+                PillButton(title: "키 지우기", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "키를 지울까요?", message: "이 기기에서 구글 키가 지워져요.\n받아쓴 글과 요약은 그대로 남아요.", yes: "지우기", tone: .red) { _ = prefs.setKey(nil); Task { await AI.shared.forget() }; stage.say("키를 지웠어요") } } }
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("구글의 무료 키 넣기").face(16, .semibold)
+                    SecureField("", text: $key, prompt: Text("키를 붙여 넣어 주세요").foregroundStyle(Look.faint)).face(15).focused($typing).textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).padding(.horizontal, 16).frame(height: 52).background(Look.well, in: .rect(cornerRadius: 12))
+                    PillButton(title: busy ? "확인하는 중…" : "확인하고 저장", height: 44, on: !busy && !clean.isEmpty, action: save)
+                    Button { UIApplication.shared.open(URL(string: "https://aistudio.google.com/apikey")!) } label: { HStack(spacing: 5) { Text("구글에서 무료 키 받기"); Image(systemName: "arrow.up.right").font(.system(size: 11)) }.face(14, .medium, Look.blueText) }.buttonStyle(Pressed())
+                }
+                .padding(16).background(Look.card, in: .rect(cornerRadius: 20))
+            }
+            Notes(lines: ["키는 이 기기의 키체인에만 저장돼요.", "요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요.", "YouTube 받아쓰기와 말한 사람 나누기는 구글 키가 있어야 돼요."])
+        }
+    }
+    private var clean: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private func save() {
+        typing = false; busy = true; let k = clean
+        Task {
+            defer { busy = false }
+            do { _ = try await AI.shared.check(k); if prefs.setKey(k) { key = ""; stage.say("키를 저장했어요") } else { stage.say("키를 저장하지 못했어요") } } catch { stage.dialog { AskBox(title: "키를 확인하지 못했어요", message: (error as? Trouble)?.text ?? "잠시 뒤에 다시 해 주세요.", no: "닫기", yes: "확인") {} } }
+        }
+    }
+}
+
+// MARK: 도움
+struct About: View {
+    @Environment(Nav.self) private var nav
+    var body: some View {
+        Settings(title: "서비스 정보") { Group20 {
+            LinkRow(title: "개인정보 안내") { nav.go(.terms) }
+            LinkRow(title: "소스 코드") { UIApplication.shared.open(URL(string: "https://github.com/Stacks112/sorigle")!) }
+            LinkRow(title: "버전정보", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", arrow: false, last: true) {}.disabled(true)
+        } }
+    }
+}
+
+private struct Reading: View {
+    let title: String, rows: [(String, String)]
+    var body: some View {
+        VStack(spacing: 0) {
+            Header(title)
+            ScrollView { VStack(alignment: .leading, spacing: 26) { ForEach(rows, id: \.0) { h, t in VStack(alignment: .leading, spacing: 8) { Text(h).face(17, .semibold); Text(t).face(15).lineSpacing(5) } } }.padding(20).padding(.bottom, 40).frame(maxWidth: .infinity, alignment: .leading) }
+        }
+        .background(Look.page.ignoresSafeArea())
+    }
+}
+
+struct Terms: View { var body: some View { Reading(title: "개인정보 안내", rows: [
+    ("모으지 않아요", "소리글은 서버가 없고, 만든 사람에게 아무것도 보내지 않아요. 계정도, 광고도, 사용 기록 모으기도 없어요."),
+    ("이 기기에 두는 것", "녹음, 받아쓴 글, 요약, 메모, 단어장, 참석자 이름, 시간표, 채팅은 모두 이 기기의 소리글 폴더에 있어요. 앱을 지우면 함께 지워져요."),
+    ("밖으로 나가는 때", "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가요. YouTube 화면은 유튜브에서 바로 불러와요."),
+    ("구글 키", "키는 이 기기의 키체인에만 두어요. 언제든 ‘AI 키와 모델’에서 지울 수 있어요."),
+    ("녹음할 때", "함께 이야기하는 사람에게 녹음한다고 먼저 알려 주세요."),
+]) } }
+
+struct Guide: View { var body: some View { Reading(title: "사용 가이드", rows: [
+    ("녹음해서 받아쓰기", "아래의 + 를 누르고 ‘녹음’을 고르면 바로 녹음이 시작돼요. 녹음하면서 메모를 적고 책갈피를 남길 수 있어요. 종료하면 글로 바꿔요."),
+    ("파일 받아쓰기", "녹음 파일이나 동영상을 골라 글로 바꿔요. 다른 앱에서 ‘소리글로 열기’를 해도 돼요."),
+    ("다시 듣기", "글에서 문단을 누르면 그 자리부터 들려요. 길게 누르면 이름 바꾸기, 고치기, 책갈피, 복사가 나와요."),
+    ("요약과 질문", "‘AI 키와 모델’에 구글의 무료 키를 넣으면 쓸 수 있어요. 답에 붙은 시각을 누르면 그 자리로 가요."),
+    ("다른 기기의 기록", "윈도우와 안드로이드 소리글에서 내보낸 기록 파일(.sorigul.json)을 ‘파일 받아쓰기’에서 고르면 그대로 열려요. 여기서 내보낸 것도 저쪽에서 열려요."),
+]) } }
+
+struct Spread: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Header("앱 알려 주기")
+            ScrollView {
+                VStack(spacing: 0) {
+                    Image(systemName: "gift.fill").font(.system(size: 54)).foregroundStyle(Color(hex: 0x2F9E63).gradient).frame(height: 60).padding(.top, 36)
+                    (Text("소리글").foregroundStyle(Look.blueText) + Text("을\n친구에게 알려 주세요")).font(.system(size: 28, weight: .bold)).foregroundStyle(Look.ink).multilineTextAlignment(.center).lineSpacing(6).padding(.top, 20)
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(Array(["무료이고 광고가 없어요", "녹음은 내 기기 안에만 있어요", "누구나 소스 코드를 볼 수 있어요"].enumerated()), id: \.offset) { i, t in HStack(spacing: 14) { Text("\(i + 1)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 24, height: 24).background(Look.blue, in: .circle); Text(t).face(15) } }
+                    }
+                    .padding(.top, 44)
+                }
+                .frame(maxWidth: .infinity)
+            }
+            PillButton(title: "소리글 알려 주기") { FilePicker.share([URL(string: "https://github.com/Stacks112/sorigle")!]) }.padding(16)
+        }
+        .background(Look.page.ignoresSafeArea())
+    }
+}

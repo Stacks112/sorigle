@@ -1,0 +1,261 @@
+import SwiftUI
+
+enum Route: Hashable {
+    case boards(BoardList), record(Record), recordMore(Record), download(Record), forms(Record), people(Record, Int), edit(Record)
+    case pdfs, quizzes, decks, translations, deck(Record), quiz(Record), play(Record, String), pickBoards(Basket, Bool), sources(Basket), translation(Record)
+    case youtube, newDeck, newQuiz, newTranslation, room(String, String?)
+    case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, privacy, network, storage, ai, space, about, terms, guide, spread
+    var hidesBar: Bool {
+        switch self { case .boards, .pdfs, .quizzes, .decks, .translations: false; default: true }
+    }
+}
+
+enum BoardList: Hashable {
+    case all, star, folder(String), trash
+    var name: String { switch self { case .all: "전체 보드"; case .star: "중요 보드"; case .folder(let f): f.isEmpty ? Library.base : f; case .trash: "휴지통" } }
+}
+
+@MainActor @Observable final class Nav {
+    enum Tab: Int, CaseIterable { case home, work, chat, more }
+    var tab = Tab.home
+    var paths: [Tab: [Route]] = [:] { didSet { if oldValue != paths { settle() } } }
+    struct Jump: Equatable { var id: String, at: Double }
+    var jump: Jump?                 // 답의 시각 표시를 누르면 그 기록의 그 자리로 간다
+    var picking = false             // 보드를 고르는 동안에는 탭 막대가 숨는다
+    var moving = false
+
+    var path: [Route] { paths[tab] ?? [] }
+    var barHidden: Bool { picking || (path.last?.hidesBar ?? false) }
+    /// 묻기 단추가 보이는 화면인가 (휴지통과 설정에는 없다)
+    var askShown: Bool {
+        if picking || moving { return false }
+        switch path.last { case nil: return tab != .more; case .boards(.trash): return false; case .boards, .pdfs, .quizzes, .decks, .translations: return true; default: return false }
+    }
+
+    func go(_ r: Route) {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        paths[tab, default: []].append(r)
+    }
+    func back() { _ = paths[tab]?.popLast() }
+    func replace(_ r: Route) { if paths[tab]?.isEmpty == false { paths[tab]![paths[tab]!.count - 1] = r } else { go(r) } }
+    func home() { paths[tab] = [] }
+
+    @ObservationIgnored private var stopping: Task<Void, Never>?
+    private func settle() {
+        moving = true
+        stopping?.cancel()
+        stopping = Task { try? await Task.sleep(for: .milliseconds(520)); if !Task.isCancelled { moving = false } }
+    }
+}
+
+struct Root: View {
+    @Environment(Stage.self) private var stage
+    @Environment(Nav.self) private var nav
+    @Environment(Prefs.self) private var prefs
+    @Environment(Library.self) private var library
+    @Environment(Work.self) private var work
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ForEach(Nav.Tab.allCases, id: \.self) { tab in
+                NavigationStack(path: Binding { nav.paths[tab] ?? [] } set: { nav.paths[tab] = $0 }) {
+                    Group {
+                        switch tab { case .home: Home(); case .work: WorkTab(); case .chat: ChatTab(); case .more: MoreTab() }
+                    }
+                    .toolbar(.hidden, for: .navigationBar)
+                    .navigationDestination(for: Route.self) { Page(route: $0).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden() }
+                }
+                .opacity(nav.tab == tab ? 1 : 0).allowsHitTesting(nav.tab == tab).accessibilityHidden(nav.tab != tab)
+            }
+            if nav.askShown {
+                HStack { Spacer(); AskButton { stage.sheet(tall: true) { AskSheet(record: nil) } } }
+                    .padding(.trailing, 20).padding(.bottom, 77)
+                    .transition(.identity)
+            }
+            if !nav.barHidden { Bar().transition(.opacity) }
+            StageView()
+        }
+        .animation(.easeOut(duration: 0.18), value: nav.barHidden)
+        .ignoresSafeArea(.keyboard, edges: stage.layers.isEmpty ? .bottom : [])
+        .tint(Look.blueText)
+        .onAppear { dress() }
+        .onChange(of: prefs.theme) { dress() }
+        .onChange(of: library.saveError) { if let e = library.saveError { stage.say(e) } }
+        .onChange(of: work.trouble) { if let e = work.trouble { work.trouble = nil; stage.dialog { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "확인") {} } } }
+    }
+
+    private func dress() {
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { w.overrideUserInterfaceStyle = prefs.theme.style } }
+    }
+}
+
+private struct Page: View {
+    let route: Route
+    var body: some View {
+        switch route {
+        case .boards(let b): Boards(list: b)
+        case .record(let r): RecordView(record: r)
+        case .recordMore(let r): RecordMore(record: r)
+        case .download(let r): Download(records: [r])
+        case .forms(let r): FormPicker(record: r)
+        case .people(let r, let p): Rename(record: r, para: p)
+        case .edit(let r): EditScript(record: r)
+        case .pdfs: PDFList()
+        case .quizzes: QuizList()
+        case .decks: DeckList()
+        case .translations: TransList()
+        case .deck(let r): DeckView(record: r)
+        case .quiz(let r): QuizPack(record: r)
+        case .play(let r, let id): QuizPlay(record: r, id: id)
+        case .pickBoards(let b, let pdf): PickBoards(basket: b, pdf: pdf)
+        case .sources(let b): SourcesPage(basket: b)
+        case .translation(let r): TransView(record: r)
+        case .youtube: NewVideo()
+        case .newDeck: NewDeck()
+        case .newQuiz: NewQuiz()
+        case .newTranslation: NewTrans()
+        case .room(let m, let id): Room(model: m, chat: id)
+        case .notices: Notices()
+        case .noticeSetup: NoticeSetup()
+        case .features: Features()
+        case .lessons: Lessons()
+        case .newLesson(let l): NewLesson(old: l)
+        case .calendar: CalendarView()
+        case .words: Words()
+        case .autoName: AutoName()
+        case .persons: Persons()
+        case .person(let p): PersonEdit(old: p)
+        case .links: Links()
+        case .privacy: Privacy()
+        case .network: Network()
+        case .storage: Storage()
+        case .ai: AISetup()
+        case .space: SpaceSetup()
+        case .about: About()
+        case .terms: Terms()
+        case .guide: Guide()
+        case .spread: Spread()
+        }
+    }
+}
+
+/// 위 줄을 숨겨도 왼쪽 끝을 밀어 뒤로 갈 수 있게 한다.
+extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
+    open override func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+    public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { viewControllers.count > 1 }
+}
+
+/// 아래의 유리 막대. 기본 부품을 그대로 쓰고 가운데에 파란 + 단추를 얹는다.
+private struct Bar: View {
+    @Environment(Nav.self) private var nav
+    @Environment(Stage.self) private var stage
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            GlassBar(tab: nav.tab) { tab in
+                if tab == nav.tab { nav.home() } else { nav.tab = tab }
+            }
+            Button { stage.sheet { NewSheet() } } label: {
+                Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 43, height: 43).background(Look.blue, in: .circle)
+                    .padding(2.5).background(Look.page, in: .circle)
+            }
+            .buttonStyle(Pressed()).accessibilityLabel("새로 만들기").padding(.top, 7)
+        }
+        .frame(height: 77).padding(.bottom, 2).ignoresSafeArea(edges: .bottom)
+    }
+}
+
+private struct GlassBar: UIViewRepresentable {
+    let tab: Nav.Tab
+    let pick: (Nav.Tab) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(pick) }
+    func makeUIView(context: Context) -> UITabBar {
+        let bar = UITabBar()
+        bar.traitOverrides.horizontalSizeClass = .compact
+        let names = [("홈", "house"), ("내 작업", "archivebox"), ("", ""), ("AI 채팅", "message"), ("더보기", "ellipsis")]
+        // 기본 크기는 견줄 화면보다 커서, 그림을 20pt 칸에 직접 그려 넣는다
+        let draw = { (name: String) -> UIImage? in
+            guard let s = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .regular)) else { return nil }
+            return UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { _ in s.draw(at: CGPoint(x: (24 - s.size.width) / 2, y: (24 - s.size.height) / 2)) }.withRenderingMode(.alwaysTemplate)
+        }
+        bar.items = names.enumerated().map { i, n in
+            let item = UITabBarItem(title: n.0, image: draw(n.1), selectedImage: draw(n.1 == "ellipsis" ? n.1 : n.1 + ".fill"))
+            item.tag = i; item.isEnabled = i != 2
+            item.isAccessibilityElement = i != 2
+            return item
+        }
+        bar.tintColor = UIColor(Look.ink); bar.unselectedItemTintColor = UIColor(Look.ink)
+        bar.delegate = context.coordinator
+        return bar
+    }
+    func updateUIView(_ bar: UITabBar, context: Context) {
+        context.coordinator.pick = pick
+        let i = [0, 1, 3, 4][tab.rawValue]
+        if bar.selectedItem?.tag != i { bar.selectedItem = bar.items?[i] }
+    }
+    final class Coordinator: NSObject, UITabBarDelegate {
+        var pick: (Nav.Tab) -> Void
+        init(_ p: @escaping (Nav.Tab) -> Void) { pick = p }
+        func tabBar(_ bar: UITabBar, didSelect item: UITabBarItem) {
+            guard item.tag != 2 else { return }
+            pick([Nav.Tab.home, .work, .home, .chat, .more][item.tag])
+        }
+    }
+}
+
+struct AskButton: View {
+    var small = false
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Spark(size: 20)
+                if !small { Text("소리챗").face(15, .medium) }
+            }
+            .frame(width: small ? 50 : 112, height: 50).background(Look.page, in: .capsule)
+            .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+        }
+        .buttonStyle(Pressed()).accessibilityLabel("소리챗")
+    }
+}
+
+/// 소리글의 묻기 표시: 무지개 동그라미 안의 말소리 물결
+struct Spark: View {
+    var size: CGFloat = 24
+    var body: some View {
+        Circle().fill(AngularGradient(colors: [Color(hex: 0x6FD3F5), Color(hex: 0x3F6BFF), Color(hex: 0x9A5CF0), Color(hex: 0xF27BB5), Color(hex: 0x6FD3F5)], center: .center))
+            .frame(width: size, height: size)
+            .overlay {
+                HStack(spacing: size * 0.07) {
+                    ForEach([0.26, 0.5, 0.34], id: \.self) { h in Capsule().fill(.white).frame(width: size * 0.1, height: size * h) }
+                }
+            }
+    }
+}
+
+/// 기능마다의 그림
+struct ToolMark: View {
+    let tool: String
+    var size: CGFloat = 20
+    var body: some View {
+        switch tool {
+        case "record": sign("mic.fill", Color(hex: 0x3F7BFF))
+        case "file": sign("folder.fill", Color(hex: 0xF5BE2E))
+        case "youtube": box(Color(hex: 0xE8423F), wide: true) { Image(systemName: "play.fill").font(.system(size: size * 0.36)).foregroundStyle(.white) }
+        case "pdf": box(Color(hex: 0x12A150)) { Text("PDF").font(.system(size: size * 0.3, weight: .heavy)).foregroundStyle(.white) }
+        case "slides": box(Color(hex: 0xEE6B2F)) { Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }
+        case "quiz": box(Color(hex: 0x6D5DF6)) { Text("Q").font(.system(size: size * 0.58, weight: .heavy)).foregroundStyle(.white) }
+        case "trans": box(Color(hex: 0x4B83F0)) { Image(systemName: "character.bubble.fill").font(.system(size: size * 0.52)).foregroundStyle(.white) }
+        default: box(Color(hex: 0x1F6BFF)) { Text("AI").font(.system(size: size * 0.48, weight: .heavy)).foregroundStyle(.white) }
+        }
+    }
+    private func sign(_ n: String, _ c: Color) -> some View { Image(systemName: n).font(.system(size: size * 0.85)).foregroundStyle(c).frame(width: size * 1.15, height: size) }
+    private func box(_ c: Color, wide: Bool = false, @ViewBuilder _ v: () -> some View) -> some View {
+        RoundedRectangle(cornerRadius: size * 0.24).fill(c).frame(width: size * (wide ? 1.15 : 0.95), height: size * (wide ? 0.8 : 0.95)).overlay(content: v).frame(height: size)
+    }
+}

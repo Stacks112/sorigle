@@ -1,0 +1,243 @@
+import AVFoundation
+import PDFKit
+import SwiftUI
+import UserNotifications
+
+/// 시간이 걸리는 일(받아쓰기, 요약, 퀴즈, 슬라이드, 번역)을 맡는다. 화면을 떠나도 이어진다.
+@MainActor @Observable final class Work {
+    struct Setup { var lang = "ko", form = "", folder = "", people = true, words = false }
+
+    let library: Library, prefs: Prefs
+    private(set) var writing: [String: String] = [:]         // 기록마다 지금 쓰고 있는 요약
+    private(set) var busy: Set<String> = []
+    @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var line: Task<Void, Never>?
+
+    init(library: Library, prefs: Prefs) {
+        self.library = library; self.prefs = prefs
+        // 받아쓰다가 앱이 꺼진 기록은 다시 할 수 있게 알린다
+        for r in library.alive where r.segments.isEmpty && r.isBoard && r.failure == nil { r.failure = "받아쓰기가 끝나기 전에 앱이 꺼졌어요. 다시 받아쓰기를 눌러 주세요." }
+    }
+
+    // MARK: 소리와 영상
+    /// 소리 파일을 기록 폴더로 옮기고 받아쓴다. move: 우리가 녹음한 임시 파일이면 옮긴다.
+    func add(sound url: URL, title: String, kind: Record.Kind, memo: String = "", marks: [Double] = [], setup: Setup, move: Bool) throws -> Record {
+        let r = Record(title: title, kind: kind)
+        r.audio = r.id + "." + url.pathExtension.lowercased()
+        let to = library.home.appending(path: r.audio)
+        if move { try FileManager.default.moveItem(at: url, to: to) } else { try FileManager.default.copyItem(at: url, to: to) }
+        if kind == .file { r.filename = url.lastPathComponent }
+        r.memo = memo; r.marks = marks; r.folder = setup.folder; r.lang = setup.lang
+        library.add(r)
+        hear(r, setup)
+        return r
+    }
+
+    func add(video link: String, title: String, setup: Setup) -> Record {
+        let r = Record(title: title, kind: .youtube)
+        r.link = link; r.folder = setup.folder; r.lang = setup.lang
+        library.add(r)
+        hear(r, setup)
+        return r
+    }
+
+    func hear(_ r: Record, _ setup: Setup) {
+        r.failure = nil; r.progress = 0; r.stage = "차례를 기다리는 중"; r.lang = setup.lang
+        let before = line
+        let words = setup.words ? library.words : []
+        let task = Task {
+            await before?.value
+            guard !Task.isCancelled, r.trashed == nil else { r.progress = nil; return }
+            let app = UIApplication.shared
+            app.isIdleTimerDisabled = true
+            defer { app.isIdleTimerDisabled = false; r.progress = nil; tasks[r.id] = nil }
+            let step: Hearing.Step = { @MainActor done, note in r.progress = done; r.stage = note }
+            do {
+                var segs: [Segment]
+                if r.kind == .youtube {
+                    r.stage = "영상을 받아쓰는 중"
+                    segs = Prompts.readVideo(try await AI.shared.ask(Prompts.video(setup.lang), system: "당신은 영상의 말을 그대로 받아쓰는 사람입니다.", video: r.link) { text in
+                        if let last = Prompts.readVideo(text).last { await step(0, "영상을 받아쓰는 중 \(clock(last.start))") }
+                    })
+                    if segs.isEmpty { throw Trouble("영상에서 말소리를 찾지 못했어요. 공개된 영상인지 확인해 주세요.") }
+                    r.duration = segs.last!.end; r.engine = "cloud"
+                } else {
+                    guard let url = library.audio(r) else { throw Trouble("녹음 파일을 찾지 못했어요.") }
+                    r.duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+                    if prefs.cloudHear, prefs.hasKey { segs = try await AI.shared.hear(url, lang: setup.lang, step: step); r.engine = "cloud"; r.quality = "cloud" }
+                    else { segs = try await Hearing.write(url, lang: setup.lang, words: words, step: step); r.engine = ""; r.quality = "" }
+                    if segs.isEmpty { throw Trouble("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.") }
+                }
+                if !setup.people { segs = segs.map { var s = $0; s.spk = nil; return s } }
+                r.segments = segs
+                r.names = r.names.filter { k, _ in segs.contains { $0.spk == Int(k) } }
+                library.save(r)
+                tell(r.title, "받아쓰기가 끝났어요", r.id)
+                if AI.place != .none {
+                    if prefs.autoTitle, r.raw["title_by"] == nil || r.raw.str("title_by") == "auto" { await name(r) }
+                    if prefs.autoSummary { summarize(r, form: prefs.form(setup.form), refs: RefSheet.text(r)) }
+                }
+            } catch is CancellationError {
+                r.failure = "받아쓰기를 멈췄어요. 녹음은 그대로 있어요."
+                library.save(r, touch: false)
+            } catch {
+                r.failure = (error as? Trouble)?.text ?? "받아쓰지 못했어요. 녹음은 그대로 있으니 다시 해 주세요."
+                library.save(r, touch: false)
+                tell(r.title, "받아쓰지 못했어요", r.id)
+            }
+        }
+        line = task; tasks[r.id] = task
+    }
+
+    func stop(_ r: Record) { tasks[r.id]?.cancel(); tasks[r.id] = nil }
+
+    private func name(_ r: Record) async {
+        let t = RecordText(r)
+        guard let s = try? await AI.shared.ask(Prompts.title(t, t.text)) else { return }
+        let clean = s.split(separator: "\n").first.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”#*.")) } ?? ""
+        if !clean.isEmpty, clean.count <= 60 { r.title = clean; r.raw["title_by"] = "ai"; library.save(r) }
+    }
+
+    // MARK: 문서
+    func add(pdf url: URL, folder: String = "") throws -> Record {
+        guard let doc = PDFDocument(url: url) else { throw Trouble("이 PDF 파일을 열지 못했어요. 암호가 걸려 있는지 확인해 주세요.") }
+        let r = Record(title: url.deletingPathExtension().lastPathComponent, kind: .pdf)
+        r.file = r.id + ".pdf"; r.filename = url.lastPathComponent; r.folder = folder
+        try FileManager.default.copyItem(at: url, to: library.home.appending(path: r.file))
+        r.raw["pages"] = doc.pageCount
+        r.segments = (0..<doc.pageCount).compactMap { i in
+            let t = doc.page(at: i)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return t.isEmpty ? nil : Segment(text: t, page: i + 1)
+        }
+        if r.segments.isEmpty { r.failure = "이 PDF에서 글자를 찾지 못했어요. 그림으로만 된 문서일 수 있어요." }
+        library.add(r)
+        if !r.segments.isEmpty, AI.place != .none, prefs.autoSummary { summarize(r, form: nil, refs: RefSheet.text(r)) }
+        return r
+    }
+
+    // MARK: 요약
+    func summarize(_ r: Record, form: Form?, refs: String = "", lang: String = "ko") {
+        guard !busy.contains(r.id) else { return }
+        busy.insert(r.id); writing[r.id] = ""
+        let t = RecordText(r)
+        tasks["sum" + r.id] = Task {
+            defer { busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
+            do {
+                let source = try await Work.fit(t.text)
+                let id = r.id
+                let text = try await AI.shared.ask(Prompts.summary(t, source: source, form: form, refs: refs, out: lang)) { @MainActor [weak self] in self?.writing[id] = $0 }
+                r.docs["summary"] = Doc(text: Work.tidy(text), model: AI.name, form: form?.id ?? "meeting", formName: form?.name ?? "")
+                library.save(r)
+                tell(r.title, "요약이 끝났어요", r.id)
+            } catch is CancellationError {} catch { r.failure = r.segments.isEmpty ? r.failure : nil; trouble = (error as? Trouble)?.text ?? "요약하지 못했어요. 잠시 뒤에 다시 해 주세요." }
+        }
+    }
+    func stopSummary(_ r: Record) { tasks["sum" + r.id]?.cancel() }
+    var trouble: String?
+
+    /// AI가 한 번에 읽을 수 있게 줄인다. 구글은 대개 그대로, 기기 안의 AI는 부분마다 메모를 뽑아 잇는다.
+    nonisolated static func fit(_ text: String) async throws -> String {
+        guard text.count > AI.room else { return text }
+        if AI.place == .google { return String(text.prefix(600_000)) }
+        var notes = text
+        for _ in 0..<3 where notes.count > AI.room {
+            var parts: [String] = [], cur = ""
+            for para in notes.components(separatedBy: "\n") {
+                if cur.count + para.count > AI.room, !cur.isEmpty { parts.append(cur); cur = "" }
+                cur += para + "\n"
+            }
+            if !cur.isEmpty { parts.append(cur) }
+            var out: [String] = []
+            for p in parts { try Task.checkCancellation(); out.append(try await AI.shared.ask(Prompts.notes(String(p.prefix(AI.room * 2))))) }
+            notes = out.joined(separator: "\n")
+        }
+        return String(notes.prefix(AI.room * 2))
+    }
+    nonisolated static func tidy(_ s: String) -> String {
+        var t = s
+        if t.hasPrefix("```") { t = t.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n").replacingOccurrences(of: "```", with: "") }
+        return t.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    // MARK: 퀴즈, 슬라이드, 번역
+    func busy(_ r: Record) -> Bool { r.progress != nil }
+    /// 새 묶음을 만들고 그 안에 첫 퀴즈를 만든다.
+    func quizPack(from list: [Record], level: String, short: Bool, lang: String) -> Record {
+        let n = (library.kind(.quiz).compactMap { $0.title.hasPrefix("내 퀴즈 ") ? Int($0.title.dropFirst(5)) : nil }.max() ?? 0) + 1
+        let r = Record(title: "내 퀴즈 \(n)", kind: .quiz)
+        r.from = list.map(\.id)
+        quiz(r, level: level, short: short, lang: lang)
+        return r
+    }
+    func quiz(_ r: Record, level: String, short: Bool, lang: String) {
+        let n = (r.quizzes.compactMap { $0.name.hasPrefix("퀴즈 ") ? Int($0.name.dropFirst(3)) : nil }.max() ?? 0) + 1
+        let q = Quiz(name: "퀴즈 \(n)", level: level, short: short, lang: lang)
+        r.quizzes.append(q); quiz(r, again: q.id)
+    }
+    func quiz(_ r: Record, again id: String) {
+        guard let q = r.quizzes.first(where: { $0.id == id }) else { return }
+        let source = r.from.compactMap(library.find).map(\.script).joined(separator: "\n\n")
+        r.failure = nil
+        _ = make(r, "퀴즈 만드는 중...") { [weak self] in
+            if source.isEmpty { throw Trouble("퀴즈에 쓴 자료가 지워졌어요.") }
+            let got = Prompts.readQuiz(try await AI.shared.ask(Prompts.quiz(try await Work.fit(source), count: AI.place == .device ? 10 : 20, short: q.short, level: q.level, lang: q.lang)))
+            if got.isEmpty { throw Trouble("문제를 만들지 못했어요. 자료의 글이 너무 짧지 않은지 확인해 주세요.") }
+            if let i = r.quizzes.firstIndex(where: { $0.id == id }) { r.quizzes[i].items = got }
+            self?.tell(r.title, "퀴즈가 준비됐어요", r.id)
+        }
+    }
+    func slides(topic: String, from list: [Record], lang: String, web: Bool) -> Record {
+        let first = topic.split(separator: "\n").first.map(String.init) ?? list.first?.title ?? "새 슬라이드"
+        let r = Record(title: String(first.prefix(60)), kind: .slides)
+        r.from = list.map(\.id)
+        let source = list.map(\.script).joined(separator: "\n\n")
+        return make(r, "슬라이드를 만드는 중") { [weak self] in
+            r.slides = Prompts.readSlides(try await AI.shared.ask(Prompts.slides(topic, source.isEmpty ? "" : try await Work.fit(source), count: AI.place == .device ? 6 : 12, lang: lang), system: "당신은 발표 자료를 만드는 사람입니다. 요청한 형식만 씁니다.", web: web && AI.place == .google))
+            if r.slides.isEmpty { throw Trouble("슬라이드를 만들지 못했어요. 주제를 조금 더 자세히 적고 다시 해 주세요.") }
+            self?.tell(r.title, "슬라이드가 준비됐어요", r.id)
+        }
+    }
+    func translate(_ url: URL, from: String, to lang: String) throws -> Record {
+        let text: String
+        if url.pathExtension.lowercased() == "pdf" { text = PDFDocument(url: url)?.string ?? "" }
+        else if let a = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) { text = a.string } else { text = (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
+        let rows = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard !rows.isEmpty else { throw Trouble("이 파일에서 글자를 찾지 못했어요.") }
+        let r = Record(title: url.deletingPathExtension().lastPathComponent, kind: .trans)
+        r.filename = url.lastPathComponent; r.lang = lang
+        return make(r, "번역하는 중") { [weak self] in
+            var out = rows, i = 0
+            while i < rows.count {
+                var j = i, size = 0
+                while j < rows.count, size < 1500 { size += rows[j].count; j += 1 }
+                let part = Array(rows[i..<j])
+                let got = Prompts.readRows(try await AI.shared.ask(Prompts.trans(part, from: from, to: lang), system: "당신은 번역가입니다. 요청한 형식만 씁니다."), part.count)
+                if got.isEmpty { throw Trouble("번역하지 못했어요. 잠시 뒤에 다시 해 주세요.") }
+                for (k, v) in got { out[i + k] = v }
+                i = j
+                r.progress = Double(i) / Double(rows.count)
+            }
+            r.segments = [Segment(text: out.joined(separator: "\n"), page: 1)]
+            self?.tell(r.title, "번역이 끝났어요", r.id)
+        }
+    }
+
+    private func make(_ r: Record, _ stage: String, _ run: @escaping @MainActor () async throws -> Void) -> Record {
+        r.progress = 0; r.stage = stage
+        if library.find(r.id) == nil { library.add(r) } else { library.save(r) }
+        tasks[r.id] = Task {
+            defer { r.progress = nil; tasks[r.id] = nil }
+            do { try await run() } catch is CancellationError { r.failure = "만들기를 멈췄어요." } catch { r.failure = (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요." }
+            library.save(r)
+        }
+        return r
+    }
+
+    // MARK: 알림
+    private func tell(_ title: String, _ body: String, _ id: String = "") {
+        guard prefs.notify, UIApplication.shared.applicationState != .active else { return }
+        let c = UNMutableNotificationContent()
+        c.title = title; c.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString + "/" + id, content: c, trigger: nil))
+    }
+}

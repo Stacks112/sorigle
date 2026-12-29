@@ -1,0 +1,179 @@
+import Foundation
+
+struct Form: Identifiable, Hashable, Codable {
+    let id: String, name: String, about: String, group: String, what: String, how: String, heads: [String]
+}
+
+/// AI 에게 보내는 부탁 글과 그 답을 읽는 법. 뜻은 pkg/Sorigul/app/sorigul.py 의 prompt_* 와 같다.
+enum Prompts {
+    static let groups = ["일반", "회의", "학습", "인터뷰", "상담", "재무", "콘텐츠", "세일즈"]
+    static let forms: [Form] = [
+        .init(id: "simple", name: "짧은 요약", about: "꼭 알아야 할 것만 짧게 추려요", group: "일반", what: "녹음", how: "한 화면 안에 들어오게 아주 짧게", heads: ["한눈에 보기", "꼭 기억할 것"]),
+        .init(id: "phone", name: "전화 통화", about: "듣지 않은 사람에게 그대로 전할 수 있게 정리해요", group: "일반", what: "전화 통화", how: "듣지 않은 사람에게 그대로 전할 수 있게", heads: ["무슨 전화인가", "들은 내용", "전한 내용", "약속한 것", "다시 연락할 일"]),
+        .init(id: "minutes", name: "회의록", about: "안건, 논의, 결정, 할 일로 나눠 적어요", group: "회의", what: "회의", how: "회의에 없던 사람도 알 수 있게", heads: ["안건", "논의 내용", "결정 사항", "할 일", "다음 일정"]),
+        .init(id: "weekly", name: "주간 회의", about: "지난주와 이번 주에 하는 일을 정리해요", group: "회의", what: "주간 회의", how: "지난주와 이번 주에 무엇을 하는지 드러나게", heads: ["한눈에 보기", "지난주에 한 일", "이번 주에 할 일", "막힌 점과 도움이 필요한 것", "정한 것"]),
+        .init(id: "one_on_one", name: "1:1 면담", about: "서로 이야기하고 약속한 것을 모아요", group: "회의", what: "둘이 나눈 1:1 면담", how: "서로 무엇을 이야기하고 약속했는지 드러나게", heads: ["한눈에 보기", "나눈 이야기", "잘된 점과 어려운 점", "바라는 것", "서로 하기로 한 것"]),
+        .init(id: "brainstorm", name: "아이디어 모으기", about: "나온 생각을 빠짐없이 늘어놓아요", group: "회의", what: "생각을 모으는 자리", how: "나온 생각이 빠짐없이 드러나게", heads: ["한눈에 보기", "나온 생각", "반응이 좋았던 것", "걸리는 점", "더 알아볼 것"]),
+        .init(id: "board", name: "이사회·공공 회의", about: "누가 무엇을 왜 정했는지 공식 기록으로 남겨요", group: "회의", what: "이사회나 공공 기관의 공식 회의", how: "의견과 결정의 까닭이 분명히 드러나게, 공식 회의록의 말투로", heads: ["회의 개요", "안건별 논의", "결정 사항과 까닭", "반대나 보류 의견", "뒤이어 할 일"]),
+        .init(id: "townhall", name: "전체 공유 회의", about: "참석하지 못한 사람도 새 소식을 알 수 있어요", group: "회의", what: "모든 구성원에게 알리는 회의", how: "새로 알린 것과 묻고 답한 것이 드러나게", heads: ["한눈에 보기", "새 소식", "바뀌는 것", "묻고 답한 것", "각자 할 일"]),
+        .init(id: "kickoff", name: "프로젝트 첫 회의", about: "목표와 맡은 일, 일정을 처음부터 맞춰 둬요", group: "회의", what: "프로젝트를 시작하는 회의", how: "함께할 사람들이 같은 그림을 갖게", heads: ["목표", "범위와 하지 않을 것", "맡은 사람과 역할", "일정", "걱정되는 점", "다음 할 일"]),
+        .init(id: "standup", name: "짧은 점검 회의", about: "한 사람씩 하는 일과 막힌 점을 모아요", group: "회의", what: "날마다 하는 짧은 점검 회의", how: "사람마다 한 일, 할 일, 막힌 점이 드러나게", heads: ["사람별 진행 상황", "막힌 문제", "정한 것", "할 일"]),
+        .init(id: "retro", name: "돌아보기", about: "잘된 점과 고칠 점을 나눠 적어요", group: "회의", what: "지난 일을 돌아보는 회의", how: "잘된 점과 고칠 점이 나란히 드러나게", heads: ["한눈에 보기", "잘된 점", "아쉬운 점", "다음에 해 볼 것", "맡은 사람"]),
+        .init(id: "project", name: "프로젝트 점검", about: "어디까지 왔고 무엇이 걸리는지 보여요", group: "회의", what: "프로젝트를 점검하는 회의", how: "어디까지 왔고 무엇이 걸리는지 드러나게", heads: ["한눈에 보기", "지금까지 된 것", "늦어지거나 걸리는 것", "일정과 바뀐 것", "정한 것", "다음에 할 일"]),
+        .init(id: "class", name: "강의·수업", about: "시험 전에 다시 보기 좋게 정리해요", group: "학습", what: "강의나 수업", how: "시험 전에 다시 보며 공부할 수 있게", heads: ["한눈에 보기", "배운 내용", "보기와 문제 풀이", "중요하다고 한 것", "과제와 다음 수업"]),
+        .init(id: "cornell", name: "코넬 노트", about: "질문, 필기, 요약으로 나눠 복습하기 좋아요", group: "학습", what: "강의나 수업", how: "코넬 노트처럼 질문을 먼저 적고 그 답을 짝지어", heads: ["핵심 질문", "필기", "세 줄 요약"]),
+        .init(id: "exam", name: "시험 대비 문제", about: "배운 내용으로 풀어 볼 문제를 만들어요", group: "학습", what: "강의나 수업", how: "시험에 나올 만한 문제와 답, 까닭을 짝지어", heads: ["꼭 외울 것", "예상 문제", "답과 까닭"]),
+        .init(id: "seminar", name: "세미나·발표", about: "발표를 못 들은 사람도 줄거리를 알 수 있어요", group: "학습", what: "세미나나 발표", how: "발표를 듣지 못한 사람도 줄거리를 알 수 있게", heads: ["한눈에 보기", "발표한 내용", "근거와 숫자", "오간 질문", "더 찾아볼 것"]),
+        .init(id: "training", name: "교육·온보딩", about: "나중에 혼자 따라 할 수 있게 적어요", group: "학습", what: "새로 온 사람을 위한 교육이나 안내", how: "나중에 혼자 따라 할 수 있게", heads: ["한눈에 보기", "배운 내용", "하는 방법과 순서", "조심할 점", "물어볼 곳과 참고할 것"]),
+        .init(id: "sermon", name: "설교·강론", about: "본문 말씀과 전하려는 뜻을 나눠 적어요", group: "학습", what: "설교나 강론", how: "본문과 전하려는 뜻, 삶에서 해 볼 것이 드러나게", heads: ["주제", "본문 말씀", "전하려는 뜻", "기억할 말", "해 볼 것"]),
+        .init(id: "talk", name: "인터뷰", about: "말한 사람의 생각과 경험을 살려요", group: "인터뷰", what: "인터뷰", how: "말한 사람의 생각과 경험이 드러나게", heads: ["한눈에 보기", "어떤 사람인가", "묻고 답한 것", "인상 깊은 말", "새로 알게 된 것"]),
+        .init(id: "interview", name: "면접", about: "묻고 답한 것과 눈여겨볼 말을 모아요", group: "인터뷰", what: "면담이나 인터뷰", how: "무엇을 묻고 어떻게 답했는지 드러나게", heads: ["한눈에 보기", "질문과 답", "눈여겨볼 말", "더 알아볼 것"]),
+        .init(id: "user", name: "사용자 인터뷰", about: "여러 사람의 이야기를 같은 틀로 견줄 수 있어요", group: "인터뷰", what: "제품을 쓰는 사람과 나눈 인터뷰", how: "겪은 일과 바라는 것이 그 사람의 말로 드러나게", heads: ["어떤 사람인가", "지금 쓰는 방법", "불편한 점", "바라는 것", "기억에 남는 말"]),
+        .init(id: "call", name: "상담", about: "왜 연락했고 무엇을 정했는지 보여요", group: "상담", what: "통화나 상담", how: "왜 연락했고 무엇을 정했는지 드러나게", heads: ["연락한 까닭", "서로 바란 것", "정한 것", "다음에 할 일"]),
+        .init(id: "advice", name: "전문가 상담", about: "법률, 세무, 노무 상담에서 들은 조언을 모아요", group: "상담", what: "법률이나 세무, 노무 전문가와의 상담", how: "들은 조언과 내가 할 일이 헷갈리지 않게. 녹음에 없는 판단은 덧붙이지 말고", heads: ["물어본 것", "들은 조언", "준비할 서류", "기한", "할 일"]),
+        .init(id: "mind", name: "마음 상담", about: "나눈 이야기와 다음에 이어 갈 것을 적어요", group: "상담", what: "마음을 돌보는 상담", how: "말한 사람의 느낌과 상담자가 본 것이 나뉘게. 녹음에 없는 진단은 하지 말고", heads: ["나눈 이야기", "말한 느낌", "상담자가 본 것", "다음까지 해 볼 것"]),
+        .init(id: "student", name: "학생 상담", about: "학생의 생각과 앞으로 도울 일을 정리해요", group: "상담", what: "학생과의 상담", how: "학생의 말과 도울 일이 드러나게", heads: ["학생의 이야기", "잘하고 있는 것", "어려워하는 것", "도울 일", "다음 상담에서 볼 것"]),
+        .init(id: "clinic", name: "진료 상담", about: "증상과 들은 설명, 지킬 것을 나눠 적어요", group: "상담", what: "병원 진료", how: "말한 증상과 의료진의 설명이 나뉘게. 녹음에 없는 진단이나 약은 적지 말고", heads: ["말한 증상", "들은 설명", "약과 치료", "지킬 것", "다음 진료"]),
+        .init(id: "invest", name: "투자 미팅", about: "사업 내용과 오간 질문, 조건을 모아요", group: "재무", what: "투자를 두고 만난 자리", how: "사업의 내용과 오간 숫자, 조건이 드러나게. 투자 판단은 하지 말고", heads: ["사업 내용", "숫자로 말한 것", "오간 질문과 답", "조건", "다음 일정"]),
+        .init(id: "earnings", name: "실적 발표", about: "실적과 앞으로의 계획을 숫자와 함께 적어요", group: "재무", what: "기업의 실적 발표", how: "말한 숫자를 그대로 옮겨. 투자 판단은 하지 말고", heads: ["한눈에 보기", "실적", "앞으로의 계획", "묻고 답한 것", "눈여겨볼 숫자"]),
+        .init(id: "video", name: "영상", about: "끝까지 보지 않아도 요점을 알 수 있어요", group: "콘텐츠", what: "영상", how: "영상을 보지 않아도 요점을 알 수 있게", heads: ["한눈에 보기", "나온 차례대로", "근거와 숫자", "기억할 말"]),
+        .init(id: "client", name: "고객 미팅", about: "고객이 바라는 것과 우리가 약속한 것을 나눠요", group: "세일즈", what: "고객과 만난 회의", how: "고객이 무엇을 바라고 우리가 무엇을 약속했는지 드러나게", heads: ["한눈에 보기", "고객이 바라는 것", "우리가 설명한 것", "걱정하거나 망설인 점", "정한 것", "다음에 할 일"]),
+        .init(id: "discover", name: "기회 찾기", about: "상대가 겪는 문제와 도울 수 있는 일을 적어요", group: "세일즈", what: "새 고객을 처음 알아 가는 회의", how: "상대의 문제와 결정하는 방식이 드러나게", heads: ["상대가 하는 일", "겪는 문제", "바라는 결과", "결정하는 사람과 때", "다음 할 일"]),
+        .init(id: "deal", name: "계약 이야기", about: "정한 조건과 남은 일을 분명히 해요", group: "세일즈", what: "계약 조건을 이야기한 회의", how: "정한 것과 아직 정하지 않은 것이 나뉘게", heads: ["정한 조건", "아직 정하지 않은 것", "서로 약속한 것", "기한", "할 일"]),
+    ]
+
+    static let stamps = "받아쓴 글의 문단 앞에는 [12:40] 이나 [1:02:03] 같은 시각 표시가 있습니다. 항목마다 줄 끝에 그 내용이 나온 부분의 시각 표시를 대괄호째 붙이세요. 예: - 출시 일정을 3분기로 미룸 [12:40]\n시각 표시는 글에 실제로 있는 것만 글에 적힌 모양 그대로 쓰고, 새로 만들거나 바꾸지 마세요. 어느 부분인지 알 수 없으면 시각 표시 없이 쓰세요.\n"
+
+    static func summary(_ r: RecordText, source: String, form: Form?, refs: String, out: String) -> String {
+        let doc = r.doc
+        var p = "아래는 \(doc ? "문서의 본문" : "녹음을 받아쓴 글")입니다.\n제목: \(r.title)\n날짜: \(r.date)\(r.people.isEmpty ? "" : "\n참석자: " + r.people)\n\n[글]\n\(source)\n[글 끝]\n\n"
+        if !r.memo.isEmpty { p += "[사용자의 메모]\n\(r.memo)\n[메모 끝]\n메모는 사용자가 직접 적은 것이니 중요하게 다루세요.\n\n" }
+        if !refs.isEmpty { p += "[참고 자료]\n\(refs)\n[참고 자료 끝]\n참고 자료는 말의 뜻을 바로 이해하는 데에만 쓰고, 글에 없는 내용을 옮겨 적지 마세요.\n\n" }
+        let mark = doc ? "문단 앞의 [p.3] 은 쪽 번호입니다. 항목마다 줄 끝에 그 내용이 나온 쪽을 대괄호째 붙이세요.\n" : stamps
+        p += "첫 줄은 '# '로 시작하는 제목(30자 안쪽)으로 쓰세요. 소제목은 '## '로, 그 아래의 작은 제목은 '### '로, 내용은 '- '로 시작하는 짧은 항목으로 씁니다.\n" + mark
+        if let form {
+            p += "이 글은 \(form.what)입니다. \(form.how) 정리하세요. 소제목은 아래 것만 이 차례로 쓰고, 내용이 없는 소제목에는 '- 없음'이라고 쓰세요.\n" + form.heads.map { "## " + $0 }.joined(separator: "\n")
+        } else {
+            p += "이 내용을 읽지 않은 사람이 바로 이해하도록 요약하세요. 아래 형식을 그대로 지키세요.\n## 한눈에 보기\n- (가장 중요한 내용 2~3개)\n## 주요 내용\n### 1. (이야기한 주제)\n- (그 주제의 핵심 내용)\n(주제마다 번호를 붙인 작은 제목을 하나씩. 짧은 글은 2~5개, 긴 글은 12개까지)\n## 결정된 것\n- (없으면 '- 없음')\n## 다음에 할 일\n- (누가 무엇을, 기한) (없으면 '- 없음')"
+        }
+        return p + (out == "ko" ? "" : "\n\n답은 모두 \(Lang.name(out))로 쓰세요.")
+    }
+
+    static func notes(_ part: String) -> String {
+        "아래는 긴 글의 한 부분입니다. 여기에 나온 중요한 내용을 '- '로 시작하는 짧은 항목으로 빠짐없이 적으세요. 이름, 숫자, 날짜, 정한 것, 할 일은 꼭 넣고, 줄 끝의 [12:40] 같은 표시는 그대로 붙이세요. 다른 말은 쓰지 마세요.\n\n[글]\n\(part)\n[글 끝]"
+    }
+
+    static func title(_ r: RecordText, _ source: String) -> String {
+        "아래 글에 어울리는 제목을 하나 지으세요. 25자 안쪽의 한국어로, 무엇에 대한 이야기인지 바로 알 수 있게 쓰세요. 제목만 쓰고 따옴표나 다른 말은 쓰지 마세요.\n\n[글]\n\(source.prefix(6000))\n[글 끝]"
+    }
+
+    static let notFound = "녹음에서 이 내용은 찾지 못했어요."
+
+    static func ask(_ question: String, _ parts: [(RecordText, String)]) -> String {
+        let many = parts.count > 1
+        var p = ""
+        for (i, (r, text)) in parts.enumerated() { p += "[기록 \(i + 1)] 제목: \(r.title) / 날짜: \(r.date)\n\(text)\n[기록 \(i + 1) 끝]\n\n" }
+        return p + "[질문]\n\(question)\n\n위 기록에 있는 내용만으로 [질문]에 답하세요.\n- 한국어로 짧게, 세 문장 또는 다섯 줄 안쪽으로 답하세요. 인사말이나 머리말은 쓰지 마세요.\n- 근거가 된 부분의 표시를 \(many ? "[기록 1 12:40]" : "[12:40]")처럼 대괄호째 문장 끝에 붙이세요. 실제로 있는 표시만 쓰세요.\n- 답이 들어 있지 않으면 지어내지 말고 '\(notFound)'라고만 쓰세요.\n\n" + nextRule
+    }
+    static let nextRule = "답을 다 쓴 뒤 빈 줄을 두고 마지막에 '[이어서]' 라고 쓰고, 이어서 물어볼 만한 짧은 질문(30자 안쪽) 세 개를 한 줄에 하나씩 쓰세요."
+
+    /// 답과 이어서 물어볼 질문을 나눈다.
+    static func answer(_ text: String) -> (String, [String]) {
+        guard let cut = text.range(of: "[이어서]") else { return (text.trimmingCharacters(in: .whitespacesAndNewlines), []) }
+        let next = text[cut.upperBound...].split(separator: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: " -*•0123456789.)\"'")) }.filter { !$0.isEmpty }
+        return (text[..<cut.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines), Array(next.prefix(3)))
+    }
+
+    static func trans(_ rows: [String], from: String, to: String) -> String {
+        let l = Lang.name(to)
+        return "아래 [옮길 줄]은 \(Lang.name(from))로 적혀 있습니다. 줄마다 \(l)로 옮기세요.\n- 줄마다 앞의 번호를 그대로 붙여 \"번호) 옮긴 글\" 모양으로 한 줄씩 답하세요. 줄을 합치거나 나누거나 빼지 마세요.\n- 옮긴 줄만 쓰세요. 설명, 인사말, 원문은 쓰지 마세요.\n- 사람 이름, 회사 이름, 숫자, 날짜는 그대로 두세요.\n- 뜻을 더하거나 빼지 말고 자연스럽게 옮기세요.\n\n[옮길 줄]\n" + rows.enumerated().map { "\($0.offset + 1)) \($0.element)" }.joined(separator: "\n") + "\n[옮길 줄 끝]"
+    }
+    static func readRows(_ text: String, _ count: Int) -> [Int: String] {
+        var out: [Int: String] = [:]
+        for line in text.split(separator: "\n") {
+            guard let m = line.firstMatch(of: /^\s*(\d+)\)\s*(.+)$/), let n = Int(m.1), (1...count).contains(n), out[n - 1] == nil else { continue }
+            out[n - 1] = String(m.2)
+        }
+        return out
+    }
+
+    static func quiz(_ part: String, count: Int, short: Bool, level: String, lang: String) -> String {
+        let hard = ["easy": "- 이 글에 그대로 적힌 이름, 날짜, 수처럼 한 번 들으면 떠올릴 수 있는 쉬운 것을 물으세요.\n", "hard": "- 까닭과 결과, 둘의 차이, 조건처럼 내용을 둘 이상 이어서 생각해야 답할 수 있는 어려운 것을 물으세요.\n"][level] ?? ""
+        let shape = short ? "문제: (질문)\n정답: (글에 적힌 낱말이나 짧은 말)\n다른 표현: (쉼표로 나눠 쓰거나 없음)\n해설: (한 문장)" : "문제: (질문)\n1) (보기)\n2) (보기)\n3) (보기)\n4) (보기)\n정답: (맞는 보기의 번호 하나)\n해설: (한 문장)"
+        return "아래 글만 읽고 답할 수 있는 \(short ? "단답형" : "객관식") 문제를 \(count)개 만드세요.\n규칙:\n\(lang == "ko" ? "" : "- 질문, 보기, 정답, 해설은 \(Lang.name(lang))로 쓰세요. 줄 앞의 '문제:', '정답:', '해설:' 같은 말은 한국어 그대로 두세요.\n")- 글에 실제로 나온 내용만 묻고, 정답은 글에서 분명히 확인할 수 있어야 합니다. 서로 다른 내용을 물으세요.\n\(short ? "- 문제 안에 정답을 적지 마세요.\n" : "- 보기는 4개이고 서로 달라야 하며, 맞는 보기는 하나뿐이어야 합니다. 맞는 보기의 자리는 고루 섞으세요.\n")\(hard)- 한국어로, 문제마다 아래 모양 그대로 쓰고 문제 사이는 빈 줄로 나누세요. 다른 말은 쓰지 마세요.\n\(shape)\n\n[글]\n\(part)\n[글 끝]"
+    }
+
+    static func readQuiz(_ text: String) -> [QuizItem] {
+        var out: [QuizItem] = [], q = "", choices: [String] = [], ans = "", accept = "", why = ""
+        func flush() {
+            defer { q = ""; choices = []; ans = ""; accept = ""; why = "" }
+            guard !q.isEmpty, !ans.isEmpty else { return }
+            if choices.count == 4, Set(choices).count == 4, let n = Int(ans.filter(\.isNumber).prefix(1)), (1...4).contains(n) { out.append(.init(q: q, choices: choices, answer: n - 1, why: why)) }
+            else if choices.isEmpty, ans.count <= 40 { out.append(.init(q: q, word: ans, accept: accept.hasPrefix("없음") ? [] : accept.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, why: why)) }
+        }
+        for raw in text.split(separator: "\n") {
+            let line = raw.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+            let cut = { (h: String) in line.dropFirst(h.count).trimmingCharacters(in: .whitespaces) }
+            if let m = line.firstMatch(of: /^문제\s*\d*\s*[:.]\s*(.+)$/) { flush(); q = String(m.1) }
+            else if let m = line.firstMatch(of: /^[1-4]\)\s*(.+)$/), ans.isEmpty { choices.append(String(m.1)) }
+            else if line.hasPrefix("정답:") { ans = cut("정답:") }
+            else if line.hasPrefix("다른 표현:") { accept = cut("다른 표현:") }
+            else if line.hasPrefix("해설:") { why = cut("해설:") }
+        }
+        flush()
+        return out
+    }
+
+    static func slides(_ topic: String, _ source: String, count: Int, lang: String) -> String {
+        var p = source.isEmpty ? "" : "[자료]\n\(source)\n[자료 끝]\n\n"
+        p += topic.isEmpty ? "" : "[발표 주제와 요구 사항]\n\(topic)\n\n"
+        return p + "\(source.isEmpty ? "주제로" : "자료에 있는 내용만으로") 발표 슬라이드를 \(count)장 안팎으로 만드세요.\n- 첫 장은 전체 제목, 마지막 장은 '정리'로 하세요.\n- 제목은 30자 안쪽, 요점은 3줄에서 5줄까지 한 줄에 60자 안쪽의 짧은 문장으로 쓰세요.\n- 지어낸 숫자나 이름을 쓰지 마세요.\n- \(Lang.name(lang))로, 장마다 아래 모양 그대로 쓰고 장 사이는 빈 줄로 나누세요. 다른 말은 쓰지 마세요.\n제목: (슬라이드 제목)\n- (요점)\n- (요점)\n말할 내용: (한두 문장)"
+    }
+    static func readSlides(_ text: String) -> [Slide] {
+        var out: [Slide] = []
+        for raw in text.split(separator: "\n") {
+            let line = raw.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+            if let m = line.firstMatch(of: /^(?:제목|Title|タイトル|标题)\s*\d*\s*[:：]\s*(.+)$/) { out.append(Slide(title: String(m.1.prefix(120)), bullets: [])) }
+            else if let m = line.firstMatch(of: /^(?:말할 내용|Notes?|話す内容|讲稿)\s*[:：]\s*(.+)$/), !out.isEmpty { out[out.count - 1].notes = String(m.1) }
+            else if line.hasPrefix("-") || line.hasPrefix("•"), !out.isEmpty { out[out.count - 1].bullets.append(line.dropFirst().trimmingCharacters(in: .whitespaces)) }
+        }
+        return out.filter { !$0.title.isEmpty }
+    }
+
+    static func video(_ lang: String) -> String {
+        "이 영상에서 사람들이 하는 말을 처음부터 끝까지 빠짐없이 그대로 받아쓰세요. 요약하거나 줄이지 마세요.\n- 언어: \(Lang.name(lang))\n- 문장 두세 개마다, 또는 말하는 사람이 바뀔 때마다 줄을 바꾸세요.\n- 줄마다 '[분:초] 사람번호: 말' 모양으로 쓰세요. 예: [03:12] 2: 안녕하세요.\n- 말한 사람이 하나뿐이면 번호는 1로 쓰세요. 다른 말은 쓰지 마세요."
+    }
+    static func readVideo(_ text: String) -> [Segment] {
+        var out: [Segment] = []
+        for line in text.split(separator: "\n") {
+            guard let m = line.firstMatch(of: /^\s*\[?(?:(\d{1,2}):)?(\d{1,3}):(\d{2})\]?\s*(?:(?:참석자|화자)?\s*(\d{1,2})\s*[:：])?\s*(.+)$/) else { continue }
+            let t = Double(m.1.map { Int($0)! } ?? 0) * 3600 + Double(m.2)! * 60 + Double(m.3)!
+            if !out.isEmpty { out[out.count - 1].end = max(out[out.count - 1].start, t) }
+            out.append(Segment(start: t, end: t + 3, text: String(m.5), spk: m.4.flatMap { Int($0) }.flatMap { (1...99).contains($0) ? $0 : nil } ?? 1))
+        }
+        return out
+    }
+
+    /// 자주 나온 낱말 (목록의 작은 알약). 조사를 떼고 두 번 넘게 나온 것만.
+    static func often(_ text: String, max count: Int = 9) -> [String] {
+        let ends = ["에서는", "으로는", "이라고", "에서", "으로", "에게", "까지", "부터", "이라", "하고", "은", "는", "이", "가", "을", "를", "에", "의", "도", "로", "와", "과", "만"]
+        let dull: Set<String> = ["그리고", "그래서", "그런데", "하지만", "이제", "정말", "그냥", "지금", "우리", "저희", "여기", "거기", "이런", "그런", "저런", "어떤", "이거", "그거", "있는", "없는", "하는", "되는", "같은", "때문", "경우", "정도", "생각", "사실", "그럼", "아니", "근데", "약간", "진짜", "많이", "the", "and", "that", "this", "you", "for", "with", "are", "was"]
+        var tally: [String: Int] = [:], order: [String] = []
+        for w in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+            var s = String(w)
+            if let e = ends.first(where: { s.hasSuffix($0) && s.count - $0.count >= 2 }) { s = String(s.dropLast(e.count)) }
+            if s.count < 2 || s.count > 12 || dull.contains(s) || s.allSatisfy(\.isNumber) || s.hasSuffix("다") || s.hasSuffix("요") { continue }
+            if tally[s] == nil { order.append(s) }
+            tally[s, default: 0] += 1
+        }
+        return order.filter { tally[$0]! >= 2 }.sorted { tally[$0]! > tally[$1]! }.prefix(count).map { $0 }
+    }
+}
+
+/// 다른 일꾼에게 넘겨도 되는, 기록에서 꺼낸 글
+struct RecordText: Sendable {
+    let id: String, title: String, date: String, people: String, memo: String, text: String, summary: String, doc: Bool, duration: Double
+    @MainActor init(_ r: Record) {
+        id = r.id; title = r.title; date = r.date; people = r.people; memo = r.memo; text = r.script; summary = r.docs["summary"]?.text ?? ""; doc = r.isDoc; duration = r.duration
+    }
+}
