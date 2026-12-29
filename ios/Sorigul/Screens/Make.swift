@@ -171,52 +171,118 @@ struct DeckView: View {
     let record: Record
     @Environment(Stage.self) private var stage
     @Environment(Nav.self) private var nav
-    @Environment(Library.self) private var library
-    @State private var notes: Int?
-    @Environment(\.horizontalSizeClass) private var size
+    @State private var pages: PDFDocument?
+    @State private var at = 0
+    @State private var badge = false
+    @State private var hide: Task<Void, Never>?
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: record.title, center: false) { IconButton("ellipsis", "더보기") { stage.sheet { ItemMenu(record: record, extra: record.slides.isEmpty ? [] : [("square.and.arrow.up", "PDF로 내보내기", export), ("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } }.rotationEffect(.degrees(90)) }
+            Header(title: record.title, center: false) { IconButton("ellipsis", "더보기") { stage.sheet { ItemMenu(record: record, first: record.slides.isEmpty ? [] : [("square.and.arrow.down", "다운로드", export)], extra: record.slides.allSatisfy { $0.notes.isEmpty } ? [] : [("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } }.rotationEffect(.degrees(90)) }
             if record.slides.isEmpty { Group { if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "슬라이드가 없어요") } }.frame(maxHeight: .infinity) }
             else {
-                ScrollView {
-                    LazyVStack(spacing: 12) {
-                        ForEach(Array(record.slides.enumerated()), id: \.offset) { i, s in
-                            VStack(alignment: .leading, spacing: 0) {
-                                SlidePage(slide: s, n: i + 1, cover: i == 0)
-                                    .overlay(alignment: size == .compact ? .topTrailing : .topLeading) { Text("\(i + 1)/\(record.slides.count)").font(.system(size: 11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule).padding(12) }
-                                    .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { notes = notes == i ? nil : i } }
-                                if notes == i, !s.notes.isEmpty { Text(s.notes).face(14).lineSpacing(4).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Look.page) }
+                ZStack(alignment: .topLeading) {
+                    Look.note
+                    if let pages {
+                        Pages(document: pages, moved: { n in
+                            // 넘기기를 멈추면 나타나 2초 뒤에 사라진다
+                            hide?.cancel()
+                            hide = Task {
+                                try? await Task.sleep(for: .milliseconds(90)); if Task.isCancelled { return }
+                                at = n; withAnimation(.easeInOut(duration: 0.15)) { badge = true }
+                                try? await Task.sleep(for: .seconds(2)); if Task.isCancelled { return }
+                                withAnimation(.easeInOut(duration: 0.25)) { badge = false }
                             }
-                        }
+                        }, tapped: { n in
+                            guard record.slides.indices.contains(n), !record.slides[n].notes.isEmpty else { return }
+                            stage.sheet { NotesSheet(n: n + 1, text: record.slides[n].notes) }
+                        })
                     }
-                    .padding(.bottom, 40)
+                    Text("\(at + 1)/\(record.slides.count)").font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.white)
+                        .padding(.horizontal, 4.5).frame(height: 18).background(.black.opacity(0.5), in: .rect(cornerRadius: 3.5))
+                        .padding(.leading, 12).padding(.top, 8).opacity(badge ? 1 : 0).allowsHitTesting(false)
                 }
-                .background(Look.note)
             }
         }
         .background(Look.page.ignoresSafeArea())
+        .task(id: record.slides.count) { if !record.slides.isEmpty { pages = PDFDocument(data: data()) } }
     }
     private func copy() { UIPasteboard.general.string = record.slides.enumerated().map { "\($0.offset + 1). \($0.element.title)\n\($0.element.notes)" }.joined(separator: "\n\n"); stage.say("말할 내용을 복사했어요") }
-    private func export() {
-        let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + ".pdf")
+    private func data() -> Data {
+        let d = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 960, height: 540)
-        guard let c = CGContext(u as CFURL, mediaBox: &box, nil) else { stage.say("파일을 만들지 못했어요"); return }
+        guard let to = CGDataConsumer(data: d), let c = CGContext(consumer: to, mediaBox: &box, nil) else { return Data() }
         for (i, s) in record.slides.enumerated() {
             ImageRenderer(content: SlidePage(slide: s, n: i + 1, cover: i == 0).frame(width: 960, height: 540)).render { _, draw in c.beginPDFPage(nil); draw(c); c.endPDFPage() }
         }
-        c.closePDF(); FilePicker.share([u])
+        c.closePDF()
+        return d as Data
+    }
+    private func export() {
+        let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + ".pdf")
+        do { try data().write(to: u); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
+    }
+}
+
+private struct NotesSheet: View {
+    let n: Int, text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(n)쪽에서 말할 내용").face(18, .semibold)
+            ScrollView { Text(text).face(16).lineSpacing(5).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }.frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 24)
+    }
+}
+
+/// 쪽을 이어서 넘기고 두 손가락으로 키워 보는 자리.
+private struct Pages: UIViewRepresentable {
+    let document: PDFDocument
+    let moved: (Int) -> Void, tapped: (Int) -> Void
+    func makeCoordinator() -> Watch { Watch() }
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.displayMode = .singlePageContinuous; v.displayDirection = .vertical
+        v.pageBreakMargins = .init(top: 4.5, left: 4.5, bottom: 4.5, right: 4.5); v.pageShadowsEnabled = false
+        v.backgroundColor = UIColor(Look.note); v.document = document; v.autoScales = true
+        context.coordinator.watch(v)
+        DispatchQueue.main.async { v.goToFirstPage(nil) }
+        return v
+    }
+    func updateUIView(_ v: PDFView, context: Context) {
+        context.coordinator.moved = moved; context.coordinator.tapped = tapped
+        if v.document !== document { v.document = document; v.autoScales = true }
+    }
+    final class Watch: NSObject, UIGestureRecognizerDelegate {
+        var moved: (Int) -> Void = { _ in }, tapped: (Int) -> Void = { _ in }
+        private weak var view: PDFView?
+        private var seen: NSKeyValueObservation?
+        func watch(_ v: PDFView) {
+            view = v
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tap(_:))); tap.delegate = self; v.addGestureRecognizer(tap)
+            guard let s = v.subviews.lazy.compactMap({ $0 as? UIScrollView }).first else { return }
+            seen = s.observe(\.contentOffset) { [weak self] s, _ in MainActor.assumeIsolated {
+                guard let self, let v = self.view, s.isDragging || s.isDecelerating, let p = v.currentPage, let d = v.document else { return }
+                self.moved(d.index(for: p))
+            } }
+        }
+        @objc private func tap(_ g: UITapGestureRecognizer) {
+            guard let v = view, let p = v.page(for: g.location(in: v), nearest: false), let d = v.document else { return }
+            tapped(d.index(for: p))
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
     }
 }
 
 /// 이름 변경 / (더) / 삭제
 struct ItemMenu: View {
     let record: Record
+    var first: [(String, String, () -> Void)] = []
     var extra: [(String, String, () -> Void)] = []
     var gone: () -> Void = {}
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(spacing: 0) {
+            ForEach(Array(first.enumerated()), id: \.offset) { _, e in SheetRow(icon: e.0, title: e.1) { stage.close(then: e.2) } }
             SheetRow(icon: "pencil", title: "이름 변경") { stage.close { stage.dialog { RenameBox(record: record) } } }
             ForEach(Array(extra.enumerated()), id: \.offset) { _, e in SheetRow(icon: e.0, title: e.1) { stage.close(then: e.2) } }
             SheetRow(icon: "trash", title: "삭제", tint: Look.red) { stage.close { stage.dialog { TrashBox(records: [record], done: gone) } } }
