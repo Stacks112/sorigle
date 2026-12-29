@@ -1,4 +1,32 @@
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
+
+/// 길게 눌러 판이 열리면 그 손가락의 일은 거기서 끝난다. 떼는 순간 밑의 단추도 눌리는데, 그것은 듣지 않는다.
+@MainActor enum Finger {
+    static var spent = false
+
+    static func watch(_ w: UIWindow) {
+        if w.gestureRecognizers?.contains(where: { $0 is Watch }) != true { w.addGestureRecognizer(Watch(target: nil, action: nil)) }
+    }
+
+    /// 손가락이 닿고 떨어지는 것을 보기만 한다
+    private final class Watch: UIGestureRecognizer {
+        override init(target: Any?, action: Selector?) {
+            super.init(target: target, action: action)
+            cancelsTouchesInView = false; delaysTouchesEnded = false
+        }
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { if event.allTouches?.count == touches.count { Finger.spent = false } }
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { lifted(event) }
+        private func lifted(_ event: UIEvent) {
+            guard event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) != false else { return }
+            state = .failed
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { Finger.spent = false }
+        }
+    }
+}
 
 /// 화면 위에 얹는 것들: 아래에서 올라오는 판, 가운데 창, 화면 전체, 짧은 알림.
 /// 탭 막대까지 덮어야 하므로 앱의 맨 위에서 한 번에 그린다.
@@ -47,12 +75,14 @@ import SwiftUI
 
     /// 누른 단추 곁에 뜨는 작은 상자
     func pop(_ anchor: CGRect, above: Bool = false, @ViewBuilder _ content: () -> some View) {
+        if Finger.spent { return }
         let layer = Layer(kind: .pop, grip: false, tall: false, outside: true, view: AnyView(content()))
         layer.anchor = anchor; layer.above = above
         layers.append(layer)
     }
 
     private func add(_ layer: Layer) {
+        if Finger.spent { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         layers.append(layer)
     }

@@ -530,7 +530,7 @@ struct ChatTab: View {
             } else { Dots().frame(maxHeight: .infinity) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaBar(edge: .top, spacing: 0) {
+        .topBar {
             HStack(spacing: 0) {
                 Text("AI 채팅").face(24, .bold)
                 Spacer()
@@ -576,7 +576,7 @@ struct Rooms: View {
                     LazyVStack(spacing: 0) {
                         ForEach(chats) { c in
                             HStack(spacing: 0) {
-                                Button { if c.id == now { nav.back() } else { nav.swap(2, .room(c.model, c.id)) } } label: {
+                                Button { if Finger.spent { return }; if c.id == now { nav.back() } else { nav.swap(2, .room(c.model, c.id)) } } label: {
                                     VStack(alignment: .leading, spacing: 4) {
                                         Text(c.title).face(15).lineLimit(1).frame(height: 22)
                                         HStack(spacing: 4) { BrainMark(brain: .of(c.model), size: 20); Text(Brain.of(c.model).name).face(14, .regular, Look.faint) }.frame(height: 22)

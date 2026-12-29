@@ -47,7 +47,7 @@ struct MoreTab: View {
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
         }
-        .safeAreaBar(edge: .top, alignment: .leading, spacing: 0) { Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56) }
+        .topBar(.leading) { Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56) }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .background(Look.ground.ignoresSafeArea())
     }

@@ -143,7 +143,7 @@ struct Home: View {
             }
             .padding(.bottom, 150)
         }
-        .contentMargins(.top, -20, for: .scrollContent).safeAreaBar(edge: .top, spacing: 0) { top }.scrollEdgeEffectStyle(.hard, for: .top).askAware(.home)
+        .contentMargins(.top, -20, for: .scrollContent).topBar { top }.scrollEdgeEffectStyle(.hard, for: .top).askAware(.home)
         .background(Look.page.ignoresSafeArea())
     }
     /// 내리면 뒤로 지나가는 내용이 흐리게 비치는 위 줄
@@ -171,7 +171,7 @@ struct Home: View {
 extension View {
     /// 길게 누르면 판이 열린다. 짧게 누르는 것과 밀기를 막지 않는다.
     func onLongPress(_ action: @escaping () -> Void) -> some View {
-        simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in UIImpactFeedbackGenerator(style: .medium).impactOccurred(); action() })
+        simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in UIImpactFeedbackGenerator(style: .medium).impactOccurred(); action(); Finger.spent = true })
     }
 }
 

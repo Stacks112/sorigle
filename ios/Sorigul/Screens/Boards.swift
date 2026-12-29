@@ -191,7 +191,7 @@ struct Boards: View {
 
     private func card(_ r: Record) -> some View {
         BoardCard(record: r, pick: nav.picking ? picked.contains(r.id) : nil) { stage.sheet { BoardMenu(record: r) { begin(r) } } }
-            .onTapGesture { if nav.picking { if picked.remove(r.id) == nil { picked.insert(r.id) } } else { nav.go(r.route) } }
+            .onTapGesture { if Finger.spent { return }; if nav.picking { if picked.remove(r.id) == nil { picked.insert(r.id) } } else { nav.go(r.route) } }
             .onLongPress { if !nav.picking { begin(r) } }
             .accessibilityElement(children: .contain)
     }
@@ -236,8 +236,13 @@ struct BoardCard: View {
                 }
                 .frame(height: 18)
                 if !words.isEmpty {
-                    HStack(spacing: 4) { ForEach(words, id: \.self) { w in Text(w).face(11, .regular, Look.sub).lineLimit(1).fixedSize().padding(.horizontal, 8).frame(height: 22).background(Look.well, in: .capsule) } }
-                        .frame(maxWidth: .infinity, alignment: .leading).clipped().padding(.top, 8)
+                    // 좁은 화면에서는 들어가는 만큼만 보인다
+                    ViewThatFits(in: .horizontal) {
+                        ForEach((1...words.count).reversed(), id: \.self) { n in
+                            HStack(spacing: 4) { ForEach(words.prefix(n), id: \.self) { w in Text(w).face(11, .regular, Look.sub).lineLimit(1).fixedSize().padding(.horizontal, 8).frame(height: 22).background(Look.well, in: .capsule) } }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
                 }
             }
             Spacer(minLength: 8)

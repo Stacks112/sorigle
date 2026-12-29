@@ -90,7 +90,17 @@ struct PillButton: View {
     }
 }
 
+/// 앱을 켠 채 밝기를 바꾸면 위 줄의 글자색이 예전 것으로 남는다. 위 줄에 지금 밝기를 직접 알려 준다.
+private struct TopBar<Bar: View>: ViewModifier {
+    let alignment: HorizontalAlignment
+    @ViewBuilder let bar: () -> Bar
+    @Environment(\.colorScheme) private var scheme
+    func body(content: Content) -> some View { content.safeAreaBar(edge: .top, alignment: alignment, spacing: 0) { bar().environment(\.colorScheme, scheme).id(scheme) } }
+}
+
 extension View {
+    /// 내용이 뒤로 지나가는 위 줄
+    func topBar(_ alignment: HorizontalAlignment = .center, @ViewBuilder _ bar: @escaping () -> some View) -> some View { modifier(TopBar(alignment: alignment, bar: bar)) }
     /// 화면 맨 아래 큰 단추의 자리
     func foot() -> some View { padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24) }
 }

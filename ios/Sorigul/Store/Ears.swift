@@ -19,14 +19,15 @@ import Foundation
         people.filter(\.match).compactMap { p in kept[p.id].flatMap { Voices.blend($0.map(\.voice)) }.map { .init(name: p.name, voice: $0) } }
     }
 
-    /// 사용자가 이 참석자라고 정한 대목에서 목소리를 기억한다. 저절로 붙은 이름에서는 배우지 않는다.
-    func learn(_ p: Person, from r: Record, _ library: Library) async {
-        guard p.match, let sound = library.audio(r) else { return }
+    /// 사용자가 이 참석자라고 정한 대목에서 목소리를 기억한다. 저절로 붙은 이름에서는 배우지 않는다. 말이 너무 적으면 false.
+    @discardableResult func learn(_ p: Person, from r: Record, _ library: Library) async -> Bool {
+        guard p.match, let sound = library.audio(r) else { return false }
         let who = Set(r.speakers.filter { r.name($0) == p.name && !r.guessed.contains($0) })
-        guard !who.isEmpty, let v = try? await Hearing.tone(sound, r.segments, who) else { return }
-        guard library.people.contains(where: { $0.id == p.id && $0.match }) else { return }      // 그사이 끄거나 지웠다
+        guard !who.isEmpty, let v = try? await Hearing.tone(sound, r.segments, who) else { return false }
+        guard library.people.contains(where: { $0.id == p.id && $0.match }) else { return false }      // 그사이 끄거나 지웠다
         kept[p.id] = Array(((kept[p.id] ?? []).filter { $0.record != r.id } + [Print(record: r.id, voice: v)]).suffix(Ears.most))
         write()
+        return true
     }
     /// 막 켰을 때: 이미 이 이름을 붙여 둔 새 기록 셋에서 배운다.
     func learn(_ p: Person, _ library: Library) async {

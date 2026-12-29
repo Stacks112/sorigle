@@ -356,7 +356,7 @@ struct Rename: View {
         }
         if !library.people.contains(where: { $0.name == name }), !record.speakers.contains(where: { name == "참석자 \($0)" }) { var p = Person(); p.name = name; library.people.append(p) }
         library.save(record)
-        if let p = library.people.first(where: { $0.name == name && $0.match }) { Task { [record, library] in await Ears.shared.learn(p, from: record, library) } }
+        if let p = library.people.first(where: { $0.name == name && $0.match }) { Task { [record, library, stage] in if await Ears.shared.learn(p, from: record, library) { stage.say("\(p.name) 님의 목소리를 기억했어요\n여러 녹음에서 골라 줄수록 더 잘 알아봐요") } } }
         typing = false; stage.say("참석자 이름이 변경되었어요"); nav.back()
     }
 }
@@ -523,7 +523,7 @@ struct FormPicker: View {
     }
 
     private func card(_ f: Form, _ icon: String) -> some View {
-        Button { picked = f } label: {
+        Button { if !Finger.spent { picked = f } } label: {
             HStack(alignment: .top, spacing: 10) {
                 Pic(icon).face(16, .regular, Look.ink).frame(width: 24, height: 22)
                 VStack(alignment: .leading, spacing: 0) { Text(f.name).face(14, .semibold).frame(minHeight: 22); Text(f.about).face(12, .regular, Look.faint).multilineTextAlignment(.leading).frame(minHeight: 18) }

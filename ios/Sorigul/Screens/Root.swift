@@ -36,6 +36,7 @@ enum BoardList: Hashable {
     }
 
     func go(_ r: Route) {
+        if Finger.spent { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         paths[tab, default: []].append(r)
     }
@@ -94,7 +95,7 @@ struct Root: View {
     }
 
     private func dress() {
-        for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { w.overrideUserInterfaceStyle = prefs.theme.style } }
+        for case let s as UIWindowScene in UIApplication.shared.connectedScenes { for w in s.windows { w.overrideUserInterfaceStyle = prefs.theme.style; Finger.watch(w) } }
     }
 }
 

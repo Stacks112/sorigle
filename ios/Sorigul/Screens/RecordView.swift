@@ -401,7 +401,7 @@ private struct ScriptPane: View {
                             ForEach(record.paragraphs) { p in
                                 Row(record: record, p: p, now: here(p) ? max(now, p.start) : nil, query: query).background(kept.contains(p.id) ? Look.kept : .clear).id(p.id)
                                     .contentShape(.rect)
-                                    .onTapGesture { if p.page == nil { follow = true; jump(p.start) } }
+                                    .onTapGesture { if p.page == nil, !Finger.spent { follow = true; jump(p.start) } }
                                     .onLongPress { stage.sheet { ParaMenu(record: record, para: p) } }
                             }
                         }
