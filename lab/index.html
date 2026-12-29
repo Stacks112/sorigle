@@ -993,6 +993,18 @@
   .stamp.pg { color: var(--ink); }
   #doc-drop { min-height: 160px; height: auto; }
   .docopts { display: grid; gap: 14px; margin-top: 16px; }
+  /* 문서 올리기: 왼쪽에 파일 놓는 곳, 오른쪽에 안내와 설정 */
+  .doc2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
+  .doc2-file { display: flex; min-width: 0; }
+  .doc2-file #doc-drop { flex: 1; min-height: 260px; }
+  .doc2-side { min-width: 0; }
+  .docguide { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .docguide li { display: flex; align-items: center; gap: 10px; }
+  .docguide svg.ic { flex: none; width: 18px; height: 18px; color: var(--muted); }
+  @media (max-width: 760px) {
+    .doc2 { grid-template-columns: 1fr; gap: 16px; }
+    .doc2-file #doc-drop { min-height: 150px; }
+  }
   .docprog { margin-top: 14px; font-size: 15px; font-weight: 600; }
 
   /* ---------- 좁은 창 ---------- */
@@ -1382,8 +1394,8 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
         </div>
         <section id="unfinished" class="card queue hidden" aria-labelledby="unfinished-title">
           <div class="lb"><h2 id="unfinished-title" tabindex="-1">지난번에 끝내지 못한 받아쓰기가 있어요.</h2><p class="tip optnote" data-tip="끝내지 못한 받아쓰기">받아쓰는 중에 소리글이나 컴퓨터가 꺼졌어요. 이어서 하면 같은 설정으로 처음부터 다시 받아써요.</p></div>
-          <div id="unfinished-list"></div>
-          <p class="notice hidden" id="unfinished-error" role="alert" style="margin-top:10px"></p>
+          <div id="unfinished-list" class="js-unf-list"></div>
+          <p class="notice hidden js-unf-error" id="unfinished-error" role="alert" style="margin-top:10px"></p>
         </section>
         <section id="kept-rec" class="card queue hidden" aria-labelledby="kept-title">
           <div class="q-head"><h2 id="kept-title" tabindex="-1">받아쓰지 못한 녹음이 있어요.</h2></div>
@@ -1458,6 +1470,13 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
             </div>
             <div class="card rlist" id="trash-list"></div>
             <p class="empty hidden" id="trash-none">휴지통이 비어 있어요.</p>
+          </div>
+          <div id="unf-box" class="hidden">
+            <div class="card queue" role="group" aria-label="받아쓰지 못한 것">
+              <div class="js-unf-list"></div>
+              <p class="notice hidden js-unf-error" role="alert" style="margin-top:10px"></p>
+              <div class="js-kept-list"></div>
+            </div>
           </div>
           <p class="note find-note hidden" id="find-note" role="status"></p>
           <!-- 고른 기록에 할 일: 줄 앞의 칸을 하나라도 고르면 표의 머리줄 자리에 같은 높이로 보인다 -->
@@ -2159,10 +2178,12 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 
 <!-- 문서 올리기 (문서 분석) -->
 <div id="dlg-doc" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="dlg-doc-title">
-  <div class="dialog md">
+  <div class="dialog lg">
     <div class="dlg-head"><div class="lb"><h2 id="dlg-doc-title">문서 올리기</h2><span class="tip optnote" data-tip="문서 올리기">PDF나 글 파일의 글을 읽어 기록으로 남겨요. 요약을 만들고, 궁금한 것을 물어보면 몇 쪽에 나오는지 함께 알려 줘요.</span></div><button type="button" class="icon-btn ghost" id="doc-close" aria-label="닫기"><i data-icon="close"></i></button></div>
     <div class="dlg-body">
       <div id="doc-error" class="notice hidden" role="alert" style="margin-bottom:16px"></div>
+      <div class="doc2">
+      <div class="doc2-file">
       <div id="doc-drop" class="drop" tabindex="0" role="button" aria-label="문서 파일 고르기" data-autofocus>
         <div id="doc-drop-empty">
           <i data-icon="upload"></i>
@@ -2176,6 +2197,13 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
         </div>
       </div>
       <input id="doc-file" type="file" class="hidden" accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown">
+      </div>
+      <div class="doc2-side">
+      <ul class="docguide" id="doc-guide" aria-label="문서를 올리면">
+        <li><i data-icon="doc"></i><span>글을 읽어 기록으로 남겨요</span></li>
+        <li><i data-icon="spark"></i><span>요약을 만들어요</span></li>
+        <li><i data-icon="chat"></i><span>물으면 몇 쪽인지와 함께 답해요</span></li>
+      </ul>
       <div class="docopts">
         <label class="field">이름<input id="doc-name" maxlength="120" placeholder="비워 두면 파일 이름을 써요"></label>
         <label class="field">폴더<select id="doc-folder"></select><span class="optnote hidden" id="doc-folder-note" role="status"></span></label>
@@ -2187,6 +2215,8 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
           <select id="doc-form"></select>
           <span class="optnote"><button type="button" class="link js-forms">틀 관리</button></span>
         </div>
+      </div>
+      </div>
       </div>
       <p class="docprog hidden" id="doc-progress" role="status" aria-live="polite"></p>
     </div>
@@ -2702,9 +2732,9 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20261230a"></script>
-<script src="backend.js?v=20261230a"></script>
-<script src="install.js?v=20261230a"></script>
+<script src="lib.js?v=20261230b"></script>
+<script src="backend.js?v=20261230b"></script>
+<script src="install.js?v=20261230b"></script>
 <script>
 (function () {
   "use strict";
@@ -3019,9 +3049,9 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     if (err) $("home-error").textContent = err;
     loadRecords(); loadUnfinished(); schedule(400);
   }
-  function goRecords() { if (!show("records", goRecords)) return; selStop(); renderRecords(); loadRecords(); schedule(0); }      // 목록과 달력 가운데 보던 쪽으로
+  function goRecords() { if (!show("records", goRecords)) return; selStop(); renderRecords(); loadRecords(); loadUnfinished(); schedule(0); }      // 목록과 달력 가운데 보던 쪽으로
   function goList(v) {
-    if (v === "cal" && listFilter.kind === "trash") listFilter = { kind: "all", folder: "" };      // 휴지통에는 달력이 없다
+    if (v === "cal" && (listFilter.kind === "trash" || listFilter.kind === "unfinished")) listFilter = { kind: "all", folder: "" };      // 휴지통과 받아쓰지 못한 것에는 달력이 없다
     listView = v; goRecords();
   }
   // 단어장과 사람 목록은 설정의 ‘기능’에서 연다. 왼쪽 위의 화살표는 보던 화면으로 돌아가 설정을 다시 편다
@@ -3289,21 +3319,27 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   function loadUnfinished() {
     return getJSON("/api/unfinished").then(function (j) { renderUnfinished(j.jobs || []); takeOffers(j); }).catch(function () { /* 다음에 홈을 열 때 다시 */ });
   }
-  function unfinishedError(msg) { var e = $("unfinished-error"); e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }
+  // 홈의 카드와 목록의 ‘받아쓰지 못한 것’이 같은 줄을 보인다 (.js-unf-list, .js-unf-error)
+  var unfJobs = [], unfDrawn = 0;
+  function unfCount() { return unfJobs.length + (keptRecs || []).length; }
+  function unfChanged() { if (view === "records" && unfCount() !== unfDrawn) renderRecords(); }
+  function unfinishedError(msg) { Array.prototype.forEach.call(document.querySelectorAll(".js-unf-error"), function (e) { e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }); }
   function renderUnfinished(jobs) {
-    var box = $("unfinished-list"); clear(box); unfinishedError("");
+    unfJobs = jobs; unfinishedError("");
     $("unfinished").classList.toggle("hidden", !jobs.length);
-    jobs.forEach(function (x) {
-      var row = el("div", "unf-row"), go = el("button", "primary", "이어서 받아쓰기"), no = el("button", null, "그만두기");
-      go.type = no.type = "button";
-      go.setAttribute("aria-label", "‘" + x.name + "’ 이어서 받아쓰기"); no.setAttribute("aria-label", "‘" + x.name + "’ 받아쓰기 그만두기");
-      go.addEventListener("click", function () { resumeUnfinished(x, [go, no]); });
-      no.addEventListener("click", function () { dropUnfinished(x, [go, no]); });
-      row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + (x.again ? " · 다시 받아쓰던 기록이에요. 원래 글은 그대로 있어요." : "") +
-        (x.cloud ? " · 이어서 받아쓰면 녹음의 소리가 다시 구글 서버로 나가요." : x.cloud_gone ? " · 클라우드 AI의 키를 지워서, 이어서 받아쓰면 기기 안의 방식으로 받아써요." : "")));
-      var acts = el("div", "row"); acts.appendChild(go); acts.appendChild(no); row.appendChild(acts);
-      box.appendChild(row);
-    });
+    Array.prototype.forEach.call(document.querySelectorAll(".js-unf-list"), function (box) { clear(box); jobs.forEach(function (x) { box.appendChild(unfRow(x)); }); });
+    unfChanged();
+  }
+  function unfRow(x) {
+    var row = el("div", "unf-row"), go = el("button", "primary", "이어서 받아쓰기"), no = el("button", null, "그만두기");
+    go.type = no.type = "button";
+    go.setAttribute("aria-label", "‘" + x.name + "’ 이어서 받아쓰기"); no.setAttribute("aria-label", "‘" + x.name + "’ 받아쓰기 그만두기");
+    go.addEventListener("click", function () { resumeUnfinished(x, [go, no]); });
+    no.addEventListener("click", function () { dropUnfinished(x, [go, no]); });
+    row.appendChild(el("b", null, x.name)); row.appendChild(el("span", "note", fmtDate(x.created) + (x.again ? " · 다시 받아쓰던 기록이에요. 원래 글은 그대로 있어요." : "") +
+      (x.cloud ? " · 이어서 받아쓰면 녹음의 소리가 다시 구글 서버로 나가요." : x.cloud_gone ? " · 클라우드 AI의 키를 지워서, 이어서 받아쓰면 기기 안의 방식으로 받아써요." : "")));
+    var acts = el("div", "row"); acts.appendChild(go); acts.appendChild(no); row.appendChild(acts);
+    return row;
   }
   function postUnfinished(what, x, btns, fail) {
     btns.forEach(function (b) { b.disabled = true; }); unfinishedError("");
@@ -3350,6 +3386,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     if (sig === keptSig) return;
     keptSig = sig;
     Array.prototype.forEach.call(document.querySelectorAll(".js-kept-list"), function (box) { clear(box); list.forEach(function (x) { box.appendChild(keptRow(x)); }); });
+    unfChanged();
   }
   function keptRow(x) {
     var row = el("div", "unf-row"), bad = el("p", "notice hidden"), acts = el("div", "row");
@@ -3524,6 +3561,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       if (listFilter.kind === "doc" && !isDocRec(r)) return false;
       if (listFilter.kind === "slides" && !r.slides) return false;
       if (listFilter.kind === "quiz" && !r.quiz) return false;
+      if (listFilter.kind === "trans" && !r.trans) return false;
       if (listFilter.kind === "folder" && (r.folder || "") !== listFilter.folder) return false;
       if (days) { var k = dayKey(new Date((r.created || 0) * 1000)); if ((days[0] && k < days[0]) || (days[1] && k > days[1])) return false; }
       if (flt.kind && recKind(r) !== flt.kind) return false;
@@ -3645,6 +3683,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     if (listFilter.kind === "doc") out.push({ name: "문서", off: all });
     if (listFilter.kind === "slides") out.push({ name: "슬라이드를 만든 기록", off: all });
     if (listFilter.kind === "quiz") out.push({ name: "퀴즈를 만든 기록", off: all });
+    if (listFilter.kind === "trans") out.push({ name: "번역본을 만든 기록", off: all });
     if (fltDays()) out.push({ name: fltDaysText(), off: function () { flt.when = flt.from = flt.to = ""; } });
     if (flt.kind) out.push({ name: KIND_OF[flt.kind], off: function () { flt.kind = ""; } });
     if (flt.sum) out.push({ name: SUM_NAME[flt.sum], off: function () { flt.sum = ""; } });
@@ -3716,7 +3755,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   // ---------------------------------------------------------------- 여러 기록 고르기: 글 한꺼번에 받기, 옮기기, 중요 표시, 만들기, 휴지통으로
   // 줄 앞의 칸을 하나라도 고르면 표의 머리줄 자리에 할 일이 나온다. 고른 것은 id 로 적어 두고, 지금 목록에 보이는 것(찾기와 조건에 맞는 것)에만 일을 한다
   var sel = { ids: {}, from: "", busy: false };
-  function selOn() { return view === "records" && listView !== "cal" && listFilter.kind !== "trash" && picked().length > 0; }
+  function selOn() { return view === "records" && listView !== "cal" && listFilter.kind !== "trash" && listFilter.kind !== "unfinished" && picked().length > 0; }
   function selStop() { if (!Object.keys(sel.ids).length) return; sel.ids = {}; sel.from = ""; renderSel(); }
   function picked() { return filtered().filter(function (r) { return sel.ids[r.id]; }); }
   function pageRows() { return filtered().slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE); }
@@ -3859,7 +3898,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
   function setFilter(f) {
     listFilter = f; page = 0;
-    if (f.kind === "trash") { selStop(); listView = "list"; markNav(); }
+    if (f.kind === "trash" || f.kind === "unfinished") { selStop(); listView = "list"; markNav(); }
     renderRecords(); askpFollowList();
   }
   function emptyLine(box, text, more) {      // 비었을 때의 한 줄. 어떻게 채우는지(more)는 ⓘ 안에
@@ -3873,15 +3912,19 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     fx.appendChild(filterItem("중요 표시한 기록", records.filter(function (r) { return r.star; }).length, listFilter.kind === "star",
       function () { setFilter({ kind: "star", folder: "" }); }, "star"));
     if (docs) fx.appendChild(filterItem("문서", docs, listFilter.kind === "doc", function () { setFilter({ kind: "doc", folder: "" }); }, "doc"));
-    [["slides", "슬라이드"], ["quiz", "퀴즈"]].forEach(function (m) {      // 만든 것이 있을 때만 보인다
+    [["slides", "슬라이드"], ["quiz", "퀴즈"], ["trans", "번역본", "globe"]].forEach(function (m) {      // 만든 것이 있을 때만 보인다
       var n = records.filter(function (r) { return r[m[0]]; }).length;
       if (listFilter.kind === m[0] && !n) listFilter = { kind: "all", folder: "" };
-      if (n) fx.appendChild(filterItem(m[1], n, listFilter.kind === m[0], function () { setFilter({ kind: m[0], folder: "" }); }, m[0]));
+      if (n) fx.appendChild(filterItem(m[1], n, listFilter.kind === m[0], function () { setFilter({ kind: m[0], folder: "" }); }, m[2] || m[0]));
     });
+    var waiting = unfCount(); unfDrawn = waiting;      // 받아쓰지 못한 것: 끝내지 못한 받아쓰기와 맡아 둔 녹음. 있을 때만 보인다
+    if (listFilter.kind === "unfinished" && !waiting) listFilter = { kind: "all", folder: "" };
+    if (waiting) fx.appendChild(filterItem("받아쓰지 못한 것", waiting, listFilter.kind === "unfinished", function () { setFilter({ kind: "unfinished", folder: "" }); }, "clock"));
     fx.appendChild(filterItem("휴지통", trashCount, listFilter.kind === "trash", function () { setFilter({ kind: "trash", folder: "" }); loadTrash(); }, "trash"));
-    var inTrash = listFilter.kind === "trash";
-    $("view-records").querySelector(".rmain").classList.toggle("trash", inTrash);
+    var inTrash = listFilter.kind === "trash", inUnf = listFilter.kind === "unfinished";
+    $("view-records").querySelector(".rmain").classList.toggle("trash", inTrash || inUnf);
     $("trash-box").classList.toggle("hidden", !inTrash);
+    $("unf-box").classList.toggle("hidden", !inUnf);
     renderFilters();
     var fl = $("folder-list"); clear(fl);
     if (!folders.length) fl.appendChild(el("p", "fnone", "‘+’로 기록을 나눠 담을 폴더를 만들 수 있어요."));
@@ -3895,13 +3938,19 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
           ]);
         }));
     });
+    if (inUnf) {      // 기록이 아니라 맡아 둔 일들: 표와 달력 대신 홈의 카드와 같은 줄을 보인다
+      $("list-title").textContent = "받아쓰지 못한 것";
+      ["rec-table", "list-empty", "pager", "cal"].forEach(function (id) { $(id).classList.add("hidden"); });
+      renderSel();
+      return;
+    }
     if (inTrash) {
       $("list-title").textContent = "휴지통";
       ["rec-table", "list-empty", "pager", "cal"].forEach(function (id) { $(id).classList.add("hidden"); });
       renderTrash(); renderSel();
       return;
     }
-    $("list-title").textContent = listFilter.kind === "star" ? "중요 표시한 기록" : listFilter.kind === "doc" ? "문서" : listFilter.kind === "slides" ? "슬라이드를 만든 기록" : listFilter.kind === "quiz" ? "퀴즈를 만든 기록" : listFilter.kind === "folder" ? listFilter.folder : "전체 기록";
+    $("list-title").textContent = listFilter.kind === "star" ? "중요 표시한 기록" : listFilter.kind === "doc" ? "문서" : listFilter.kind === "slides" ? "슬라이드를 만든 기록" : listFilter.kind === "quiz" ? "퀴즈를 만든 기록" : listFilter.kind === "trans" ? "번역본을 만든 기록" : listFilter.kind === "folder" ? listFilter.folder : "전체 기록";
     $("sort-phone").value = sortDesc ? "desc" : "asc";
     $("sort-arrow").textContent = sortDesc ? "↓" : "↑";
     $("th-created").setAttribute("aria-sort", sortDesc ? "descending" : "ascending");
