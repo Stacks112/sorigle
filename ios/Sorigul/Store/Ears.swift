@@ -33,6 +33,12 @@ import Foundation
         for r in library.boards.filter({ $0.names.values.contains(p.name) && library.audio($0) != nil }).prefix(3) { await learn(p, from: r, library) }
     }
 
+    /// 앱을 켤 때: 기억을 끄거나 목록에서 사라진 사람의 것이 남아 있으면 지운다.
+    func tidy(_ people: [Person]) {
+        let on = Set(people.filter(\.match).map(\.id)), left = kept.filter { on.contains($0.key) }
+        if left.count != kept.count { kept = left; write() }
+    }
+
     func forget(_ id: String) { if kept.removeValue(forKey: id) != nil { write() } }
 
     private func write() {
