@@ -1953,6 +1953,70 @@ def script_preview(script, n=90):
     return text[:n]
 
 
+# 자주 나온 낱말: 목록에서 제목 아래에 보인다. 세는 법과 거르는 말은 화면의 topWords·scriptWords(index.html)와 같아야 한다
+# (uitest/run_places.js 가 기록 화면에 나오는 낱말과 견준다). 기록을 새로 읽을 때마다 한 번씩만 센다 (_brief_index).
+BRIEF_WORDS, BRIEF_WORDS_MIN = 6, 3        # 보이는 수. 이보다 적게 나오면 비워 두고, 화면은 글의 첫머리를 보인다
+_WORD_SPLIT_RE = re.compile("[^가-힣A-Za-z0-9\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff]+")
+_WORD_TAILS = ("입니다", "습니다", "이라는", "에서는", "으로는", "에서", "에게", "한테", "으로", "이랑", "이라", "라는", "처럼", "보다",
+               "까지", "부터", "이나", "이고", "인데", "은", "는", "이", "가", "을", "를", "의", "에", "로", "와", "과", "도", "만", "랑", "나")
+_WORD_ENDS = ("는데", "지만", "니까", "어서", "아서", "해서", "하는", "되는", "있는", "없는", "하고", "되고", "한다", "된다", "했던", "하게", "되게", "면서",
+              "다", "요", "죠", "고", "서", "면", "며", "게", "지", "할", "될", "한", "된", "인", "하", "되", "있", "없", "했", "됐", "겠", "았", "었")
+_WORD_STOP = frozenset((
+    "그래서 그리고 그런데 근데 그러면 그러니까 그래도 그러나 하지만 이제 일단 지금 아까 약간 그냥 조금 좀더 이런 저런 그런 이렇게 저렇게 그렇게 "
+    "여기 거기 저기 이거 그거 저거 이것 그것 저것 저희 우리 제가 내가 네가 경우 같은 같이 때문 정도 부분 하나 다른 어떤 무슨 이게 그게 저게 뭔가 사실 혹시 "
+    "아니 그럼 네네 예예 오늘 내일 어제 씨가 씨는 씨도 씨를 씨랑 씨한테 아마 진짜 정말 너무 많이 다시 계속 바로 먼저 이번 다음 모두 전부 다들 모든 각각 어디 언제 누가 무엇 뭐가 어떻게 왜냐 "
+    "the and that this with for you are was not but have from they will what there about just like okay yeah").split())
+
+
+def _word_of(tok):
+    """글에서 떼어 낸 토막 하나를 셀 낱말로: 조사를 떼고, 흔한 말이나 풀이말이면 ""."""
+    if not tok or re.fullmatch("[0-9]+", tok):
+        return ""
+    word = tok
+    if re.search("[가-힣]", tok):
+        if len(tok) == 3 and tok.endswith("으로"):
+            return ""
+        if word.endswith(_WORD_TAILS):
+            for t in _WORD_TAILS:
+                if len(word) - len(t) >= 2 and word.endswith(t):
+                    word = word[:-len(t)]
+                    break
+        if len(word) >= 3 and word[-1] == "들":
+            word = word[:-1]
+        if word.endswith(_WORD_ENDS):
+            return ""
+    return word if len(word) >= 2 and word.lower() not in _WORD_STOP else ""
+
+
+def brief_words(rec):
+    """기록 하나의 자주 나온 낱말, 많이 나온 것부터 (세 번 넘게 나온 것만). 사람 이름은 뺀다. 거를 말의 목록이 없는 언어면 비운다."""
+    if (rec.get("lang") or "ko") not in ("ko", "en", "auto"):
+        return []
+    text, skip = rec.get("script") if isinstance(rec.get("script"), str) else "", set()
+    names = [str(x["name"]).strip() for x in speaker_names(rec) + people_view(rec)["attendees"]]
+    for name in sorted(names, key=len, reverse=True):
+        if not name or re.fullmatch("참석자 [0-9]+", name):
+            continue
+        if re.search("[^가-힣A-Za-z0-9]", name):       # 띄어 쓴 이름은 이름 전체가 나온 곳만
+            text = text.replace(name, " ")
+            continue
+        for w in (name, name + "님", name + "씨"):
+            skip.update((w.lower(), _word_of(w).lower()))
+    text = re.sub("참석자 ?[0-9]+", " ", text)
+    raw, count, first = {}, {}, {}
+    for part, n in collections.Counter(text.split()).items():       # 띄어 쓴 토막을 먼저 세면 같은 토막은 한 번만 나눈다 (긴 회의의 글은 이렇게 해야 빠르다)
+        for tok in _WORD_SPLIT_RE.split(part):
+            raw[tok] = raw.get(tok, 0) + n
+    for tok, n in raw.items():
+        word = _word_of(tok)
+        if word:
+            first.setdefault(word.lower(), word)
+            count[word.lower()] = count.get(word.lower(), 0) + n
+    at = {k: i for i, k in enumerate(count)}
+    top = sorted((k for k, n in count.items() if n >= 3 and k not in skip), key=lambda k: (-count[k], at[k]))[:BRIEF_WORDS]
+    return [first[k] for k in top] if len(top) >= BRIEF_WORDS_MIN else []
+
+
 def record_brief(rec):
     rec_defaults(rec)
     p = audio_path(rec)
@@ -1961,7 +2025,7 @@ def record_brief(rec):
         "date": rec.get("date", ""), "duration": rec.get("duration", 0),
         "has": {k: bool(((rec.get("docs") or {}).get(k) or {}).get("text")) for k in DOC_KINDS},
         "folder": rec["folder"], "star": rec["star"], "has_audio": bool(p and p.is_file()),
-        "preview": script_preview(rec.get("script")), "filename": rec.get("filename") or "",
+        "preview": script_preview(rec.get("script")), "words": brief_words(rec), "filename": rec.get("filename") or "",
     }
     if is_doc(rec):     # 문서 기록에만 붙인다 (녹음의 brief 는 예전과 똑같다)
         b["doc"] = True
@@ -2356,16 +2420,18 @@ def near_start(t, starts):
 
 
 def record_marks(rec):
-    """지금 스크립트의 줄과 맞는 책갈피만, 시각 순서로, 겹치지 않게 (최대 MAX_MARKS)."""
+    """지금 스크립트의 줄과 맞는 책갈피만, 시각 순서로, 겹치지 않게 (최대 MAX_MARKS).
+    줄 앞에 시각이 하나도 없는 글(‘문단마다 시간 표시’를 끈 것)에서는 어느 줄의 것인지 알 수 없을 뿐이므로 모두 그대로 둔다:
+    시간 표시를 다시 켜면 제자리로 돌아온다."""
     raw = rec.get("marks")
     if not isinstance(raw, list) or not raw:
         return []
     starts = script_starts(rec.get("script") or "")
     out = set()
     for x in raw:
-        if isinstance(x, bool) or not isinstance(x, (int, float)) or x != x:
+        if isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 360000:
             continue
-        s = near_start(float(x), starts)
+        s = near_start(float(x), starts) if starts else x
         if s is not None:
             out.add(s)
     return sorted(out)[:MAX_MARKS]
@@ -7963,7 +8029,7 @@ def auto_ai(job, rec):
 
 
 # ----------------------------------------------------------------------------
-# 녹음에 물어보기 (질문 탭)
+# 녹음에 물어보기 (묻기 판에서 이 기록에 물을 때)
 # 작은 AI 모델에 1시간 반 녹음(2만 5천 자 넘게)을 통째로 읽힐 수는 없다. 그래서 받아쓴 글을 말한 사람과 시각이 붙은
 # 조각으로 나누고, 질문과 겹치는 두 글자 묶음이 많은 조각만 골라(드문 글자 묶음일수록 무겁게) 시간 순서대로 읽힌다.
 # 요약이 있으면 '무엇을 정했나' 같은 넓은 질문을 위해 함께 읽힌다. 새 패키지는 쓰지 않는다.
@@ -8459,8 +8525,24 @@ def prompt_next(rec, question, ctx, answer):
     return p
 
 
-def clear_asks(rid):
-    return update_record(rid, lambda rec: rec.__setitem__("asks", []))
+def drop_answer(items, eid):
+    """질문과 답의 목록에서 하나를 뺀 것. 없으면 KeyError. 대화 중간의 것을 빼면 그 뒤에 이어서 물은 것을 그 앞의 것에 이어 붙여,
+    남은 것으로 대화가 계속되게 한다."""
+    gone = next((x for x in items if x["id"] == eid), None)
+    if gone is None:
+        raise KeyError(eid)
+    left = [dict(x) for x in items if x["id"] != eid]
+    for x in left:
+        if x.get("after") == eid:
+            x.pop("after")
+            if gone.get("after"):
+                x["after"] = gone["after"]
+    return left
+
+
+def clear_asks(rid, aid=None):
+    """기록에 남은 질문과 답을 하나(aid) 또는 모두 지운다. 그런 기록이나 답이 없으면 KeyError."""
+    return update_record(rid, lambda rec: rec.__setitem__("asks", drop_answer(record_asks(rec), aid) if aid is not None else []))
 
 
 def ask_job_thread(job, prev, items, chat=None):
@@ -8553,8 +8635,8 @@ def run_ask_job(job):
 
 
 # ----------------------------------------------------------------------------
-# 모든 기록에 묻기 (내 기록 화면): 질문 하나를 여러 기록에 한꺼번에 묻는다.
-# 기록마다 조각을 나누고 점수를 매기는 것은 질문 탭과 같다. 다만 조각의 드문 정도를 모든 기록의 조각에 대어 재고, 한 기록에서
+# 모든 기록에 묻기 (묻기 판): 질문 하나를 여러 기록에 한꺼번에 묻는다.
+# 기록마다 조각을 나누고 점수를 매기는 것은 기록 하나에 물을 때와 같다. 다만 조각의 드문 정도를 모든 기록의 조각에 대어 재고, 한 기록에서
 # 몇 조각까지만, 많아야 몇 기록에서만 고른다. 긴 기록 하나가 다른 기록을 밀어내지 않게, 그리고 부탁의 길이가 늘 한 기록에
 # 물을 때를 넘지 않게.
 # 겹치는 글자만 보면 놓치는 기록이 있다. 그래서 기록마다 제목·사람·날짜도 견주고(askall_aim), 질문과 다른 언어로 적혀 겹칠 수가 없는
@@ -8567,7 +8649,7 @@ ASKALL_PATH = RECORDS_DIR / "_askall.json"
 ASKALL_KEEP = 50            # 남겨 두는 질문과 답의 수 (새것부터)
 CHAT_KEEP = 300             # 그 가운데 묻기 판의 대화에 든 것은 따로 이만큼까지
 ASKALL_IDS_MAX = 200        # ids 로 고를 수 있는 기록의 수
-ASKALL_CHUNK = 400          # 조각 하나의 글자 수: 질문 탭(600)보다 잘게 나눠 여러 기록이 들어갈 자리를 만든다
+ASKALL_CHUNK = 400          # 조각 하나의 글자 수: 기록 하나에 물을 때(600)보다 잘게 나눠 여러 기록이 들어갈 자리를 만든다
 ASKALL_PER_REC = 3          # 한 기록에서 고르는 조각의 수
 ASKALL_RECS = 6             # 고르는 기록의 수
 ASKALL_KEEP_RECS = 3        # 이어서 물을 때 먼저 담는, 앞의 답이 읽은 기록의 수
@@ -8951,7 +9033,7 @@ def prompt_askfree(question, turns=()):
 
 def clean_askall_answer(text, picked, not_found=ASKALL_NOT_FOUND):
     """근거 표시를 [기록 N 12:40] / [기록 N p.3] 로 맞추고, 읽히지 않은 기록·시각·쪽을 가리키는 것은 뗀다.
-    표시 하나하나가 맞는지는 질문 탭과 같은 clean_ask_answer 로 본다."""
+    표시 하나하나가 맞는지는 기록 하나에 물을 때와 같은 clean_ask_answer 로 본다."""
     by_n = {x["n"]: x for x in picked}
 
     def mark(src, body):
@@ -9050,20 +9132,9 @@ def add_askall(entry):
 
 
 def clear_askall(eid=None):
-    """답 하나(eid) 또는 모두 지운다. 그런 답이 없으면 KeyError.
-    대화 중간의 답을 지우면 그 뒤에 이어서 물은 것을 그 앞의 것에 이어 붙여, 남은 것으로 대화가 계속되게 한다."""
+    """답 하나(eid) 또는 모두 지운다. 그런 답이 없으면 KeyError (drop_answer)."""
     with _askall_lock:
-        items = load_askall()
-        left = [x for x in items if x["id"] != eid] if eid is not None else []
-        if eid is not None and len(left) == len(items):
-            raise KeyError(eid)
-        gone = next((x for x in items if x["id"] == eid), {})
-        for x in left:
-            if x.get("after") == eid:
-                x.pop("after")
-                if gone.get("after"):
-                    x["after"] = gone["after"]
-        _askall_write(items=left)
+        _askall_write(items=drop_answer(load_askall(), eid) if eid is not None else [])
         if eid is None:         # 모두 지웠다: 답이 하나도 남지 않은 대화의 이름과, 방금 지운 대화도 함께 지운다
             by = chat_entries()
             _askall_write(chats=[c for c in load_chats() if c["id"] in by], undo=None)
@@ -9095,7 +9166,8 @@ def ask_entry(rec):
     """대화 목록과 '사람' 범위에 쓰는 것만 추린다."""
     text = rec.get("people") if isinstance(rec.get("people"), str) else ""
     names = [re.sub(r"\([^()]*\)\s*$", "", x).strip() for x in re.split(r"[,，、;\n]", text)] + [x["name"] for x in speaker_names(rec)]
-    return {"title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "asks": record_asks(rec),
+    asks = record_asks(rec)
+    return {"title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "asks": asks, "old": {a["id"] for a in asks if doc_stale(rec, a)},
             "pids": set(record_people_ids(rec)), "names": {x.casefold() for x in names if x}}
 
 
@@ -9105,8 +9177,10 @@ def chat_of(x):
 
 def chat_entries():
     """대화마다의 질문과 답 {대화 id: [오래된 것부터]}. 기록 하나에 물은 것에는 rid 가 붙는다.
+    다시 받아쓰기 전의 글을 읽고 쓴 답에는 stale 이 붙는다 (doc_stale).
     기록 파일을 내보냈다가 다시 가져오면 같은 답이 두 기록에 있으므로 id 가 같은 것은 한 번만 센다."""
-    found = [dict({k: v for k, v in a.items() if k != "at"}, made=a["at"], rid=rid, scope={"kind": "record", "rid": rid, "title": e["title"]}, sources=[])
+    found = [dict({k: v for k, v in a.items() if k not in ("at", "ver")}, made=a["at"], rid=rid, scope={"kind": "record", "rid": rid, "title": e["title"]}, sources=[],
+                  **({"stale": True} if a["id"] in e["old"] else {}))
              for rid, e in sorted(refresh_index(_ask_index, ask_entry), key=lambda x: x[0]) for a in e["asks"]]
     found += [dict(x, made=x["made"] if isinstance(x.get("made"), (int, float)) else 0) for x in load_askall()[::-1]]
     out, seen = {}, set()
@@ -9296,7 +9370,7 @@ def chats_rename_folder(old, new):
 
 
 class AskAllJob(AiJob):
-    """여러 기록에 묻는 AI 일. 질문 탭과 같은 자리(_ai_job)를 쓴다. 한 기록에 딸린 일이 아니라 rid 는 비어 있다."""
+    """여러 기록에 묻는 AI 일. 기록 하나에 물을 때와 같은 자리(_ai_job)를 쓴다. 한 기록에 딸린 일이 아니라 rid 는 비어 있다."""
     def __init__(self, question, model, scope, rids, prev=None, items=(), chat=None):
         AiJob.__init__(self, "", ["askall"], model)
         ask_job_thread(self, prev, items, chat)
@@ -15481,7 +15555,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, dict(askall_view(), ok=True))
 
     def _ask_post(self, path):
-        """녹음에 물어보기: 질문 하나에 답 쓰기 시작 (/api/ask), 질문과 답 모두 지우기 (/api/ask/clear)."""
+        """녹음에 물어보기: 질문 하나에 답 쓰기 시작 (/api/ask), 질문과 답을 하나({"ask"}) 또는 모두 지우기 (/api/ask/clear)."""
         global _ai_job
         data = self._read_json(64 * 1024, "요청이 올바르지 않아요.")
         if data is None:
@@ -15496,11 +15570,14 @@ class Handler(BaseHTTPRequestHandler):
                 ai = _ai_job
                 if ai is not None and ai.active and isinstance(ai, AskJob) and ai.rid == rid:
                     return self._send(409, {"error": "답을 쓰는 중이에요. 끝난 뒤에 지워 주세요."})
+                aid = data.get("ask")
+                if "ask" in data and not isinstance(aid, str):      # null 도: 하나를 지우려던 것이 모두 지우기가 되지 않게
+                    return self._send(400, {"error": "요청이 올바르지 않아요."})
                 try:
-                    clear_asks(rid)
+                    rec = clear_asks(rid, aid)
                 except KeyError:
-                    return self._send(404, {"error": "기록을 찾지 못했어요."})
-            return self._send(200, {"ok": True, "asks": []})
+                    return self._send(404, {"error": "그 답을 찾지 못했어요." if aid is not None else "기록을 찾지 못했어요."})
+            return self._send(200, {"ok": True, "asks": record_view(rec)["asks"]})
         try:
             question = clean_question(data.get("q"))
             chat, items = self._ask_chat(data, {"kind": "record", "rid": rid})
