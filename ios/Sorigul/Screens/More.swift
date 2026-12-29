@@ -334,7 +334,7 @@ struct Privacy: View {
     @Environment(Nav.self) private var nav
     var body: some View {
         Settings(title: "개인 정보 보호") {
-            Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아쓰고 말한 사람을 나눠요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
+            Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아써요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
                 if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
             }) }
             Group20(title: "소리글이 지키는 것") {
@@ -410,7 +410,7 @@ struct AISetup: View {
                 }
                 .padding(16).background(Look.card, in: .rect(cornerRadius: 20))
             }
-            Notes(lines: ["키는 이 기기의 키체인에만 저장돼요.", "요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요.", "YouTube 받아쓰기와 말한 사람 나누기는 구글 키가 있어야 돼요."])
+            Notes(lines: ["키는 이 기기의 키체인에만 저장돼요.", "요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요.", "YouTube 받아쓰기는 구글 키가 있어야 돼요."])
         }
     }
     private var clean: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -429,6 +429,7 @@ struct About: View {
     var body: some View {
         Settings(title: "서비스 정보") { Group20 {
             LinkRow(title: "개인정보 안내") { nav.go(.terms) }
+            LinkRow(title: "오픈소스 라이선스") { nav.go(.credits) }
             LinkRow(title: "소스 코드") { UIApplication.shared.open(URL(string: "https://github.com/Stacks112/sorigle")!) }
             LinkRow(title: "버전정보", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "", arrow: false, last: true) {}.disabled(true)
         } }
@@ -454,8 +455,23 @@ struct Terms: View { var body: some View { Reading(title: "개인정보 안내",
     ("녹음할 때", "함께 이야기하는 사람에게 녹음한다고 먼저 알려 주세요."),
 ]) } }
 
+/// 앱에 함께 넣은 모델의 출처. 두 모델 모두 이 표시가 있어야 쓸 수 있으니 빼지 않는다.
+struct Credits: View { var body: some View { Reading(title: "오픈소스 라이선스", rows: [
+    ("말소리 나누기 모델", "pyannote segmentation 3.0\nhttps://huggingface.co/pyannote/segmentation-3.0\n애플 기기에서 돌게 형식을 바꿔 넣었어요."),
+    ("목소리 구별 모델", "WeSpeaker ResNet34-LM\nhttps://github.com/wenet-e2e/wespeaker\nCreative Commons Attribution 4.0 International (CC BY 4.0)\nhttps://creativecommons.org/licenses/by/4.0/\n애플 기기에서 돌게 형식을 바꾸고 크기를 줄여 넣었어요."),
+    ("MIT License (pyannote segmentation 3.0)", """
+    Copyright (c) 2022 CNRS
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+    """),
+]) } }
+
 struct Guide: View { var body: some View { Reading(title: "사용 가이드", rows: [
-    ("녹음해서 받아쓰기", "아래의 + 를 누르고 ‘녹음’을 고르면 바로 녹음이 시작돼요. 녹음하면서 메모를 적고 책갈피를 남길 수 있어요. 종료하면 글로 바꿔요."),
+    ("녹음해서 받아쓰기", "아래의 + 를 누르고 ‘녹음’을 고르면 바로 녹음이 시작돼요. 녹음하면서 메모를 적고 책갈피를 남길 수 있어요. 종료하면 글로 바꾸고, 말한 사람도 나눠요."),
     ("파일 받아쓰기", "녹음 파일이나 동영상을 골라 글로 바꿔요. 다른 앱에서 ‘소리글로 열기’를 해도 돼요."),
     ("다시 듣기", "글에서 문단을 누르면 그 자리부터 들려요. 길게 누르면 이름 바꾸기, 고치기, 책갈피, 복사가 나와요."),
     ("요약과 질문", "‘AI 키와 모델’에 구글의 무료 키를 넣으면 쓸 수 있어요. 답에 붙은 시각을 누르면 그 자리로 가요."),

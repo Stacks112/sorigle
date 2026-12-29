@@ -80,7 +80,7 @@ struct SetupRows: View {
             row("언어", Lang.name(setup.lang)) { stage.sheet { PickSheet(items: Lang.hear, now: setup.lang) { setup.lang = $0 } } }
             row("요약", prefs.form(setup.form)?.name ?? "맞춤 요약") { stage.sheet { PickSheet(items: [("", "맞춤 요약")] + (prefs.forms + Prompts.forms).map { ($0.id, $0.name) }, now: setup.form) { setup.form = $0 } } }
             row("저장 폴더", setup.folder.isEmpty ? Library.base : setup.folder) { stage.sheet { PickSheet(items: ([""] + library.folders).map { ($0, $0.isEmpty ? Library.base : $0) }, now: setup.folder) { setup.folder = $0 } } }
-            SwitchRow(title: "참석자 표시", note: "대화에 참여한 사람을 나눠서 보여 줘요. 이 기기 안에서 받아쓸 때는 한 사람으로 적고, 클라우드 AI로 받아쓸 때 나눠요.", height: height, side: side, on: Binding { setup.people } set: { setup.people = $0; prefs.showPeople = $0 })
+            SwitchRow(title: "참석자 표시", note: "대화에 참여한 사람을 목소리로 나눠서 보여 줘요. 목소리가 비슷하거나 겹치면 틀릴 수 있어요.", height: height, side: side, on: Binding { setup.people } set: { setup.people = $0; prefs.showPeople = $0 })
             SwitchRow(title: "단어장", note: "단어장에 넣은 말을 더 정확하게 알아들어요", height: height, side: side, on: Binding { setup.words } set: { setup.words = $0; prefs.useWords = $0 })
         }
     }

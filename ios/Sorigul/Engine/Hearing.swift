@@ -7,6 +7,12 @@ struct Trouble: LocalizedError {
     var errorDescription: String? { text }
 }
 
+/// 받아쓴 낱말 하나와 그 시각
+struct Word: Equatable, Sendable {
+    var start, end: Double, text: String
+    var ends: Bool { text.trimmingCharacters(in: .whitespaces).last.map { ".?!。？！".contains($0) } ?? false }
+}
+
 /// 이 기기 안에서 소리를 글로 바꾼다. 소리는 밖으로 나가지 않는다.
 enum Hearing {
     typealias Step = @Sendable (_ done: Double, _ note: String) async -> Void
@@ -17,9 +23,21 @@ enum Hearing {
         return await DictationTranscriber.supportedLocale(equivalentTo: l) != nil
     }
 
-    static func write(_ url: URL, lang: String, words: [String], step: @escaping Step) async throws -> [Segment] {
+    /// people: 말한 사람도 나눈다. 나누지 못하면 글만 돌려준다.
+    static func write(_ url: URL, lang: String, words: [String], people: Bool, step: @escaping Step) async throws -> [Segment] {
         let sound = try await soundOnly(url)
         defer { if sound != url { try? FileManager.default.removeItem(at: sound) } }
+        let said = try await hear(sound, lang: lang, words: words) { await step(people ? $0 * 0.6 : $0, $1) }
+        if people, !said.isEmpty {
+            do {
+                let turns = try await Voices.turns(sound, Voices.models()) { await step(0.6 + $0 * 0.39, "참석자를 나누는 중..") }
+                if !turns.isEmpty { return Voices.lines(said, turns) }
+            } catch is CancellationError { throw CancellationError() } catch {}
+        }
+        return lines(said)
+    }
+
+    static func hear(_ sound: URL, lang: String, words: [String], step: @escaping Step) async throws -> [Word] {
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: sound) } catch { throw Trouble("이 파일의 소리를 읽지 못했어요. 다른 형식(m4a, mp3, wav)으로 다시 해 주세요.") }
         let total = Double(file.length) / file.fileFormat.sampleRate
@@ -37,7 +55,7 @@ enum Hearing {
         throw Trouble("이 기기에서는 \(Lang.name(lang)) 받아쓰기를 할 수 없어요. 다른 언어를 골라 주세요.")
     }
 
-    private static func run<S: AsyncSequence & Sendable>(_ module: any SpeechModule, _ results: S, _ text: @escaping @Sendable (S.Element) -> AttributedString, _ range: @escaping @Sendable (S.Element) -> CMTimeRange, _ file: AVAudioFile, _ total: Double, _ words: [String], _ step: @escaping Step) async throws -> [Segment] {
+    private static func run<S: AsyncSequence & Sendable>(_ module: any SpeechModule, _ results: S, _ text: @escaping @Sendable (S.Element) -> AttributedString, _ range: @escaping @Sendable (S.Element) -> CMTimeRange, _ file: AVAudioFile, _ total: Double, _ words: [String], _ step: @escaping Step) async throws -> [Word] {
         do {
             if let need = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
                 await step(0, "받아쓰기에 필요한 언어를 내려받는 중")
@@ -53,7 +71,7 @@ enum Hearing {
             try await analyzer.setContext(context)
         }
         let reader = Task {
-            var out: [Segment] = []
+            var out: [Word] = []
             for try await r in results {
                 out += split(text(r), range(r))
                 await step(min(0.99, range(r).end.seconds / total), "받아쓰기 중..")
@@ -72,26 +90,34 @@ enum Hearing {
         }
     }
 
-    /// 낱말마다 붙은 시각을 보고 문장 크기의 조각으로 나눈다.
-    static func split(_ text: AttributedString, _ range: CMTimeRange) -> [Segment] {
-        var out: [Segment] = []
-        var cur = Segment(start: range.start.seconds, end: range.start.seconds, text: "")
+    /// 받아쓴 글을 낱말마다 나눈다. 시각이 없는 부호는 앞 낱말에 붙인다.
+    static func split(_ text: AttributedString, _ range: CMTimeRange) -> [Word] {
+        var out: [Word] = []
+        for piece in text.runs {
+            let word = String(text[piece.range].characters)
+            if let at = piece.audioTimeRange { out.append(Word(start: at.start.seconds, end: at.end.seconds, text: word)) }
+            else if out.isEmpty { out.append(Word(start: range.start.seconds, end: range.start.seconds, text: word)) }
+            else { out[out.count - 1].text += word }
+        }
+        if out.count == 1, out[0].end <= out[0].start { out[0].end = range.end.seconds }
+        return out
+    }
+
+    /// 낱말을 문장 크기의 조각으로 묶는다. cut: 이 낱말부터는 꼭 새 조각
+    static func lines(_ words: [Word], cut: (Int) -> Bool = { _ in false }) -> [Segment] {
+        var out: [Segment] = [], cur = Segment(text: "")
         func flush() {
             cur.text = cur.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if cur.text.contains(where: { $0.isLetter || $0.isNumber }) { out.append(cur) }   // 점만 남은 조각은 버린다
             cur.text = ""
         }
-        for piece in text.runs {
-            let word = String(text[piece.range].characters)
-            let at = piece.audioTimeRange
-            if let at, !cur.text.isEmpty, at.start.seconds - cur.end > 0.8 { flush() }
-            if cur.text.isEmpty { cur.start = at?.start.seconds ?? cur.end }
-            cur.text += word
-            cur.end = at?.end.seconds ?? cur.end
-            let last = cur.text.trimmingCharacters(in: .whitespaces).last
-            if (last.map { ".?!。？！".contains($0) } ?? false) && cur.text.count > 8 || cur.text.count > 200 { flush() }
+        for (i, w) in words.enumerated() {
+            if !cur.text.isEmpty, w.start - cur.end > 0.8 || cut(i) { flush() }
+            if cur.text.isEmpty { cur.start = w.start }
+            cur.text += w.text
+            cur.end = w.end
+            if w.ends && cur.text.count > 8 || cur.text.count > 200 { flush() }
         }
-        if cur.end <= cur.start { cur.end = range.end.seconds }
         flush()
         return out
     }

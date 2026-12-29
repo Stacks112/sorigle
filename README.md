@@ -317,4 +317,5 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
 
 음성 인식: OpenAI Whisper 공개 모델, faster-whisper (MIT), CTranslate2 (MIT), PyAV (BSD)
 말한 사람 나누기(준비했을 때만): sherpa-onnx (Apache 2.0), pyannote segmentation 3.0 공개 모델 (MIT), WeSpeaker ResNet34 공개 모델 (CC BY 4.0)
+아이패드·아이폰 앱의 말한 사람 나누기: 위의 두 공개 모델을 Core ML 로 바꿔 앱에 넣은 것 (`ios/README.md`)
 요약·회의록·할 일: Ollama (MIT), Google Gemma 3 공개 모델 (Gemma 이용 약관)
