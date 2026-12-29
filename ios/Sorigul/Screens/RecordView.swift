@@ -76,11 +76,11 @@ struct RecordView: View {
     }
 
     private var top: some View {
-        Header(title: record.title, center: false) {
+        Header(title: record.title, center: false, small: true) {
             if wide { IconButton(two ? "rectangle.split.2x1.fill" : "rectangle.split.2x1", "화면 분할") { prefs.split.toggle() }.accessibilityAddTraits(two ? .isSelected : []) }
-            Button { stage.sheet { ShareSheet(record: record) } } label: { ShareMark().stroke(Look.ink, lineWidth: 1.5).frame(width: 18, height: 18).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("공유하기")
+            Button { stage.sheet { ShareSheet(record: record) } } label: { ShareMark().stroke(Look.ink, lineWidth: 1.4).frame(width: 16.2, height: 16.6).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("공유하기")
             if two ? (left == .script || right == .script) : one == .script { IconButton("magnifyingglass", "검색") { finding = true; typing = true } }
-            IconButton("ellipsis", "더보기") { nav.go(.recordMore(record)) }.rotationEffect(.degrees(90))
+            IconButton("more", "더보기") { nav.go(.recordMore(record)) }
         }
     }
 
@@ -90,7 +90,7 @@ struct RecordView: View {
                 Pic("magnifyingglass").face(18, .regular, Look.sub)
                 TextField("", text: $query, prompt: Text("스크립트에서 찾기").foregroundStyle(Look.faint)).face(16).focused($typing).autocorrectionDisabled().submitLabel(.search)
                 if !query.isEmpty { Text("\(hits)").face(13, .regular, Look.sub); Button { query = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
-                Button("취소") { finding = false; query = "" }.font(.system(size: 15)).foregroundStyle(Look.sub).buttonStyle(.plain)
+                Button("취소") { finding = false; query = "" }.font(Look.font(15)).foregroundStyle(Look.sub).buttonStyle(.plain)
             }
             .padding(.horizontal, 20).frame(height: 56)
             if query.isEmpty {
@@ -106,13 +106,13 @@ struct RecordView: View {
             ForEach(list, id: \.self) { p in
                 Button { on.wrappedValue = p } label: {
                     Text(p == .script && record.isDoc ? "본문" : p.rawValue).face(15, on.wrappedValue == p ? .semibold : .regular, on.wrappedValue == p ? Look.ink : Look.faint).padding(.horizontal, 6).frame(height: 48)
-                        .overlay(alignment: .bottom) { if on.wrappedValue == p { Rectangle().fill(Look.main).frame(height: 2) } }.contentShape(.rect)
+                        .overlay(alignment: .bottom) { if on.wrappedValue == p { Rectangle().fill(Look.tick).frame(height: 2) } }.contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on.wrappedValue == p ? .isSelected : [])
             }
             Spacer()
         }
-        .padding(.horizontal, 16).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
+        .padding(.horizontal, 16).background(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
     }
 
     @ViewBuilder private func pane(_ p: Pane) -> some View {
@@ -131,7 +131,7 @@ struct RecordView: View {
 
     @ViewBuilder private var floating: some View {
         let video = record.kind == .youtube && (two ? left == .script || right == .script : one == .script)
-        if !record.segments.isEmpty, two || one != .memo {
+        if !record.segments.isEmpty, !finding, two || one != .memo {
             HStack(spacing: 8) {
                 if video { MarksButton(count: record.marks.count, action: marks).frame(width: 54, height: 54).background(Look.page, in: .circle).hairline(.circle) }
                 AskButton(small: video && !two) { stage.sheet(tall: true) { AskSheet(record: record) } }
@@ -184,15 +184,15 @@ private struct SummaryPane: View {
                             Text("일반").face(14, .regular, Look.blueText)
                             Rectangle().fill(Look.line).frame(width: 1, height: 12)
                             Text(doc?.formName.isEmpty == false ? doc!.formName : "맞춤 요약").face(14)
-                            Pic("chevron.down").face(10, .regular)
+                            Pic("chevron.down").face(12, .regular).padding(.horizontal, -2.6)
                         }
                         .padding(.horizontal, 12).frame(height: 36).hairline(.capsule)
                     }
-                    Button { stage.sheet { RefSheet(record: record) } } label: { HStack(spacing: 8) { Pic("paperclip").frame(width: 16); Text("파일 추가") }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
+                    Button { stage.sheet { RefSheet(record: record) } } label: { HStack(spacing: 8) { Pic("paperclip").font(.system(size: 13, weight: .light)).frame(width: 16); Text("파일 추가") }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
                 }
                 .padding(.bottom, 24)
                 if let live {
-                    HStack(spacing: 8) { Ring(size: 14); Shimmer(text: live.isEmpty ? "내용을 읽고 있어요" : "요약하고 있어요"); Spacer(); Button("멈추기") { work.stopSummary(record) }.font(.system(size: 13)).foregroundStyle(Look.sub) }.padding(.bottom, 18)
+                    HStack(spacing: 8) { Ring(size: 14); Shimmer(text: live.isEmpty ? "내용을 읽고 있어요" : "요약하고 있어요"); Spacer(); Button("멈추기") { work.stopSummary(record) }.font(Look.font(13)).foregroundStyle(Look.sub) }.padding(.bottom, 18)
                     Markdown(text: Work.tidy(live))
                 } else if let doc {
                     Markdown(text: doc.text).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
@@ -282,16 +282,19 @@ struct Failed: View {
 /// 요약의 글: # 제목, ## 소제목, ### 작은 제목, - 목록. 시각 표시는 누르면 그 자리로 간다.
 struct Markdown: View {
     let text: String
-    private struct Row { var kind: Int, depth: Int, text: AttributedString, gap: CGFloat }
+    private struct Row { var kind: Int, depth: Int, text: AttributedString, gap: CGFloat, mark: String? = nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                 switch r.kind {
-                case 1: Text(r.text).face(28, .bold).padding(.top, r.gap)
-                case 2: Text(r.text).face(24, .bold).padding(.top, r.gap)
-                case 3: Text(r.text).face(20, .bold).padding(.top, r.gap)
-                case 4: HStack(alignment: .firstTextBaseline, spacing: 11) { Text("•").face(15); Text(r.text).face(15) }.padding(.leading, 13 + CGFloat(r.depth) * 18).padding(.top, r.gap)
+                case 1: Text(r.text).face(28, .bold, Look.head).padding(.top, r.gap)
+                case 2: Text(r.text).face(24, .bold, Look.head).padding(.top, r.gap)
+                case 3: Text(r.text).face(20, .bold, Look.head).padding(.top, r.gap)
+                case 4: HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Group { if let m = r.mark { Text(m).face(15).fixedSize() } else { Circle().fill(Look.ink).frame(width: 4.5, height: 4.5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3.3 }.padding(.trailing, 3) } }.frame(width: 22, alignment: .trailing)
+                    Text(r.text).face(15)
+                }.padding(.leading, CGFloat(r.depth) * 18).padding(.top, r.gap)
                 default: Text(r.text).face(15).padding(.top, r.gap)
                 }
             }
@@ -310,6 +313,7 @@ struct Markdown: View {
             else if line.hasPrefix("## ") { out.append(.init(kind: 2, depth: 0, text: Markdown.inline(line.dropFirst(3)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("# ") { out.append(.init(kind: 1, depth: 0, text: Markdown.inline(line.dropFirst(2)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") { out.append(.init(kind: 4, depth: min(depth, 3), text: Markdown.inline(line.dropFirst(2)), gap: 8)) }
+            else if let m = line.firstMatch(of: #/^\d{1,3}[.)]\s/#) { out.append(.init(kind: 4, depth: min(depth, 3), text: Markdown.inline(line[m.range.upperBound...]), gap: 8, mark: String(m.0.dropLast()))) }
             else { out.append(.init(kind: 0, depth: 0, text: Markdown.inline(line[...]), gap: first ? 0 : 10)) }
         }
         return out
@@ -327,7 +331,7 @@ struct Markdown: View {
                 if i > 0 { out += AttributedString(", ") }
                 var a = AttributedString((m.1.map(String.init) ?? "") + clock(Double(t)))
                 a.link = URL(string: "sorigul://t/\(n)/\(t)"); a.foregroundColor = m.1 == nil ? Look.ink : Look.blueText
-                if m.1 != nil { a.font = .system(size: 12) }
+                if m.1 != nil { a.font = Look.font(12) }
                 out += a
             }
             out += AttributedString(m.1 == nil ? "]" : "")
@@ -385,6 +389,7 @@ private struct ScriptPane: View {
                 let kept = ScriptMark.ids(record)
                 ScrollViewReader { scroll in
                     ScrollView {
+                        VStack(spacing: 0) {
                         if !record.speakers.isEmpty { people }
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(record.paragraphs) { p in
@@ -394,7 +399,8 @@ private struct ScriptPane: View {
                                     .onLongPress { stage.sheet { ParaMenu(record: record, para: p) } }
                             }
                         }
-                        .scrollTargetLayout().padding(.top, 17).padding(.bottom, 96)
+                        .scrollTargetLayout().padding(.top, 16).padding(.bottom, 96)
+                        }
                     }
                     .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.2) { seen = Set($0) }
                     .onScrollPhaseChange { _, new in if new == .interacting { follow = false } }
@@ -420,13 +426,13 @@ private struct ScriptPane: View {
 
     private var people: some View {
         Button { stage.sheet { PeopleSheet(record: record) } } label: {
-            HStack(spacing: 7) {
-                Pic("person.2").face(15); Text("참석자 \(record.speakers.count)명").face(14, .medium)
+            HStack(spacing: 4) {
+                Pic("person.2").face(15); Text("참석자 \(record.speakers.count)명").face(15, .medium)
                 Spacer()
-                HStack(spacing: -7) { ForEach(record.speakers.prefix(5), id: \.self) { Face(spk: $0, size: 22) } }
-                Text("더보기").face(13, .regular, Look.faint); Pic("chevron.right").face(11, .medium, Look.faint)
+                HStack(spacing: -6) { ForEach(record.speakers.prefix(5), id: \.self) { Face(spk: $0) } }.padding(.trailing, 11)
+                Text("더보기").face(14, .regular, Look.faint); Pic("chevron.right").face(12, .regular, Look.faint)
             }
-            .padding(.horizontal, 16).frame(height: 50).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }.contentShape(.rect)
+            .padding(.horizontal, 16).frame(height: 51).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }.contentShape(.rect)
         }
         .buttonStyle(Pressed())
     }

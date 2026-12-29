@@ -16,12 +16,12 @@ struct PlayBar: View {
                 Spacer()
                 Text(clock(player.length)).foregroundStyle(Look.faint)
             }
-            .font(.system(size: 12)).monospacedDigit().frame(height: 16).padding(.horizontal, 12).padding(.top, 16)
+            .font(Look.font(11)).frame(height: 16).padding(.horizontal, 12).padding(.top, 16)
             ZStack {
                 HStack(spacing: 16) {
-                    button("gobackward.5", "5초 뒤로", 21) { player.seek(player.at - 5) }
-                    button(player.on ? "pause.fill" : "play.fill", player.on ? "일시정지" : "재생", 25) { player.toggle() }
-                    button("goforward.5", "5초 앞으로", 21) { player.seek(player.at + 5) }
+                    button("back5", "5초 뒤로", 18) { player.seek(player.at - 5) }
+                    button(player.on ? "pause.fill" : "play.big", player.on ? "일시정지" : "재생", player.on ? 25 : 18) { player.toggle() }
+                    button("ahead5", "5초 앞으로", 18) { player.seek(player.at + 5) }
                 }
                 HStack {
                     Button { stage.sheet(grip: false) { SpeedSheet(player: player) } } label: { Text(SpeedSheet.short(player.rate)).face(16, .medium).frame(minWidth: 48).frame(height: 48).contentShape(.rect) }
@@ -67,8 +67,8 @@ struct MarksButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Pic("bookmark").face(20).frame(width: 48, height: 48)
-                .overlay { if count > 0 { Text("\(count)").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 18).frame(height: 18).background(Look.keep, in: .capsule).offset(x: 9, y: -7) } }
+            Pic("bookmark").face(18).frame(width: 48, height: 48)
+                .overlay { if count > 0 { Text("\(count)").font(Look.font(11, .bold)).foregroundStyle(.white).padding(.horizontal, 4).frame(minWidth: 18).frame(height: 18).background(Look.keep, in: .capsule).offset(x: 9, y: -7) } }
                 .contentShape(.rect)
         }
         .buttonStyle(Pressed()).accessibilityLabel("북마크 목록").accessibilityValue("\(count)개")
@@ -179,10 +179,10 @@ private struct MarkGuide: View {
                 Pic("bookmark.plus").font(.system(size: 17)).foregroundStyle(.white).frame(width: 46, height: 46).background(Look.keep, in: .circle).offset(x: 96, y: -50)
             } else {
                 VStack(spacing: 0) {
-                    HStack(spacing: 5) { Circle().fill(Look.red).frame(width: 5, height: 5); Text("녹음 중").font(.system(size: 11)).foregroundStyle(Color(hex: 0x9A9CA3)) }
-                    Text("동아리 회의").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).padding(.top, 6)
+                    HStack(spacing: 5) { Circle().fill(Look.red).frame(width: 5, height: 5); Text("녹음 중").font(Look.font(11)).foregroundStyle(Color(hex: 0x9A9CA3)) }
+                    Text("동아리 회의").font(Look.font(13, .semibold)).foregroundStyle(.white).padding(.top, 6)
                     HStack(spacing: 4) { ForEach(0..<20, id: \.self) { i in Capsule().fill(i < 7 ? .white : Color(hex: 0x4A4B50)).frame(width: 2, height: [6, 10, 7, 12, 8][i % 5]) } }.frame(height: 14).padding(.top, 26)
-                    HStack(spacing: 6) { Pic("bookmark.fill").font(.system(size: 13)); Text("북마크").font(.system(size: 14, weight: .semibold)) }.foregroundStyle(Look.keep).frame(width: 116, height: 42).background(Look.keep.opacity(0.18), in: .capsule).padding(.top, 26)
+                    HStack(spacing: 6) { Pic("bookmark.fill").font(.system(size: 13)); Text("북마크").font(Look.font(14, .semibold)) }.foregroundStyle(Look.keep).frame(width: 116, height: 42).background(Look.keep.opacity(0.18), in: .capsule).padding(.top, 26)
                 }
             }
         }

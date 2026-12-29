@@ -92,7 +92,7 @@ struct SpaceMark: View {
     @Environment(Prefs.self) private var prefs
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27).fill(Color(hex: 0x2F9E63)).frame(width: size, height: size)
-            .overlay(Text(prefs.space.prefix(2)).font(.system(size: size * 0.43, weight: .semibold)).foregroundStyle(.white))
+            .overlay(Text(prefs.space.prefix(2)).font(Look.font(size * 0.43, .semibold)).foregroundStyle(.white))
     }
 }
 
@@ -106,13 +106,13 @@ struct Home: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Banners().padding(.top, 20)
+                Banners().padding(.top, 40)
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
                         ForEach(Maker.allCases.filter { !prefs.hidden.contains($0.rawValue) }) { m in
                             Button { start(m) } label: {
                                 VStack(alignment: .leading, spacing: 8) { ToolMark(tool: m.rawValue, size: 18); Text(m.long).face(15, .medium) }
-                                    .padding(.horizontal, 15.7).frame(height: 70).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
+                                    .padding(.horizontal, 16).frame(height: 70).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
                             }
                             .buttonStyle(Pressed())
                         }
@@ -142,22 +142,23 @@ struct Home: View {
             }
             .padding(.bottom, 150)
         }
-        .safeAreaBar(edge: .top, spacing: 0) { top }.scrollEdgeEffectStyle(.hard, for: .top).askAware(.home)
+        .contentMargins(.top, -20, for: .scrollContent).safeAreaBar(edge: .top, spacing: 0) { top }.scrollEdgeEffectStyle(.hard, for: .top).askAware(.home)
         .background(Look.page.ignoresSafeArea())
     }
     /// 내리면 뒤로 지나가는 내용이 흐리게 비치는 위 줄
     private var top: some View {
         HStack(spacing: 0) {
             Button { stage.sheet { SpaceSheet() } } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 8.8) {
                     SpaceMark(size: 30)
-                    Text(prefs.space).face(20, .bold).lineLimit(1)
-                    Pic("chevron.down").face(14, .medium)
+                    Text(prefs.space).face(18, .bold).lineLimit(1)
+                    Pic("chevron.down").face(13.5, .medium).padding(.leading, 2)
                 }
-                .padding(.leading, 8).frame(height: 48).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                .padding(.leading, 9).frame(height: 48).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
             .buttonStyle(.plain).accessibilityLabel("스페이스 선택")
             IconButton("bell", "알림") { nav.go(.notices) }
+                .overlay(alignment: .topLeading) { if library.notices.contains(where: { $0.updated > prefs.looked }) { Circle().fill(Look.dot).frame(width: 5, height: 5).offset(x: 33, y: 12).allowsHitTesting(false).accessibilityHidden(true) } }
             IconButton("calendar", "캘린더") { stage.sheet { ScheduleSheet() } }
         }
         .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
@@ -187,15 +188,15 @@ private struct RecentRow: View {
     var body: some View {
         HStack(spacing: 16) {
             Pic(record.kindIcon).face(12, .medium).frame(width: 30, height: 30).background(Look.well, in: .circle)
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 7) {
                 Text(record.title).face(15, .medium).lineLimit(1)
-                if record.progress != nil { Text(record.stage).face(13, .regular, Look.blueText) }
-                else if record.failure != nil { Text("확인이 필요해요").face(13, .regular, Look.red) }
-                else { Text(dayText(record.created)).face(13, .regular, Look.sub) }
+                if record.progress != nil { Text(record.stage).face(12, .regular, Look.blueText) }
+                else if record.failure != nil { Text("확인이 필요해요").face(12, .regular, Look.red) }
+                else { Text(dayText(record.created)).face(12, .regular, Look.dim) }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12).frame(height: 66).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
+        .padding(.horizontal, 12).frame(height: 66).hairline(.rect(cornerRadius: 16), Look.rim).contentShape(.rect)
     }
 }
 
@@ -237,17 +238,17 @@ private struct Banners: View {
     private func card(_ b: Item, _ n: Int) -> some View {
         Button { if let r = b.go { nav.go(r) } } label: {
             HStack {
-                Text(b.title).font(.system(size: 15, weight: .semibold)).lineSpacing(4).multilineTextAlignment(.leading).foregroundStyle(b.dark ? .white : Color(hex: 0x17181A))
+                Text(b.title).font(Look.font(15, .semibold)).lineSpacing(4).multilineTextAlignment(.leading).foregroundStyle(b.dark ? .white : Color(hex: 0x17181A))
                 Spacer()
                 Pic(b.icon).font(.system(size: 36)).symbolRenderingMode(.hierarchical).foregroundStyle(b.dark ? Color(hex: 0x9FB8FF) : Color(hex: 0x3A5A8C)).padding(.trailing, 26)
             }
             .padding(.leading, 20).padding(.top, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LinearGradient(colors: [Color(hex: b.from), Color(hex: b.to)], startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay(alignment: .topLeading) {
-                Text(b.tag).font(.system(size: 11, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2.5)
+                Text(b.tag).font(Look.font(11, .medium)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2.5)
                     .background(b.dark ? Color(hex: 0x4C8BFF) : Color(hex: 0x17181A), in: UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5)).padding(.leading, 20)
             }
-            .overlay(alignment: .bottomTrailing) { Text("\(n)/\(items.count)").font(.system(size: 11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: .capsule).padding(8) }
+            .overlay(alignment: .bottomTrailing) { Text("\(n)/\(items.count)").font(Look.font(11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: .capsule).padding(8) }
             .clipShape(.rect(cornerRadius: 14))
         }
         .buttonStyle(Pressed())
@@ -267,7 +268,7 @@ struct NewSheet: View {
             Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(0..<3, id: \.self) { r in GridRow { ForEach(0..<3, id: \.self) { c in if r * 3 + c < Maker.allCases.count { let m = Maker.allCases[r * 3 + c]
                     Button { let start = Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work); stage.close { start(m) } } label: {
-                        VStack(spacing: 12.5) { ToolMark(tool: m.rawValue, size: 24, quiet: true); Text(m.short).face(12, .medium) }.padding(.bottom, 4)
+                        VStack(spacing: 14.5) { ToolMark(tool: m.rawValue, size: 24, quiet: true); Text(m.short).face(12, .medium) }.padding(.bottom, 2)
                             .frame(maxWidth: .infinity).frame(height: 78).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
                     }
                     .buttonStyle(Pressed())
@@ -342,7 +343,7 @@ private struct ScheduleSheet: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity).frame(height: 106).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
-            .overlay(alignment: .top) { if new { Text("NEW").font(.system(size: 10, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 8).frame(height: 18).background(Color(hex: 0xEF3E6E), in: .capsule).offset(y: -10) } }
+            .overlay(alignment: .top) { if new { Text("NEW").font(Look.font(10, .semibold)).foregroundStyle(.white).padding(.horizontal, 8).frame(height: 18).background(Color(hex: 0xEF3E6E), in: .capsule).offset(y: -10) } }
         }
         .buttonStyle(Pressed()).accessibilityLabel(title)
     }

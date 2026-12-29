@@ -27,12 +27,15 @@ struct NewVideo: View {
             Header("YouTube 업로드")
             ScrollView { VStack(spacing: 0) {
                 HStack(spacing: 8) {
-                    TextField("", text: $link, prompt: Text("YouTube 링크를 붙여 넣어 주세요").foregroundStyle(Look.faint)).face(15).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing).submitLabel(.go).onSubmit(look)
-                        .onChange(of: link) { name = nil }
-                    if !link.isEmpty { Button { link = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
-                    Button(action: look) { Group { if checking { Ring() } else { Pic("arrow.right").face(15, .semibold, id == nil ? Look.faint : Look.mainInk) } }.frame(width: 32, height: 32).background(id == nil ? Look.off : Look.main, in: .circle) }.buttonStyle(Pressed()).disabled(id == nil).accessibilityLabel("확인")
+                    HStack(spacing: 8) {
+                        TextField("", text: $link, prompt: Text("https://").foregroundStyle(Look.faint)).face(16).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing).submitLabel(.go).onSubmit(look)
+                            .onChange(of: link) { name = nil }.accessibilityLabel("YouTube 링크")
+                        if !link.isEmpty { Button { link = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
+                    }
+                    .padding(.horizontal, 16).frame(height: 48).background(Look.well, in: .rect(cornerRadius: 12))
+                    Button(action: look) { Group { if checking { Ring() } else { Pic("chevron.left").face(16, .regular, id == nil ? Look.sub : Look.mainInk).scaleEffect(x: -1) } }.frame(width: 48, height: 48).background(id == nil ? Look.well : Look.main, in: .rect(cornerRadius: 12)) }.buttonStyle(Pressed()).disabled(id == nil).accessibilityLabel("링크 확인")
                 }
-                .padding(.leading, 16).padding(.trailing, 8).frame(height: 48).background(Look.well, in: .rect(cornerRadius: 12)).padding(16)
+                .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 24)
                 if let name, let id {
                     HStack(spacing: 14) {
                         AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(id)/mqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Look.note }.frame(width: 120, height: 68).clipShape(.rect(cornerRadius: 8))
@@ -143,22 +146,22 @@ struct SlidePage: View {
                     LinearGradient(colors: [Color(hex: 0x1E4D3A), Color(hex: 0x2F9E63)], startPoint: .topLeading, endPoint: .bottomTrailing)
                     VStack(alignment: .leading, spacing: u * 3) {
                         Rectangle().fill(.white).frame(width: u * 8, height: u * 0.6)
-                        Text(slide.title).font(.system(size: u * 5.6, weight: .bold)).lineSpacing(u * 0.8)
-                        VStack(alignment: .leading, spacing: u * 1.2) { ForEach(slide.bullets.prefix(3), id: \.self) { Text($0).font(.system(size: u * 2.2)) } }.opacity(0.85)
+                        Text(slide.title).font(Look.font(u * 5.6, .bold)).lineSpacing(u * 0.8)
+                        VStack(alignment: .leading, spacing: u * 1.2) { ForEach(slide.bullets.prefix(3), id: \.self) { Text($0).font(Look.font(u * 2.2)) } }.opacity(0.85)
                     }
                     .foregroundStyle(.white).padding(.horizontal, u * 8).frame(maxHeight: .infinity)
                 } else {
                     Color.white
                     Rectangle().fill(Color(hex: 0x2F9E63)).frame(width: u * 1.2)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(slide.title).font(.system(size: u * 3.8, weight: .bold)).lineLimit(2)
+                        Text(slide.title).font(Look.font(u * 3.8, .bold)).lineLimit(2)
                         VStack(alignment: .leading, spacing: u * 2.1) {
-                            ForEach(slide.bullets.prefix(7), id: \.self) { b in HStack(alignment: .firstTextBaseline, spacing: u * 1.4) { Circle().fill(Color(hex: 0x2F9E63)).frame(width: u * 0.9, height: u * 0.9).offset(y: -u * 0.4); Text(b).font(.system(size: u * 2.3)).lineSpacing(u * 0.5) } }
+                            ForEach(slide.bullets.prefix(7), id: \.self) { b in HStack(alignment: .firstTextBaseline, spacing: u * 1.4) { Circle().fill(Color(hex: 0x2F9E63)).frame(width: u * 0.9, height: u * 0.9).offset(y: -u * 0.4); Text(b).font(Look.font(u * 2.3)).lineSpacing(u * 0.5) } }
                         }
                         .padding(.top, u * 4)
                     }
                     .minimumScaleFactor(0.6).foregroundStyle(Color(hex: 0x17181A)).padding(.leading, u * 7).padding(.trailing, u * 6).padding(.top, u * 6)
-                    Text("\(n)").font(.system(size: u * 1.5)).foregroundStyle(Color(hex: 0x8E9096)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(u * 2.5)
+                    Text("\(n)").font(Look.font(u * 1.5)).foregroundStyle(Color(hex: 0x8E9096)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(u * 2.5)
                 }
             }
         }
@@ -177,7 +180,7 @@ struct DeckView: View {
     @State private var hide: Task<Void, Never>?
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: record.title, center: false) { IconButton("ellipsis", "더보기") { stage.sheet { ItemMenu(record: record, first: record.slides.isEmpty ? [] : [("square.and.arrow.down", "다운로드", export)], extra: record.slides.allSatisfy { $0.notes.isEmpty } ? [] : [("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } }.rotationEffect(.degrees(90)) }
+            Header(title: record.title, center: false) { IconButton("more", "더보기") { stage.sheet { ItemMenu(record: record, first: record.slides.isEmpty ? [] : [("square.and.arrow.down", "다운로드", export)], extra: record.slides.allSatisfy { $0.notes.isEmpty } ? [] : [("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } } }
             if record.slides.isEmpty { Group { if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "슬라이드가 없어요") } }.frame(maxHeight: .infinity) }
             else {
                 ZStack(alignment: .topLeading) {
@@ -197,7 +200,7 @@ struct DeckView: View {
                             stage.sheet { NotesSheet(n: n + 1, text: record.slides[n].notes) }
                         })
                     }
-                    Text("\(at + 1)/\(record.slides.count)").font(.system(size: 10.5)).monospacedDigit().foregroundStyle(.white)
+                    Text("\(at + 1)/\(record.slides.count)").font(Look.font(10.5)).monospacedDigit().foregroundStyle(.white)
                         .padding(.horizontal, 4.5).frame(height: 18).background(.black.opacity(0.5), in: .rect(cornerRadius: 3.5))
                         .padding(.leading, 12).padding(.top, 8).opacity(badge ? 1 : 0).allowsHitTesting(false)
                 }
@@ -305,7 +308,7 @@ struct NewTrans: View {
             Header("문서 번역")
             ScrollView { VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Notes(lines: ["PDF, TXT, MD, RTF 파일의 글을 번역해요.", "글이 길수록 시간이 더 걸려요.", "그림이나 표 안의 글자는 읽지 못할 수 있어요."], size: 14, fill: Look.well, tint: Look.ink, gap: 5.3, pad: 14)
+                    Notes(lines: ["PDF, TXT, MD, RTF 파일의 글을 번역해요.", "글이 길수록 시간이 더 걸려요.", "그림이나 표 안의 글자는 읽지 못할 수 있어요."], fill: Look.well, gap: 2, round: 16, near: true)
                     if let file {
                         HStack(spacing: 12) { ToolMark(tool: file.pathExtension.lowercased() == "pdf" ? "pdf" : "file", size: 22); Text(file.lastPathComponent).face(15).lineLimit(1); Spacer(); IconButton("xmark", "빼기", size: 13, color: Look.sub) { self.file = nil } }.padding(.leading, 16).frame(height: 56).hairline(.rect(cornerRadius: 16)).padding(.top, 10)
                     } else { PillButton(title: "파일 추가", height: 44) { FilePicker.shared.open([.pdf, .plainText, .rtf]) { file = $0 } }.padding(.top, 10) }
@@ -334,7 +337,7 @@ struct NewTrans: View {
     }
     private func pill(_ t: String, _ v: Binding<String>) -> some View {
         Button { stage.sheet { PickSheet(title: t, items: Lang.trans, now: v.wrappedValue, big: 18) { v.wrappedValue = $0 } } } label: {
-            Text(v.wrappedValue.isEmpty ? "선택" : Lang.name(v.wrappedValue)).face(15).frame(maxWidth: .infinity).frame(height: 46).hairline(.capsule).contentShape(.capsule)
+            Text(v.wrappedValue.isEmpty ? "선택" : Lang.name(v.wrappedValue)).face(16).frame(maxWidth: .infinity).frame(height: 46).hairline(.capsule).contentShape(.capsule)
         }
         .buttonStyle(Pressed()).accessibilityLabel(t).accessibilityValue(v.wrappedValue.isEmpty ? "선택" : Lang.name(v.wrappedValue))
     }
@@ -363,7 +366,7 @@ struct TransView: View {
         VStack(spacing: 0) {
             Header(title: record.title, center: false) {
                 if !text.isEmpty { IconButton("doc.on.doc", "전체 복사") { UIPasteboard.general.string = text; stage.say("번역을 모두 복사했어요") }; IconButton("square.and.arrow.up", "내보내기") { share(text) } }
-                IconButton("ellipsis", "더보기") { stage.sheet { ItemMenu(record: record) { nav.back() } } }.rotationEffect(.degrees(90))
+                IconButton("more", "더보기") { stage.sheet { ItemMenu(record: record) { nav.back() } } }
             }
             if text.isEmpty { Group { if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "번역한 글이 없어요") } }.frame(maxHeight: .infinity) }
             else { ScrollView { LazyVStack(alignment: .leading, spacing: 12) { ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { Text($0.element).face(15).lineSpacing(5).textSelection(.enabled) } }.padding(16).padding(.bottom, 40).frame(maxWidth: .infinity, alignment: .leading) } }
@@ -394,7 +397,7 @@ private struct ItemRow: View {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 4) { Text(record.title).face(14, .medium).lineLimit(1).frame(height: 20); state }.padding(.leading, 16)
                     Spacer(minLength: 0)
-                    Button { menu() } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.faint).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 12)
+                    Button { menu() } label: { Pic("more").face(18.6, .regular, Look.faint).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 12)
                 }
                 .frame(height: 66).hairline(.rect(cornerRadius: 16)).contentShape(.rect).padding(.horizontal, 18)
             }
@@ -456,7 +459,7 @@ private struct ItemList: View {
     var body: some View {
         let items = library.kind(kind), tip = "hold-" + kind.rawValue
         VStack(spacing: 0) {
-            Header(title: title, center: !items.isEmpty) { if !items.isEmpty || kind == .slides { IconButton("plus", "새로 만들기") { nav.go(to) } } }
+            Header(title: title, center: !items.isEmpty, lead: 4) { if !items.isEmpty || kind == .slides { IconButton("plus", "새로 만들기") { nav.go(to) } } }
             if items.isEmpty { Empty(icon: icon, title: empty, detail: detail, button: button, plus: plus) { nav.go(to) } }
             else { ScrollView { LazyVStack(spacing: kind == .slides ? 0 : 8) { if prefs.first(tip) { HoldTip { withAnimation(.easeInOut(duration: 0.25)) { prefs.done(tip) } }.padding(.bottom, kind == .slides ? 20 : 8) }; ForEach(items) { ItemRow(record: $0) } }.padding(.top, 8).padding(.bottom, 150) }.askAware() }
         }

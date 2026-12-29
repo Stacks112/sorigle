@@ -38,10 +38,12 @@ enum Finder {
 
 /// 보내기 단추. 답을 쓰는 동안에는 멈춤으로 바뀐다.
 private struct SendButton: View {
-    let on: Bool, busy: Bool, send: () -> Void, stop: () -> Void
+    let on: Bool, busy: Bool
+    var size: CGFloat = 32
+    let send: () -> Void, stop: () -> Void
     var body: some View {
         Button { busy ? stop() : send() } label: {
-            Pic(busy ? "stop.fill" : "arrow.up").font(.system(size: busy ? 12 : 16, weight: .semibold)).foregroundStyle(on || busy ? Look.mainInk : Look.faint).frame(width: 32, height: 32).background(on || busy ? Look.main : Look.off, in: .circle)
+            Pic(busy ? "stop.fill" : "arrow.up").font(.system(size: busy ? 12 : 16, weight: .semibold)).foregroundStyle(on || busy ? Look.mainInk : Look.faint).frame(width: size, height: size).background(on || busy ? Look.main : Look.off, in: .circle)
         }
         .buttonStyle(Pressed()).disabled(!on && !busy).accessibilityLabel(busy ? "멈추기" : "보내기")
     }
@@ -117,7 +119,7 @@ private struct Steps: View {
                     VStack(spacing: 2) { Pic("square.grid.2x2").font(.system(size: 14)).foregroundStyle(Look.ink).frame(width: 22, height: 22); Rectangle().fill(Look.line).frame(width: 1) }
                     VStack(alignment: .leading, spacing: 8) {
                         Text(two[0]).face(15).frame(height: 22)
-                        HStack(spacing: 5) { Text("대상").font(.system(size: 11)).foregroundStyle(Look.sub).padding(.horizontal, 7).frame(height: 18).background(Look.well, in: .capsule).hairline(.capsule); Text(two.count > 1 ? two[1] : "인터넷").face(13).lineLimit(1) }
+                        HStack(spacing: 5) { Text("대상").font(Look.font(11)).foregroundStyle(Look.sub).padding(.horizontal, 7).frame(height: 18).background(Look.well, in: .capsule).hairline(.capsule); Text(two.count > 1 ? two[1] : "인터넷").face(13).lineLimit(1) }
                     }
                 }
                 .frame(height: 64, alignment: .top)
@@ -175,15 +177,15 @@ struct AskSheet: View {
 
     private var head: some View {
         HStack(spacing: 0) {
-            Spark(size: 24)
+            Spark(size: 22)
             Text("소리챗").face(18, .semibold).padding(.leading, 12)
-            Tip(record == nil ? "내 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요." : "이 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요.").padding(.leading, 6)
-            Text("Beta").font(.system(size: 11, weight: .medium)).foregroundStyle(Look.blueText).padding(.horizontal, 6).frame(height: 18).background(Look.blue.opacity(0.14), in: .capsule).padding(.leading, 4)
+            Tip(record == nil ? "내 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요." : "이 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요.", size: 19).padding(.leading, 4)
+            Text("Beta").font(Look.font(11, .medium)).foregroundStyle(Look.blueText).padding(.horizontal, 6).frame(height: 18).background(Look.blue.opacity(0.14), in: .capsule).padding(.leading, 3)
             Spacer()
             if record == nil { IconButton("list.bullet", "최근 채팅") { typing = false; withAnimation(.easeInOut(duration: 0.3)) { history = true } } }
-            IconButton("square.and.pencil", "새 채팅") { fresh() }
+            IconButton("compose", "새 채팅") { fresh() }
         }
-        .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
+        .padding(.leading, 18).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
     }
 
     private var blank: Bool { chat.turns.isEmpty && asking == nil }
@@ -225,7 +227,7 @@ struct AskSheet: View {
             Text(record == nil ? "내 받아쓰기 내용에서\n궁금한 내용을 물어보세요" : "이 기록에서\n궁금한 내용을 물어보세요").face(20, .bold).lineSpacing(5).fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
             ForEach(Array(tips.enumerated()), id: \.offset) { i, t in
                 if ready {
-                    Button { send(t) } label: { HStack(spacing: 6) { Pic(icons[i]).font(.system(size: 13)); Text(t) }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
+                    Button { send(t) } label: { HStack(spacing: 6) { Pic(icons[i]).font(.system(size: 13)).frame(width: 16); Text(t) }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
                 } else { HStack(spacing: 8) { Bone().frame(width: 20); Bone().frame(width: [180, 100, 80, 120][i]) }.frame(height: 20).frame(height: 36) }
             }
         }
@@ -387,7 +389,7 @@ private struct MentionList: View {
                                 case .board: Pic("doc.text").face(15).frame(width: 20)
                                 }
                                 Text(m.name(library)).face(15).lineLimit(1)
-                                if case .person(let n) = m, library.people.contains(where: { $0.me && $0.name == n }) { Text("나").face(12, .regular, Look.sub).frame(width: 25, height: 22).background(Look.well, in: .capsule) }
+                                if case .person(let n) = m, library.people.contains(where: { $0.me && $0.name == n }) { Text("나").face(10, .regular, Look.sub).frame(width: 25, height: 22).background(Look.well, in: .capsule) }
                                 Spacer(minLength: 0)
                             }
                             .frame(height: 42).contentShape(.rect)
@@ -431,7 +433,7 @@ struct ChatHistory: View {
                                 .padding(.leading, 24).frame(height: 58).contentShape(.rect)
                             }
                             .buttonStyle(RowPressed())
-                            Button { stage.sheet { SheetRow(icon: "trash", title: "삭제", tint: Look.red) { library.chats.removeAll { $0.id == c.id }; stage.close() }.padding(.top, 8).padding(.bottom, 24) } } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.sub).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 18)
+                            Button { stage.sheet { SheetRow(icon: "trash", title: "삭제", tint: Look.red) { library.chats.removeAll { $0.id == c.id }; stage.close() }.padding(.top, 8).padding(.bottom, 24) } } label: { Pic("more").face(18.6, .regular, Look.sub).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 18)
                         }
                     }
                 }
@@ -469,7 +471,7 @@ private struct BrainMark: View {
         if brain.id == "auto" { Spark(size: size) }
         else {
             let hue = brain.id == "device" ? Color(hex: 0x8A8D96) : brain.id.contains("lite") ? Color(hex: 0x1FAF6B) : brain.id.contains("pro") ? Color(hex: 0x9A5CF0) : Color(hex: 0x3F7BFF)
-            RoundedRectangle(cornerRadius: size * 0.28).fill(hue.gradient).frame(width: size, height: size).overlay(Pic(brain.id == "device" ? "ipad.and.iphone" : brain.id.contains("lite") ? "bolt.fill" : brain.id.contains("pro") ? "brain" : "sparkle").font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(.white))
+            Circle().fill(hue.gradient).frame(width: size, height: size).overlay(Pic(brain.id == "device" ? "ipad.and.iphone" : brain.id.contains("lite") ? "bolt.fill" : brain.id.contains("pro") ? "brain" : "sparkle").font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(.white))
         }
     }
 }
@@ -482,28 +484,21 @@ struct ChatTab: View {
     @State private var brains: [Brain]?
     var body: some View {
         let chats = library.chats.filter { !$0.board && !$0.turns.isEmpty }.sorted { $0.at > $1.at }
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                Text("AI 채팅").face(24, .bold)
-                Spacer()
-                IconButton("info.circle", "이용 안내") { stage.dialog { AskBox(title: "AI 채팅", message: "고른 모델과 바로 이야기해요.\n내 기록에서 찾으려면 소리챗을 써 보세요.", no: "닫기", yes: "확인") {} } }
-                IconButton("square.and.pencil", "새 채팅") { if AI.place == .none { nav.go(.ai) } else { stage.sheet { BrainSheet(now: prefs.model) { b in prefs.model = b.id; nav.go(.room(b.id, nil)) } } } }
-            }
-            .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56).background(Look.page.ignoresSafeArea(edges: .top))
+        Group {
             if !chats.isEmpty {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        Text("지난 기록을 보거나 새 채팅을 시작해 보세요").face(15, .medium).padding(.top, 19).padding(.leading, 2)
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        Text("지난 기록을 보거나 새 채팅을 시작해 보세요").face(15, .semibold).frame(height: 22).padding(.top, 18)
                         ForEach(chats) { c in
                             HStack(spacing: 0) {
-                                VStack(alignment: .leading, spacing: 9) {
-                                    Text(c.title).face(15).lineLimit(1)
-                                    HStack(spacing: 6) { BrainMark(brain: .of(c.model), size: 18); Text(Brain.of(c.model).name).face(14, .regular, Look.faint) }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(c.title).face(16, .medium).lineLimit(1).frame(height: 24)
+                                    HStack(spacing: 4) { BrainMark(brain: .of(c.model), size: 20); Text(Brain.of(c.model).name).face(14, .medium, Look.faint) }.frame(height: 20)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                Button { menu(c) } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기")
+                                Button { menu(c) } label: { Pic("more").face(18.6, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기")
                             }
-                            .padding(.leading, 16).padding(.trailing, 16).frame(height: 80).background(Look.card, in: .rect(cornerRadius: 12)).contentShape(.rect)
+                            .padding(.leading, 16).padding(.trailing, 16).frame(height: 80).background(Look.card, in: .rect(cornerRadius: 16)).contentShape(.rect)
                             .onTapGesture { nav.go(.room(c.model, c.id)) }.onLongPress { menu(c) }
                         }
                     }
@@ -514,21 +509,37 @@ struct ChatTab: View {
                 if brains.isEmpty { Empty(icon: "sparkles", title: "채팅에는 AI가 필요해요", detail: "구글의 무료 키를 넣으면\n여러 모델과 이야기할 수 있어요", button: "AI 키 넣기") { nav.go(.ai) } }
                 else {
                     ScrollView {
-                        VStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("이야기할 AI 모델을 골라 보세요").face(15, .semibold).frame(height: 22).padding(.top, 16).padding(.bottom, 8)
                             ForEach(brains) { b in
                                 Button { nav.go(.room(b.id, nil)) } label: {
-                                    HStack(spacing: 14) { BrainMark(brain: b, size: 36); VStack(alignment: .leading, spacing: 5) { Text(b.name).face(16, .medium); Text(b.about).face(13, .regular, Look.sub) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
-                                        .padding(.horizontal, 16).frame(height: 76).background(Look.card, in: .rect(cornerRadius: 16)).contentShape(.rect)
+                                    HStack(spacing: 10) {
+                                        BrainMark(brain: b, size: 24)
+                                        VStack(alignment: .leading, spacing: 4) { Text(b.name).face(16, .semibold).frame(height: 24); Text(b.about).face(14, .regular, Look.sub).lineLimit(1).frame(height: 20) }
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 10).frame(height: 64).background(Look.card, in: .rect(cornerRadius: 16)).contentShape(.rect)
                                 }
                                 .buttonStyle(Pressed())
                             }
                         }
-                        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
+                        .padding(.horizontal, 16).padding(.bottom, 150)
                     }
                     .scrollIndicators(.hidden)
                 }
             } else { Dots().frame(maxHeight: .infinity) }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            HStack(spacing: 0) {
+                Text("AI 채팅").face(24, .bold)
+                Spacer()
+                IconButton("info.circle", "이용 안내") { stage.dialog { AskBox(title: "AI 채팅", message: "고른 모델과 바로 이야기해요.\n내 기록에서 찾으려면 소리챗을 써 보세요.", no: "닫기", yes: "확인") {} } }
+                IconButton("compose", "새 채팅") { if AI.place == .none { nav.go(.ai) } else { stage.sheet { BrainSheet(now: prefs.model) { b in prefs.model = b.id; nav.go(.room(b.id, nil)) } } } }
+            }
+            .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
+        }
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Look.ground.ignoresSafeArea())
         .task(id: prefs.hasKey) { brains = await Brain.all() }
     }
@@ -558,7 +569,7 @@ struct Rooms: View {
     var body: some View {
         let chats = library.chats.filter { !$0.board && !$0.turns.isEmpty }.sorted { $0.at > $1.at }
         VStack(spacing: 0) {
-            Header(title: "최근 채팅") { IconButton("square.and.pencil", "새 채팅") { nav.swap(2, .room(prefs.model, "new-" + UUID().uuidString)) } }
+            Header(title: "최근 채팅") { IconButton("compose", "새 채팅") { nav.swap(2, .room(prefs.model, "new-" + UUID().uuidString)) } }
             if chats.isEmpty { Empty(icon: "bubble", title: "아직 나눈 채팅이 없어요") }
             else {
                 ScrollView {
@@ -573,7 +584,7 @@ struct Rooms: View {
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 24).frame(height: 72).contentShape(.rect)
                                 }
                                 .buttonStyle(RowPressed()).onLongPress { menu(c) }
-                                Button { menu(c) } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 8)
+                                Button { menu(c) } label: { Pic("more").face(18.6, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 8)
                             }
                         }
                     }
@@ -612,7 +623,7 @@ struct Room: View {
                 Button { typing = false; stage.sheet { BrainSheet(now: brain.id) { swap($0) } } } label: { HStack(spacing: 8) { BrainMark(brain: brain, size: 24); Text(brain.name).face(18, .semibold).lineLimit(1); Pic("chevron.down").face(12, .medium) }.frame(height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("AI 모델 선택").accessibilityValue(brain.name)
                 Spacer()
                 IconButton("list.bullet", "최근 채팅") { typing = false; nav.go(.rooms(now.id)) }
-                IconButton("square.and.pencil", "새 채팅") { task?.cancel(); now = Chat(model: brain.id) }
+                IconButton("compose", "새 채팅") { task?.cancel(); now = Chat(model: brain.id) }
             }
             .padding(.horizontal, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
             if now.turns.isEmpty, asking == nil {
@@ -656,9 +667,9 @@ struct Room: View {
             .frame(minHeight: 20)
             HStack(spacing: 2) {
                 Button { FilePicker.shared.open([.pdf, .plainText, .rtf]) { attach($0) } } label: { Pic("plus").face(14).frame(width: 32, height: 32).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityLabel("자료 첨부")
-                if brain.id != "device" { Button { web.toggle() } label: { HStack(spacing: 5) { Pic("globe"); Text("웹 검색") }.face(14, .regular, web ? Look.blueText : Look.ink).padding(.horizontal, 8).frame(height: 34).background(web ? Look.mark : .clear, in: .capsule).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityAddTraits(web ? .isSelected : []) }
+                if brain.id != "device" { Button { web.toggle() } label: { HStack(spacing: 4) { Pic("globe").face(13, .regular, web ? Look.blueText : Look.ink).frame(width: 16); Text("웹 검색") }.face(14, .regular, web ? Look.blueText : Look.ink).padding(.horizontal, 6).frame(height: 34).background(web ? Look.mark : .clear, in: .capsule).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityAddTraits(web ? .isSelected : []) }
                 Spacer()
-                SendButton(on: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: asking != nil, send: send, stop: { task?.cancel() })
+                SendButton(on: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: asking != nil, size: 34, send: send, stop: { task?.cancel() })
             }
         }
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 20)

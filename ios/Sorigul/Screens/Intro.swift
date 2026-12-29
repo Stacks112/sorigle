@@ -20,11 +20,11 @@ struct Intro: View {
             HStack { Spacer(); IconButton("xmark", "닫기") { stage.close(then: done) } }.padding(.horizontal, 4).frame(height: 56)
             ScrollView {
                 VStack(spacing: 0) {
-                    (Text(lead).foregroundStyle(Look.blueText) + Text(rest)).font(.system(size: 28, weight: .bold)).foregroundStyle(Look.ink).multilineTextAlignment(.center).lineSpacing(2.6).frame(minHeight: 72).padding(.top, 12)
+                    (Text(lead).foregroundStyle(Look.blueText) + Text(rest)).font(Look.font(28, .bold)).foregroundStyle(Look.ink).multilineTextAlignment(.center).lineSpacing(2.6).frame(minHeight: 72).padding(.top, 12)
                     Drawing(kind: kind == .quiz ? .question : .deck).padding(.top, 24)
                     Divide(side: 0).padding(.top, 32)
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
-                        if kind == .quiz { Text("STEP \(i + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(Look.mainInk).padding(.horizontal, 7).frame(height: 26).background(Look.main, in: .capsule).padding(.top, i == 0 ? 32 : 40).padding(.bottom, 12) }
+                        if kind == .quiz { Text("STEP \(i + 1)").font(Look.font(12, .medium)).foregroundStyle(Look.mainInk).padding(.horizontal, 7).frame(height: 26).background(Look.main, in: .capsule).padding(.top, i == 0 ? 32 : 40).padding(.bottom, 12) }
                         else { Color.clear.frame(height: i == 0 ? 32 : 40) }
                         Text(s.0).face(20, .semibold).frame(height: 28)
                         Text(s.1).face(16).multilineTextAlignment(.center).lineSpacing(4.9).frame(minHeight: 48).padding(.top, 8)
@@ -60,9 +60,9 @@ struct Drawing: View {
         switch kind {
         case .question:
             VStack(spacing: 0) {
-                HStack(spacing: 8) { ZStack(alignment: .leading) { bar(120, 6, .white.opacity(0.4)); bar(36, 6, .white) }; Text("3/10").font(.system(size: 8, weight: .bold)).foregroundStyle(.white) }.frame(height: 38)
+                HStack(spacing: 8) { ZStack(alignment: .leading) { bar(120, 6, .white.opacity(0.4)); bar(36, 6, .white) }; Text("3/10").font(Look.font(8, .bold)).foregroundStyle(.white) }.frame(height: 38)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("다음 가운데 맞는 것을 고르세요").font(.system(size: 11, weight: .bold)).foregroundStyle(Self.ink)
+                    Text("다음 가운데 맞는 것을 고르세요").font(Look.font(11, .bold)).foregroundStyle(Self.ink)
                     ForEach(0..<4, id: \.self) { i in RoundedRectangle(cornerRadius: 7).strokeBorder(i == 1 ? Self.leaf : Self.pale, lineWidth: 1.5).background(i == 1 ? Self.leaf.opacity(0.14) : .clear, in: .rect(cornerRadius: 7)).frame(height: 27).overlay(alignment: .leading) { bar([90, 116, 74, 100][i], 5, i == 1 ? Self.leaf : Self.pale).padding(.leading, 10) } }
                 }
                 .padding(14).frame(width: 184, height: 190, alignment: .top).background(.white, in: .rect(cornerRadius: 14))
@@ -87,14 +87,14 @@ struct Drawing: View {
             }
         case .typing:
             VStack(spacing: 12) {
-                card(220, 84) { HStack(spacing: 2) { Text("신제품 소개를 10장으로").font(.system(size: 12, weight: .medium)).foregroundStyle(Self.ink); Rectangle().fill(Self.leaf).frame(width: 1.5, height: 14) }; bar(150, 6) }
-                Text("새 슬라이드").font(.system(size: 11, weight: .bold)).foregroundStyle(.white).frame(width: 220, height: 30).background(Self.leaf, in: .capsule)
+                card(220, 84) { HStack(spacing: 2) { Text("신제품 소개를 10장으로").font(Look.font(12, .medium)).foregroundStyle(Self.ink); Rectangle().fill(Self.leaf).frame(width: 1.5, height: 14) }; bar(150, 6) }
+                Text("새 슬라이드").font(Look.font(11, .bold)).foregroundStyle(.white).frame(width: 220, height: 30).background(Self.leaf, in: .capsule)
             }
         case .papers:
             ZStack {
                 card(116, 130) { bar(60, 9, Self.clay); bar(92); bar(80); bar(88); bar(56) }.offset(x: 44, y: -8)
                 card(116, 130) { bar(70, 9, Self.leaf); bar(88); bar(92); bar(64); bar(80) }.offset(x: -44, y: 10)
-                HStack(spacing: 5) { Text("가"); Pic("arrow.right").font(.system(size: 10, weight: .bold)); Text("A") }.font(.system(size: 13, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 13).frame(height: 30).background(Self.ink, in: .capsule).offset(y: 62)
+                HStack(spacing: 5) { Text("가"); Pic("arrow.right").font(.system(size: 10, weight: .bold)); Text("A") }.font(Look.font(13, .bold)).foregroundStyle(.white).padding(.horizontal, 13).frame(height: 30).background(Self.ink, in: .capsule).offset(y: 62)
             }
         }
     }

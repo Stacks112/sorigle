@@ -8,6 +8,7 @@ Xcode 27 에서 `ios/Sorigul.xcodeproj` 를 열고, 서명할 팀을 고른 뒤 
 
 - `Sorigul/Design` 색, 글자, 단추, 선 그림(`Pic`), 판과 가운데 창(`Stage`)
 - `Sorigul/Engine` 받아쓰기(`Hearing`), 말한 사람 나누기(`Voices`), 녹음(`Sound`), AI(`AI`, `Prompts`), 오래 걸리는 일(`Work`)
+- `Sorigul/Fonts` 앱 글꼴 프리텐다드(OFL)와 라이선스 글. `Info.plist` 의 `UIAppFonts` 에 적혀 있습니다.
 - `Sorigul/Models` 말한 사람 나누기 모델 두 개(약 9MB). `tools/make_models.py` 로 다시 만들 수 있습니다.
 - `Sorigul/Screens` 화면
 - `Sorigul/Store` 기록(`Record`), 보관(`Library`), 설정(`Prefs`)
@@ -34,6 +35,7 @@ Xcode 27 에서 `ios/Sorigul.xcodeproj` 를 열고, 서명할 팀을 고른 뒤 
 - 맥에서 같은 코드로: 1시간 30분 회의 녹음에서 많이 말한 네 사람을 모두 찾았습니다. 합성 목소리로는 1·2·3·4명은 사람 수가 맞았고, 소리가 아주 비슷한 두 목소리는 한 사람으로 합쳐졌습니다. 네 명 녹음을 AAC 로 줄이면 세 명으로 나왔습니다.
 - 짧은 녹음의 사람 수(맥에서 같은 계산으로): 정답이 공개된 회의 12개(AMI 회의 녹음, CC BY 4.0, 방 가운데 마이크, 영어)에서 자른 1·3·5분 토막 48개에서 정답과 평균 0.7명 차이, 말한 사람이 맞은 시간 92.5%(고치기 전 0.8명, 91.4%). 기준을 고를 때 쓰지 않은 녹음입니다. 이 녹음은 저장소에 넣지 않았습니다.
 - 사람 수는 틀릴 수 있습니다. 여럿이 멀리서 짧게 말한 녹음에서 많이 어긋납니다(5분 50초 토막 하나는 아홉 명쯤을 열세 명으로 셈). 목소리 모델이 그런 소리에서 사람을 잘 가리지 못하기 때문이고, 기준값을 바꿔서는 나아지지 않았습니다.
+- 가상 아이패드 에어(M4, iPadOS 26.5), 가로·어두운 화면: 홈, 내 작업의 목록과 판, 기록의 요약·스크립트·더보기, 채팅, 퀴즈 풀기, 설정 화면의 글자 크기와 자리. 이때 고친 것은 진짜 아이패드에서 아직 다 보지 못했습니다.
 - 가상 아이폰(17e, iOS 26.5): 주요 화면, 이름 바꾸기, 스크립트 고쳐 저장하기, 내 템플릿 저장, 폴더 만들기와 옮기기.
 
 ## 아직 확인하지 못한 것
@@ -47,4 +49,4 @@ Xcode 27 에서 `ios/Sorigul.xcodeproj` 를 열고, 서명할 팀을 고른 뒤 
 
 ## 만든 재료
 
-pyannote segmentation 3.0 공개 모델 (MIT, Copyright (c) 2022 CNRS), WeSpeaker ResNet34-LM 공개 모델 (CC BY 4.0). 형식을 Core ML 로 바꾸고, WeSpeaker 모델은 크기를 줄였습니다. 앱에서는 ‘더보기 → 서비스 정보 → 오픈소스 라이선스’에 표시합니다.
+pyannote segmentation 3.0 공개 모델 (MIT, Copyright (c) 2022 CNRS), WeSpeaker ResNet34-LM 공개 모델 (CC BY 4.0). 글꼴 Pretendard (SIL Open Font License 1.1). 두 모델은 형식을 Core ML 로 바꾸고, WeSpeaker 모델은 크기를 줄였습니다. 앱에서는 ‘더보기 → 서비스 정보 → 오픈소스 라이선스’에 표시합니다.

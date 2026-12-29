@@ -12,11 +12,11 @@ struct MoreTab: View {
                 Button { nav.go(.space) } label: {
                     HStack(spacing: 14) {
                         VStack(alignment: .leading, spacing: 0) {
-                            HStack(spacing: 8) { Text(prefs.space).face(20, .semibold).lineLimit(1); Text(AI.place == .none ? "AI 키 없음" : AI.name).font(.system(size: 11, weight: .medium)).foregroundStyle(Color(hex: 0x1B6B43)).padding(.horizontal, 7).frame(height: 20).background(Color(hex: 0xD9F2E4), in: .capsule) }.frame(height: 28)
+                            HStack(spacing: 8) { Text(prefs.space).face(20, .semibold).lineLimit(1); Text(AI.place == .none ? "AI 키 없음" : AI.name).font(Look.font(11, .medium)).foregroundStyle(Color(hex: 0x1B6B43)).padding(.horizontal, 7).frame(height: 20).background(Color(hex: 0xD9F2E4), in: .capsule) }.frame(height: 28)
                             Text("보드 \(library.boards.count)개 · 폴더 \(library.folders.count + 1)개").face(14).frame(height: 20).padding(.top, 4)
                             HStack(spacing: 4) { Pic("iphone.gen3").font(.system(size: 11)).frame(width: 16); Text("기록은 이 기기 안에만 있어요") }.face(13, .regular, Look.sub).frame(height: 18).padding(.top, 8)
                         }
-                        Spacer(); Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24)
+                        Spacer(); Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24)
                     }
                     .padding(16).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
                 }
@@ -48,7 +48,7 @@ struct MoreTab: View {
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
         }
         .safeAreaBar(edge: .top, alignment: .leading, spacing: 0) { Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56) }
-        .scrollEdgeEffectStyle(.hard, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .top)
         .background(Look.ground.ignoresSafeArea())
     }
 }
@@ -76,12 +76,13 @@ struct Settings<Content: View>: View {
 }
 
 private struct CardSwitch: View {
+    var icon: String?
     let title: String
     var detail: String?
     var last = true
     @Binding var on: Bool
     var body: some View {
-        SwitchRow(title: title, detail: detail, height: detail == nil ? 56 : 74, side: 16, on: $on).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
+        SwitchRow(icon: icon, title: title, detail: detail, height: detail == nil ? 56 : 76, side: 16, size: 16, on: $on).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
     }
 }
 
@@ -117,30 +118,52 @@ struct Notices: View {
     @Environment(Nav.self) private var nav
     @Environment(Stage.self) private var stage
     @Environment(Library.self) private var library
+    @Environment(Prefs.self) private var prefs
     @State private var allowed = true
     var body: some View {
-        let done = library.alive.filter { $0.progress == nil && !$0.segments.isEmpty }.sorted { $0.updated > $1.updated }.prefix(30)
+        let done = library.notices
         VStack(spacing: 0) {
             Header(title: "알림") { IconButton("gearshape", "알림 설정") { nav.go(.noticeSetup) } }
             ScrollView {
                 VStack(spacing: 0) {
                     if !allowed {
-                        HStack(spacing: 12) { Pic("bell.slash").face(20, .regular, Look.sub); VStack(alignment: .leading, spacing: 4) { Text("기기 알림이 꺼져 있어요").face(15, .medium); Text("켜 두면 받아쓰기가 끝났을 때 알려 드려요").face(13, .regular, Look.sub) }; Spacer(); PillButton(title: "켜기", tone: .main, height: 32, wide: false) { Task { allowed = await Bell.ask(stage) } } }
-                            .padding(16).background(Look.well, in: .rect(cornerRadius: 16)).padding(16)
+                        Button { Task { allowed = await Bell.ask(stage) } } label: {
+                            HStack(spacing: 12) {
+                                Pic("bell.slash").face(15).frame(width: 36, height: 36).background(Look.note, in: .circle)
+                                Text("기기 알림이 꺼져 있어요.\n켜 두면 일이 끝났을 때 알려 드려요.").face(14).multilineTextAlignment(.leading).rows(14, 20)
+                                Spacer()
+                                Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24)
+                            }
+                            .padding(.horizontal, 16).frame(height: 64).background(Look.well, in: .rect(cornerRadius: 12)).contentShape(.rect)
+                        }
+                        .buttonStyle(Pressed()).padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16)
                     }
                     if done.isEmpty { Text("아직 알림이 없어요").face(14, .regular, Look.sub).padding(.top, 120) }
-                    ForEach(done) { r in
-                        Button { nav.go(r.route) } label: {
-                            HStack(alignment: .top, spacing: 12) { Pic("checkmark.circle.fill").face(20, .regular, Look.green); VStack(alignment: .leading, spacing: 5) { Text(["quiz": "퀴즈가 준비됐어요", "slides": "슬라이드가 준비됐어요", "trans": "번역이 끝났어요", "pdf": "PDF를 읽었어요"][r.kind.rawValue] ?? "받아쓰기가 끝났어요").face(15, .bold); Text(r.title).face(13, .regular, Look.sub).lineLimit(1); Text(dayText(r.updated)).face(12, .regular, Look.faint) }; Spacer() }
-                                .padding(.horizontal, 20).padding(.vertical, 14).contentShape(.rect)
-                        }
-                        .buttonStyle(RowPressed())
-                    }
+                    VStack(spacing: 4) { ForEach(done) { row($0) } }
                 }
                 .padding(.bottom, 40)
             }
         }
         .background(Look.page.ignoresSafeArea()).task { allowed = await Bell.allowed() }
+        .onAppear { prefs.looked = Date.now.timeIntervalSince1970 }
+    }
+    private func row(_ r: Record) -> some View {
+        let fresh = prefs.fresh(r)
+        let t = ["quiz": "퀴즈가 준비됐어요", "slides": "슬라이드가 준비됐어요", "trans": "번역이 끝났어요", "pdf": "PDF를 읽었어요"][r.kind.rawValue] ?? "받아쓰기가 끝났어요"
+        return Button { if fresh { prefs.read.append(r.id) }; nav.go(r.route) } label: {
+            HStack(alignment: .top, spacing: 14) {
+                Pic("checkmark.circle.fill").face(17, .regular, Look.green).frame(width: 20, height: 20).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(t).face(15, .medium).frame(height: 22)
+                    Text("‘\(r.title)’의 내용을 볼 수 있어요.").face(12).lineLimit(1).frame(height: 18).padding(.top, 1)
+                    Text(dayText(r.updated)).face(11, .regular, Look.faint).frame(height: 16).padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .overlay(alignment: .topTrailing) { if fresh { Circle().fill(Look.dot).frame(width: 6, height: 6) } }
+            .padding(.leading, 18).padding(.trailing, 16).padding(.vertical, 16).frame(height: 97).contentShape(.rect)
+        }
+        .buttonStyle(RowPressed()).accessibilityValue(fresh ? "읽지 않음" : "읽음")
     }
 }
 
@@ -181,7 +204,7 @@ struct Features: View {
     var body: some View {
         Settings(title: "기능") {
             Group20(title: "일정 관리") { LinkRow(icon: "alarm", title: "시간표") { nav.go(.lessons) }; LinkRow(icon: "calendar", title: "캘린더", last: true) { nav.go(.calendar) } }
-            Group20(title: "이용 설정") { LinkRow(icon: "character.book.closed", title: "단어장") { nav.go(.words) }; LinkRow(icon: "textformat", title: "보드 이름 자동 생성") { nav.go(.autoName) }; LinkRow(icon: "person.2", title: "참석자 관리", last: true) { nav.go(.persons) } }
+            Group20(title: "이용 설정") { LinkRow(icon: "character.book.closed", title: "단어장") { nav.go(.words) }; LinkRow(icon: "naming", title: "보드 이름 자동 생성") { nav.go(.autoName) }; LinkRow(icon: "person.2", title: "참석자 관리", last: true) { nav.go(.persons) } }
         }
     }
 }
@@ -198,19 +221,19 @@ struct Words: View {
             ScrollView { VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("단어 등록").face(15, .medium).frame(height: 22)
-                    Text("사람 이름, 회사 이름, 전문 용어를 넣으면 더 정확하게 알아들어요").face(12, .regular, Look.faint).frame(height: 18).padding(.top, 5)
-                    HStack(spacing: 16) {
-                        TextField("", text: $text, prompt: Text("단어를 입력해 주세요").foregroundStyle(Look.faint)).face(17).focused($typing).submitLabel(.done).onSubmit { add(clean) }.frame(height: 44).overlay(alignment: .bottom) { Rectangle().fill(typing ? Look.blue : Look.faint).frame(height: 1) }
+                    Text("사람 이름, 회사 이름, 전문 용어를 넣으면 더 정확하게 알아들어요").face(12, .regular, Look.faint).frame(height: 18).padding(.top, 4)
+                    HStack(alignment: .top, spacing: 16) {
+                        TextField("", text: $text, prompt: Text("단어를 입력해 주세요").foregroundStyle(Look.faint)).face(17).focused($typing).submitLabel(.done).onSubmit { add(clean) }.frame(height: 36).overlay(alignment: .bottom) { Rectangle().fill(typing ? Look.blue : Look.faint).frame(height: 1) }
                             .onChange(of: text) { if text.count > 30 { text = String(text.prefix(30)) } }
                         PillButton(title: "등록", height: 44, wide: false, on: !clean.isEmpty) { add(clean) }
                     }
-                    .padding(.top, 11)
-                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], fill: Look.well, tint: Look.ink, gap: 4.1, pad: 12.5, round: 12).padding(.top, 20)
+                    .padding(.top, 16)
+                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], size: 12, fill: Look.well, pad: 12, round: 12, near: true).padding(.top, 16)
                 }
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 27)
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                 Rectangle().fill(Look.ground).frame(height: 10)
-                HStack(spacing: 5) { Text("등록된 단어").face(15, .medium); (Text("(") + Text("\(library.words.count)").foregroundStyle(Look.blueText) + Text("/50)")).face(15, .medium); Spacer() }.frame(height: 22).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 16)
-                if library.words.isEmpty { VStack(spacing: 4) { Text("등록된 단어가 없어요").face(16, .medium).frame(height: 24); Text("자주 쓰는 낱말을 넣어 두고\n더 정확하게 받아써 보세요").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3) }.padding(.top, 132) }
+                HStack { (Text("등록된 단어 (") + Text("\(library.words.count)").foregroundStyle(Look.blueText) + Text("/50)")).face(15, .medium); Spacer() }.frame(height: 22).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 16)
+                if library.words.isEmpty { VStack(spacing: 4) { Text("등록된 단어가 없어요").face(16, .medium).frame(height: 24); Text("자주 쓰는 낱말을 넣어 두고\n더 정확하게 받아써 보세요").face(14, .regular, Look.sub).multilineTextAlignment(.center).rows(14, 20) }.padding(.top, 122) }
                 ForEach(library.words, id: \.self) { w in HStack { Text(w).face(15); Spacer(); IconButton("xmark", "\(w) 지우기", size: 13, color: Look.sub) { library.words.removeAll { $0 == w } } }.padding(.leading, 16).frame(height: 48) }
             } }
             .scrollDismissesKeyboard(.interactively)
@@ -233,8 +256,8 @@ struct AutoName: View {
     var body: some View {
         @Bindable var prefs = prefs
         Settings(title: "보드 이름 자동 생성") {
-            Notes(lines: ["받아쓰기가 끝나면 내용에 맞는 이름을 지어 줘요.", "직접 지은 이름은 바꾸지 않아요.", "켜기 전에 만든 보드에는 쓰이지 않아요.", "AI 키를 넣었거나 이 기기의 AI를 쓸 수 있을 때 돼요."])
-            Group20 { CardSwitch(title: "보드 이름 자동 생성", last: false, on: $prefs.autoTitle); CardSwitch(title: "받아쓴 뒤 자동으로 요약", on: $prefs.autoSummary) }
+            Notes(lines: ["받아쓰기가 끝나면 내용에 맞는 이름을 지어 줘요.", "직접 지은 이름은 바꾸지 않아요.", "켜기 전에 만든 보드에는 쓰이지 않아요.", "AI 키를 넣었거나 이 기기의 AI를 쓸 수 있을 때 돼요."]).padding(.bottom, -12)
+            Group20 { CardSwitch(icon: "naming", title: "보드 이름 자동 생성", last: false, on: $prefs.autoTitle); CardSwitch(icon: "sparkles", title: "받아쓴 뒤 자동으로 요약", on: $prefs.autoSummary) }
         }
     }
 }
@@ -249,7 +272,7 @@ struct Persons: View {
         let list = library.people.filter { text.isEmpty || ($0.name + $0.org).localizedCaseInsensitiveContains(text) }.sorted { ($0.me ? 0 : 1, $0.name) < ($1.me ? 0 : 1, $1.name) }
         VStack(spacing: 0) {
             Header(title: "참석자 관리") { IconButton("plus", "참석자 추가") { nav.go(.person(nil)) } }
-            if find { HStack(spacing: 10) { Pic("magnifyingglass").face(16, .regular, Look.sub); TextField("", text: $text, prompt: Text("이름으로 찾기").foregroundStyle(Look.faint)).face(15).focused($typing); Button("취소") { find = false; text = "" }.font(.system(size: 14)).foregroundStyle(Look.sub) }.padding(.horizontal, 16).frame(height: 48).background(Look.card, in: .rect(cornerRadius: 12)).padding(.horizontal, 16).padding(.bottom, 8) }
+            if find { HStack(spacing: 10) { Pic("magnifyingglass").face(16, .regular, Look.sub); TextField("", text: $text, prompt: Text("이름으로 찾기").foregroundStyle(Look.faint)).face(15).focused($typing); Button("취소") { find = false; text = "" }.font(Look.font(14)).foregroundStyle(Look.sub) }.padding(.horizontal, 16).frame(height: 48).background(Look.card, in: .rect(cornerRadius: 12)).padding(.horizontal, 16).padding(.bottom, 8) }
             if library.people.isEmpty { Empty(icon: "person.2.fill", title: "등록된 참석자가 없어요", detail: "자주 만나는 사람을 넣어 두면\n이름을 빨리 바꿀 수 있어요", button: "참석자 추가", plus: true) { nav.go(.person(nil)) } }
             else {
                 ScrollView {
@@ -257,7 +280,7 @@ struct Persons: View {
                         Text("참석자 \(library.people.count)명").face(14, .regular, Look.sub).padding(.leading, 16)
                         ForEach(list) { p in
                             Button { nav.go(.person(p)) } label: {
-                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16, .medium); if p.me { Text("나").face(11, .regular, Look.sub).frame(minWidth: 24).frame(height: 24).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
+                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16); if p.me { Text("나").face(10, .regular, Look.sub).frame(width: 25, height: 22).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
                                     .padding(.horizontal, 16).frame(height: 72).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
                             }
                             .buttonStyle(Pressed())
@@ -278,13 +301,14 @@ struct PersonEdit: View {
     @Environment(Nav.self) private var nav
     @Environment(Stage.self) private var stage
     @State private var p = Person()
+    @FocusState private var naming: Bool
     var body: some View {
         let ready = !p.name.trimmingCharacters(in: .whitespaces).isEmpty
         VStack(spacing: 0) {
             Header(title: old == nil ? "참석자 추가" : "참석자 정보") { if let old { IconButton("trash", "삭제") { stage.dialog { AskBox(title: "참석자를 삭제할까요?", message: "이미 받아쓴 글의 이름은 그대로 남아요.", yes: "삭제", tone: .red) { library.people.removeAll { $0.id == old.id }; nav.back() } } } } }
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
-                    Group20 { field("이름", "이름을 입력해 주세요", $p.name, 60) }
+                    Group20 { field("이름", "이름을 입력해 주세요", $p.name, 60).focused($naming) }
                     Group20(title: "선택 정보") { field("소속", "소속을 입력해 주세요", $p.org, 60); Divide(side: 16); field("직급", "직급을 입력해 주세요", $p.rank, 30); Divide(side: 16); field("직무", "직무를 입력해 주세요", $p.job, 60); Divide(side: 16); field("이메일", "이메일을 입력해 주세요", $p.email, 100, .emailAddress); Divide(side: 16); field("연락처", "연락처를 입력해 주세요", $p.phone, 30, .phonePad) }
                     Group20 { CardSwitch(title: "나로 표시", detail: "소리챗에서 ‘내가 한 말’을 찾을 때 써요", on: $p.me) }
                 }
@@ -299,10 +323,10 @@ struct PersonEdit: View {
             }
             .foot()
         }
-        .background(Look.ground.ignoresSafeArea()).onAppear { if let old { p = old } }
+        .background(Look.ground.ignoresSafeArea()).onAppear { if let old { p = old } else { naming = true } }
     }
     private func field(_ t: String, _ hint: String, _ v: Binding<String>, _ limit: Int, _ kind: UIKeyboardType = .default) -> some View {
-        HStack { Text(t).face(16, .regular, Look.sub); TextField("", text: Binding { v.wrappedValue } set: { v.wrappedValue = String($0.prefix(limit)) }, prompt: Text(hint).foregroundStyle(Look.faint)).face(16).multilineTextAlignment(.trailing).keyboardType(kind).textInputAutocapitalization(.never).accessibilityLabel(t) }.padding(.horizontal, 20).frame(height: 48.3)
+        HStack(spacing: 4) { Text(t).face(16, .regular, Look.sub); TextField("", text: Binding { v.wrappedValue } set: { v.wrappedValue = String($0.prefix(limit)) }, prompt: Text(hint).foregroundStyle(Look.faint)).face(16).multilineTextAlignment(.trailing).keyboardType(kind).textInputAutocapitalization(.never).accessibilityLabel(t) }.padding(.horizontal, 20).frame(height: 48)
     }
 }
 
@@ -322,7 +346,7 @@ struct Links: View {
         .onAppear { calendar = Agenda.allowed }
     }
     private func row(_ icon: String, _ t: String, _ on: Bool, _ last: Bool, _ go: @escaping () -> Void) -> some View {
-        HStack(spacing: 12) { Pic(icon).face(18).frame(width: 28); Text(t).face(15, .medium); Spacer(); PillButton(title: on ? "연결됨" : "연결", tone: on ? .line : .main, height: 32, wide: false, action: go) }.padding(.horizontal, 16).frame(height: 64).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
+        HStack(spacing: 8) { Pic(icon).face(18).frame(width: 24); Text(t).face(16); Spacer(); PillButton(title: on ? "연결됨" : "연결", tone: on ? .line : .main, height: 32, wide: false, action: go) }.padding(.horizontal, 16).frame(height: 64).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
     }
 }
 
@@ -364,7 +388,7 @@ struct Storage: View {
                 LinkRow(title: "기기에 저장된 녹음", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), arrow: false) {}.disabled(true)
                 LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: true) {}.disabled(true)
             }
-            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요.", "휴지통으로 옮긴 보드는 30일 뒤에 완전히 지워져요."], size: 14, tint: Look.ink, gap: 7, pad: 18).padding(.top, -16)
+            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요.", "휴지통으로 옮긴 보드는 30일 뒤에 완전히 지워져요."], gap: 4.4, pad: 16).padding(.top, -16)
             PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
         }
         .onAppear { bytes = library.soundBytes }
@@ -455,6 +479,7 @@ struct Terms: View { var body: some View { Reading(title: "개인정보 안내",
 
 /// 앱에 함께 넣은 모델의 출처. 두 모델 모두 이 표시가 있어야 쓸 수 있으니 빼지 않는다.
 struct Credits: View { var body: some View { Reading(title: "오픈소스 라이선스", rows: [
+    ("글꼴", "Pretendard\nhttps://github.com/orioncactus/pretendard"),
     ("말소리 나누기 모델", "pyannote segmentation 3.0\nhttps://huggingface.co/pyannote/segmentation-3.0\n애플 기기에서 돌게 형식을 바꿔 넣었어요."),
     ("목소리 구별 모델", "WeSpeaker ResNet34-LM\nhttps://github.com/wenet-e2e/wespeaker\nCreative Commons Attribution 4.0 International (CC BY 4.0)\nhttps://creativecommons.org/licenses/by/4.0/\n애플 기기에서 돌게 형식을 바꾸고 크기를 줄여 넣었어요."),
     ("MIT License (pyannote segmentation 3.0)", """
@@ -466,6 +491,7 @@ struct Credits: View { var body: some View { Reading(title: "오픈소스 라이
 
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     """),
+    ("SIL Open Font License 1.1 (Pretendard)", Bundle.main.url(forResource: "Pretendard-LICENSE", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""),
 ]) } }
 
 struct Guide: View { var body: some View { Reading(title: "사용 가이드", rows: [
@@ -483,9 +509,9 @@ struct Spread: View {
             ScrollView {
                 VStack(spacing: 0) {
                     Pic("gift.fill").font(.system(size: 54)).foregroundStyle(Color(hex: 0x2F9E63).gradient).frame(height: 60).padding(.top, 36)
-                    (Text("소리글").foregroundStyle(Look.blueText) + Text("을\n친구에게 알려 주세요")).font(.system(size: 28, weight: .bold)).foregroundStyle(Look.ink).multilineTextAlignment(.center).lineSpacing(6).padding(.top, 20)
+                    (Text("소리글").foregroundStyle(Look.blueText) + Text("을\n친구에게 알려 주세요")).font(Look.font(28, .bold)).foregroundStyle(Look.ink).multilineTextAlignment(.center).lineSpacing(6).padding(.top, 20)
                     VStack(alignment: .leading, spacing: 20) {
-                        ForEach(Array(["무료이고 광고가 없어요", "녹음은 내 기기 안에만 있어요", "누구나 소스 코드를 볼 수 있어요"].enumerated()), id: \.offset) { i, t in HStack(spacing: 14) { Text("\(i + 1)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white).frame(width: 24, height: 24).background(Look.blue, in: .circle); Text(t).face(15) } }
+                        ForEach(Array(["무료이고 광고가 없어요", "녹음은 내 기기 안에만 있어요", "누구나 소스 코드를 볼 수 있어요"].enumerated()), id: \.offset) { i, t in HStack(spacing: 14) { Text("\(i + 1)").font(Look.font(13, .bold)).foregroundStyle(.white).frame(width: 24, height: 24).background(Look.blue, in: .circle); Text(t).face(15) } }
                     }
                     .padding(.top, 44)
                 }

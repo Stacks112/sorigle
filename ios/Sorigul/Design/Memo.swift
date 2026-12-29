@@ -215,7 +215,7 @@ struct MemoLine: Equatable {
     }
     func fresh() { guard let v = view else { return }; known = MemoLine.all(v.text); dress(); look() }
 
-    private static let font = UIFont.systemFont(ofSize: 15)
+    private static let font = UIFont(name: Look.fontName(.regular), size: 15) ?? .systemFont(ofSize: 15)
     private static func wide(_ s: String) -> CGFloat { (s as NSString).size(withAttributes: [.font: font]).width }
     private static func look(_ l: MemoLine) -> [NSAttributedString.Key: Any] {
         let p = NSMutableParagraphStyle(), edge = 24 * CGFloat(l.isList ? l.level + 1 : l.level)

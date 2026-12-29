@@ -70,7 +70,7 @@ private struct Count: View {
     let left: Int
     var body: some View {
         HStack(spacing: 4) { Text("추가 가능한 자료").foregroundStyle(Look.sub); Text("\(left)개").fontWeight(.semibold).foregroundStyle(Look.blueText); Text("/ \(Basket.most)개").foregroundStyle(Look.sub) }
-            .font(.system(size: 14)).frame(height: 20).accessibilityElement(children: .combine)
+            .font(Look.font(14)).frame(height: 20).accessibilityElement(children: .combine)
     }
 }
 
@@ -151,12 +151,12 @@ struct QuizOptions: View {
         }
         .background(Look.page.ignoresSafeArea())
     }
-    private func label(_ t: String) -> some View { Text(t).face(16).frame(height: 24).padding(.top, 24).padding(.bottom, 12) }
+    private func label(_ t: String) -> some View { Text(t).face(16, .medium).frame(height: 24).padding(.top, 24).padding(.bottom, 12) }
     private func box(_ k: String, _ name: String, _ about: String) -> some View {
         let on = level == k
         return Button { level = k } label: {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 0) { Text(name).face(14, .medium).frame(height: 20); Text(about).face(12, .regular, Look.sub).frame(height: 18) }
+                VStack(alignment: .leading, spacing: 0) { Text(name).face(15, .medium).frame(height: 22); Text(about).face(12, .regular, Look.sub).frame(height: 18) }
                 Spacer()
                 Circle().strokeBorder(on ? Look.blue : Look.edge, lineWidth: on ? 6 : 1.5).frame(width: 20, height: 20)
             }
@@ -196,9 +196,9 @@ struct QuizPack: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: record.title, center: false) { IconButton("ellipsis", "더보기") { stage.sheet { PackMenu(record: record) { nav.back() } } }.rotationEffect(.degrees(90)) }
+            Header(title: record.title, center: false) { IconButton("more", "더보기") { stage.sheet { PackMenu(record: record) { nav.back() } } } }
             ScrollView {
-                LazyVStack(spacing: 0) { ForEach(record.quizzes.reversed()) { row($0) } }.padding(.top, 6).padding(.bottom, 100)
+                LazyVStack(spacing: 4) { ForEach(record.quizzes.reversed()) { row($0) } }.padding(.top, 8).padding(.bottom, 100)
             }
         }
         .overlay(alignment: .bottomTrailing) {
@@ -212,26 +212,27 @@ struct QuizPack: View {
     }
 
     private func row(_ q: Quiz) -> some View {
-        HStack(spacing: 0) {
+        ZStack(alignment: .trailing) {
             Button { if q.items.isEmpty { if !work.busy(record) { work.quiz(record, again: q.id) } } else { nav.go(.play(record, q.id)) } } label: {
                 HStack(spacing: 14) {
                     if q.items.isEmpty, work.busy(record) { Ring(size: 22).frame(width: 32, height: 32) }
-                    else { Text("Q").font(.system(size: 19, weight: .heavy)).foregroundStyle(Look.blue).frame(width: 32, height: 32).background(Color(hex: 0xEAF1FF), in: .circle) }
+                    else { Text("Q").font(Look.font(22, .semibold)).foregroundStyle(Look.blue).frame(width: 32, height: 32).background(Color(hex: 0xEAF1FF), in: .circle) }
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(q.name).face(14, .medium).lineLimit(1).frame(height: 20)
+                        Text(q.name).face(15, .medium).lineLimit(1).frame(height: 22)
                         if !q.items.isEmpty { HStack(spacing: 4) { tag(Quiz.levels.first { $0.0 == q.level }?.1 ?? "중급"); tag(q.short ? "주관식" : "객관식") } }
                         else if work.busy(record) { Text("퀴즈 만드는 중...").face(12, .regular, Look.blueText).frame(height: 18) }
                         else { Text((record.failure ?? "만들지 못했어요.") + " 누르면 다시 만들어요.").face(12, .regular, Look.red).lineLimit(2) }
                     }
                     Spacer(minLength: 0)
                 }
-                .padding(.leading, 22).frame(height: 74).contentShape(.rect)
+                .padding(.leading, 14).padding(.trailing, 56).frame(height: q.items.isEmpty ? 67 : 70).contentShape(.rect)
             }
             .buttonStyle(RowPressed())
-            if !(q.items.isEmpty && work.busy(record)) { IconButton("ellipsis", "더보기", size: 15, color: Look.faint) { stage.sheet { OneMenu(record: record, quiz: q) } }.rotationEffect(.degrees(90)).padding(.trailing, 10) }
+            if !(q.items.isEmpty && work.busy(record)) { IconButton("more", "더보기", size: 15, color: Look.faint) { stage.sheet { OneMenu(record: record, quiz: q) } }.padding(.trailing, 2) }
         }
+        .padding(.horizontal, 8)
     }
-    private func tag(_ t: String) -> some View { Text(t).face(10, .regular, Look.sub).padding(.horizontal, 8).frame(height: 20).background(Look.well, in: .capsule) }
+    private func tag(_ t: String) -> some View { Text(t).face(10, .regular, Look.sub).padding(.horizontal, 8).frame(height: 22).background(Look.well, in: .capsule) }
 }
 
 private struct PackMenu: View {
@@ -295,7 +296,7 @@ struct QuizPlay: View {
         let quiz = record.quizzes.first { $0.id == id }, items = quiz?.items ?? []
         VStack(spacing: 0) {
             ZStack {
-                Text(quiz?.name ?? "").font(.system(size: 18, weight: .semibold)).foregroundStyle(Look.page).lineLimit(1).padding(.horizontal, 64)
+                Text(quiz?.name ?? "").font(Look.font(18, .semibold)).foregroundStyle(Look.page).lineLimit(1).padding(.horizontal, 64)
                 HStack { IconButton("chevron.left", "뒤로", color: Look.page) { leave() }; Spacer() }.containerCornerOffset(.leading, sizeToFit: true)
             }
             .padding(.horizontal, 4).frame(height: 56)
@@ -304,7 +305,7 @@ struct QuizPlay: View {
                     ZStack(alignment: .leading) { Capsule().fill(Color(hex: 0x184DB7)); Capsule().fill(.white).frame(width: g.size.width * CGFloat(min(items.count, at + 1)) / CGFloat(max(1, items.count))).animation(.easeInOut(duration: 0.25), value: at) }
                 }
                 .frame(height: 12)
-                (Text("\(min(items.count, at + 1))").fontWeight(.semibold).foregroundStyle(.white) + Text(" / \(items.count)").foregroundStyle(.white.opacity(0.5))).font(.system(size: 14)).monospacedDigit().fixedSize()
+                (Text("\(min(items.count, at + 1))").fontWeight(.semibold).foregroundStyle(.white) + Text(" / \(items.count)").foregroundStyle(.white.opacity(0.5))).font(Look.font(14)).monospacedDigit().fixedSize()
             }
             .padding(.leading, 24).padding(.trailing, 20).padding(.top, 3).frame(height: 56).accessibilityElement(children: .ignore).accessibilityLabel("\(items.count)개 중 \(min(items.count, at + 1))번째")
             Group { if over { result(items.count) } else if items.indices.contains(at) { question(items[at]) } else { Color.clear } }
@@ -335,8 +336,8 @@ struct QuizPlay: View {
                         VStack(alignment: .leading, spacing: 0) {
                             if !q.short { Divide(side: 0).padding(.top, 48).padding(.bottom, 24) } else { Color.clear.frame(height: 32) }
                             HStack(spacing: 8) { Pic(ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette).foregroundStyle(.white, ok ? Color(hex: 0x28C26C) : Color(hex: 0xEE4A3E)).frame(width: 28, height: 28); Text(ok ? "정답입니다" : "오답입니다").face(20, .semibold) }.frame(height: 28)
-                            if q.short, !ok { Text("정답: \(q.word)").face(15, .semibold).frame(minHeight: 24).padding(.top, 12) }
-                            if !q.why.isEmpty { Text(q.why).face(14).lineSpacing(5).padding(.top, q.short && !ok ? 4 : 10) }
+                            if q.short, !ok { Text("정답: \(q.word)").face(16, .semibold).frame(minHeight: 24).padding(.top, 12) }
+                            if !q.why.isEmpty { Text(q.why).face(15).rows(15, 22).padding(.top, q.short && !ok ? 4 : 8) }
                         }
                     }
                 }
@@ -361,7 +362,7 @@ struct QuizPlay: View {
     private func choice(_ q: QuizItem, _ i: Int) -> some View {
         let good = checked && i == q.answer, bad = checked && i == picked && i != q.answer
         return Button { picked = i } label: {
-            Text(q.choices[i]).face(14).multilineTextAlignment(.leading).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 20).frame(minHeight: 62)
+            Text(q.choices[i]).face(15).multilineTextAlignment(.leading).rows(15, 22).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 20).frame(minHeight: 62)
                 .background(good ? Self.green : bad ? Self.red : .clear, in: .rect(cornerRadius: 16))
                 .hairline(.rect(cornerRadius: 16), good ? Color(hex: 0x28C26C) : bad ? Color(hex: 0xEE4A3E) : i == picked && !checked ? Look.blue : Look.edge, 1.2).contentShape(.rect)
         }
@@ -375,7 +376,7 @@ struct QuizPlay: View {
             Spacer()
             Clap().frame(width: 160, height: 120).padding(.top, 42)
             Text("퀴즈 풀이를 완료했어요!").face(24, .bold).frame(height: 32).padding(.top, -2)
-            (Text("\(n)개 중 ").foregroundStyle(Look.ink) + Text("\(right)개").bold().foregroundStyle(Look.blueText) + Text("를 맞히셨어요!").foregroundStyle(Look.ink)).font(.system(size: 16)).frame(height: 24).padding(.top, 8)
+            (Text("\(n)개 중 ").foregroundStyle(Look.ink) + Text("\(right)개").bold().foregroundStyle(Look.blueText) + Text("를 맞히셨어요!").foregroundStyle(Look.ink)).font(Look.font(16)).frame(height: 24).padding(.top, 8)
             Spacer()
             PillButton(title: "퀴즈 다시 풀기", height: 52) { over = false; at = 0; right = 0 }.padding(.horizontal, 24).padding(.vertical, 24)
         }

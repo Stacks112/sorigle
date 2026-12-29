@@ -289,16 +289,17 @@ struct ToolMark: View {
     let tool: String
     var size: CGFloat = 20
     var quiet = false       // 만들기 판에서는 마이크가 회색
-    var body: some View {
+    var body: some View { mark.accessibilityHidden(true) }
+    @ViewBuilder private var mark: some View {
         switch tool {
         case "record": sign("mic.fill", quiet ? Color(hex: 0x8E8F93) : Color(hex: 0x3F7BFF))
         case "file": sign("folder.fill", Color(hex: 0xF5BE2E)).overlay(alignment: .bottomTrailing) { Circle().fill(Color(hex: 0x3F87F5)).frame(width: size * 0.42, height: size * 0.42).overlay { Pic("plus").font(.system(size: size * 0.26, weight: .heavy)).foregroundStyle(.white) }.offset(x: size * 0.02, y: -size * 0.02) }
         case "youtube": box(Color(hex: 0xE8423F), wide: true) { Pic("play.fill").font(.system(size: size * 0.36)).foregroundStyle(.white) }
-        case "pdf": box(Color(hex: 0x12A150)) { Text("PDF").font(.system(size: size * 0.3, weight: .heavy)).foregroundStyle(.white) }
+        case "pdf": box(Color(hex: 0x12A150)) { Text("PDF").font(Look.font(size * 0.3, .heavy)).foregroundStyle(.white) }
         case "slides": box(Color(hex: 0xEE6B2F)) { Pic("rectangle.on.rectangle.angled").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }
-        case "quiz": box(Color(hex: 0x6D5DF6)) { Text("Q").font(.system(size: size * 0.58, weight: .heavy)).foregroundStyle(.white) }
+        case "quiz": box(Color(hex: 0x6D5DF6)) { Text("Q").font(Look.font(size * 0.58, .heavy)).foregroundStyle(.white) }
         case "trans": box(Color(hex: 0x4B83F0)) { Pic("character.bubble.fill").font(.system(size: size * 0.52)).foregroundStyle(.white) }
-        default: box(Color(hex: 0x1F6BFF)) { Text("AI").font(.system(size: size * 0.48, weight: .heavy)).foregroundStyle(.white) }
+        default: box(Color(hex: 0x1F6BFF)) { Text("AI").font(Look.font(size * 0.48, .heavy)).foregroundStyle(.white) }
         }
     }
     private func sign(_ n: String, _ c: Color) -> some View { Pic(n).font(.system(size: size * 0.85)).foregroundStyle(c).frame(width: size * 1.15, height: size) }

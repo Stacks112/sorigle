@@ -154,19 +154,44 @@ enum Prompts {
         return out
     }
 
-    /// 자주 나온 낱말 (목록의 작은 알약). 조사를 떼고 두 번 넘게 나온 것만.
+    /// 자주 나온 낱말 (목록의 작은 알약). 이름씨로 보이는 것만 골라 가나다순으로.
+    /// 기기의 낱말 도구는 한국어 품사를 모르므로, 뒤에 붙은 조사로 이름씨인지 짐작한다.
     static func often(_ text: String, max count: Int = 9) -> [String] {
-        let ends = ["에서는", "으로는", "이라고", "에서", "으로", "에게", "까지", "부터", "이라", "하고", "은", "는", "이", "가", "을", "를", "에", "의", "도", "로", "와", "과", "만"]
-        let dull: Set<String> = ["그리고", "그래서", "그런데", "하지만", "이제", "정말", "그냥", "지금", "우리", "저희", "여기", "거기", "이런", "그런", "저런", "어떤", "이거", "그거", "있는", "없는", "하는", "되는", "같은", "때문", "경우", "정도", "생각", "사실", "그럼", "아니", "근데", "약간", "진짜", "많이", "the", "and", "that", "this", "you", "for", "with", "are", "was"]
-        var tally: [String: Int] = [:], order: [String] = []
-        for w in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
-            var s = String(w)
-            if let e = ends.first(where: { s.hasSuffix($0) && s.count - $0.count >= 2 }) { s = String(s.dropLast(e.count)) }
-            if s.count < 2 || s.count > 12 || dull.contains(s) || s.allSatisfy(\.isNumber) || s.hasSuffix("다") || s.hasSuffix("요") { continue }
-            if tally[s] == nil { order.append(s) }
-            tally[s, default: 0] += 1
+        // 이름씨 뒤에만 오는 조사와, 움직씨 끝과 헷갈리는 조사
+        let sure = ["에서는", "에서도", "으로는", "이라고", "이라는", "에서", "으로", "에게", "까지", "부터", "이랑", "이나", "를", "을", "에", "의", "와", "과", "가"], loose = ["하고", "이라", "처럼", "보다", "은", "는", "이", "도", "로", "만", "랑"]
+        let dull: Set<String> = ["근데", "요거", "보통", "만약", "미리", "거야", "잠깐", "그리고", "그래서", "그런데", "그러면", "그러니까", "그럼", "하지만", "이제", "정말", "그냥", "지금", "우리", "저희", "여러분", "여기", "거기", "저기", "이런", "그런", "저런", "어떤", "이거", "그거", "저거", "이것", "그것", "저것", "무엇", "누구", "모두", "모든", "다시", "새로", "서로", "바로", "따로", "아마", "너무", "아주", "매우", "조금", "많이", "같이", "함께", "제일", "가장", "약간", "진짜", "사실", "혹시", "일단", "우선", "먼저", "나중", "다음", "이번", "지난번", "저번", "오늘", "내일", "어제", "때문", "정도", "경우", "부분", "생각", "얘기", "이야기", "가지", "하나", "이상", "이하", "그때", "이때", "요즘", "아까", "여태", "계속", "자꾸", "항상", "언제", "어디", "얼마", "어떻게", "이렇게", "그렇게", "저렇게", "뭔가", "무슨", "그게", "이게", "저게", "그건", "이건", "내가", "네가", "제가", "자기", "본인", "그쪽", "이쪽", "저쪽", "그대", "역시", "벌써", "아직", "이미", "거의", "대충", "그만", "당연", "비슷", "필요", "가능", "중요", "관련", "위해", "대해", "통해", "따라", "the", "and", "you", "that", "this", "for", "are", "was", "with", "have", "but", "not", "they", "what", "our", "your", "can", "will"]
+        // 조사처럼 끝나지만 통째로 이름씨인 것
+        let whole: Set<String> = ["어린이", "젊은이", "고양이", "호랑이", "종이", "놀이", "높이", "길이", "깊이", "넓이", "나이", "차이", "아이", "먹이", "회의", "강의", "논의", "동의", "주의", "편의", "문의", "정의", "합의", "도로", "통로", "경로", "진로", "피로", "효과", "결과", "성과", "학과", "사과", "통과", "초과", "평가", "휴가", "국가", "작가", "물가", "전문가", "추가", "증가", "참가", "허가", "상가", "온도", "속도", "제도", "지도", "각도", "한도", "태도", "의도", "시도", "불만", "마을", "가을", "가게", "창고", "광고", "보고", "문서", "순서", "부서", "용지", "편지", "공지", "잡지"]
+        func tail(_ c: Character) -> Int? { guard let v = c.unicodeScalars.first?.value, (0xAC00...0xD7A3).contains(v) else { return nil }; return Int(v - 0xAC00) % 28 } // 받침 번호 (0 은 없음)
+        func fits(_ stem: Substring, _ e: String) -> Bool { // 받침에 맞는 조사인가
+            guard let t = tail(stem.last!) else { return true }
+            switch e.first! {
+            case "을", "은", "과", "이": return t != 0
+            case "으": return t != 0 && t != 8
+            case "를", "는", "와", "가", "랑": return t == 0
+            default: return e != "로" || t == 0 || t == 8
+            }
         }
-        return order.filter { tally[$0]! >= 2 }.sorted { tally[$0]! > tally[$1]! }.prefix(count).map { $0 }
+        var tally: [String: Int] = [:], known: [String: Int] = [:], bare: [String: Int] = [:]
+        for w in text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }) {
+            if w.allSatisfy(\.isNumber) || w.contains(where: { $0 == "없" || $0 == "것" || [6, 15, 20, 27].contains(tail($0)) }) { continue } // 받침 ㅆ ㄶ ㅀ ㅎ 은 이름씨에 거의 없다
+            var s = String(w), mark = 0
+            if !whole.contains(s) {
+                func cut(_ list: [String]) -> String? { list.first { s.hasSuffix($0) && s.count - $0.count >= 2 && fits(s.dropLast($0.count), $0) } }
+                if let e = cut(sure) { s = String(s.dropLast(e.count)); mark = 2 } else if let e = cut(loose) { s = String(s.dropLast(e.count)); mark = 1 }
+                else if let i = s.indices.dropFirst(2).first(where: { "하해합할한함되돼된될됩".contains(s[$0]) }) { s = String(s[..<i]); mark = 1 }
+            }
+            if s.count > 3, s.hasSuffix("들") { s.removeLast() }
+            if s.count < 2 || s.count > 12 || dull.contains(s) { continue }
+            tally[s, default: 0] += 1
+            if mark == 2 || whole.contains(s) { known[s, default: 0] += 1 } else if mark == 0 { bare[s, default: 0] += 1 }
+        }
+        let verbal = Set("게고서면며지나니까로히이가던든듯죠요다기할한된될인는은을를운른런떤려러도만에의와과아어여워")
+        let good = tally.keys.filter { s in
+            if s.first!.isASCII { return tally[s]! >= 2 }
+            return known[s] != nil || (bare[s, default: 0] >= 2 && !verbal.contains(s.last!))
+        }
+        return good.sorted { (tally[$0]!, $1) > (tally[$1]!, $0) }.prefix(count).sorted()
     }
 }
 

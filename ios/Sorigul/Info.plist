@@ -12,6 +12,13 @@
 	<string>녹음을 이 기기 안에서 글로 바꾸는 데 음성 인식을 씁니다.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>이 기기의 일정을 보여 주고 일정 이름으로 바로 녹음하는 데 캘린더를 씁니다.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Pretendard-Regular.otf</string>
+		<string>Pretendard-Medium.otf</string>
+		<string>Pretendard-SemiBold.otf</string>
+		<string>Pretendard-Bold.otf</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

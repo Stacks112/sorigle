@@ -25,6 +25,11 @@ import Security
     var cloudHear: Bool { didSet { keep("cloudHear", cloudHear) } }
     var model: String { didSet { keep("model", model) } }
     var seen: [String] { didSet { keep("seen", seen) } }
+    /// 눌러 본 알림, 알림을 세기 시작한 때, 알림 화면을 마지막으로 연 때
+    var read: [String] { didSet { keep("read", read) } }
+    let since: Double
+    var looked: Double { didSet { keep("looked", looked) } }
+    func fresh(_ r: Record) -> Bool { r.updated > since && !read.contains(r.id) }
     var searches: [String] { didSet { keep("searches", searches) } }
     /// 사용자가 직접 만든 요약 틀
     var forms: [Form] { didSet { keep("forms", (try? JSONEncoder().encode(forms)) ?? Data()) } }
@@ -37,6 +42,9 @@ import Security
         let yes = { (k: String) in d.object(forKey: k) as? Bool ?? true }
         theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .auto
         hidden = d.stringArray(forKey: "hidden") ?? []
+        read = d.stringArray(forKey: "read") ?? []
+        if d.object(forKey: "since") == nil { d.set(Date.now.timeIntervalSince1970, forKey: "since") }
+        since = d.double(forKey: "since"); looked = max(d.double(forKey: "looked"), d.double(forKey: "since"))
         lang = d.string(forKey: "lang") ?? "ko"
         showPeople = yes("showPeople"); useWords = d.bool(forKey: "useWords"); autoTitle = yes("autoTitle"); autoSummary = yes("autoSummary")
         split = d.object(forKey: "split") as? Bool ?? (UIDevice.current.userInterfaceIdiom == .pad)

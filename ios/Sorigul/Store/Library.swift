@@ -79,6 +79,8 @@ struct GoneFolder: Codable, Identifiable {
     private func sort() { all.sort { $0.created > $1.created } }
 
     // MARK: 보기
+    /// 알림 목록: 받아쓰기나 만들기가 끝난 것 가운데 새것 서른 개
+    var notices: [Record] { Array(alive.filter { $0.progress == nil && !$0.segments.isEmpty }.sorted { $0.updated > $1.updated }.prefix(30)) }
     var alive: [Record] { all.filter { $0.trashed == nil } }
     var boards: [Record] { alive.filter(\.isBoard) }
     /// 휴지통에 따로 보이는 것. 폴더째 지운 보드는 폴더 안에 있다.

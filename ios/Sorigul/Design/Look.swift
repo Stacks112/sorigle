@@ -3,23 +3,29 @@ import SwiftUI
 /// 앱의 색과 글자 크기. 어두운 값과 밝은 값을 한곳에 둔다.
 enum Look {
     static let page = pair(0x1C1D1F, 0xFFFFFF)       // 홈, 기록, 판의 바탕
-    static let ground = pair(0x131416, 0xF3F4F8)     // 묶음 목록의 바탕
+    static let ground = pair(0x121315, 0xF3F4F7)     // 묶음 목록의 바탕
     static let card = pair(0x1C1D1F, 0xFFFFFF)       // 묶음 목록의 카드
-    static let well = pair(0x131416, 0xF3F4F8)       // page 위에 놓이는 칸
+    static let well = pair(0x121315, 0xF3F4F7)       // page 위에 놓이는 칸
     static let note = pair(0x2C2D31, 0xE9EAEF)       // 안내 상자, 보조 단추, 눌린 줄
-    static let line = pair(0x37383C, 0xEBECF0)
-    static let edge = pair(0x37383C, 0xEBECF0)       // 알약과 카드의 테두리
-    static let ink = pair(0xDEDFE3, 0x17181A)
-    static let sub = pair(0x9A9CA3, 0x72747B)
-    static let faint = pair(0x65676D, 0xA9ABB2)
+    static let wipe = pair(0x494A4C, 0xC4C7CC)       // 입력 칸의 지우기 그림
+    static let line = pair(0x3A3B3E, 0xEAEBEF)
+    static let edge = pair(0x3A3B3E, 0xEAEBEF)       // 알약과 카드의 테두리
+    static let rim = pair(0x2C2D31, 0xF3F4F7)        // 홈 목록의 옅은 테두리
+    static let ink = pair(0xD6D8DC, 0x1D1F23)
+    static let head = pair(0xFFFFFF, 0x000000)       // 요약의 큰 제목
+    static let tick = pair(0xEFF0F2, 0x1D1F23)       // 고른 탭의 밑줄
+    static let sub = pair(0x96989D, 0x575B63)
+    static let dim = pair(0x82848A, 0x73777F)        // 홈 목록의 날짜
+    static let faint = pair(0x64666B, 0x999DA3)
     static let off = pair(0x3A3B3F, 0xE4E5EA)        // 꺼진 단추
     static let main = pair(0xFFFFFF, 0x1C1D1F)       // 주 단추 (글자는 mainInk)
     static let mainInk = pair(0x17181A, 0xFFFFFF)
-    static let blue = Color(hex: 0x1F6BFF)
-    static let blueText = pair(0x4C8BFF, 0x1F6BFF)
-    static let red = Color(hex: 0xF55E53)          // 글자
+    static let blue = Color(hex: 0x216CF8)
+    static let blueText = pair(0x4F90FC, 0x216CF8)
+    static let red = Color(hex: 0xF16056)          // 글자
     static let danger = Color(hex: 0xEF4B3F)       // 단추 바탕
-    static let green = Color(hex: 0x1FAF6B)
+    static let green = Color(hex: 0x26C66B)
+    static let dot = Color(hex: 0xEE4074)          // 새 소식 점
     static let grip = pair(0x3B3C3F, 0xD8D9DE)
     static let write = pair(0x112955, 0xE3EDFF)      // 고치고 있는 문단
     static let mark = pair(0x1E2F55, 0xE3EDFF)       // 고른 문단
@@ -29,6 +35,12 @@ enum Look {
 
     /// 묻기 단추와 묻는 칸의 무지개 테두리
     static let rainbow = LinearGradient(colors: [Color(hex: 0x8FCBE6), Color(hex: 0x3E6FD0), Color(hex: 0x8F6FC4), Color(hex: 0xD98C95)], startPoint: .leading, endPoint: .trailing)
+
+    /// 앱의 글꼴. 프리텐다드(OFL)를 앱에 담아 쓴다.
+    static func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .custom(fontName(weight), fixedSize: size) }
+    static func fontName(_ weight: Font.Weight) -> String {
+        switch weight { case .medium: "Pretendard-Medium"; case .semibold: "Pretendard-SemiBold"; case .bold, .heavy, .black: "Pretendard-Bold"; default: "Pretendard-Regular" }
+    }
 
     static func pair(_ dark: UInt32, _ light: UInt32) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
@@ -54,7 +66,13 @@ enum Move {
 
 extension View {
     func face(_ size: CGFloat, _ weight: Font.Weight = .regular, _ color: Color = Look.ink) -> some View {
-        font(.system(size: size, weight: weight)).foregroundStyle(color)
+        font(Look.font(size, weight)).foregroundStyle(color)
+    }
+
+    /// 글자 크기 `size` 인 글의 한 줄 높이를 `high` 로 맞춘다 (첫 줄과 끝 줄도)
+    func rows(_ size: CGFloat, _ high: CGFloat) -> some View {
+        let more = max(0, high - size * 1.1934)     // 프리텐다드의 제 줄 높이는 크기의 1.1934배
+        return lineSpacing(more).padding(.vertical, more / 2)
     }
 
     func hairline(_ shape: some InsettableShape, _ color: Color = Look.edge, _ width: CGFloat = 1) -> some View {

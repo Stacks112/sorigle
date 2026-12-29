@@ -90,7 +90,7 @@ struct UploadView: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("업로드할 수 있는 파일").face(18, .semibold).frame(maxWidth: .infinity).frame(height: 28).padding(.top, 16).padding(.bottom, 16)
-                Notes(lines: ["한 번에 \(Upload.most)개까지 넣을 수 있어요", "고른 파일은 앱 안에 따로 담아요. 저장 공간을 확인해 주세요"], size: 14, fill: .clear, tint: Look.ink, pad: 0).padding(.horizontal, 8).padding(.bottom, 16)
+                Notes(lines: ["한 번에 \(Upload.most)개까지 넣을 수 있어요", "고른 파일은 앱 안에 따로 담아요. 저장 공간을 확인해 주세요"], fill: .clear, gap: 2, pad: 0).padding(.horizontal, 8).padding(.bottom, 16)
                 kind("speaker.wave.2", "오디오", "m4a, mp3, wav, aac, aiff, caf, flac")
                 kind("video", "비디오", "mp4, mov, m4v").padding(.top, 8)
             }

@@ -15,7 +15,7 @@ struct WorkTab: View {
                 row("quiz", "AI 퀴즈") { nav.go(.quizzes) }
                 row("slides", "AI 슬라이드") { nav.go(.decks) }
                 row("trans", "AI 문서 번역") { nav.go(.translations) }
-                Text("받아쓰기").face(12, .regular, Look.sub).frame(height: 16).padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 12)
+                Text("받아쓰기").face(12, .regular, Look.faint).frame(height: 16).padding(.horizontal, 20).padding(.top, 27).padding(.bottom, 13)
                 row("board", "전체 보드") { nav.go(.boards(.all)) }
                 row("star", "중요 보드") { nav.go(.boards(.star)) }
                 HStack(spacing: 0) {
@@ -34,7 +34,7 @@ struct WorkTab: View {
                 }
                 row("trash", "휴지통") { nav.go(.boards(.trash)) }
             }
-            .padding(.top, 12).padding(.bottom, 150)
+            .padding(.top, 10).padding(.bottom, 150)
         }
         .askAware(.work)
         }
@@ -73,7 +73,7 @@ struct FolderMenu: View {
     @Environment(Nav.self) private var nav
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) { Pic("folder.fill").font(.system(size: 12)).frame(width: 16); Text(name.isEmpty ? Library.base : name) }.face(13, .regular, Look.sub).frame(height: 18).padding(.horizontal, 24).padding(.bottom, 12)
+            HStack(spacing: 4) { Pic("folder.solid").face(12, .regular, Look.edge); Text(name.isEmpty ? Library.base : name).face(12, .regular, Look.faint) }.frame(height: 18).padding(.horizontal, 24).padding(.bottom, 12)
             SheetRow(icon: "pencil", title: "이름 변경") {
                 stage.close { stage.dialog { NameBox(title: "이름 변경", hint: "폴더 이름", limit: 48, start: name.isEmpty ? Library.base : name) { new in
                     if library.folders.contains(new) { stage.say("같은 이름의 폴더가 이미 있어요") } else { library.renameFolder(name, new); if nav.path.last == .boards(.folder(name)) { nav.replace(.boards(.folder(new))) } }
@@ -134,16 +134,18 @@ struct Boards: View {
                 Header(title: list.name, center: false, onTitle: { stage.sheet { BoardPicker(now: list) } }) {
                     switch list {
                     case .trash:
-                        Button("비우기") { stage.dialog { AskBox(title: "휴지통을 비우시겠어요?", message: "삭제한 항목은 복구할 수 없어요", yes: "비우기", tone: .red) { library.emptyTrash() } } }
-                            .font(.system(size: 15)).foregroundStyle(bare ? Look.faint : Look.ink).disabled(bare).padding(.trailing, 20)
+                        Button { stage.dialog { AskBox(title: "휴지통을 비우시겠어요?", message: "삭제한 항목은 복구할 수 없어요", yes: "비우기", tone: .red) { library.emptyTrash() } } } label: {
+                            Text("비우기").face(15, .regular, bare ? Look.faint : Look.ink).padding(.horizontal, 20).frame(height: 48).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain).disabled(bare)
                     default:
                         IconButton("magnifyingglass", "검색") { stage.swap { Search() } }
-                        if case .folder(let f) = list { IconButton("ellipsis", "더보기") { stage.sheet { FolderMenu(name: f) } }.rotationEffect(.degrees(90)) }
+                        if case .folder(let f) = list { IconButton("more", "더보기") { stage.sheet { FolderMenu(name: f) } } }
                     }
                 }
             }
             if bare {
-                if !nav.picking { SortButton(sort: $sort, up: $up, trash: list == .trash).padding(.trailing, 16) }
+                if !nav.picking, list != .trash { SortButton(sort: $sort, up: $up).padding(.trailing, 16) }
                 switch list {
                 case .star: Empty(icon: "star.fill", title: "중요 보드가 비어있어요")
                 case .trash: Empty(icon: "trash", title: "휴지통이 비어있어요")
@@ -221,7 +223,7 @@ struct BoardCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) { Pic(record.kindIcon).font(.system(size: 11)); Text(record.kindName) }.face(12, .regular, Look.faint).frame(height: 18)
+                HStack(spacing: 4) { Pic(record.kindIcon).face(12, .regular, Look.edge); Text(record.kindName).face(12, .regular, Look.faint) }.frame(height: 18)
                 HStack(spacing: 6) {
                     if record.star { Pic("star.fill").font(.system(size: 12)).foregroundStyle(Color(hex: 0xF5BE2E)) }
                     Text(record.title).face(16, .semibold).lineLimit(1)
@@ -242,7 +244,7 @@ struct BoardCard: View {
             if let pick {
                 Pic(pick ? "checkmark.square.fill" : "square").face(18, .regular, pick ? Look.blue : Look.sub).frame(width: 48, height: 48).padding(.top, 7).accessibilityLabel(pick ? "선택함" : "선택 안 함")
             } else {
-                Button(action: more) { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).accessibilityLabel("더보기")
+                Button(action: more) { Pic("more").face(18.6, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).accessibilityLabel("더보기")
             }
         }
         .padding(.leading, 16).padding(.vertical, 16)
@@ -261,9 +263,9 @@ struct BoardMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { Pic("folder.fill").font(.system(size: 12)).frame(width: 16); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.sub).frame(height: 18)
-                Text(record.title).face(16, .medium).lineLimit(2).frame(minHeight: 24)
-                Text(dayText(record.created)).face(13, .regular, Look.sub).frame(height: 20)
+                HStack(spacing: 4) { Pic("folder.solid").face(12, .regular, Look.edge); Text(record.folder.isEmpty ? Library.base : record.folder).face(12, .regular, Look.faint) }.frame(height: 18)
+                Text(record.title).face(16, .semibold).lineLimit(2).frame(minHeight: 24)
+                Text(dayText(record.created)).face(14, .regular, Look.faint).frame(height: 20)
             }
             .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 16)
             Divide()
@@ -327,7 +329,7 @@ private struct TrashCard: View {
                 Text(dayText(item.made)).face(12, .regular, Look.sub).frame(height: 18)
             }
             Spacer(minLength: 0)
-            Button(action: more) { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기")
+            Button(action: more) { Pic("more").face(18.6, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기")
         }
         .padding(.leading, 16).frame(height: item.isFolder ? 100 : 86).background(Look.card, in: .rect(cornerRadius: 12)).contentShape(.rect(cornerRadius: 12)).accessibilityElement(children: .contain)
         .onTapGesture { let what = item.isFolder ? "폴더" : "보드"; stage.dialog { AskBox(title: "\(what)를 열 수 없어요", message: "\(what) 복원 후 확인해 주세요", yes: "복원") { item.back(library, stage) } } }
@@ -381,7 +383,7 @@ struct SortButton: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         Button { stage.sheet { SortSheet(sort: $sort, up: $up, trash: trash) } } label: {
-            HStack(spacing: 10) { Text(sort.rawValue); Pic("chevron.down").font(.system(size: 12)) }.face(14).frame(height: 24).contentShape(.rect)
+            HStack(spacing: 6) { Text(sort.rawValue).face(14); Pic("chevron.down").face(13, .regular, Look.faint) }.padding(.trailing, 2.7).frame(height: 24).contentShape(.rect)
         }
         .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 8).accessibilityLabel("정렬").accessibilityValue(sort.rawValue)
     }
@@ -394,7 +396,7 @@ struct SortSheet: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("정렬").face(14, .regular, Look.sub).frame(height: 20).padding(.horizontal, 24).padding(.vertical, 12)
+            Text("정렬").face(14, .regular, Look.faint).frame(height: 20).padding(.horizontal, 24).padding(.vertical, 12)
             ForEach(Sort.allCases.filter { trash || $0 != .dropped }, id: \.self) { s in
                 SheetRow(title: s.rawValue, mark: s == sort ? (up ? "arrow.up" : "arrow.down") : nil) { if s == sort { up.toggle() } else { sort = s; up = false }; stage.close() }
             }
@@ -410,7 +412,7 @@ private struct BoardPicker: View {
     @Environment(Library.self) private var library
     var body: some View {
         VStack(spacing: 0) {
-            row(.all, "rectangle.lefthalf.inset.filled"); row(.star, "star")
+            row(.all, "board"); row(.star, "star")
             Divide().padding(.vertical, 8)
             ScrollView { VStack(spacing: 0) { ForEach([""] + library.folders, id: \.self) { row(.folder($0), "folder") } } }.frame(maxHeight: CGFloat(min(8, library.folders.count + 1)) * 48)
             Divide().padding(.vertical, 8)
@@ -530,7 +532,7 @@ struct Search: View {
     }
     private var dates: String { let f = DateFormatter(); f.dateFormat = "M.d"; return f.string(from: from!) + (to == nil || to == from ? "" : "–" + f.string(from: to!)) }
     private func chip(_ t: String, _ on: Bool, _ clear: @escaping () -> Void, _ go: @escaping () -> Void) -> some View {
-        Button { typing = false; go() } label: { HStack(spacing: 5) { Text(t).lineLimit(1); Pic(on ? "xmark" : "chevron.down").font(.system(size: 11)).foregroundStyle(Look.ink) }.face(14, .regular, on ? Look.blueText : Look.ink).padding(.horizontal, 12).frame(height: 36).background(on ? Look.mark : .clear, in: .capsule).hairline(.capsule, on ? Look.blue : Look.edge) }.buttonStyle(Pressed())
+        Button { typing = false; go() } label: { HStack(spacing: 4) { Text(t).face(14, .regular, on ? Look.blueText : Look.ink).lineLimit(1); Pic(on ? "xmark" : "chevron.down").face(12) }.padding(.leading, 12).padding(.trailing, 10).frame(height: 36).background(on ? Look.mark : .clear, in: .capsule).hairline(.capsule, on ? Look.blue : Look.edge) }.buttonStyle(Pressed())
             .overlay(alignment: .trailing) { if on { Button(action: clear) { Color.clear.frame(width: 30, height: 36).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("필터 해제") } }
     }
 }
@@ -542,7 +544,7 @@ private struct CheckSheet<T: Hashable>: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack { Text(title).face(16, .bold); Spacer(); ResetButton { mine = [] } }.padding(.leading, 24).padding(.trailing, 12).frame(height: 56)
+            HStack { Text(title).face(16, .bold); Spacer(); ResetButton(high: 32) { mine = [] } }.padding(.leading, 24).padding(.trailing, 12).frame(height: 56)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(items, id: \.0) { k, name in
@@ -569,8 +571,17 @@ struct CheckMark: View {
 }
 
 struct ResetButton: View {
+    var high: CGFloat = 30
     let go: () -> Void
-    var body: some View { Button(action: go) { HStack(spacing: 5) { Text("초기화"); Pic("arrow.trianglehead.2.clockwise").font(.system(size: 12)) }.face(14).padding(.horizontal, 12).frame(height: 30).contentShape(.rect) }.buttonStyle(.plain) }
+    var body: some View { Button(action: go) { HStack(spacing: 4) { Text("초기화").face(14); Pic("refresh").face(12) }.foregroundStyle(Look.ink).padding(.leading, 16).padding(.trailing, 12).frame(height: high).contentShape(.rect) }.buttonStyle(.plain) }
+}
+
+/// 모서리가 둥근 아래쪽 세모
+private struct Down: View {
+    var body: some View {
+        let p = Path { p in p.move(to: .init(x: 1.6, y: 1.6)); p.addLine(to: .init(x: 8.6, y: 1.6)); p.addLine(to: .init(x: 5.1, y: 5.8)); p.closeSubpath() }
+        ZStack { p.fill(Look.ink); p.stroke(Look.ink, style: .init(lineWidth: 3, lineJoin: .round)) }.frame(width: 10.2, height: 8).accessibilityHidden(true)
+    }
 }
 
 private struct DaySheet: View {
@@ -590,7 +601,7 @@ private struct DaySheet: View {
 
     private var calendar: some View {
         VStack(spacing: 0) {
-            HStack { Text("조회기간").face(16, .bold); Spacer(); ResetButton { a = nil; b = nil } }.frame(height: 30).padding(.leading, 2).padding(.trailing, -10).padding(.bottom, 11)
+            HStack { Text("조회기간").face(16, .bold); Spacer(); ResetButton { a = nil; b = nil } }.frame(height: 30).padding(.leading, 2).padding(.trailing, -10).padding(.bottom, 12)
             HStack(spacing: 8) {
                 ForEach([7, 30, 90], id: \.self) { n in
                     let start = cal.date(byAdding: .day, value: -n, to: today)!
@@ -602,14 +613,14 @@ private struct DaySheet: View {
             HStack(spacing: 18) {
                 IconButton("chevron.left", "이전 달", size: 16) { month = cal.date(byAdding: .month, value: -1, to: month)! }
                 Button { let c = cal.dateComponents([.year, .month], from: month); year = c.year!; chosen = c.month!; picking = true } label: {
-                    HStack(spacing: 14) { Text(month.formatted(.verbatim("\(year: .defaultDigits). \(month: .defaultDigits).", timeZone: .current, calendar: cal))).face(24, .bold); Pic("arrowtriangle.down.fill").face(9) }.frame(minWidth: 134, minHeight: 44).contentShape(.rect)
+                    HStack(spacing: 13) { Text(month.formatted(.verbatim("\(year: .defaultDigits). \(month: .defaultDigits).", timeZone: .current, calendar: cal))).face(24, .bold); Down() }.frame(minWidth: 134.5, minHeight: 44, alignment: .leading).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityLabel("월 선택")
                 let last = month >= cal.dateInterval(of: .month, for: today)!.start
-                IconButton("chevron.right", "다음 달", size: 16, color: last ? Look.faint : Look.ink) { month = cal.date(byAdding: .month, value: 1, to: month)! }.disabled(last)
+                IconButton("chevron.left", "다음 달", size: 16, color: last ? Look.faint : Look.ink) { month = cal.date(byAdding: .month, value: 1, to: month)! }.scaleEffect(x: -1).disabled(last)
             }
-            .frame(height: 44).padding(.top, 23).padding(.bottom, 10)
-            HStack(spacing: 0) { ForEach(["일", "월", "화", "수", "목", "금", "토"], id: \.self) { Text($0).face(13, .regular, Look.sub).frame(maxWidth: .infinity).frame(height: 28) } }.padding(.bottom, 13)
+            .frame(height: 44).padding(.top, 24).padding(.bottom, 12)
+            HStack(spacing: 0) { ForEach(["일", "월", "화", "수", "목", "금", "토"], id: \.self) { Text($0).face(13, .regular, Look.sub).frame(maxWidth: .infinity).frame(height: 28) } }.padding(.bottom, 9.8)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 9.25) {
                 ForEach(days, id: \.self) { d in
                     let off = d > today || !cal.isDate(d, equalTo: month, toGranularity: .month)
@@ -623,7 +634,7 @@ private struct DaySheet: View {
             }
             PillButton(title: "검색", height: 52) { from = a; to = b ?? a; stage.close() }.padding(.top, 37)
         }
-        .padding(.horizontal, 22).padding(.top, 4).padding(.bottom, 24).onAppear { a = from; b = to }
+        .padding(.horizontal, 22).padding(.top, 12).padding(.bottom, 24).onAppear { a = from; b = to }
     }
     private var months: some View {
         let now = cal.dateComponents([.year, .month], from: today)
@@ -632,7 +643,7 @@ private struct DaySheet: View {
             HStack(spacing: 18) {
                 IconButton("chevron.left", "이전 해", size: 16) { year -= 1 }
                 Text(String(year)).face(24, .bold).fixedSize().frame(width: 62)
-                IconButton("chevron.right", "다음 해", size: 16, color: year >= now.year! ? Look.faint : Look.ink) { year += 1; if year == now.year! { chosen = min(chosen, now.month!) } }.disabled(year >= now.year!)
+                IconButton("chevron.left", "다음 해", size: 16, color: year >= now.year! ? Look.faint : Look.ink) { year += 1; if year == now.year! { chosen = min(chosen, now.month!) } }.scaleEffect(x: -1).disabled(year >= now.year!)
             }
             .frame(height: 44).padding(.bottom, 4)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 12) {

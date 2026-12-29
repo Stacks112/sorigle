@@ -6,6 +6,8 @@ struct Header<Right: View>: View {
     var center = true
     var back = true
     var closeMark = false
+    var small = false
+    var lead: CGFloat = 0           // 왼쪽 제목 앞에 더 두는 자리
     var onTitle: (() -> Void)?
     var onBack: (() -> Void)?
     @ViewBuilder var right: Right
@@ -21,12 +23,12 @@ struct Header<Right: View>: View {
                         Button(action: onTitle) {
                             HStack(spacing: 8) {
                                 Text(title).face(18, .semibold).lineLimit(1)
-                                Pic("chevron.down").face(13, .medium)
+                                Pic("chevron.down").face(small ? 12 : 14, .medium)
                             }
                             .frame(height: 40).contentShape(.rect)
                         }
                         .buttonStyle(.plain).padding(.leading, back ? 4 : 12)
-                    } else { Text(title).face(18, .semibold).lineLimit(1).padding(.leading, back ? 0 : 12) }
+                    } else { Text(title).face(small ? 16 : 18, .semibold).lineLimit(1).padding(.leading, back ? (small ? 4 : lead) : 12) }
                 }
                 Spacer(minLength: 8)
                 right
@@ -45,7 +47,7 @@ extension Header where Right == EmptyView {
 
 struct IconButton: View {
     let name: String, label: String, size: CGFloat, color: Color, action: () -> Void
-    init(_ name: String, _ label: String, size: CGFloat = 19, color: Color = Look.ink, action: @escaping () -> Void) {
+    init(_ name: String, _ label: String, size: CGFloat = 18, color: Color = Look.ink, action: @escaping () -> Void) {
         self.name = name; self.label = label; self.size = size; self.color = color; self.action = action
     }
     var body: some View {
@@ -69,7 +71,7 @@ struct PillButton: View {
         Button(action: action) {
             HStack(spacing: 5) {
                 if let icon { Pic(icon).font(.system(size: 14, weight: .medium)) }
-                Text(title).font(.system(size: height < 40 ? 14 : height < 50 ? 15 : 16, weight: height < 40 ? .regular : .semibold)).lineLimit(1)
+                Text(title).font(Look.font(height < 40 ? 14 : height < 50 ? 15 : 16, height < 40 ? .regular : height < 50 ? .medium : .semibold)).lineLimit(1)
             }
             .foregroundStyle(on ? ink : Look.faint)
             .padding(.horizontal, height < 40 ? 16 : 20)
@@ -124,8 +126,8 @@ struct SheetRow: View {
                 if let note { Tip(note) }
                 Spacer()
                 if let value { Text(value).face(14, .regular, Look.sub).lineLimit(1) }
-                if arrow { Pic("chevron.right").face(13, .medium, Look.sub) }
-                if let mark { Pic(mark).face(15, .medium, mark == "checkmark" ? Look.blueText : Look.sub) }
+                if arrow { Pic("chevron.right").face(14, .regular, Look.faint) }
+                if let mark { Pic(["checkmark": "tick", "arrow.down": "down", "arrow.up": "up"][mark] ?? mark).face(18, .regular, mark == "checkmark" ? Look.blueText : Look.faint) }
             }
             .padding(.horizontal, 24).frame(height: 48).contentShape(.rect)
         }
@@ -142,15 +144,15 @@ struct SwitchRow: View {
     var detail: String?
     var height: CGFloat = 48
     var side: CGFloat = 24
-    var size: CGFloat = 15
+    var size: CGFloat = 16
     @Binding var on: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if let icon { Pic(icon).face(18).frame(width: 24) }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) { Text(title).face(size); if let note { Tip(note) } }
-                if let detail { Text(detail).face(12, .regular, Look.sub) }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 3) { Text(title).face(size); if let note { Tip(note) } }.frame(minHeight: size > 15 ? 24 : 22)
+                if let detail { Text(detail).face(12, .regular, Look.sub).rows(12, 18) }
             }
             Spacer()
             Switch(title, on: $on)
@@ -176,14 +178,15 @@ struct Tip: View {
     let text: String
     @State private var open = false
     @State private var timer: Task<Void, Never>?
-    init(_ text: String) { self.text = text }
+    let size: CGFloat
+    init(_ text: String, size: CGFloat = 16) { self.text = text; self.size = size }
 
     var body: some View {
         Button {
             timer?.cancel()
             withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
             timer = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { open = false } } }
-        } label: { Pic("info.circle").face(16, .regular, Look.sub).frame(width: 22, height: 32).contentShape(.rect) }
+        } label: { Pic("info.circle").face(size, .regular, Look.sub).frame(width: size + 6, height: 32).contentShape(.rect) }
         .buttonStyle(.plain).accessibilityLabel("설명").accessibilityHint(text)
         .overlay(alignment: .bottomLeading) {
             if open { Balloon(text: text).fixedSize().offset(x: -18, y: -30).transition(.opacity) }
@@ -220,11 +223,11 @@ struct AskBox: View {
     var body: some View {
         VStack(spacing: 0) {
             Text(title).face(16, .semibold).multilineTextAlignment(.center).frame(minHeight: 24)
-            if let message { Text(message).face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).frame(minHeight: 20).padding(.top, 12) }
+            if let message { Text(message).face(14, .regular, Look.sub).multilineTextAlignment(.center).rows(14, 20).padding(.top, 12) }
             Group {
                 if stacked { VStack(spacing: 8) { yesButton; noButton } } else { HStack(spacing: 8) { noButton; yesButton } }
             }
-            .padding(.top, 24)
+            .padding(.top, message == nil ? 36 : 24)
         }
         .padding(.horizontal, 18).padding(.vertical, 24)
     }
@@ -243,12 +246,12 @@ struct NameBox: View {
     var body: some View {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(spacing: 0) {
-            Text(title).face(16, .semibold).frame(height: 24)
+            Text(title).face(16, .semibold).frame(height: 24).padding(.top, 0.5)
             HStack(spacing: 6) {
-                TextField("", text: $text, prompt: Text(hint).foregroundStyle(Look.faint)).face(16).focused($typing).submitLabel(.done)
+                TextField("", text: $text, prompt: Text(hint).foregroundStyle(Look.faint)).face(17, .regular, Look.head).focused($typing).submitLabel(.return)
                     .onChange(of: text) { if text.count > limit { text = String(text.prefix(limit)) } }
                 if typing, !text.isEmpty {
-                    Button { text = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기")
+                    Button { text = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.wipe) }.buttonStyle(.plain).padding(.trailing, 5).accessibilityLabel("텍스트 지우기")
                 }
             }
             .frame(height: 41).overlay(alignment: .bottom) { Rectangle().fill(typing ? Look.blue : Look.faint).frame(height: typing ? 2 : 1) }.padding(.top, 3)
@@ -271,14 +274,14 @@ struct Empty: View {
     var button: String?
     var plus = false
     var tint: Color = Look.faint
-    var low: CGFloat = 108          // 아래에 남기는 자리. 탭 막대가 없는 화면은 52
+    var low: CGFloat = 113          // 아래에 남기는 자리. 탭 막대가 없는 화면은 56
     var action: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
             Pic(icon).font(.system(size: detail == nil ? 24 : 27)).foregroundStyle(tint).frame(height: detail == nil ? 28 : 32)
             Text(title).face(detail == nil ? 14 : 16, detail == nil ? .regular : .medium, detail == nil ? Look.sub : Look.ink).frame(minHeight: detail == nil ? 20 : 24).padding(.top, 16)
-            if let detail { Text(detail).face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(4).frame(minHeight: 20).padding(.top, 4) }
+            if let detail { Text(detail).face(14, .regular, Look.sub).multilineTextAlignment(.center).rows(14, 20).padding(.top, 4) }
             if let button { PillButton(title: button, icon: plus ? "plus" : nil, tone: .main, height: 44, wide: false, action: action).padding(.top, 24) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, low)
@@ -319,7 +322,7 @@ struct Shimmer: View {
     var body: some View {
         TimelineView(.animation) { now in
             let p = now.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
-            Text(text).font(.system(size: size)).foregroundStyle(
+            Text(text).font(Look.font(size)).foregroundStyle(
                 LinearGradient(stops: [.init(color: Look.faint, location: 0), .init(color: Look.faint, location: max(0, p * 1.4 - 0.4)), .init(color: Look.ink, location: min(1, max(0, p * 1.4 - 0.2))), .init(color: Look.faint, location: min(1, p * 1.4)), .init(color: Look.faint, location: 1)], startPoint: .leading, endPoint: .trailing))
         }
     }
@@ -348,11 +351,11 @@ struct LinkRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let icon { Pic(icon).face(17, .regular, tint == Look.ink ? Look.sub : tint).frame(width: 24) }
-                Text(title).face(icon == nil ? 16 : 15, .regular, tint)
+                if let icon { Pic(icon).face(18, .regular, tint == Look.ink ? Look.sub : tint).frame(width: 24) }
+                Text(title).face(16, .regular, tint)
                 Spacer()
                 if let value { Text(value).face(14, .regular, Look.sub).lineLimit(1).padding(.trailing, arrow ? -4 : 0) }
-                if arrow { Pic("chevron.right").face(13, .regular, Look.sub).frame(width: 24) }
+                if arrow { Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24) }
             }
             .padding(.horizontal, 16).frame(height: 56).padding(.bottom, last ? 0 : 1).contentShape(.rect)
             .overlay(alignment: .bottom) { if !last { Rectangle().fill(Look.line).frame(height: 1).padding(.leading, icon == nil ? 16 : 48).padding(.trailing, 16) } }
@@ -364,16 +367,18 @@ struct LinkRow: View {
 /// 점으로 시작하는 안내 상자
 struct Notes: View {
     let lines: [String]
-    var size: CGFloat = 12
+    var size: CGFloat = 14
     var fill: Color = Look.note
-    var tint: Color = Look.sub
-    var gap: CGFloat = 5
-    var pad: CGFloat = 16
+    var tint: Color = Look.ink
+    var gap: CGFloat = 0            // 줄 높이(12 는 18, 14 는 20) 말고 더 띄우는 만큼
+    var pad: CGFloat = 14
     var round: CGFloat = 20
+    var near = false                // 점과 글을 더 붙인다
     var body: some View {
+        let high: CGFloat = size < 13 ? 18 : 20, dot: CGFloat = near ? 4.5 : 12
         VStack(alignment: .leading, spacing: gap) {
             ForEach(lines, id: \.self) { line in
-                HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•"); Text(line).fixedSize(horizontal: false, vertical: true) }.face(size, .regular, tint)
+                HStack(alignment: .top, spacing: (near ? 12 : 16) - dot) { Text("•").rows(size, high).fixedSize().frame(width: dot).accessibilityHidden(true); Text(line).rows(size, high).fixedSize(horizontal: false, vertical: true) }.face(size, .regular, tint)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, pad).background(fill, in: .rect(cornerRadius: round))

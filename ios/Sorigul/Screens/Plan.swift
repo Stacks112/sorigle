@@ -24,14 +24,14 @@ struct Lessons: View {
             Header(title: "시간표", center: false) {
                 if !library.lessons.isEmpty {
                     IconButton("calendar.badge.plus", "수업 추가", action: add)
-                    IconButton("ellipsis", "더보기") { stage.sheet { SheetRow(icon: "trash", title: "수업 전체 삭제", tint: Look.red) { stage.close { stage.dialog { DropLessons(ids: library.lessons.map(\.id)) } } }.padding(.top, 8).padding(.bottom, 24) } }.rotationEffect(.degrees(90))
+                    IconButton("more", "더보기") { stage.sheet { SheetRow(icon: "trash", title: "수업 전체 삭제", tint: Look.red) { stage.close { stage.dialog { DropLessons(ids: library.lessons.map(\.id)) } } }.padding(.top, 8).padding(.bottom, 24) } }
                 }
             }
             if library.lessons.isEmpty {
                 VStack(spacing: 0) {
                     Pic("alarm.fill").font(.system(size: 29)).foregroundStyle(Color(hex: 0xE5554C)).frame(height: 36)
                     Text("시간표를 추가해 볼까요?").face(16, .medium).frame(height: 24).padding(.top, 16)
-                    Notes(lines: ["수업을 넣으면 같은 이름의 폴더가 생겨요", "수업 시작 1분 전에 녹음 알림을 보내 드려요", "알림을 누르면 수업 이름과 폴더로 바로 녹음해요"], size: 14, fill: Look.well, tint: Look.ink, gap: 7).padding(.top, 16)
+                    Notes(lines: ["수업을 넣으면 같은 이름의 폴더가 생겨요", "수업 시작 1분 전에 녹음 알림을 보내 드려요", "알림을 누르면 수업 이름과 폴더로 바로 녹음해요"], fill: Look.well, gap: 4, pad: 16, round: 16).padding(.top, 16)
                     PillButton(title: "시간표 추가하기", tone: .line, height: 44, wide: false, action: add).padding(.top, 24)
                 }
                 .padding(.horizontal, 16).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 56)
@@ -248,13 +248,13 @@ struct NewLesson: View {
                             if l.slots.count > 1 { Button { l.slots.remove(at: i) } label: { Pic("minus.circle.fill").font(.system(size: 19)).symbolRenderingMode(.palette).foregroundStyle(Look.page, Look.red).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("삭제") }
                             else { mark("calendar") }
                         } content: {
-                            Button { naming = false; stage.sheet(grip: false) { DayWheel(day: $l.slots[i].day) } } label: { HStack(spacing: 10) { Text(days[l.slots[i].day] + "요일").face(16); Pic("chevron.down").face(12, .regular, Look.sub) }.frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("요일").accessibilityValue(days[l.slots[i].day] + "요일")
+                            Button { naming = false; stage.sheet(grip: false) { DayWheel(day: $l.slots[i].day) } } label: { HStack(spacing: 7) { Text(days[l.slots[i].day] + "요일").face(16); Pic("chevron.down").face(13, .light, Look.sub) }.frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("요일").accessibilityValue(days[l.slots[i].day] + "요일")
                             Spacer()
-                            time(i, true); Text("–").face(13, .regular, Look.faint).padding(.horizontal, 2); time(i, false)
+                            HStack(spacing: 0) { time(i, true); Text("–").face(12, .regular, Look.off).frame(width: 12); time(i, false) }.padding(.trailing, -8)
                         }
                     }
                     line { mark("") } content: { Button { l.slots.append(.init(day: l.slots.last?.day ?? 0, start: -1, end: -1)) } label: { Text("시간 추가").face(16, .regular, Look.faint).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain) }
-                    line { mark("mappin.and.ellipse") } content: { TextField("", text: $l.room, prompt: Text("강의실을 입력해 주세요").foregroundStyle(Look.faint)).face(16) }
+                    line { mark("pin") } content: { TextField("", text: $l.room, prompt: Text("강의실을 입력해 주세요").foregroundStyle(Look.faint)).face(16) }
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -276,7 +276,7 @@ struct NewLesson: View {
     }
     private func time(_ i: Int, _ first: Bool) -> some View {
         let s = l.slots[i], v = first ? s.start : s.end, shown = v >= 0 ? v : first ? 540 : s.start >= 0 ? min(1435, s.start + 60) : 600
-        return Button { naming = false; stage.sheet(grip: false) { TimeWheel(title: first ? "시작 시간을 입력해 주세요" : "종료 시간을 입력해 주세요", at: shown) { m in if first { l.slots[i].start = m } else { l.slots[i].end = m } } } } label: { Text(hour(shown)).face(16, .regular, v < 0 ? Look.faint : first || s.start < 0 || v > s.start ? Look.ink : Look.red).frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(first ? "시작 시간" : "종료 시간").accessibilityValue(hour(shown))
+        return Button { naming = false; stage.sheet(grip: false) { TimeWheel(title: first ? "시작 시간을 입력해 주세요" : "종료 시간을 입력해 주세요", at: shown) { m in if first { l.slots[i].start = m } else { l.slots[i].end = m } } } } label: { Text(hour(shown)).face(16, .regular, v < 0 ? Look.faint : first || s.start < 0 || v > s.start ? Look.ink : Look.red).frame(width: 87, height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(first ? "시작 시간" : "종료 시간").accessibilityValue(hour(shown))
     }
 }
 
@@ -287,7 +287,7 @@ private struct DayWheel: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(spacing: 24) {
-            Picker("요일", selection: $mine) { ForEach(0..<7, id: \.self) { Text(days[$0] + "요일").font(.system(size: 23)) } }.pickerStyle(.wheel).frame(height: 216)
+            Picker("요일", selection: $mine) { ForEach(0..<7, id: \.self) { Text(days[$0] + "요일").font(Look.font(23)) } }.pickerStyle(.wheel).frame(height: 216)
             PillButton(title: "확인") { day = mine; stage.close() }
         }
         .padding(.horizontal, 24).padding(.bottom, 24).onAppear { mine = day }
@@ -364,8 +364,8 @@ struct CalendarView: View {
     var body: some View {
         VStack(spacing: 0) {
             Header(title: "캘린더") { IconButton("gearshape", "알림 설정") { nav.go(.noticeSetup) } }
-            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 52) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events() } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
-            else if events.isEmpty { Empty(icon: "calendar", title: "앞으로 두 주 동안 일정이 없어요", low: 52) }
+            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 56) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events() } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
+            else if events.isEmpty { Empty(icon: "calendar", title: "앞으로 두 주 동안 일정이 없어요", low: 56) }
             else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {

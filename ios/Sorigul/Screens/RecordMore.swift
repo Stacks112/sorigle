@@ -13,7 +13,7 @@ struct RecordMore: View {
             Header("더보기")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 6) { Pic("folder.fill").font(.system(size: 13)).frame(width: 18); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.faint).frame(height: 18)
+                    HStack(spacing: 4) { Pic("folder.solid").face(15, .regular, Look.edge); Text(record.folder.isEmpty ? Library.base : record.folder).face(13, .regular, Look.faint).padding(.top, 1) }.frame(height: 18)
                     Text(record.title).face(18, .semibold).padding(.top, 13)
                     Text(dayText(record.created)).face(13, .regular, Look.faint).padding(.top, 9)
                 }
@@ -23,7 +23,7 @@ struct RecordMore: View {
                     row("pencil", "이름 변경") { stage.dialog { RenameBox(record: record) } }
                     row(record.star ? "star.slash" : "star", record.star ? "중요 보드 해제" : "중요 보드 등록") { record.star.toggle(); library.save(record); stage.say(record.star ? "중요 보드에 등록되었어요" : "중요 보드에서 해제되었어요") }
                     row("folder", "폴더 이동") { stage.sheet { MoveSheet(records: [record]) } }
-                    if let u = library.audio(record) { row("waveform", "음성 다운로드") { sound(u) } }
+                    if let u = library.audio(record) { row("audio", "음성 다운로드") { sound(u) } }
                     if !record.segments.isEmpty { row("doc.text", record.isDoc ? "본문 다운로드" : "스크립트 다운로드") { nav.go(.download(record)) } }
                     row("trash", "삭제", Look.red) { nav.back(2); library.toTrash([record]); stage.say(TrashBox.said) }
                 }
@@ -92,7 +92,7 @@ struct SetupRows: View {
         }
     }
     private func row(_ t: String, _ v: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 6) { Text(t).face(16); Spacer(); Text(v).face(15, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24) }.padding(.horizontal, side).frame(height: height).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 4) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, side).frame(height: height).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 
@@ -376,7 +376,7 @@ struct EditScript: View {
             HStack {
                 IconButton("xmark", "닫기") { at = nil; if changed { stage.dialog { AskBox(title: "저장하지 않고 나갈까요?", message: "고친 내용이 사라져요.", no: "이어서 편집", yes: "나가기", tone: .red) { nav.back() } } } else { nav.back() } }
                 Spacer()
-                Button("저장") { save() }.font(.system(size: 15)).foregroundStyle(changed ? Look.blueText : Look.faint).disabled(!changed).padding(.trailing, 24)
+                Button("저장") { save() }.font(Look.font(15)).foregroundStyle(changed ? Look.blueText : Look.faint).disabled(!changed).padding(.trailing, 24)
             }
             .padding(.leading, 4).frame(height: 56)
             ScrollViewReader { scroll in
@@ -512,7 +512,7 @@ struct FormPicker: View {
                 ForEach(prefs.forms) { f in card(f, "square.and.pencil").onLongPress { menu(f) } }
             } else {
                 let items = (g == "일반" ? [Self.auto] : []) + Prompts.forms.filter { $0.group == g }
-                HStack(spacing: 3) { Text(g).face(15, .medium); Text("\(items.count)").face(15, .regular, Look.sub) }.frame(height: 22)
+                HStack(spacing: 2) { Text(g).face(15, .medium); Text("\(items.count)").face(15, .regular, Look.sub) }.frame(height: 22)
                 ForEach(items) { f in card(f, Self.icons[f.id] ?? "doc.text") }
             }
         }
@@ -525,7 +525,7 @@ struct FormPicker: View {
                 Pic(icon).face(16, .regular, Look.ink).frame(width: 24, height: 22)
                 VStack(alignment: .leading, spacing: 0) { Text(f.name).face(14, .semibold).frame(minHeight: 22); Text(f.about).face(12, .regular, Look.faint).multilineTextAlignment(.leading).frame(minHeight: 18) }
                 Spacer(minLength: 0)
-                if f.group == Self.mine { Button { menu(f) } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.sub).frame(width: 32, height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기") }
+                if f.group == Self.mine { Button { menu(f) } label: { Pic("more").face(18.6, .regular, Look.sub).frame(width: 32, height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기") }
             }
             .padding(14).frame(minHeight: 68).hairline(.rect(cornerRadius: 12), picked == f ? Look.blue : Look.edge, picked == f ? 2 : 1).contentShape(.rect)
         }
@@ -552,7 +552,7 @@ struct FormPicker: View {
         stage.sheet(tall: true) { FormEditor(form: f) { new in if let i = prefs.forms.firstIndex(where: { $0.id == new.id }) { prefs.forms[i] = new } else { prefs.forms.append(new) }; picked = new } }
     }
     private func row(_ t: String, _ v: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 6) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub); Pic("chevron.right").face(13, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 4) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub); Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 

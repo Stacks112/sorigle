@@ -22,7 +22,7 @@ struct RecordScreen: View {
                 IconButton("xmark", "녹음 취소") { ask() }
                 Spacer()
                 IconButton("doc.badge.plus", "자료 첨부") { naming = false; stage.sheet { RefSheet(box: refs) } }
-                    .overlay(alignment: .topTrailing) { if !refs.list.isEmpty { Text("\(refs.list.count)").font(.system(size: 10, weight: .bold)).foregroundStyle(.white).frame(minWidth: 16, minHeight: 16).background(Look.blue, in: .circle).offset(x: -6, y: 8).allowsHitTesting(false) } }
+                    .overlay(alignment: .topTrailing) { if !refs.list.isEmpty { Text("\(refs.list.count)").font(Look.font(10, .bold)).foregroundStyle(.white).frame(minWidth: 16, minHeight: 16).background(Look.blue, in: .circle).offset(x: -6, y: 8).allowsHitTesting(false) } }
                 IconButton("slider.horizontal.3", "받아쓰기 설정") { stage.sheet { SetupRows(setup: $setup, height: 48, side: 24).padding(.top, 8).padding(.bottom, 24) } }
             }
             .padding(.horizontal, 4).frame(height: 56)
@@ -112,23 +112,23 @@ private struct RecordTip: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 18) {
                     Pic("xmark").font(.system(size: 14)); Spacer()
-                    Pic("doc.badge.plus").font(.system(size: 15)).overlay(alignment: .topTrailing) { if page == 0 { Text("1").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).frame(width: 14, height: 14).background(leaf, in: .circle).offset(x: 8, y: -7) } }
+                    Pic("doc.badge.plus").font(.system(size: 15)).overlay(alignment: .topTrailing) { if page == 0 { Text("1").font(Look.font(9, .bold)).foregroundStyle(.white).frame(width: 14, height: 14).background(leaf, in: .circle).offset(x: 8, y: -7) } }
                     Pic("slider.horizontal.3").font(.system(size: 15))
                 }
-                HStack(spacing: 6) { Circle().fill(Look.red).frame(width: 7, height: 7); Text("녹음 중").font(.system(size: 13)).foregroundStyle(Look.red) }.padding(.top, 20)
-                Text("동아리 회의").font(.system(size: 18, weight: .semibold)).padding(.top, 6)
+                HStack(spacing: 6) { Circle().fill(Look.red).frame(width: 7, height: 7); Text("녹음 중").font(Look.font(13)).foregroundStyle(Look.red) }.padding(.top, 20)
+                Text("동아리 회의").font(Look.font(18, .semibold)).padding(.top, 6)
                 if page == 0 {
                     HStack(spacing: 14) { ForEach(["arrow.uturn.backward", "arrow.uturn.forward", "list.bullet", "list.number"], id: \.self) { Pic($0).font(.system(size: 13)) } }.foregroundStyle(pale).padding(.top, 22)
                     Rectangle().fill(Color(hex: 0xE4E6EB)).frame(height: 1).padding(.top, 8)
-                    Text("간식은 누가 살지 정하기").font(.system(size: 14)).padding(.top, 14)
+                    Text("간식은 누가 살지 정하기").font(Look.font(14)).padding(.top, 14)
                 } else {
                     Spacer()
                     HStack(spacing: 8) {
                         HStack(spacing: 2.5) { ForEach([6, 14, 9, 17, 11], id: \.self) { h in Capsule().fill(Look.red).frame(width: 2.5, height: h) } }
-                        Text("12:34").font(.system(size: 15, weight: .medium)).monospacedDigit()
+                        Text("12:34").font(Look.font(15, .medium)).monospacedDigit()
                         Pic("bookmark.fill").font(.system(size: 17)).foregroundStyle(leaf).frame(width: 38, height: 38).background(leaf.opacity(0.16), in: .circle)
                         Spacer()
-                        Text("종료").font(.system(size: 13, weight: .medium)).foregroundStyle(.white).frame(width: 52, height: 36).background(ink, in: .capsule)
+                        Text("종료").font(Look.font(13, .medium)).foregroundStyle(.white).frame(width: 52, height: 36).background(ink, in: .capsule)
                     }
                     .padding(.bottom, 4)
                 }
