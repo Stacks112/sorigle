@@ -595,12 +595,13 @@ struct RefSheet: View {
     var box: RefBox?
     @Environment(Stage.self) private var stage
     @Environment(Library.self) private var library
+    @Environment(Nav.self) private var nav
     @State private var refs: [[String: Any]] = []
     static func text(_ r: Record) -> String { r.raw.list("refs").map { "(\($0.str("name")))\n" + $0.str("text").prefix(20000) }.joined(separator: "\n\n") }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("첨부 자료").face(18, .semibold).frame(height: 28)
-            Text("요약을 만들 때 함께 참고할 자료를 넣어요").face(14, .regular, Look.sub).frame(height: 20)
+            Text(record == nil ? "요약을 만들 때 함께 참고할 자료를 넣어요" : "자료를 넣거나 빼도 이미 만든 요약은 그대로예요").face(14, .regular, Look.sub).frame(height: 20)
             HStack { Text("첨부한 파일").face(14, .medium); Spacer(); Text("\(refs.count) / 5").face(13, .regular, Look.sub).accessibilityLabel("5개 중 \(refs.count)개") }.frame(height: 20).padding(.horizontal, 4).padding(.top, 16).padding(.bottom, 8)
             VStack(spacing: 0) {
                 if refs.isEmpty { Text("넣은 파일이 없어요").face(14, .regular, Look.faint).frame(height: 64) }
@@ -611,6 +612,7 @@ struct RefSheet: View {
             .frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 16))
             VStack(alignment: .leading, spacing: 2) { ForEach(["TXT, MD, PDF, RTF", "파일당 30MB 이하 · 최대 5개"], id: \.self) { t in HStack(spacing: 6) { Circle().fill(Look.faint).frame(width: 3, height: 3); Text(t).face(13, .regular, Look.faint) }.frame(height: 18) } }.padding(.leading, 7).padding(.top, 14)
             PillButton(title: "자료 추가", tone: .main, on: refs.count < 5) { FilePicker.shared.open([.plainText, .pdf, .rtf]) { add($0) } }.padding(.top, 24)
+            if let record { PillButton(title: "템플릿 선택", tone: .blueLine) { stage.close { nav.go(.forms(record)) } }.padding(.top, 8) }
         }
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24).onAppear { refs = record?.raw.list("refs") ?? box?.list ?? [] }
     }

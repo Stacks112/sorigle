@@ -56,7 +56,7 @@ struct IconButton: View {
 
 /// 둥근 큰 단추 (높이 56 또는 44)
 struct PillButton: View {
-    enum Tone { case blue, main, gray, line, red, redLine }
+    enum Tone { case blue, main, gray, line, red, redLine, blueLine }
     let title: String
     var icon: String?
     var tone: Tone = .blue
@@ -75,16 +75,16 @@ struct PillButton: View {
             .padding(.horizontal, height < 40 ? 16 : 20)
             .frame(maxWidth: wide ? .infinity : nil).frame(height: height)
             .background(on ? fill : Look.off, in: .capsule)
-            .overlay { if on, tone == .line || tone == .redLine { Capsule().strokeBorder(tone == .line ? Look.edge : Look.red, lineWidth: 1) } }
+            .overlay { if on, [.line, .redLine, .blueLine].contains(tone) { Capsule().strokeBorder(tone == .line ? Look.edge : ink, lineWidth: 1) } }
         }
         .buttonStyle(Pressed()).disabled(!on)
     }
 
     private var fill: Color {
-        switch tone { case .blue: Look.blue; case .main: Look.main; case .gray: Look.note; case .red: Look.danger; case .line, .redLine: .clear }
+        switch tone { case .blue: Look.blue; case .main: Look.main; case .gray: Look.note; case .red: Look.danger; case .line, .redLine, .blueLine: .clear }
     }
     private var ink: Color {
-        switch tone { case .blue, .red: .white; case .main: Look.mainInk; case .gray, .line: Look.ink; case .redLine: Look.red }
+        switch tone { case .blue, .red: .white; case .main: Look.mainInk; case .gray, .line: Look.ink; case .redLine: Look.red; case .blueLine: Look.blue }
     }
 }
 
@@ -278,7 +278,7 @@ struct Empty: View {
         VStack(spacing: 0) {
             Pic(icon).font(.system(size: detail == nil ? 24 : 27)).foregroundStyle(tint).frame(height: detail == nil ? 28 : 32)
             Text(title).face(detail == nil ? 14 : 16, detail == nil ? .regular : .medium, detail == nil ? Look.sub : Look.ink).frame(minHeight: detail == nil ? 20 : 24).padding(.top, 16)
-            if let detail { Text(detail).face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3).frame(minHeight: 20).padding(.top, 4) }
+            if let detail { Text(detail).face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(4).frame(minHeight: 20).padding(.top, 4) }
             if let button { PillButton(title: button, icon: plus ? "plus" : nil, tone: .main, height: 44, wide: false, action: action).padding(.top, 24) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, low)

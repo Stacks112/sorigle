@@ -301,7 +301,7 @@ struct QuizPlay: View {
             .padding(.horizontal, 4).frame(height: 56)
             HStack(spacing: 8) {
                 GeometryReader { g in
-                    ZStack(alignment: .leading) { Capsule().fill(Color(hex: 0x184DB7)); Capsule().fill(.white).frame(width: g.size.width * CGFloat(min(items.count, at + 1)) / CGFloat(max(1, items.count))) }
+                    ZStack(alignment: .leading) { Capsule().fill(Color(hex: 0x184DB7)); Capsule().fill(.white).frame(width: g.size.width * CGFloat(min(items.count, at + 1)) / CGFloat(max(1, items.count))).animation(.easeInOut(duration: 0.25), value: at) }
                 }
                 .frame(height: 12)
                 (Text("\(min(items.count, at + 1))").fontWeight(.semibold).foregroundStyle(.white) + Text("/ \(items.count)").foregroundStyle(.white.opacity(0.5))).font(.system(size: 14)).monospacedDigit().fixedSize()
@@ -319,7 +319,7 @@ struct QuizPlay: View {
     private func question(_ q: QuizItem) -> some View {
         let ok = q.short ? q.right(word) : picked == q.answer
         return VStack(spacing: 0) {
-            ScrollViewReader { scroll in
+            ZStack { ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(q.q).face(20, .semibold).lineSpacing(4).frame(minHeight: 28, alignment: .leading).padding(.bottom, 24)
@@ -336,21 +336,25 @@ struct QuizPlay: View {
                             if !q.short { Divide(side: 0).padding(.top, 48).padding(.bottom, 24) } else { Color.clear.frame(height: 32) }
                             HStack(spacing: 8) { Pic(ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette).foregroundStyle(.white, ok ? Color(hex: 0x28C26C) : Color(hex: 0xEE4A3E)).frame(width: 28, height: 28); Text(ok ? "정답입니다" : "오답입니다").face(20, .semibold) }.frame(height: 28)
                             if q.short, !ok { Text("정답: \(q.word)").face(15, .semibold).frame(minHeight: 24).padding(.top, 12) }
-                            if !q.why.isEmpty { Text(q.why).face(14).lineSpacing(5).padding(.top, q.short && !ok ? 4 : 8) }
+                            if !q.why.isEmpty { Text(q.why).face(14).lineSpacing(5).padding(.top, q.short && !ok ? 4 : 10) }
                         }
-                        .transition(.opacity)
                     }
                 }
-                .padding(.horizontal, 24).padding(.top, 36).padding(.bottom, 24).id("all")
+                .padding(.horizontal, 24).padding(.top, 36).padding(.bottom, 36).id("all")
             }
             .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
-            .onChange(of: checked) { if checked { Task { try? await Task.sleep(for: .milliseconds(60)); withAnimation(.easeInOut(duration: 0.25)) { scroll.scrollTo("all", anchor: .bottom) } } } }
-            }
+            .onChange(of: checked) { if checked { Task { try? await Task.sleep(for: .milliseconds(30)); withAnimation(.easeInOut(duration: 0.35)) { scroll.scrollTo("all", anchor: .bottom) } } } }
+            } .id(at).transition(.asymmetric(insertion: .modifier(active: Turn(p: 1), identity: Turn(p: 0)), removal: .modifier(active: Turn(p: -1), identity: Turn(p: 0)))) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipShape(.rect(topLeadingRadius: 24, topTrailingRadius: 24))
             PillButton(title: "다음", height: 52, on: checked || picked != nil || !word.trimmingCharacters(in: .whitespaces).isEmpty) {
-                if checked { withAnimation(.easeInOut(duration: 0.25)) { if at + 1 >= (record.quizzes.first { $0.id == id }?.items.count ?? 0) { over = true } else { at += 1 }; picked = nil; word = ""; checked = false } }
-                else { typing = false; if ok { right += 1 }; withAnimation(.easeInOut(duration: 0.2)) { checked = true } }
+                if checked {
+                    let last = at + 1 >= (record.quizzes.first { $0.id == id }?.items.count ?? 0)
+                    withAnimation(last ? nil : .linear(duration: 0.25)) { if last { over = true } else { at += 1 }; picked = nil; word = ""; checked = false }
+                }
+                else { typing = false; if ok { right += 1 }; checked = true }
             }
-            .padding(.horizontal, 24).padding(.vertical, 24)
+            .padding(.horizontal, 24).padding(.vertical, 24).transaction { $0.animation = nil }
         }
     }
 
@@ -369,32 +373,68 @@ struct QuizPlay: View {
     private func result(_ n: Int) -> some View {
         VStack(spacing: 0) {
             Spacer()
-            Clap().frame(width: 160, height: 120)
-            Text("퀴즈 풀이를 완료했어요!").face(24, .semibold).frame(height: 32).padding(.top, 4)
+            Clap().frame(width: 160, height: 120).padding(.top, 42)
+            Text("퀴즈 풀이를 완료했어요!").face(24, .bold).frame(height: 32).padding(.top, -2)
             (Text("\(n)개 중 ").foregroundStyle(Look.ink) + Text("\(right)개").bold().foregroundStyle(Look.blueText) + Text("를 맞히셨어요!").foregroundStyle(Look.ink)).font(.system(size: 16)).frame(height: 24).padding(.top, 8)
             Spacer()
-            PillButton(title: "퀴즈 다시 풀기", height: 52) { withAnimation(.easeInOut(duration: 0.25)) { over = false; at = 0; right = 0 } }.padding(.horizontal, 24).padding(.vertical, 24)
+            PillButton(title: "퀴즈 다시 풀기", height: 52) { over = false; at = 0; right = 0 }.padding(.horizontal, 24).padding(.vertical, 24)
         }
     }
 }
 
-/// 손뼉과 색종이. 2.4초마다 되풀이한다.
+/// 문제가 옆으로 넘어간다. 새 문제는 앞 절반 동안 나타나고, 지난 문제는 뒤 절반 동안 흐려진다.
+private struct Turn: ViewModifier, Animatable {
+    var p: CGFloat
+    var animatableData: CGFloat { get { p } set { p = newValue } }
+    func body(content: Content) -> some View {
+        let p = p
+        content.opacity(p > 0 ? min(1, 2 - 2 * p) : min(1, 2 + 2 * p)).visualEffect { c, g in c.offset(x: g.size.width * p) }
+    }
+}
+
+/// 두 손이 1.5초마다 세 번 마주치고, 칠 때마다 색종이가 튄다.
 private struct Clap: View {
-    private static let bits: [(CGFloat, CGFloat, UInt32)] = [(-52, 22, 0x5C7CFA), (-34, -34, 0xF27BB5), (6, -52, 0xF5BE2E), (40, -26, 0x28C26C), (54, 14, 0x6D5DF6), (26, 34, 0x5C7CFA)]
+    @Environment(\.accessibilityReduceMotion) private var still
+    private static let bits: [[(CGFloat, CGFloat, Double, UInt32)]] = [
+        [(81, -27, -30, 0x5C7CFA), (-81, -10, 10, 0xF27BB5), (59, -3, 30, 0x28C26C), (-31, 37, -20, 0xF5BE2E)],
+        [(71, -33, 10, 0xF27BB5), (-85, -13, -30, 0x28C26C), (42, 6, -20, 0xF5BE2E), (-13, 47, 30, 0x5C7CFA)],
+        [(-28, -28, -30, 0x5C7CFA), (65, -4, 30, 0x28C26C), (-56, 20, -20, 0xF5BE2E), (46, 27, 10, 0xF27BB5)]]
+    /// 손이 다가가기 시작하는 때
+    private static let beats = [0.0, 0.335, 0.635]
     var body: some View {
-        TimelineView(.animation) { t in
-            let p = t.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4
-            let clap = p < 0.4 ? abs(sin(p / 0.4 * .pi * 3)) : 0
+        TimelineView(.animation(paused: still)) { now in
+            let t = still ? 1 : now.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.5)
+            let near = Self.beats.map { b in t < b ? 0 : t < b + 0.08 ? (t - b) / 0.08 : t < b + 0.3 ? 1 - Self.soft((t - b - 0.08) / 0.22) : 0 }.max() ?? 0
             ZStack {
-                ForEach(Self.bits.indices, id: \.self) { i in
-                    let b = Self.bits[i], k = min(1, max(0, (p - 0.1) / 0.5))
-                    RoundedRectangle(cornerRadius: 1).fill(Color(hex: b.2)).frame(width: 8, height: 8).rotationEffect(.degrees(k * 220 + Double(i) * 40))
-                        .offset(x: b.0 * (0.35 + 0.65 * k), y: b.1 * (0.35 + 0.65 * k) + 16 * k * k).opacity(p < 0.1 ? 0 : 1 - k)
+                ForEach(0..<3, id: \.self) { k in
+                    let p = (t - Self.beats[k] - 0.06) / 0.27
+                    if p > 0, p < 1 {
+                        ForEach(0..<4, id: \.self) { i in
+                            let b = Self.bits[k][i]
+                            RoundedRectangle(cornerRadius: 1.5).fill(Color(hex: b.3)).frame(width: 11, height: 11).rotationEffect(.degrees(b.2)).offset(x: b.0 * (1 + 0.07 * p), y: b.1 * (1 + 0.07 * p)).opacity(min(1, p * 8) * (1 - p) * 0.9)
+                        }
+                    }
                 }
-                Text("👏").font(.system(size: 54)).scaleEffect(1 + 0.08 * clap).rotationEffect(.degrees(-6 * clap))
+                Hand(skin: Color(hex: 0xE9B98C), line: .clear).offset(x: -8 + 6.5 * near)
+                Hand(skin: Color(hex: 0xFFD9BA), line: Color(hex: 0xE3AF84)).offset(x: 8 - 6.5 * near)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .accessibilityHidden(true)
+    }
+    private static func soft(_ x: Double) -> Double { x * x * (3 - 2 * x) }
+}
+
+private struct Hand: View {
+    let skin: Color, line: Color
+    var body: some View {
+        Canvas { c, _ in
+            func stroke(_ a: CGPoint, _ b: CGPoint, _ w: CGFloat, _ color: Color) { var p = Path(); p.move(to: a); p.addLine(to: b); c.stroke(p, with: .color(color), style: .init(lineWidth: w, lineCap: .round)) }
+            for (a, b) in [(CGPoint(x: 32, y: 28), CGPoint(x: 19, y: 5)), (.init(x: 26, y: 31), .init(x: 12, y: 7)), (.init(x: 21, y: 35), .init(x: 7, y: 12)), (.init(x: 18, y: 42), .init(x: 5, y: 20))] { stroke(a, b, 9, skin) }
+            c.fill(Path(ellipseIn: CGRect(x: 11.5, y: 20, width: 36, height: 35)), with: .color(skin))
+            stroke(.init(x: 42, y: 34), .init(x: 41, y: 15), 8, skin)
+            for (a, b) in [(CGPoint(x: 25.5, y: 27), CGPoint(x: 15.5, y: 10.5)), (.init(x: 20.5, y: 31), .init(x: 10, y: 14)), (.init(x: 16.5, y: 36), .init(x: 6.5, y: 20.5))] { stroke(a, b, 1.2, line) }
+        }
+        .frame(width: 48, height: 56)
     }
 }

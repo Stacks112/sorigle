@@ -152,7 +152,7 @@ private struct SummaryMenu: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(spacing: 0) {
-            row(0, "맞춤 요약", (form ?? "meeting") == "meeting" ? "checkmark" : nil)
+            row(0, "맞춤 요약", ["", "meeting"].contains(form ?? "") ? "checkmark" : nil)
             row(1, "짧은 요약", form == "simple" ? "checkmark" : nil)
             Rectangle().fill(Look.edge).frame(height: 0.7).padding(.horizontal, 24).frame(height: 21)
             row(2, "요약 템플릿 선택", "template", 10)
@@ -329,10 +329,16 @@ struct Markdown: View {
 struct Face: View {
     let spk: Int
     var size: CGFloat = 24
-    static let colors: [UInt32] = [0x1F8A70, 0x2F6FDB, 0x8A3FC4, 0x159C9C, 0x4C5BD4, 0xB4552D, 0xA83E6F, 0x6B8E23]
+    /// 어두운 화면과 밝은 화면의 바탕
+    static let colors: [(UInt32, UInt32)] = [(0x174B43, 0x9BD3C8), (0x0F3357, 0x9ABEE1), (0x3C2162, 0xC6ADEB), (0x1C686C, 0xA4F1F5), (0x28225B, 0xB1AEE5), (0x5E3320, 0xEBC0AC), (0x582440, 0xEBB4CB), (0x43521C, 0xCFDDA4)]
     var body: some View {
-        let c = Color(hex: Face.colors[(max(1, spk) - 1) % Face.colors.count])
-        Circle().fill(c.opacity(0.35)).frame(width: size, height: size).overlay(Pic("person.fill").font(.system(size: size * 0.55)).foregroundStyle(c)).clipShape(.circle)
+        let c = Look.pair(Face.colors[(max(1, spk) - 1) % Face.colors.count].0, Face.colors[(max(1, spk) - 1) % Face.colors.count].1)
+        let k = size / 24
+        ZStack {
+            c
+            Group { Circle().frame(width: 7.8 * k, height: 7.8 * k).offset(y: -2.7 * k); Ellipse().frame(width: 19 * k, height: 14 * k).offset(y: 11.5 * k) }.foregroundStyle(Look.page.mix(with: c, by: 0.18))
+        }
+        .frame(width: size, height: size).clipShape(.circle)
     }
 }
 
@@ -453,7 +459,7 @@ private struct ParaMenu: View {
             SheetRow(icon: "doc.on.doc", title: "단락 복사") { UIPasteboard.general.string = para.text; stage.close { stage.say("단락을 복사했어요") } }
             SheetRow(icon: "doc.on.clipboard", title: "스크립트 전체 복사") { UIPasteboard.general.string = record.script; stage.close { stage.say("스크립트를 모두 복사했어요") } }
         }
-        .padding(.top, 8).padding(.bottom, 24)
+        .padding(.bottom, 24)
     }
 }
 
@@ -463,11 +469,11 @@ private struct PeopleSheet: View {
     @Environment(Nav.self) private var nav
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) { Text("참석자").face(16, .bold); Text("\(record.speakers.count)명").face(16, .bold, Look.blueText) }.padding(.horizontal, 24).padding(.vertical, 14)
+            HStack(spacing: 4) { Text("참석자").face(16, .bold); Text("\(record.speakers.count)명").face(16, .bold, Look.blueText) }.padding(.horizontal, 24).padding(.top, 19).padding(.bottom, 17)
             ScrollView {
                 VStack(spacing: 0) {
                     ForEach(record.speakers, id: \.self) { s in
-                        Button { if let p = record.paragraphs.first(where: { $0.spk == s }) { stage.close { nav.go(.people(record, p.id)) } } } label: { HStack(spacing: 10) { Face(spk: s); Text(record.name(s)).face(15); Spacer() }.padding(.horizontal, 24).frame(height: 48).contentShape(.rect) }.buttonStyle(RowPressed())
+                        Button { if let p = record.paragraphs.first(where: { $0.spk == s }) { stage.close { nav.go(.people(record, p.id)) } } } label: { HStack(spacing: 8) { Face(spk: s); Text(record.name(s)).face(15); Spacer() }.padding(.horizontal, 24).frame(height: 48).contentShape(.rect) }.buttonStyle(RowPressed())
                     }
                 }
             }

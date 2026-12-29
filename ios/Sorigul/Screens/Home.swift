@@ -251,14 +251,15 @@ struct NewSheet: View {
     var body: some View {
         VStack(spacing: 22) {
             Text("새로 만들기").face(18, .semibold).frame(height: 28)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(Maker.allCases) { m in
+            // 늦게 그리는 격자는 판이 내려가기 시작하면 칸이 먼저 사라진다
+            Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                ForEach(0..<3, id: \.self) { r in GridRow { ForEach(0..<3, id: \.self) { c in if r * 3 + c < Maker.allCases.count { let m = Maker.allCases[r * 3 + c]
                     Button { let start = Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work); stage.close { start(m) } } label: {
                         VStack(spacing: 12.5) { ToolMark(tool: m.rawValue, size: 24); Text(m.short).face(12, .medium) }.padding(.bottom, 4)
                             .frame(maxWidth: .infinity).frame(height: 78).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
                     }
                     .buttonStyle(Pressed())
-                }
+                } else { Color.clear.frame(height: 1) } } } }
             }
         }
         .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 32)

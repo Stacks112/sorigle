@@ -149,7 +149,7 @@ struct AskSheet: View {
     @State private var stageText = ""
     @State private var task: Task<Void, Never>?
     @State private var history = false
-    @State private var shown = 0
+    @State private var ready = false
     @State private var panel: Panel?
     @State private var done: [String] = []
     @State private var opened = false
@@ -161,7 +161,7 @@ struct AskSheet: View {
         ZStack(alignment: .bottom) {
             if asking != nil { Glow() }
             HStack(spacing: 0) {
-                VStack(spacing: 0) { head; talk.overlay { if panel != nil { Color.clear.contentShape(.rect).onTapGesture { show(nil) } } }; composer.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ask")).minY } action: { tall = $0 }.zIndex(1) }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) { head; talk.overlay { if panel != nil { Color.clear.contentShape(.rect).onTapGesture { show(nil) } } }; composer.zIndex(1) }.frame(maxWidth: .infinity)
             }
             if history { recent.background(Look.page).transition(.move(edge: .trailing)) }
         }
@@ -169,7 +169,7 @@ struct AskSheet: View {
         .onAppear { load() }
         .onDisappear { task?.cancel() }
         .task {
-            for i in 1...4 { try? await Task.sleep(for: .milliseconds(i == 1 ? 500 : 130)); withAnimation(.easeOut(duration: 0.25)) { shown = i } }
+            try? await Task.sleep(for: .milliseconds(240)); ready = true
         }
     }
 
@@ -186,12 +186,11 @@ struct AskSheet: View {
         .padding(.leading, 16).padding(.trailing, 4).frame(height: 56)
     }
 
-    @State private var tall: CGFloat = 0            // 대화가 보이는 높이. 첫 인사는 이만큼 채워 아래에 붙인다
+    private var blank: Bool { chat.turns.isEmpty && asking == nil }
     private var talk: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                if chat.turns.isEmpty, asking == nil { hello.frame(maxWidth: .infinity, minHeight: tall, alignment: .bottomLeading) }
-                VStack(alignment: .leading, spacing: 28) {
+                if blank { hello.frame(maxWidth: .infinity, alignment: .leading) } else { VStack(alignment: .leading, spacing: 28) {
                     ForEach(Array(chat.turns.enumerated()), id: \.offset) { i, t in TurnView(turn: t, last: i == chat.turns.count - 1 && asking == nil, ask: { send($0) }, open: { jump(t, $0, $1) }) }
                     if let asking {
                         VStack(alignment: .leading, spacing: 18) {
@@ -211,8 +210,9 @@ struct AskSheet: View {
                     }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 16) }
             }
+            .defaultScrollAnchor(blank ? .bottom : nil)          // 첫 인사는 묻는 칸 바로 위에 붙는다
             .scrollDismissesKeyboard(.interactively)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             .onChange(of: chat.turns.count) { withAnimation(.easeInOut(duration: 0.3)) { scroll.scrollTo("end", anchor: .bottom) } }
@@ -224,9 +224,9 @@ struct AskSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(record == nil ? "내 받아쓰기 내용에서\n궁금한 내용을 물어보세요" : "이 기록에서\n궁금한 내용을 물어보세요").face(20, .bold).lineSpacing(5).fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
             ForEach(Array(tips.enumerated()), id: \.offset) { i, t in
-                if i < shown {
-                    Button { send(t) } label: { HStack(spacing: 6) { Pic(icons[i]).font(.system(size: 13)); Text(t) }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed()).transition(.opacity)
-                } else { Capsule().fill(Look.note).frame(width: [236, 182, 130, 150][i], height: 36).opacity(0.6) }
+                if ready {
+                    Button { send(t) } label: { HStack(spacing: 6) { Pic(icons[i]).font(.system(size: 13)); Text(t) }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
+                } else { HStack(spacing: 8) { Bone().frame(width: 20); Bone().frame(width: [180, 100, 80, 120][i]) }.frame(height: 20).frame(height: 36) }
             }
         }
         .padding(.horizontal, 20).padding(.bottom, 40)
@@ -716,5 +716,17 @@ struct BrainSheet: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 24).task { brains = await Brain.all() }
+    }
+}
+
+/// 글이 들어올 자리. 어두운 띠가 왼쪽에서 오른쪽으로 지나간다.
+private struct Bone: View {
+    @State private var start = Date.now
+    var body: some View {
+        TimelineView(.animation) { now in
+            let p = now.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 1.5) / 1.5 * 2
+            RoundedRectangle(cornerRadius: 10).fill(LinearGradient(colors: [Look.note, Look.ground, Look.note], startPoint: .init(x: p - 0.5, y: 0.5), endPoint: .init(x: p + 0.5, y: 0.5)))
+        }
+        .accessibilityHidden(true)
     }
 }

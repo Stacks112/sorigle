@@ -155,10 +155,18 @@ struct NoticeSetup: View {
         @Bindable var prefs = prefs
         Settings(title: "알림") {
             if !allowed {
-                VStack(alignment: .leading, spacing: 14) { Text("기기 알림이 꺼져 있어요").face(16, .semibold); Text("알림을 받으려면 기기의 알림을 켜 주세요").face(13, .regular, Look.sub); PillButton(title: "기기 알림 켜기", height: 44) { Task { allowed = await Bell.ask(stage) } } }.padding(16).background(Look.card, in: .rect(cornerRadius: 20))
+                VStack(spacing: 16) {
+                    HStack(spacing: 16) {
+                        Pic("bell.slash").face(18, .regular, Look.faint).frame(width: 48, height: 48).background(Look.page, in: .circle)
+                        Text("기기 알림이 꺼져 있어요.\n알림을 켜면 끝난 일을 바로 알려 드려요.").face(15).lineSpacing(4)
+                        Spacer(minLength: 0)
+                    }
+                    PillButton(title: "기기 알림 켜기", tone: .main, height: 44) { Task { allowed = await Bell.ask(stage) } }
+                }
+                .padding(.horizontal, 16).padding(.top, 17).padding(.bottom, 20).background(Look.card, in: .rect(cornerRadius: 20))
             }
-            Group20(title: "기능 알림") { CardSwitch(title: "앱 푸시", detail: "받아쓰기, 요약, 퀴즈, 슬라이드, 번역이 끝나면 알려 드려요", on: bind(\.notify)) }
-            Group20(title: "시간표 알림") { CardSwitch(title: "앱 푸시", detail: "수업 1분 전에 알려 드려요", on: Binding { prefs.notifyLesson } set: { on in turn(on, \.notifyLesson) { Bell.lessons(library.lessons, on: $0) } }) }
+            Group20(title: "기능 알림") { CardSwitch(title: "앱 푸시", on: bind(\.notify)) }
+            Group20(title: "시간표 알림") { CardSwitch(title: "앱 푸시", on: Binding { prefs.notifyLesson } set: { on in turn(on, \.notifyLesson) { Bell.lessons(library.lessons, on: $0) } }) }
         }
         .task { allowed = await Bell.allowed() }
     }
@@ -198,10 +206,10 @@ struct Words: View {
                             .onChange(of: text) { if text.count > 30 { text = String(text.prefix(30)) } }
                         PillButton(title: "등록", height: 44, wide: false, on: !clean.isEmpty) { add(clean) }
                     }
-                    .padding(.top, 15)
-                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], fill: Look.well, tint: Look.ink, gap: 3.7, pad: 12, round: 12).padding(.top, 16)
+                    .padding(.top, 11)
+                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], fill: Look.well, tint: Look.ink, gap: 4.1, pad: 12.5, round: 12).padding(.top, 20)
                 }
-                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 27)
                 Rectangle().fill(Look.ground).frame(height: 10)
                 HStack(spacing: 5) { Text("등록된 단어").face(15, .medium); (Text("(") + Text("\(library.words.count)").foregroundStyle(Look.blueText) + Text("/50)")).face(15, .medium); Spacer() }.frame(height: 22).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 16)
                 if library.words.isEmpty { VStack(spacing: 4) { Text("등록된 단어가 없어요").face(16, .medium).frame(height: 24); Text("자주 쓰는 낱말을 넣어 두고\n더 정확하게 받아써 보세요").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3) }.padding(.top, 132) }

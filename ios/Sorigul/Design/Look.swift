@@ -27,7 +27,7 @@ enum Look {
     /// 묻기 단추와 묻는 칸의 무지개 테두리
     static let rainbow = LinearGradient(colors: [Color(hex: 0x8FCBE6), Color(hex: 0x3E6FD0), Color(hex: 0x8F6FC4), Color(hex: 0xD98C95)], startPoint: .leading, endPoint: .trailing)
 
-    private static func pair(_ dark: UInt32, _ light: UInt32) -> Color {
+    static func pair(_ dark: UInt32, _ light: UInt32) -> Color {
         Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark) : UIColor(hex: light) })
     }
 }

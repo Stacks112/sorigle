@@ -364,8 +364,8 @@ struct CalendarView: View {
     var body: some View {
         VStack(spacing: 0) {
             Header(title: "캘린더") { IconButton("gearshape", "알림 설정") { nav.go(.noticeSetup) } }
-            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기") { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events() } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
-            else if events.isEmpty { Empty(icon: "calendar", title: "앞으로 두 주 동안 일정이 없어요") }
+            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 52) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events() } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
+            else if events.isEmpty { Empty(icon: "calendar", title: "앞으로 두 주 동안 일정이 없어요", low: 52) }
             else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -384,6 +384,6 @@ struct CalendarView: View {
                 }
             }
         }
-        .background(Look.ground.ignoresSafeArea()).onAppear { on = Agenda.allowed; events = Agenda.events() }
+        .background(Look.page.ignoresSafeArea()).onAppear { on = Agenda.allowed; events = Agenda.events() }
     }
 }
