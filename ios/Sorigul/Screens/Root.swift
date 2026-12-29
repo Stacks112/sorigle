@@ -279,7 +279,10 @@ private struct AskAware: ViewModifier {
     func body(content: Content) -> some View {
         content
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top > 2 } action: { _, now in low = now; if let spot { nav.low[spot] = now } }
-            .onAppear { let s = nav.spot(tab); spot = s; nav.low[s] = low }
+            .onAppear {
+                // 밀어서 돌아올 때는 위 화면이 아직 쌓여 있으므로, 처음 정한 자리를 그대로 쓴다
+                let s = spot ?? nav.spot(tab); spot = s; nav.low[s] = low
+            }
             .onDisappear { if let spot { nav.low[spot] = nil } }
     }
 }
