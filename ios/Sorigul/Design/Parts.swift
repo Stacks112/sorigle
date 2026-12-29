@@ -271,7 +271,7 @@ struct Empty: View {
     var button: String?
     var plus = false
     var tint: Color = Look.faint
-    var low: CGFloat = 112          // 아래에 남기는 자리. 탭 막대가 없는 화면은 56
+    var low: CGFloat = 108          // 아래에 남기는 자리. 탭 막대가 없는 화면은 52
     var action: () -> Void = {}
 
     var body: some View {
@@ -369,13 +369,14 @@ struct Notes: View {
     var tint: Color = Look.sub
     var gap: CGFloat = 5
     var pad: CGFloat = 16
+    var round: CGFloat = 20
     var body: some View {
         VStack(alignment: .leading, spacing: gap) {
             ForEach(lines, id: \.self) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•"); Text(line).fixedSize(horizontal: false, vertical: true) }.face(size, .regular, tint)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, pad).background(fill, in: .rect(cornerRadius: 20))
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, pad).background(fill, in: .rect(cornerRadius: round))
     }
 }
 

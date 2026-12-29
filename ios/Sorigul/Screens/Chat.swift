@@ -161,7 +161,7 @@ struct AskSheet: View {
         ZStack(alignment: .bottom) {
             if asking != nil { Glow() }
             HStack(spacing: 0) {
-                VStack(spacing: 0) { head; talk.overlay { if panel != nil { Color.clear.contentShape(.rect).onTapGesture { show(nil) } } }; composer.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ask")).minY } action: { room = $0 }.zIndex(1) }.frame(maxWidth: .infinity)
+                VStack(spacing: 0) { head; talk.overlay { if panel != nil { Color.clear.contentShape(.rect).onTapGesture { show(nil) } } }; composer.onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("ask")).minY } action: { tall = $0 }.zIndex(1) }.frame(maxWidth: .infinity)
             }
             if history { recent.background(Look.page).transition(.move(edge: .trailing)) }
         }
@@ -186,10 +186,11 @@ struct AskSheet: View {
         .padding(.leading, 16).padding(.trailing, 4).frame(height: 56)
     }
 
+    @State private var tall: CGFloat = 0            // 대화가 보이는 높이. 첫 인사는 이만큼 채워 아래에 붙인다
     private var talk: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                if chat.turns.isEmpty, asking == nil { hello.frame(maxWidth: .infinity, alignment: .leading).containerRelativeFrame(.vertical, alignment: .bottom) }
+                if chat.turns.isEmpty, asking == nil { hello.frame(maxWidth: .infinity, minHeight: tall, alignment: .bottomLeading) }
                 VStack(alignment: .leading, spacing: 28) {
                     ForEach(Array(chat.turns.enumerated()), id: \.offset) { i, t in TurnView(turn: t, last: i == chat.turns.count - 1 && asking == nil, ask: { send($0) }, open: { jump(t, $0, $1) }) }
                     if let asking {
@@ -213,6 +214,7 @@ struct AskSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0 }
             .onChange(of: chat.turns.count) { withAnimation(.easeInOut(duration: 0.3)) { scroll.scrollTo("end", anchor: .bottom) } }
             .onChange(of: asking) { if asking != nil { withAnimation(.easeInOut(duration: 0.3)) { scroll.scrollTo("end", anchor: .bottom) } } }
         }
@@ -220,7 +222,7 @@ struct AskSheet: View {
 
     private var hello: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(record == nil ? "내 받아쓰기 내용에서\n궁금한 내용을 물어보세요" : "이 기록에서\n궁금한 내용을 물어보세요").face(20, .bold).lineSpacing(5).padding(.bottom, 16)
+            Text(record == nil ? "내 받아쓰기 내용에서\n궁금한 내용을 물어보세요" : "이 기록에서\n궁금한 내용을 물어보세요").face(20, .bold).lineSpacing(5).fixedSize(horizontal: false, vertical: true).padding(.bottom, 16)
             ForEach(Array(tips.enumerated()), id: \.offset) { i, t in
                 if i < shown {
                     Button { send(t) } label: { HStack(spacing: 6) { Pic(icons[i]).font(.system(size: 13)); Text(t) }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed()).transition(.opacity)

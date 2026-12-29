@@ -57,28 +57,32 @@ struct Root: View {
     @Environment(Library.self) private var library
     @Environment(Work.self) private var work
 
+    @Environment(\.horizontalSizeClass) private var size
     var body: some View {
         ZStack(alignment: .bottom) {
-            ForEach(Nav.Tab.allCases, id: \.self) { tab in
-                NavigationStack(path: Binding { nav.paths[tab] ?? [] } set: { nav.paths[tab] = $0 }) {
-                    Group {
-                        switch tab { case .home: Home(); case .work: WorkTab(); case .chat: ChatTab(); case .more: MoreTab() }
+            // 자판이 올라와도 뒤 화면과 탭 막대는 제자리에 있고, 위에 뜬 창만 비켜선다
+            ZStack(alignment: .bottom) {
+                ForEach(Nav.Tab.allCases, id: \.self) { tab in
+                    NavigationStack(path: Binding { nav.paths[tab] ?? [] } set: { nav.paths[tab] = $0 }) {
+                        Group {
+                            switch tab { case .home: Home(); case .work: WorkTab(); case .chat: ChatTab(); case .more: MoreTab() }
+                        }
+                        .toolbar(.hidden, for: .navigationBar)
+                        .navigationDestination(for: Route.self) { Page(route: $0).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden() }
                     }
-                    .toolbar(.hidden, for: .navigationBar)
-                    .navigationDestination(for: Route.self) { Page(route: $0).toolbar(.hidden, for: .navigationBar).navigationBarBackButtonHidden() }
+                    .opacity(nav.tab == tab ? 1 : 0).allowsHitTesting(nav.tab == tab).accessibilityHidden(nav.tab != tab)
                 }
-                .opacity(nav.tab == tab ? 1 : 0).allowsHitTesting(nav.tab == tab).accessibilityHidden(nav.tab != tab)
+                if nav.askShown {
+                    HStack { Spacer(); AskButton { stage.sheet(tall: true) { AskSheet(record: nil) } } }
+                        .padding(.trailing, 20).padding(.bottom, size == .compact ? 94 : 77)   // 좁은 화면에서는 탭 막대 위로 올린다
+                        .transition(.identity)
+                }
+                if !nav.barHidden { Bar().transition(.opacity) }
             }
-            if nav.askShown {
-                HStack { Spacer(); AskButton { stage.sheet(tall: true) { AskSheet(record: nil) } } }
-                    .padding(.trailing, 20).padding(.bottom, 77)
-                    .transition(.identity)
-            }
-            if !nav.barHidden { Bar().transition(.opacity) }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             StageView()
         }
         .animation(.easeOut(duration: 0.18), value: nav.barHidden)
-        .ignoresSafeArea(.keyboard, edges: stage.layers.isEmpty ? .bottom : [])
         .tint(Look.blueText)
         .onAppear { dress() }
         .onChange(of: prefs.theme) { dress() }

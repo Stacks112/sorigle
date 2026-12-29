@@ -198,8 +198,8 @@ struct Words: View {
                             .onChange(of: text) { if text.count > 30 { text = String(text.prefix(30)) } }
                         PillButton(title: "등록", height: 44, wide: false, on: !clean.isEmpty) { add(clean) }
                     }
-                    .padding(.top, 11)
-                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], fill: Look.well, tint: Look.ink, gap: 3.7, pad: 12).padding(.top, 14)
+                    .padding(.top, 15)
+                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], fill: Look.well, tint: Look.ink, gap: 3.7, pad: 12, round: 12).padding(.top, 16)
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                 Rectangle().fill(Look.ground).frame(height: 10)
@@ -251,7 +251,7 @@ struct Persons: View {
                         Text("참석자 \(library.people.count)명").face(14, .regular, Look.sub).padding(.leading, 16)
                         ForEach(list) { p in
                             Button { nav.go(.person(p)) } label: {
-                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, Look.blueText).frame(width: 24, height: 24).background(Look.mark, in: .circle); Text(p.name).face(16, .medium); if p.me { Text("나").face(11, .medium, Look.sub).padding(.horizontal, 7).frame(height: 20).background(Look.note, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
+                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16, .medium); if p.me { Text("나").face(11, .regular, Look.sub).frame(minWidth: 24).frame(height: 24).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
                                     .padding(.horizontal, 16).frame(height: 72).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
                             }
                             .buttonStyle(Pressed())
@@ -261,7 +261,7 @@ struct Persons: View {
                 }
             }
         }
-        .overlay(alignment: .bottomTrailing) { if !library.people.isEmpty, !find { Button { find = true; typing = true } label: { Pic("magnifyingglass").face(20).frame(width: 56, height: 56).background(Look.card, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).padding(20).accessibilityLabel("찾기") } }
+        .overlay(alignment: .bottomTrailing) { if !library.people.isEmpty, !find { Button { find = true; typing = true } label: { Pic("magnifyingglass").face(20).frame(width: 56, height: 56).background(Look.card, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).padding(.trailing, 16).padding(.bottom, 18).accessibilityLabel("찾기") } }
         .background(Look.ground.ignoresSafeArea())
     }
 }
@@ -358,7 +358,7 @@ struct Storage: View {
                 LinkRow(title: "기기에 저장된 녹음", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), arrow: false) {}.disabled(true)
                 LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: true) {}.disabled(true)
             }
-            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요."])
+            Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요."], size: 14, tint: Look.ink, gap: 7, pad: 18).padding(.top, -16)
             PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
         }
         .onAppear { bytes = library.soundBytes }

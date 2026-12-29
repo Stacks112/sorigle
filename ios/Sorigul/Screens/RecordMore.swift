@@ -412,16 +412,20 @@ struct EditScript: View {
     }
     private var changed: Bool { texts.contains { $0.value != old[$0.key] } }
 
-    /// 고친 글을 조각들에 글자 수대로 나눠 담는다. 낱말 시각이 조금 어긋날 수 있어도 문단의 자리와 순서는 그대로다.
+    /// 고친 글을 조각들에 나눠 담는다. 고친 곳의 시각은 조금 어긋날 수 있어도 문단의 자리와 순서는 그대로다.
     private func save() {
         var segs = record.segments
         for p in record.paragraphs { segs[p.id].p = true }
         for p in record.paragraphs {
             guard let new = texts[p.id], new != old[p.id] else { continue }
-            var words = new.split(whereSeparator: \.isWhitespace).map(String.init)
-            let total = max(1, segs[p.id...p.last].reduce(0) { $0 + $1.text.count }), size = words.reduce(0) { $0 + $1.count + 1 }
-            for i in p.id...p.last {
-                if i == p.last { segs[i].text = words.joined(separator: " "); break }
+            var words = new.split(whereSeparator: \.isWhitespace).map(String.init), a = p.id, b = p.last
+            // 앞뒤로 그대로인 조각은 건드리지 않고, 바뀐 사이만 다시 나눈다
+            let old = segs.map { $0.text.split(whereSeparator: \.isWhitespace).map(String.init) }
+            while a < b, words.starts(with: old[a]) { words.removeFirst(old[a].count); a += 1 }
+            while b > a, words.suffix(old[b].count).elementsEqual(old[b]) { words.removeLast(old[b].count); b -= 1 }
+            let total = max(1, segs[a...b].reduce(0) { $0 + $1.text.count }), size = words.reduce(0) { $0 + $1.count + 1 }
+            for i in a...b {
+                if i == b { segs[i].text = words.joined(separator: " "); break }
                 let want = Int((Double(segs[i].text.count) / Double(total) * Double(size)).rounded())
                 var part: [String] = [], n = 0
                 while !words.isEmpty, n < want { let w = words.removeFirst(); part.append(w); n += w.count + 1 }

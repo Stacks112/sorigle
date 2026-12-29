@@ -24,7 +24,7 @@ struct Intro: View {
                     Drawing(kind: kind == .quiz ? .question : .deck).padding(.top, 24)
                     Divide(side: 0).padding(.top, 32)
                     ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
-                        if kind == .quiz { Text("STEP \(i + 1)").font(.system(size: 13, weight: .bold)).foregroundStyle(Look.mainInk).padding(.horizontal, 11).frame(height: 26).background(Look.main, in: .capsule).padding(.top, i == 0 ? 32 : 40).padding(.bottom, 12) }
+                        if kind == .quiz { Text("STEP \(i + 1)").font(.system(size: 12, weight: .medium)).foregroundStyle(Look.mainInk).padding(.horizontal, 7).frame(height: 26).background(Look.main, in: .capsule).padding(.top, i == 0 ? 32 : 40).padding(.bottom, 12) }
                         else { Color.clear.frame(height: i == 0 ? 32 : 40) }
                         Text(s.0).face(20, .semibold).frame(height: 28)
                         Text(s.1).face(16).multilineTextAlignment(.center).lineSpacing(4.9).frame(minHeight: 48).padding(.top, 8)

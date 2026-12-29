@@ -88,6 +88,7 @@ private extension Stage.Layer {
 struct StageView: View {
     @Environment(Stage.self) private var stage
 
+    @Environment(\.horizontalSizeClass) private var size
     var body: some View {
         ZStack {
             ForEach(stage.layers) { LayerView(layer: $0) }
@@ -97,7 +98,7 @@ struct StageView: View {
                     Text(toast).face(14, .medium, .white).multilineTextAlignment(.center)
                         .padding(.horizontal, 18).padding(.vertical, 12)
                         .background(Color(hex: 0x3A3B40), in: .rect(cornerRadius: 12))
-                        .padding(.horizontal, 24).padding(.bottom, 96)
+                        .padding(.horizontal, 24).padding(.bottom, size == .compact ? 150 : 96)
                 }
                 .transition(.opacity).allowsHitTesting(false)
             }

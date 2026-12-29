@@ -173,6 +173,7 @@ struct DeckView: View {
     @Environment(Nav.self) private var nav
     @Environment(Library.self) private var library
     @State private var notes: Int?
+    @Environment(\.horizontalSizeClass) private var size
     var body: some View {
         VStack(spacing: 0) {
             Header(title: record.title, center: false) { IconButton("ellipsis", "더보기") { stage.sheet { ItemMenu(record: record, extra: record.slides.isEmpty ? [] : [("square.and.arrow.up", "PDF로 내보내기", export), ("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } }.rotationEffect(.degrees(90)) }
@@ -183,7 +184,7 @@ struct DeckView: View {
                         ForEach(Array(record.slides.enumerated()), id: \.offset) { i, s in
                             VStack(alignment: .leading, spacing: 0) {
                                 SlidePage(slide: s, n: i + 1, cover: i == 0)
-                                    .overlay(alignment: .topLeading) { Text("\(i + 1)/\(record.slides.count)").font(.system(size: 11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule).padding(12) }
+                                    .overlay(alignment: size == .compact ? .topTrailing : .topLeading) { Text("\(i + 1)/\(record.slides.count)").font(.system(size: 11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.5), in: .capsule).padding(12) }
                                     .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { notes = notes == i ? nil : i } }
                                 if notes == i, !s.notes.isEmpty { Text(s.notes).face(14).lineSpacing(4).padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Look.page) }
                             }

@@ -8,7 +8,7 @@ enum Look {
     static let well = pair(0x131416, 0xF3F4F8)       // page 위에 놓이는 칸
     static let note = pair(0x2C2D31, 0xE9EAEF)       // 안내 상자, 보조 단추, 눌린 줄
     static let line = pair(0x37383C, 0xEBECF0)
-    static let edge = pair(0x37383C, 0xE4E5EA)       // 알약과 카드의 테두리
+    static let edge = pair(0x37383C, 0xEBECF0)       // 알약과 카드의 테두리
     static let ink = pair(0xDEDFE3, 0x17181A)
     static let sub = pair(0x9A9CA3, 0x72747B)
     static let faint = pair(0x65676D, 0xA9ABB2)

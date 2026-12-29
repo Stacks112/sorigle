@@ -86,7 +86,7 @@ struct PickBoards: View {
         VStack(spacing: 0) {
             Header("내 자료 추가").background(Look.page.ignoresSafeArea(edges: .top))
             Count(left: basket.left - mine.count).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.vertical, 12)
-            if items.isEmpty { Text("추가할 수 있는 보드가 없어요").face(14, .regular, Look.sub).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            if items.isEmpty { Text("추가할 수 있는 보드가 없어요").face(15, .regular, Look.faint).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, 28) }
             else {
                 ScrollView {
                     LazyVStack(spacing: 12) {
