@@ -5,6 +5,8 @@ import UserNotifications
 
 /// 시간이 걸리는 일(받아쓰기, 요약, 퀴즈, 슬라이드, 번역)을 맡는다. 화면을 떠나도 이어진다.
 @MainActor @Observable final class Work {
+    /// 받아쓰기를 맡긴 뒤의 안내
+    static let begun = "받아쓰기를 시작했어요.\n진행 상황은 내 작업에서 볼 수 있어요."
     struct Setup { var lang = "ko", form = "", folder = "", people = true, words = false }
 
     let library: Library, prefs: Prefs

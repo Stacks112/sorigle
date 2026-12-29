@@ -84,7 +84,7 @@ struct RecordScreen: View {
             let r = try work.add(sound: url, title: name.isEmpty ? "녹음" : name, kind: .record, memo: memo, marks: marks, setup: setup, move: true)
             if !name.hasSuffix(" 녹음") { r.raw["title_by"] = "user" }
             if !refs.list.isEmpty { r.raw["refs"] = refs.list; library.save(r) }
-            nav.go(.record(r)); stage.close()
+            stage.close { stage.say(Work.begun) }
         } catch { stage.dialog { AskBox(title: "저장하지 못했어요", message: "기기의 저장 공간을 확인해 주세요.\n녹음 파일을 다른 곳에 보내 둘 수 있어요.", no: "닫기", yes: "파일 보내기") { FilePicker.share([url]) } } }
     }
 }
@@ -138,26 +138,5 @@ private struct RecordTip: View {
             .background(.white, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12)).frame(width: 312, height: 215, alignment: .bottom)
             .background(Color(hex: 0xDDF1E4)).clipShape(.rect(cornerRadius: 12)).environment(\.colorScheme, .light).accessibilityHidden(true)
         }
-    }
-}
-
-/// 소리 파일을 고른 뒤의 설정 판
-struct SoundSetup: View {
-    let url: URL
-    @Environment(Stage.self) private var stage
-    @Environment(Nav.self) private var nav
-    @Environment(Prefs.self) private var prefs
-    @Environment(Work.self) private var work
-    @State private var setup = Work.Setup()
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 12) { ToolMark(tool: "file", size: 22); Text(url.lastPathComponent).face(15, .medium).lineLimit(2); Spacer() }.padding(16).background(Look.well, in: .rect(cornerRadius: 16)).padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
-            SetupRows(setup: $setup, height: 48, side: 24)
-            PillButton(title: "받아쓰기") {
-                do { let r = try work.add(sound: url, title: url.deletingPathExtension().lastPathComponent, kind: .file, setup: setup, move: false); stage.close { nav.go(.record(r)) } } catch { stage.say("파일을 가져오지 못했어요. 저장 공간을 확인해 주세요") }
-            }
-            .padding(.horizontal, 16).padding(.top, 16)
-        }
-        .padding(.bottom, 24).onAppear { setup = .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords) }
     }
 }

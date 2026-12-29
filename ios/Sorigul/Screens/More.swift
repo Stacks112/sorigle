@@ -8,7 +8,7 @@ struct MoreTab: View {
     @Environment(Library.self) private var library
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("더보기").face(24, .bold).padding(.horizontal, 16).frame(height: 56)
+            Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     Button { nav.go(.space) } label: {

@@ -19,6 +19,7 @@ struct RecordView: View {
     @State private var finding = false
     @State private var query = ""
     @State private var saveTask: Task<Void, Never>?
+    @State private var pull = 0                    // 늘어나면 스크립트가 지금 대목으로 옮겨 간다
     @State private var wide = false                 // 가로로 넓을 때만 두 칸으로 나눈다
     @FocusState private var typing: Bool
     private var two: Bool { prefs.split && wide }
@@ -44,11 +45,11 @@ struct RecordView: View {
                         VStack(spacing: 0) { tabs(Pane.allCases.filter { $0 != left }, $right); pane(right) }
                     }
                 } else { tabs(record.isDoc ? [.summary, .memo, .script] : Pane.allCases, $one); pane(one) }
-                if player.ready { PlayBar(player: player, record: record) }
             }
-            .overlay(alignment: .bottomTrailing) { floating(script: !two && one == .script) }
+            .overlay(alignment: .bottomTrailing) { floating }
             // 자판이 올라오면 이 화면의 높이가 줄어든다. 가로세로는 창의 크기로 가린다
             .background { GeometryReader { g in Color.clear.onChange(of: g.size, initial: true) { let s = Self.window ?? g.size; wide = s.width >= 700 && s.width > s.height } } }
+            .onChange(of: two) { if two { left = one; right = one == .script ? .summary : .script } else { one = left } }
         .background(Look.page.ignoresSafeArea())
         .onAppear { if !player.ready { player.open(library.audio(record)) }; if record.isDoc, record.docs["summary"] == nil, AI.place == .none { one = .script } }
         .task(id: nav.jump) {
@@ -70,6 +71,7 @@ struct RecordView: View {
     private func jump(_ t: Double, play: Bool) {
         if two { if left != .script { right = .script } } else { one = .script }
         if record.kind == .youtube { video.seek(t) } else { player.seek(t, play: play) }
+        pull += 1
     }
 
     private var top: some View {
@@ -116,36 +118,28 @@ struct RecordView: View {
         switch p {
         case .summary: SummaryPane(record: record)
         case .memo: MemoPad(text: $record.memo)
-        case .script: ScriptPane(record: record, video: video, now: now, query: finding ? query : "", jump: { jump($0, play: true) })
+        case .script:
+            VStack(spacing: 0) {
+                ScriptPane(record: record, video: video, now: now, playing: record.kind == .youtube || player.on, pull: pull, query: finding ? query : "", jump: { jump($0, play: true) })
+                if barred { PlayBar(player: player, record: record) { marks() } }
+            }
         }
     }
+    private var barred: Bool { player.ready && !record.segments.isEmpty }
+    private func marks() { ScriptMark.open(record, stage) { jump($0, play: false) } }
 
-    @ViewBuilder private func floating(script: Bool) -> some View {
+    @ViewBuilder private var floating: some View {
+        let video = record.kind == .youtube && (two ? left == .script || right == .script : one == .script)
         if !record.segments.isEmpty, two || one != .memo {
             HStack(spacing: 8) {
-                if script, !record.isDoc {
-                    Button { mark() } label: { Pic("bookmark").face(18).frame(width: 54, height: 54).background(Look.page, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).accessibilityLabel("북마크 추가")
-                }
-                AskButton(small: script) { stage.sheet(tall: true) { AskSheet(record: record) } }
+                if video { MarksButton(count: record.marks.count, action: marks).frame(width: 54, height: 54).background(Look.page, in: .circle).hairline(.circle) }
+                AskButton(small: video && !two) { stage.sheet(tall: true) { AskSheet(record: record) } }
             }
-            .padding(.trailing, script ? 24 : 20).padding(.bottom, player.ready ? 88 : 20)
+            .padding(.trailing, 20).padding(.bottom, (two ? right : one) == .script && barred ? PlayBar.height + 23 : 23)
         }
     }
-    private func mark() {
-        guard let p = record.paragraphs.last(where: { $0.start <= now + 0.05 }) ?? record.paragraphs.first else { return }
-        ScriptMark.toggle(p.start, record, library, stage)
-    }
 }
 
-@MainActor enum ScriptMark {
-    static func on(_ t: Double, _ r: Record) -> Bool { r.marks.contains { abs($0 - t) < 0.6 } }
-    static func toggle(_ t: Double, _ r: Record, _ l: Library, _ s: Stage) {
-        if on(t, r) { r.marks.removeAll { abs($0 - t) < 0.6 }; s.say("북마크를 지웠어요") } else { r.marks = (r.marks + [t]).sorted(); s.say("\(clock(t))에 북마크를 추가했어요") }
-        l.save(r)
-    }
-}
-
-/// '맞춤 요약' 알약 아래에 뜨는 상자
 private struct SummaryMenu: View {
     let form: String?
     let pick: (Int) -> Void
@@ -202,7 +196,7 @@ private struct SummaryPane: View {
                 } else if let doc {
                     Markdown(text: doc.text).textSelection(.enabled)
                         .contextMenu { Button("전체 복사", systemImage: "doc.on.doc") { UIPasteboard.general.string = doc.text; stage.say("요약을 복사했어요") } }
-                    next.padding(.top, 48)
+                    next.padding(.top, 32)
                 } else { wait }
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 150).frame(maxWidth: .infinity, alignment: .leading)
@@ -228,17 +222,30 @@ private struct SummaryPane: View {
     }
 
     private var next: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("이 내용으로 결과물을 만들어볼까요?").face(17, .semibold)
-            HStack(spacing: 8) { card(.slides, "발표 자료로 만들어요") { nav.go(.deck(work.slides(topic: "", from: [record], lang: "ko", web: false))) }; card(.quiz, "문제를 풀며 복습해요") { stage.cover { QuizOptions { l, s, n in consent(stage, prefs) { nav.go(.quiz(work.quizPack(from: [record], level: l, short: s, lang: n))) } } } } }
+        VStack(alignment: .leading, spacing: 8) {
+            Text("이 내용으로 다른 자료도 만들어 볼까요?").face(15).frame(height: 22)
+            VStack(spacing: 0) {
+                HStack(spacing: 6) { Pic("square.grid.2x2").face(11); Text("이어서 만들기").face(14, .medium); Spacer() }.padding(.leading, 12).frame(height: 36).background(Look.well)
+                VStack(spacing: 0) {
+                    card(.slides, "발표 자료로 만들어요") { nav.go(.deck(work.slides(topic: "", from: [record], lang: "ko", web: false))) }
+                    card(.quiz, "문제를 풀며 복습해요") { stage.cover { QuizOptions { l, s, n in consent(stage, prefs) { nav.go(.quiz(work.quizPack(from: [record], level: l, short: s, lang: n))) } } } }
+                }
+                .padding(.vertical, 8)
+            }
+            .clipShape(.rect(cornerRadius: 16)).hairline(.rect(cornerRadius: 16))
         }
     }
     private func card(_ m: Maker, _ about: String, _ go: @escaping () -> Void) -> some View {
         Button(action: go) {
-            HStack(spacing: 12) { ToolMark(tool: m.rawValue, size: 24); VStack(alignment: .leading, spacing: 3) { Text(m.short).face(15, .medium); Text(about).face(12, .regular, Look.sub).lineLimit(1) }; Spacer(minLength: 0) }
-                .padding(.horizontal, 16).frame(height: 72).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
+            HStack(spacing: 12) {
+                ToolMark(tool: m.rawValue, size: 20).frame(width: 40, height: 40).background(Look.well, in: .circle)
+                VStack(alignment: .leading, spacing: 2) { Text(m.short).face(14, .medium).frame(height: 20); Text(about).face(13, .regular, Look.sub).lineLimit(1).frame(height: 18) }
+                Spacer(minLength: 0)
+                Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24)
+            }
+            .padding(.leading, 20).padding(.trailing, 20).frame(height: 56).contentShape(.rect)
         }
-        .buttonStyle(Pressed())
+        .buttonStyle(RowPressed())
     }
 }
 
@@ -308,13 +315,22 @@ struct Markdown: View {
     }
 
     static func inline(_ s: Substring) -> AttributedString {
-        var out = AttributedString(), rest = s
-        while let m = rest.firstMatch(of: /\[(?:기록 \d+ )?(?:(\d{1,2}):)?(\d{1,3}):(\d{2})\]/) {
+        // 나란히 붙은 시각은 한 괄호로 묶는다: [00:08] [00:19] → [00:08, 00:19]
+        var out = AttributedString(), rest = String(s).replacingOccurrences(of: "(?<=[0-9])\\] ?\\[(?=[0-9])", with: ", ", options: .regularExpression)[...]
+        while let m = rest.firstMatch(of: /\[(기록 \d+ )?((?:\d{1,2}:)?\d{1,3}:\d{2}(?:, ?(?:\d{1,2}:)?\d{1,3}:\d{2})*)\]/) {
             out += bold(rest[..<m.range.lowerBound])
-            let t = (m.1.flatMap { Int($0) } ?? 0) * 3600 + Int(m.2)! * 60 + Int(m.3)!
-            var a = AttributedString(String(m.0.dropFirst().dropLast()))
-            a.link = URL(string: "sorigul://t/\(m.0.firstMatch(of: /기록 (\d+)/).map { String($0.output.1) } ?? "0")/\(t)"); a.font = .system(size: 12); a.foregroundColor = Look.blueText
-            out += a; rest = rest[m.range.upperBound...]
+            let n = m.1.map { $0.filter(\.isNumber) } ?? "0"
+            out += AttributedString(m.1 == nil ? "[" : "")
+            for (i, one) in m.2.split(separator: ",").enumerated() {
+                let t = one.split(separator: ":").reduce(0) { $0 * 60 + (Int($1.trimmingCharacters(in: .whitespaces)) ?? 0) }
+                if i > 0 { out += AttributedString(", ") }
+                var a = AttributedString((m.1.map(String.init) ?? "") + clock(Double(t)))
+                a.link = URL(string: "sorigul://t/\(n)/\(t)"); a.foregroundColor = m.1 == nil ? Look.ink : Look.blueText
+                if m.1 != nil { a.font = .system(size: 12) }
+                out += a
+            }
+            out += AttributedString(m.1 == nil ? "]" : "")
+            rest = rest[m.range.upperBound...]
         }
         return out + bold(rest)
     }
@@ -346,12 +362,15 @@ private struct ScriptPane: View {
     let record: Record
     let video: Video
     let now: Double
+    let playing: Bool
+    let pull: Int
     let query: String
     let jump: (Double) -> Void
     @Environment(Stage.self) private var stage
     @Environment(Nav.self) private var nav
     @Environment(Library.self) private var library
     @State private var follow = true
+    @State private var seen: Set<Int> = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -363,27 +382,39 @@ private struct ScriptPane: View {
                 .frame(maxHeight: .infinity)
             } else {
                 if !record.speakers.isEmpty { people }
+                let kept = ScriptMark.ids(record)
                 ScrollViewReader { scroll in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(record.paragraphs) { p in
-                                Row(record: record, p: p, now: here(p) ? now : nil, query: query).id(p.id)
+                                Row(record: record, p: p, now: here(p) ? max(now, p.start) : nil, query: query).background(kept.contains(p.id) ? Look.kept : .clear).id(p.id)
                                     .contentShape(.rect)
                                     .onTapGesture { if p.page == nil { follow = true; jump(p.start) } }
                                     .onLongPress { stage.sheet { ParaMenu(record: record, para: p) } }
                             }
                         }
-                        .padding(.top, 12).padding(.bottom, 150)
+                        .scrollTargetLayout().padding(.top, 17).padding(.bottom, 96)
                     }
+                    .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.2) { seen = Set($0) }
                     .onScrollPhaseChange { _, new in if new == .interacting { follow = false } }
-                    .onChange(of: current) { if follow, let c = current { withAnimation(.easeInOut(duration: 0.3)) { scroll.scrollTo(c, anchor: UnitPoint(x: 0, y: 0.25)) } } }
+                    .onChange(of: current) { if follow, playing { show(scroll) } }
+                    .onChange(of: pull) { follow = true; show(scroll) }
                     .onChange(of: query) { if !query.isEmpty, let p = record.paragraphs.first(where: { $0.text.localizedCaseInsensitiveContains(query) }) { scroll.scrollTo(p.id, anchor: .top) } }
+                    .overlay(alignment: .bottom) {
+                        if let c = current, !seen.isEmpty, !seen.contains(c) {
+                            Button { follow = true; show(scroll) } label: {
+                                HStack(spacing: 5) { Pic("arrow.triangle.2.circlepath").face(13, .regular, Look.mainInk); Text("재생위치로").face(15, .medium, Look.mainInk) }.padding(.horizontal, 20).frame(height: 44).background(Look.main, in: .capsule)
+                            }
+                            .buttonStyle(Pressed()).padding(.bottom, 28).transition(.opacity)
+                        }
+                    }
                 }
             }
         }
     }
     private var videoHeight: CGFloat { min(332, (UIScreen.main.bounds.width) * 9 / 16) }
-    private var current: Int? { now > 0 ? record.paragraphs.last { $0.page == nil && $0.start <= now + 0.05 }?.id : nil }
+    private func show(_ scroll: ScrollViewProxy) { if let c = current { withAnimation(.easeInOut(duration: 0.3)) { scroll.scrollTo(c, anchor: UnitPoint(x: 0, y: 0.25)) } } }
+    private var current: Int? { now > 0 || record.kind != .youtube ? (record.paragraphs.last { $0.page == nil && $0.start <= now + 0.05 } ?? record.paragraphs.first { $0.page == nil })?.id : nil }
     private func here(_ p: Paragraph) -> Bool { p.id == current }
 
     private var people: some View {
@@ -405,21 +436,20 @@ private struct ScriptPane: View {
         let now: Double?
         let query: String
         var body: some View {
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     if let page = p.page { Text("\(page)쪽").face(13, .semibold, Look.sub) }
                     else {
                         Face(spk: p.spk ?? 1).padding(.trailing, 4)
                         if p.spk != nil { Text(record.name(p.spk)).face(15, .bold) }
                         Text(clock(p.start)).face(13, .regular, Look.sub).monospacedDigit()
-                        if ScriptMark.on(p.start, record) { Pic("bookmark.fill").face(12, .regular, Look.blueText) }
                     }
                     Spacer(minLength: 0)
                 }
-                .frame(height: 24)
+                .frame(height: 22)
                 Text(words).face(15).padding(.leading, p.page == nil ? 36 : 0).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
+            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16).frame(maxWidth: .infinity, alignment: .leading)
         }
         /// 지금 나오는 대목과 찾는 말에 바탕을 칠한다.
         private var words: AttributedString {
@@ -430,7 +460,7 @@ private struct ScriptPane: View {
                     let t = s.text.trimmingCharacters(in: .whitespacesAndNewlines); if t.isEmpty { continue }
                     var a = AttributedString(t)
                     let until = i < p.last && record.segments.indices.contains(i + 1) ? record.segments[i + 1].start : max(s.end, s.start + 0.5)
-                    if now! >= s.start - 0.05, now! < until { a.backgroundColor = Look.mark; a.foregroundColor = Look.blueText }
+                    if now! >= s.start - 0.05, now! < until { a.backgroundColor = Look.playing }
                     out += a + AttributedString(" ")
                 }
             } else { out = AttributedString(p.text) }
@@ -454,7 +484,7 @@ private struct ParaMenu: View {
             if para.page == nil {
                 SheetRow(icon: "person.crop.circle", title: "참석자 이름 변경") { stage.close { nav.go(.people(record, para.id)) } }
                 SheetRow(icon: "pencil", title: "스크립트 편집") { stage.close { nav.go(.edit(record, para.id)) } }
-                SheetRow(icon: ScriptMark.on(para.start, record) ? "bookmark" : "bookmark.plus", title: ScriptMark.on(para.start, record) ? "북마크 지우기" : "북마크 추가") { stage.close { ScriptMark.toggle(para.start, record, library, stage) } }
+                SheetRow(icon: ScriptMark.on(para, record) ? "bookmark" : "bookmark.plus", title: ScriptMark.on(para, record) ? "북마크 지우기" : "북마크 추가") { stage.close { ScriptMark.toggle(para, record, library) } }
             }
             SheetRow(icon: "doc.on.doc", title: "단락 복사") { UIPasteboard.general.string = para.text; stage.close { stage.say("단락을 복사했어요") } }
             SheetRow(icon: "doc.on.clipboard", title: "스크립트 전체 복사") { UIPasteboard.general.string = record.script; stage.close { stage.say("스크립트를 모두 복사했어요") } }
@@ -480,38 +510,6 @@ private struct PeopleSheet: View {
             .frame(height: CGFloat(min(8, record.speakers.count)) * 48)
         }
         .padding(.bottom, 24)
-    }
-}
-
-// MARK: 재생
-private struct PlayBar: View {
-    let player: Player
-    let record: Record
-    @State private var hold: Double?
-    var body: some View {
-        VStack(spacing: 0) {
-            GeometryReader { g in
-                let at = (hold ?? player.at) / max(0.1, player.length)
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(Look.line).frame(height: 3)
-                    Rectangle().fill(Look.blue).frame(width: g.size.width * at, height: 3)
-                    ForEach(record.marks, id: \.self) { m in Circle().fill(Look.blueText).frame(width: 6, height: 6).offset(x: g.size.width * m / max(0.1, player.length) - 3) }
-                    Circle().fill(Look.blue).frame(width: hold == nil ? 11 : 16, height: hold == nil ? 11 : 16).offset(x: g.size.width * at - 6)
-                }
-                .frame(maxHeight: .infinity).contentShape(.rect)
-                .gesture(DragGesture(minimumDistance: 0).onChanged { hold = max(0, min(1, $0.location.x / g.size.width)) * player.length }.onEnded { _ in if let h = hold { player.seek(h) }; hold = nil })
-            }
-            .frame(height: 18).accessibilityElement().accessibilityLabel("재생 위치").accessibilityValue(clock(player.at)).accessibilityAdjustableAction { player.seek(player.at + ($0 == .increment ? 10 : -10)) }
-            HStack(spacing: 4) {
-                Text(clock(hold ?? player.at) + " / " + clock(player.length)).face(13, .regular, Look.sub).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
-                IconButton("gobackward.5", "5초 앞으로") { player.seek(player.at - 5) }
-                Button { player.toggle() } label: { Pic(player.on ? "pause.fill" : "play.fill").font(.system(size: 18)).foregroundStyle(Look.mainInk).frame(width: 44, height: 44).background(Look.main, in: .circle) }.buttonStyle(Pressed()).accessibilityLabel(player.on ? "일시정지" : "재생")
-                IconButton("goforward.5", "5초 뒤로") { player.seek(player.at + 5) }
-                Button { let all: [Float] = [1, 1.25, 1.5, 2, 0.75]; player.rate = all[((all.firstIndex(of: player.rate) ?? 0) + 1) % all.count] } label: { Text("\(Double(player.rate).formatted())x").face(14, .medium).frame(width: 52, height: 32).hairline(.capsule) }.buttonStyle(Pressed()).accessibilityLabel("재생 속도").frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .padding(.horizontal, 16).frame(height: 54)
-        }
-        .background(Look.page.ignoresSafeArea(edges: .bottom))
     }
 }
 

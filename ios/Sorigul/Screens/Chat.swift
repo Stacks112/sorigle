@@ -183,7 +183,7 @@ struct AskSheet: View {
             if record == nil { IconButton("list.bullet", "최근 채팅") { typing = false; withAnimation(.easeInOut(duration: 0.3)) { history = true } } }
             IconButton("square.and.pencil", "새 채팅") { fresh() }
         }
-        .padding(.leading, 16).padding(.trailing, 4).frame(height: 56)
+        .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
     }
 
     private var blank: Bool { chat.turns.isEmpty && asking == nil }
@@ -489,7 +489,7 @@ struct ChatTab: View {
                 IconButton("info.circle", "이용 안내") { stage.dialog { AskBox(title: "AI 채팅", message: "고른 모델과 바로 이야기해요.\n내 기록에서 찾으려면 소리챗을 써 보세요.", no: "닫기", yes: "확인") {} } }
                 IconButton("square.and.pencil", "새 채팅") { if AI.place == .none { nav.go(.ai) } else { stage.sheet { BrainSheet(now: prefs.model) { b in prefs.model = b.id; nav.go(.room(b.id, nil)) } } } }
             }
-            .padding(.leading, 16).padding(.trailing, 4).frame(height: 56).background(Look.page.ignoresSafeArea(edges: .top))
+            .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56).background(Look.page.ignoresSafeArea(edges: .top))
             if !chats.isEmpty {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
@@ -614,7 +614,7 @@ struct Room: View {
                 IconButton("list.bullet", "최근 채팅") { typing = false; nav.go(.rooms(now.id)) }
                 IconButton("square.and.pencil", "새 채팅") { task?.cancel(); now = Chat(model: brain.id) }
             }
-            .padding(.horizontal, 4).frame(height: 56)
+            .padding(.horizontal, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
             if now.turns.isEmpty, asking == nil {
                 VStack(spacing: 0) { BrainMark(brain: brain, size: 48); Text(brain.name).face(16, .semibold).frame(height: 24).padding(.top, 16); Text(brain.about).face(14, .regular, Look.sub).multilineTextAlignment(.center).frame(minHeight: 20).padding(.top, 4) }.padding(.bottom, 60).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).onTapGesture { typing = false }
             } else {

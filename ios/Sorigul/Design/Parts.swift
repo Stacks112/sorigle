@@ -31,7 +31,7 @@ struct Header<Right: View>: View {
                 Spacer(minLength: 8)
                 right
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 4).containerCornerOffset(.leading, sizeToFit: true)      // 창으로 띄우면 왼쪽 위의 창 단추를 비켜선다
         }
         .frame(height: 56)
     }
@@ -432,5 +432,24 @@ struct ShareMark: Shape {
             p.move(to: CGPoint(x: a.x + u.x, y: a.y + u.y)); p.addLine(to: CGPoint(x: q.x - u.x, y: q.y - u.y))
         }
         return p
+    }
+}
+
+/// 옆으로 미는 줄에서, 더 있는 쪽의 끝이 옅어진다.
+struct EdgeFade: ViewModifier {
+    var width: CGFloat = 48
+    @State private var ends: [CGFloat] = [0, 0]     // 왼쪽과 오른쪽에 가려진 만큼 (0...1)
+    func body(content: Content) -> some View {
+        content
+            .onScrollGeometryChange(for: [CGFloat].self) { g in
+                [min(1, max(0, g.contentOffset.x / 12)), min(1, max(0, (g.contentSize.width - g.containerSize.width - g.contentOffset.x) / 12))]
+            } action: { _, now in ends = now }
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [.black.opacity(1 - ends[0]), .black], startPoint: .leading, endPoint: .trailing).frame(width: width)
+                    Color.black
+                    LinearGradient(colors: [.black, .black.opacity(1 - ends[1])], startPoint: .leading, endPoint: .trailing).frame(width: width)
+                }
+            }
     }
 }

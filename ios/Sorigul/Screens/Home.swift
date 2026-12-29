@@ -16,7 +16,7 @@ enum Maker: String, CaseIterable, Identifiable {
         switch m {
         case .record: stage.cover { RecordScreen() }
         case .file:
-            if prefs.first("file") { stage.dialog { FileTip(go: pickSound) } } else { pickSound() }
+            if prefs.first("file") { stage.dialog { FileTip { pickSound() } } } else { pickSound() }
         case .youtube: nav.go(.youtube)
         case .pdf: pickPDF()
         case .slides: nav.go(.newDeck)
@@ -26,13 +26,17 @@ enum Maker: String, CaseIterable, Identifiable {
         }
     }
 
-    func pickSound() {
-        FilePicker.shared.open([.audio, .movie, .json]) { url in
-            if url.pathExtension.lowercased() == "json" {
+    /// 소리·영상을 고른다. upload 가 있으면 거기에 더 넣는다.
+    func pickSound(into upload: Upload? = nil) {
+        FilePicker.shared.openMany(upload == nil ? [.audio, .movie, .json] : [.audio, .movie]) { urls in
+            if let url = urls.first, url.pathExtension.lowercased() == "json" {
                 if let d = try? Data(contentsOf: url), let r = library.importFile(d) { nav.go(.record(r)) } else { stage.say("소리글 기록 파일이 아니에요") }
                 return
             }
-            stage.sheet { SoundSetup(url: url) }
+            let sounds = urls.filter { $0.pathExtension.lowercased() != "json" }
+            let to = upload ?? Upload([])
+            if !to.add(sounds) { stage.say("한 번에 \(Upload.most)개까지 넣을 수 있어요") }
+            if upload == nil { nav.go(.upload(to)) }
         }
     }
     func pickPDF() {
@@ -45,14 +49,17 @@ enum Maker: String, CaseIterable, Identifiable {
 /// 애플의 파일 고르는 창. 고른 파일은 앱 안에 복사된 것이다.
 @MainActor final class FilePicker: NSObject, UIDocumentPickerDelegate {
     static let shared = FilePicker()
-    private var done: ((URL) -> Void)?
-    func open(_ types: [UTType], done: @escaping (URL) -> Void) {
+    private var done: (([URL]) -> Void)?
+    func open(_ types: [UTType], done: @escaping (URL) -> Void) { show(types, false) { if let u = $0.first { done(u) } } }
+    func openMany(_ types: [UTType], done: @escaping ([URL]) -> Void) { show(types, true) { if !$0.isEmpty { done($0) } } }
+    private func show(_ types: [UTType], _ many: Bool, _ done: @escaping ([URL]) -> Void) {
         self.done = done
         let v = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        v.allowsMultipleSelection = many
         v.delegate = self
         FilePicker.top?.present(v, animated: true)
     }
-    func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { if let u = urls.first { done?(u) }; done = nil }
+    func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { let d = done; done = nil; d?(urls) }
     func documentPickerWasCancelled(_ c: UIDocumentPickerViewController) { done = nil }
 
     static var top: UIViewController? {
@@ -110,7 +117,7 @@ struct Home: View {
                 IconButton("bell", "알림") { nav.go(.notices) }
                 IconButton("calendar", "캘린더") { stage.sheet { ScheduleSheet() } }
             }
-            .padding(.leading, 16).padding(.trailing, 4).frame(height: 56)
+            .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Banners().padding(.top, 20)
@@ -123,11 +130,11 @@ struct Home: View {
                                 }
                                 .buttonStyle(Pressed())
                             }
-                            Button { stage.sheet { HomeSetup() } } label: { Pic("gearshape").face(18, .regular, Look.sub).frame(width: 44, height: 44).hairline(.circle).contentShape(.circle) }.buttonStyle(Pressed()).accessibilityLabel("홈 사용자 지정").padding(.leading, 8)
+                            Button { stage.sheet { HomeSetup() } } label: { Pic("gearshape").face(18).frame(width: 44, height: 44).hairline(.circle).contentShape(.circle) }.buttonStyle(Pressed()).accessibilityLabel("홈 사용자 지정").padding(.leading, 8)
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.leading, 16).padding(.trailing, 24)
                     }
-                    .scrollIndicators(.hidden).padding(.top, 24)
+                    .scrollIndicators(.hidden).modifier(EdgeFade()).padding(.top, 24)
                     Text("최근 작업 내역").face(16, .bold).padding(.horizontal, 16).padding(.top, 28).padding(.bottom, 1.5)
                     if recent.isEmpty {
                         VStack(spacing: 6) {
@@ -173,17 +180,17 @@ extension Record {
 private struct RecentRow: View {
     let record: Record
     var body: some View {
-        HStack(spacing: 14) {
-            Pic(record.kindIcon).face(13, .medium).frame(width: 34, height: 34).background(Look.note, in: .circle)
+        HStack(spacing: 16) {
+            Pic(record.kindIcon).face(12, .medium).frame(width: 30, height: 30).background(Look.well, in: .circle)
             VStack(alignment: .leading, spacing: 5) {
                 Text(record.title).face(15, .medium).lineLimit(1)
-                if record.progress != nil { HStack(spacing: 6) { Ring(size: 11); Text(record.stage).face(13, .regular, Look.blueText) } }
+                if record.progress != nil { Text(record.stage).face(13, .regular, Look.blueText) }
                 else if record.failure != nil { Text("확인이 필요해요").face(13, .regular, Look.red) }
                 else { Text(dayText(record.created)).face(13, .regular, Look.sub) }
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).frame(height: 66).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
+        .padding(.horizontal, 12).frame(height: 66).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
     }
 }
 
@@ -255,7 +262,7 @@ struct NewSheet: View {
             Grid(horizontalSpacing: 8, verticalSpacing: 8) {
                 ForEach(0..<3, id: \.self) { r in GridRow { ForEach(0..<3, id: \.self) { c in if r * 3 + c < Maker.allCases.count { let m = Maker.allCases[r * 3 + c]
                     Button { let start = Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work); stage.close { start(m) } } label: {
-                        VStack(spacing: 12.5) { ToolMark(tool: m.rawValue, size: 24); Text(m.short).face(12, .medium) }.padding(.bottom, 4)
+                        VStack(spacing: 12.5) { ToolMark(tool: m.rawValue, size: 24, quiet: true); Text(m.short).face(12, .medium) }.padding(.bottom, 4)
                             .frame(maxWidth: .infinity).frame(height: 78).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
                     }
                     .buttonStyle(Pressed())

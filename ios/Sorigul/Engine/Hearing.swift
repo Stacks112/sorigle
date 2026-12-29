@@ -44,7 +44,7 @@ enum Hearing {
                 try await need.downloadAndInstall()
             }
         } catch { throw Trouble("받아쓰기에 필요한 언어를 내려받지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.") }
-        await step(0, "받아쓰는 중")
+        await step(0, "받아쓰기 중..")
 
         let analyzer = SpeechAnalyzer(modules: [module])
         if !words.isEmpty {
@@ -56,7 +56,7 @@ enum Hearing {
             var out: [Segment] = []
             for try await r in results {
                 out += split(text(r), range(r))
-                await step(min(0.99, range(r).end.seconds / total), "받아쓰는 중")
+                await step(min(0.99, range(r).end.seconds / total), "받아쓰기 중..")
             }
             return out
         }
@@ -78,7 +78,7 @@ enum Hearing {
         var cur = Segment(start: range.start.seconds, end: range.start.seconds, text: "")
         func flush() {
             cur.text = cur.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cur.text.isEmpty { out.append(cur) }
+            if cur.text.contains(where: { $0.isLetter || $0.isNumber }) { out.append(cur) }   // 점만 남은 조각은 버린다
             cur.text = ""
         }
         for piece in text.runs {

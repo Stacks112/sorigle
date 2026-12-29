@@ -37,7 +37,7 @@ struct SorigulApp: App {
             if let data = try? Data(contentsOf: url), let r = library.importFile(data) { nav.go(.record(r)); stage.say("기록을 가져왔어요") } else { stage.say("소리글 기록 파일이 아니에요") }
         } else if url.pathExtension.lowercased() == "pdf" {
             if let r = try? work.add(pdf: url) { nav.go(.record(r)) } else { stage.say("이 PDF 파일을 열지 못했어요") }
-        } else if let r = try? work.add(sound: url, title: url.deletingPathExtension().lastPathComponent, kind: .file, setup: .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords), move: false) { nav.go(.record(r)) }
+        } else if (try? work.add(sound: url, title: url.lastPathComponent, kind: .file, setup: .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords), move: false)) != nil { stage.say(Work.begun) } else { stage.say("이 파일을 가져오지 못했어요") }
     }
 }
 

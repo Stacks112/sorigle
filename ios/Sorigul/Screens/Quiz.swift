@@ -296,7 +296,7 @@ struct QuizPlay: View {
         VStack(spacing: 0) {
             ZStack {
                 Text(quiz?.name ?? "").font(.system(size: 18, weight: .semibold)).foregroundStyle(Look.page).lineLimit(1).padding(.horizontal, 64)
-                HStack { IconButton("chevron.left", "뒤로", color: Look.page) { leave() }; Spacer() }
+                HStack { IconButton("chevron.left", "뒤로", color: Look.page) { leave() }; Spacer() }.containerCornerOffset(.leading, sizeToFit: true)
             }
             .padding(.horizontal, 4).frame(height: 56)
             HStack(spacing: 8) {

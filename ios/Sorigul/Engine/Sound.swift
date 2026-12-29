@@ -64,39 +64,51 @@ import SwiftUI
     private(set) var on = false
     private(set) var at = 0.0
     private(set) var length = 0.0
-    var rate: Float = 1 { didSet { player?.rate = rate } }
-    @ObservationIgnored private var player: AVAudioPlayer?
-    @ObservationIgnored private var timer: Timer?
+    var rate: Float = 1 { didSet { if on { player?.rate = rate } } }
+    @ObservationIgnored private var player: AVPlayer?
+    @ObservationIgnored private var watch: Any?
+    @ObservationIgnored private var end: NSObjectProtocol?
+    @ObservationIgnored private var seeking = 0
 
-    var ready: Bool { player != nil }
+    private(set) var ready = false
 
     func open(_ url: URL?) {
         close()
-        guard let url, let p = try? AVAudioPlayer(contentsOf: url) else { return }
-        p.enableRate = true
-        player = p; length = p.duration
+        guard let url, FileManager.default.fileExists(atPath: url.path) else { return }
+        let item = AVPlayerItem(url: url)
+        item.audioTimePitchAlgorithm = .timeDomain          // 네 배까지 빨라져도 목소리 높이는 그대로
+        let p = AVPlayer(playerItem: item)
+        p.actionAtItemEnd = .pause
+        player = p; ready = true
+        if let q = try? AVAudioPlayer(contentsOf: url) { length = q.duration }
+        else { Task { let t = (try? await item.asset.load(.duration).seconds) ?? 0; if player === p, t.isFinite { length = t } } }
+        watch = p.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated { if let self, self.on, self.seeking == 0, t.seconds.isFinite { self.at = min(self.length, t.seconds) } }
+        }
+        end = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.on = false; self?.at = self?.length ?? 0 }
+        }
     }
-    func close() { player?.stop(); player = nil; timer?.invalidate(); timer = nil; on = false; at = 0; length = 0 }
+    func close() {
+        player?.pause()
+        if let watch { player?.removeTimeObserver(watch) }
+        if let end { NotificationCenter.default.removeObserver(end) }
+        player = nil; watch = nil; end = nil; ready = false; on = false; at = 0; length = 0; seeking = 0
+    }
 
     func toggle() { on ? pause() : play() }
     func play() {
         guard let player else { return }
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        player.rate = rate
-        on = player.play()
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
+        if at >= length - 0.1 { seek(0) }
+        on = true; player.rate = rate
     }
-    private func tick() {
-        guard let player else { return }
-        at = player.currentTime
-        if !player.isPlaying { on = false; timer?.invalidate(); timer = nil }
-    }
-    func pause() { player?.pause(); on = false; timer?.invalidate(); timer = nil }
+    func pause() { player?.pause(); on = false }
     func seek(_ t: Double, play: Bool = false) {
         guard let player else { return }
-        player.currentTime = max(0, min(length - 0.05, t)); at = player.currentTime
+        at = max(0, min(max(0, length - 0.05), t)); seeking += 1
+        player.seek(to: CMTime(seconds: at, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero) { _ in Task { @MainActor in self.seeking = max(0, self.seeking - 1) } }
         if play, !on { self.play() }
     }
 }

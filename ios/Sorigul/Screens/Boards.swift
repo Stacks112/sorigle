@@ -8,7 +8,7 @@ struct WorkTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("내 작업").face(24, .bold).padding(.horizontal, 16).frame(height: 56)
+            Text("내 작업").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     row("pdf", "PDF 분석") { nav.go(.pdfs) }
@@ -219,7 +219,7 @@ struct BoardCard: View {
                 }
                 .frame(height: 22).padding(.vertical, 2)
                 Group {
-                    if record.progress != nil { HStack(spacing: 6) { Ring(size: 10); Text(record.stage).face(12, .regular, Look.blueText) } }
+                    if record.progress != nil { Text(record.stage).face(12, .regular, Look.blueText) }
                     else if let f = record.failure { Text(f).face(12, .regular, Look.red).lineLimit(1) }
                     else { Text(dayText(record.created)).face(12, .regular, Look.sub) }
                 }

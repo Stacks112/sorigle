@@ -47,7 +47,7 @@ struct NewVideo: View {
             .scrollDismissesKeyboard(.interactively)
             PillButton(title: prefs.hasKey ? "받아쓰기" : "AI 키 넣기", on: !prefs.hasKey || name != nil) {
                 guard prefs.hasKey else { nav.go(.ai); return }
-                consent(stage, prefs) { nav.replace(.record(work.add(video: "https://www.youtube.com/watch?v=\(id!)", title: name!, setup: setup))) }
+                consent(stage, prefs) { _ = work.add(video: "https://www.youtube.com/watch?v=\(id!)", title: name!, setup: setup); nav.back(); stage.say(Work.begun) }
             }
             .foot()
         }

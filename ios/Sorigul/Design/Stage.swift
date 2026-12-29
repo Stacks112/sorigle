@@ -11,6 +11,8 @@ import SwiftUI
         var shown = false
         var anchor = CGRect.zero
         var above = false
+        var width: CGFloat = 312
+        var fill = Look.page
         init(kind: Kind, grip: Bool, tall: Bool, outside: Bool, view: AnyView) {
             self.kind = kind; self.grip = grip; self.tall = tall; self.outside = outside; self.view = view
         }
@@ -26,8 +28,10 @@ import SwiftUI
     }
 
     /// 가운데 창. 바깥을 눌러도 닫히지 않는다.
-    func dialog(@ViewBuilder _ content: () -> some View) {
-        add(.init(kind: .dialog, grip: false, tall: false, outside: false, view: AnyView(content())))
+    func dialog(width: CGFloat = 312, fill: Color = Look.page, @ViewBuilder _ content: () -> some View) {
+        let layer = Layer(kind: .dialog, grip: false, tall: false, outside: false, view: AnyView(content()))
+        layer.width = width; layer.fill = fill
+        add(layer)
     }
 
     func cover(@ViewBuilder _ content: () -> some View) {
@@ -90,17 +94,16 @@ private extension Stage.Layer {
 struct StageView: View {
     @Environment(Stage.self) private var stage
 
-    @Environment(\.horizontalSizeClass) private var size
     var body: some View {
         ZStack {
             ForEach(stage.layers) { LayerView(layer: $0) }
             if let toast = stage.toast {
                 VStack {
                     Spacer()
-                    Text(toast).face(14, .medium, .white).multilineTextAlignment(.center)
-                        .padding(.horizontal, 18).padding(.vertical, 12)
-                        .background(Color(hex: 0x3A3B40), in: .rect(cornerRadius: 12))
-                        .padding(.horizontal, 24).padding(.bottom, size == .compact ? 150 : 96)
+                    Text(toast).face(14, .regular, Look.mainInk).multilineTextAlignment(.center).lineSpacing(3)
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(Look.main, in: .rect(cornerRadius: 10))
+                        .padding(.horizontal, 24).padding(.bottom, 28)
                 }
                 .transition(.opacity).allowsHitTesting(false)
             }
@@ -134,7 +137,7 @@ private struct LayerView: View {
     @ViewBuilder private var content: some View {
         switch layer.kind {
         case .dialog:
-            layer.view.frame(maxWidth: 312).background(Look.page, in: .rect(cornerRadius: 16)).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(.container).transition(.opacity)
+            layer.view.frame(maxWidth: layer.width).background(layer.fill, in: .rect(cornerRadius: 16)).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(.container).transition(.opacity)
         case .pop:
             GeometryReader { g in
                 let origin = g.frame(in: .global).origin

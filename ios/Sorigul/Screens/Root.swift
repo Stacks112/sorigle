@@ -3,7 +3,7 @@ import SwiftUI
 enum Route: Hashable {
     case boards(BoardList), record(Record), recordMore(Record), download(Record), forms(Record), people(Record, Int), edit(Record, Int)
     case pdfs, quizzes, decks, translations, deck(Record), quiz(Record), play(Record, String), pickBoards(Basket, Bool), sources(Basket), translation(Record)
-    case youtube, newDeck, newQuiz, newTranslation, room(String, String?), rooms(String)
+    case upload(Upload), youtube, newDeck, newQuiz, newTranslation, room(String, String?), rooms(String)
     case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, privacy, network, storage, ai, space, about, terms, guide, spread
     var hidesBar: Bool {
         switch self { case .boards, .pdfs, .quizzes, .decks, .translations: false; default: true }
@@ -116,6 +116,7 @@ private struct Page: View {
         case .pickBoards(let b, let pdf): PickBoards(basket: b, pdf: pdf)
         case .sources(let b): SourcesPage(basket: b)
         case .translation(let r): TransView(record: r)
+        case .upload(let u): UploadView(upload: u)
         case .youtube: NewVideo()
         case .newDeck: NewDeck()
         case .newQuiz: NewQuiz()
@@ -250,10 +251,11 @@ struct Spark: View {
 struct ToolMark: View {
     let tool: String
     var size: CGFloat = 20
+    var quiet = false       // 만들기 판에서는 마이크가 회색
     var body: some View {
         switch tool {
-        case "record": sign("mic.fill", Color(hex: 0x3F7BFF))
-        case "file": sign("folder.fill", Color(hex: 0xF5BE2E))
+        case "record": sign("mic.fill", quiet ? Color(hex: 0x8E8F93) : Color(hex: 0x3F7BFF))
+        case "file": sign("folder.fill", Color(hex: 0xF5BE2E)).overlay(alignment: .bottomTrailing) { Circle().fill(Color(hex: 0x3F87F5)).frame(width: size * 0.42, height: size * 0.42).overlay { Pic("plus").font(.system(size: size * 0.26, weight: .heavy)).foregroundStyle(.white) }.offset(x: size * 0.02, y: -size * 0.02) }
         case "youtube": box(Color(hex: 0xE8423F), wide: true) { Pic("play.fill").font(.system(size: size * 0.36)).foregroundStyle(.white) }
         case "pdf": box(Color(hex: 0x12A150)) { Text("PDF").font(.system(size: size * 0.3, weight: .heavy)).foregroundStyle(.white) }
         case "slides": box(Color(hex: 0xEE6B2F)) { Pic("rectangle.on.rectangle.angled").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }

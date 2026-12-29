@@ -22,7 +22,10 @@ enum Look {
     static let green = Color(hex: 0x1FAF6B)
     static let grip = pair(0x3B3C3F, 0xD8D9DE)
     static let write = pair(0x112955, 0xE3EDFF)      // 고치고 있는 문단
-    static let mark = pair(0x1E2F55, 0xE3EDFF)       // 고른 문단, 지금 나오는 대목
+    static let mark = pair(0x1E2F55, 0xE3EDFF)       // 고른 문단
+    static let playing = pair(0x112A53, 0xE3EDFF)    // 지금 나오는 대목
+    static let kept = pair(0x003D38, 0xD6F4F1)       // 북마크한 문단
+    static let keep = Color(hex: 0x00C2B4)           // 북마크 표시
 
     /// 묻기 단추와 묻는 칸의 무지개 테두리
     static let rainbow = LinearGradient(colors: [Color(hex: 0x8FCBE6), Color(hex: 0x3E6FD0), Color(hex: 0x8F6FC4), Color(hex: 0xD98C95)], startPoint: .leading, endPoint: .trailing)
@@ -66,5 +69,5 @@ func dayText(_ at: Double) -> String {
 
 func clock(_ seconds: Double) -> String {
     let s = Int(max(0, seconds))
-    return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
+    return s >= 3600 ? String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
 }
