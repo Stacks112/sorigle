@@ -43,7 +43,9 @@ struct UploadView: View {
                 VStack(spacing: 0) {
                     VStack(spacing: 8) {
                         ForEach(upload.items) { card($0) }
-                        PillButton(title: "파일 추가", tone: .line, height: 44) { Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work).pickSound(into: upload) }
+                        if upload.items.count < Upload.most {
+                            PillButton(title: "파일 추가", tone: .line, height: 44) { Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work).pickSound(into: upload) }
+                        }
                     }
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                     Rectangle().fill(Look.ground).frame(height: 10)

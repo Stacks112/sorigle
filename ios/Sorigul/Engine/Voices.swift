@@ -9,7 +9,7 @@ enum Voices {
     struct Turn: Equatable, Sendable { var start, end: Double, who: Int }
     struct Models { let turns, voice: MLModel }
 
-    static let rate = 16000, window = 160_000, step = 80_000
+    static let rate = 16000, window = 160_000
     static let hop = 270, field = 991, frames = 589           // Turns 모델의 한 칸(약 17ms), 한 칸이 보는 길이, 창 하나의 칸 수
     private static let sizes = [600, 400, 300, 200, 150, 100, 60]   // Voice 모델이 받는 길이(10ms 단위)
     private static let sets: [[Int]] = [[], [0], [1], [2], [0, 1], [0, 2], [1, 2]]
@@ -22,12 +22,14 @@ enum Voices {
         return Models(turns: try load("Turns"), voice: try load("Voice"))
     }
 
-    private struct Item { var base: Int, active: [Bool], print: [Float]? = nil, weight = 0.0, label = -1 }
+    private struct Item { var base: Int, active: [Bool], print: [Float]? = nil, weight = 0.0 }
 
     static func turns(_ url: URL, _ m: Models, step tell: @Sendable (Double) async -> Void) async throws -> [Turn] {
         let sound = try Sound16(url)
         var buf = try sound.read(window), start = 0, items: [Item] = [], total = buf.count
         let whole = max(1, sound.seconds * Double(rate))
+        // 창은 5초씩 옮긴다. 10분까지의 짧은 녹음은 지문이 적어 흔들리므로 두 배로 촘촘히 본다
+        let step = sound.seconds <= 620 ? window / 4 : window / 2
         while true {
             try Task.checkCancellation()
             let real = buf.count
@@ -40,7 +42,7 @@ enum Voices {
             buf = Array(buf[step...]) + more
             start += step; total += more.count
         }
-        return try spread(items, total)
+        return try spread(items, total, Double(step) / Double(window))
     }
 
     /// 창 하나를 보고, 그 안의 사람마다 말한 칸과 목소리의 지문을 얻는다.
@@ -103,20 +105,23 @@ enum Voices {
     }
 
     // MARK: 묶기
-    /// 가까운 지문부터 합친다(평균 연결). 울림이 많은 녹음에서 한 사람이 둘로 갈린 것은 한 번 더 살펴 합친다.
-    static func cluster(_ prints: [[Float]], _ weights: [Double], limit: Float = 0.6, ratio: Double = 1.6, cap: Float = 0.76, least: Int = 2) -> [Int] {
+    /// 가까운 지문부터 합친다(평균 연결). windows 는 지문이 나온 창: 한 창 안에서 다른 사람으로 들린 둘은 조금 더 멀리 둔다.
+    /// 그 뒤에 한 사람이 둘로 갈린 것을 한 번 더 살핀다. 묶음 안이 촘촘한(깨끗한) 녹음은 여기서 달라지지 않고,
+    /// 둘 다 오래(long 초) 말한 묶음은 조금 더 멀어도 합친다: 오래 말할수록 자리나 말투가 바뀌어 갈리기 쉽다.
+    static func cluster(_ prints: [[Float]], _ talk: [Double], _ windows: [Int], limit: Float = 0.62, apart: Float = 0.3,
+                        near: (cap: Float, ratio: Double) = (0.68, 2.6), far: (cap: Float, ratio: Double) = (0.76, 1.6), long: Double = 90) -> [Int] {
         let n = prints.count
         guard n > 0 else { return [] }
         let dim = prints[0].count, flat = prints.flatMap { $0 }
         var turned = [Float](repeating: 0, count: n * dim), d = [Float](repeating: 0, count: n * n)
         vDSP_mtrans(flat, 1, &turned, 1, vDSP_Length(dim), vDSP_Length(n))
         vDSP_mmul(flat, 1, turned, 1, &d, 1, vDSP_Length(n), vDSP_Length(n), vDSP_Length(dim))
-        for i in d.indices { d[i] = 1 - d[i] }
-        var size = weights.map { max(1e-3, $0) }, alive = [Bool](repeating: true, count: n), parent = Array(0..<n), members = [Int](repeating: 1, count: n)
+        for i in 0..<n { for j in 0..<n { d[i * n + j] = 1 - d[i * n + j] + (windows[i] == windows[j] ? apart : 0) } }
+        var size = talk.map { max(1e-3, $0) }, alive = [Bool](repeating: true, count: n), parent = Array(0..<n), members = [Int](repeating: 1, count: n)
         var inside = [Double](repeating: 0, count: n), pairs = inside
         // 줄마다 가장 가까운 짝을 적어 두면 매번 모두 훑지 않아도 된다
-        var near = [Int](repeating: -1, count: n)
-        func find(_ i: Int) { near[i] = -1; for j in 0..<n where j != i && alive[j] && (near[i] < 0 || d[i * n + j] < d[i * n + near[i]]) { near[i] = j } }
+        var next = [Int](repeating: -1, count: n)
+        func find(_ i: Int) { next[i] = -1; for j in 0..<n where j != i && alive[j] && (next[i] < 0 || d[i * n + j] < d[i * n + next[i]]) { next[i] = j } }
         for i in 0..<n { find(i) }
         func join(_ a: Int, _ b: Int) {
             let x = size[a], y = size[b], dist = Double(d[a * n + b])
@@ -128,23 +133,24 @@ enum Voices {
             size[a] = x + y; alive[b] = false; parent[b] = a
             find(a)
             for k in 0..<n where alive[k] && k != a {
-                if near[k] == a || near[k] == b { find(k) } else if near[k] < 0 || d[k * n + a] < d[k * n + near[k]] { near[k] = a }
+                if next[k] == a || next[k] == b { find(k) } else if next[k] < 0 || d[k * n + a] < d[k * n + next[k]] { next[k] = a }
             }
         }
         while true {
             var a = -1
-            for i in 0..<n where alive[i] && near[i] >= 0 && (a < 0 || d[i * n + near[i]] < d[a * n + near[a]]) { a = i }
-            guard a >= 0, d[a * n + near[a]] <= limit else { break }
-            join(min(a, near[a]), max(a, near[a]))
+            for i in 0..<n where alive[i] && next[i] >= 0 && (a < 0 || d[i * n + next[i]] < d[a * n + next[a]]) { a = i }
+            guard a >= 0, d[a * n + next[a]] <= limit else { break }
+            join(min(a, next[a]), max(a, next[a]))
         }
         while true {
-            let big = (0..<n).filter { alive[$0] && members[$0] >= least }
+            let big = (0..<n).filter { alive[$0] && members[$0] >= 2 }
             var best: (Int, Int, Float)?
             for (k, i) in big.enumerated() {
                 for j in big[(k + 1)...] {
                     let v = d[i * n + j]
-                    if v > cap || v >= best?.2 ?? .infinity { continue }
-                    if Double(v) <= min(inside[i] / pairs[i], inside[j] / pairs[j]) * ratio { best = (i, j, v) }
+                    if v >= best?.2 ?? .infinity { continue }
+                    let tight = min(inside[i] / pairs[i], inside[j] / pairs[j])
+                    if v <= near.cap && Double(v) <= tight * near.ratio || v <= far.cap && Double(v) <= tight * far.ratio && min(size[i], size[j]) >= long { best = (i, j, v) }
                 }
             }
             guard let best else { break }
@@ -161,28 +167,37 @@ enum Voices {
     }
 
     // MARK: 시간 줄에 펼치기
-    private static func spread(_ all: [Item], _ total: Int) throws -> [Turn] {
-        var strong = all.filter { $0.print != nil }
+    /// share: 창이 겹치는 만큼 줄이는 몫. 무게에 곱하면 실제로 말한 초가 된다.
+    private static func spread(_ all: [Item], _ total: Int, _ share: Double) throws -> [Turn] {
+        let strong = all.filter { $0.print != nil }
         guard !strong.isEmpty else { return [] }
         let core = strong.count > 1200 ? Array(strong.sorted { $0.weight > $1.weight }.prefix(1200)) : strong
-        let labels = cluster(core.map { $0.print! }, core.map(\.weight))
+        let labels = cluster(core.map { $0.print! }, core.map { $0.weight * share }, core.map(\.base))
         try Task.checkCancellation()
-        var k = labels.max()! + 1
-        var sums = [[Float]](repeating: [Float](repeating: 0, count: core[0].print!.count), count: k), talk = [Double](repeating: 0, count: k)
-        for (it, l) in zip(core, labels) { sums[l] = vDSP.add(sums[l], vDSP.multiply(Float(it.weight), it.print!)); talk[l] += it.weight }
-        var center = sums.map(unit)
+        func middle(_ items: [Item], _ labels: [Int], _ k: Int) -> [[Float]] {
+            var sums = [[Float]](repeating: [Float](repeating: 0, count: core[0].print!.count), count: k)
+            for (it, l) in zip(items, labels) { sums[l] = vDSP.add(sums[l], vDSP.multiply(Float(it.weight), it.print!)) }
+            return sums.map(unit)
+        }
+        var k = labels.max()! + 1, talk = [Double](repeating: 0, count: k), center = middle(core, labels, k)
+        for (it, l) in zip(core, labels) { talk[l] += it.weight * share }
         // 아주 조금만 말한 묶음은 가장 가까운 묶음에 붙인다
-        let whole = talk.reduce(0, +), least = max(min(6, whole * 0.1), whole * 0.015)
+        let whole = talk.reduce(0, +), least = max(min(share < 0.5 ? 4 : 5, whole * 0.06), whole * 0.004)
         let keep = (0..<k).filter { talk[$0] >= least }
         if !keep.isEmpty, keep.count < k { center = keep.map { center[$0] }; k = keep.count }
+        func nearest() -> [Int] {
+            strong.map { it in
+                let near = center.map { vDSP.dot($0, it.print!) }
+                return near.indices.max { near[$0] < near[$1] }!
+            }
+        }
+        var who = nearest()
+        let again = middle(strong, who, k)          // 붙은 것까지 넣어 가운데를 다시 잡고 한 번 더 고른다
+        for c in 0..<k where who.contains(c) { center[c] = again[c] }
+        who = nearest()
         let count = (total + hop - 1) / hop + 1
         var votes = [[UInt16]](repeating: [UInt16](repeating: 0, count: count), count: k)
-        for i in strong.indices {
-            let near = center.map { vDSP.dot($0, strong[i].print!) }
-            let l = near.indices.max { near[$0] < near[$1] }!
-            strong[i].label = l
-            for f in 0..<frames where strong[i].active[f] && strong[i].base + f < count { votes[l][strong[i].base + f] += 1 }
-        }
+        for (it, l) in zip(strong, who) { for f in 0..<frames where it.active[f] && it.base + f < count { votes[l][it.base + f] += 1 } }
         var line = [Int](repeating: -1, count: count), prev = -1
         for g in 0..<count {
             var most: UInt16 = 0
