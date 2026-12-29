@@ -60,7 +60,7 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   const head = $("script-title").parentNode;
   check("record: the script line holds its name and three picture buttons", $("script-title").textContent === "스크립트" && Array.from(head.querySelectorAll("button")).filter(vis).map(b => b.id).join() === "btn-script-find,btn-script-view,btn-script-more", Array.from(head.querySelectorAll("button")).filter(vis).map(b => b.id));
   check("record: picture buttons are named", ["btn-back", "btn-share", "btn-export", "btn-rec-more", "btn-script-find", "btn-script-view", "btn-script-more", "btn-doc-opts", "btn-doc-copy", "btn-doc-more", "pl-back", "pl-play", "pl-fwd"].every(id => $(id).getAttribute("aria-label") && $(id).title && $(id).querySelector("svg")));
-  check("record: no button bar under the script or the documents", !d.querySelector(".pane-foot") && !$("doc-foot") && $("player").parentNode.lastElementChild === $("player"));
+  check("record: no button bar under the script or the documents", !d.querySelector(".pane-foot") && !$("doc-foot") && !$("player").closest(".pane") && $("player").previousElementSibling === d.querySelector("#view-rec .panes"));
 
   // 기록 정보
   const info = openInfo(d);
@@ -79,7 +79,7 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   // 사람 칩
   const chips = () => Array.from($("rec-who-chips").children);
   check("people: a chip for everyone who spoke, in their colour, with the count", /참석자 2명/.test(P.text("rec-who-label")) && chips().map(c => c.textContent.trim()).join() === "이하늘,참석자 2" && new Set(chips().map(c => (c.querySelector("[style]") || c).getAttribute("style"))).size === 2, [P.text("rec-who-label"), $("rec-who-chips").innerHTML.slice(0, 300)]);
-  chips()[0].click(); check("people: pressing one opens the usual naming window", vis("dlg-name") && $("name-input").value === "이하늘"); key("Escape");
+  chips()[0].click(); check("people: pressing one opens the panel for naming that person", vis("spk-pop") && !vis("spk-scope") && $("spk-list").querySelector("[aria-current]").textContent === "이하늘" && d.activeElement === $("spk-q")); key("Escape"); check("people: Escape closes it, back on the chip", !vis("spk-pop") && d.activeElement === chips()[0]);
 
   // ================================================================ 찾기와 보기 설정
   $("btn-script-find").click(); check("find: the button shows the find box and goes to it", vis("script-find") && d.activeElement === $("script-q") && $("btn-script-find").getAttribute("aria-expanded") === "true");
@@ -120,7 +120,7 @@ const A = "20261226-100000-aaaaaa", B = "20261226-110000-bbbbbb", C = "20261226-
   Object.defineProperty(au, "paused", { get: () => !on, configurable: true });
   M.play = function () { on = true; calls.push("play"); this.dispatchEvent(new w.Event("play")); return Promise.resolve(); };
   M.pause = function () { if (on) { on = false; calls.push("pause"); this.dispatchEvent(new w.Event("pause")); } };
-  check("player: at the bottom of the script, the browser's own controls are not shown", vis("player") && !au.hasAttribute("controls") && au.closest("#player") && /\/api\/record\/audio/.test(au.src), au.src);
+  check("player: at the bottom of the record, the browser's own controls are not shown", vis("player") && !au.hasAttribute("controls") && au.closest("#player") && /\/api\/record\/audio/.test(au.src), au.src);
   check("player: time so far on the left, whole length on the right", P.text("pl-now") === "00:00" && P.text("pl-total") === "00:30", [P.text("pl-now"), P.text("pl-total")]);
   $("pl-play").click(); check("player: play", calls.join() === "play" && $("pl-play").getAttribute("aria-label") === "잠깐 멈춤");
   $("pl-play").click(); check("player: the same button pauses", calls.join() === "play,pause" && $("pl-play").getAttribute("aria-label") === "재생");

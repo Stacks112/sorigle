@@ -310,9 +310,9 @@ async function phone(page, base, W, H) {
   await tap("#rec-people-field .tip-btn"); check(name("record: an ⓘ shows its words"), await js(() => { const t = document.querySelector("#rec-people-field .tip").getBoundingClientRect(); return t.height > 20 && t.left >= 0 && t.right <= innerWidth; }));
   await look("record, a tip", "record-tip"); await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
   check(name("record: script text has room"), await js(() => document.querySelector("#script-rows .stext").getBoundingClientRect().width >= innerWidth - 60));
-  check(name("record: speaker, bookmark and pencil do not overlap the text"), await js(() => Array.from(document.querySelectorAll("#script-rows .srow")).slice(0, 8).every(r => {
-    const t = r.querySelector(".stext").getBoundingClientRect(), k = r.querySelector(".spk").getBoundingClientRect(), b = r.querySelector(".line-btn").getBoundingClientRect(), m = r.querySelector(".mark-btn").getBoundingClientRect();
-    return [k, b, m].every(x => x.bottom <= t.top + 3) && k.right <= b.left && b.right <= m.left + 1; })));
+  check(name("record: speaker, bookmark, copy and pencil do not overlap the text"), await js(() => Array.from(document.querySelectorAll("#script-rows .srow")).slice(0, 8).every(r => {
+    const t = r.querySelector(".stext").getBoundingClientRect(), k = r.querySelector(".spk").getBoundingClientRect(), b = r.querySelector(".line-btn").getBoundingClientRect(), m = r.querySelector(".mark-btn").getBoundingClientRect(), c = r.querySelector(".copy-btn").getBoundingClientRect();
+    return [k, b, m, c].every(x => x.bottom <= t.top + 3) && k.right <= m.left && m.right <= c.left + 1 && c.right <= b.left + 1; })));
   await js(() => { document.getElementById("view-rec").scrollTop = 900; }); await look("record, further down", "record-script");
   check(name("record: switch and player stay in reach"), await js(() => { const s = document.getElementById("pane-sw").getBoundingClientRect(), p = document.getElementById("player").getBoundingClientRect(), v = document.getElementById("view-rec").getBoundingClientRect();
     return Math.abs(s.top - v.top) < 2 && Math.abs(p.bottom - v.bottom) < 2 && p.height > 60 && p.height < 130; }));
