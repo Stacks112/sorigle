@@ -304,7 +304,7 @@ struct QuizPlay: View {
                     ZStack(alignment: .leading) { Capsule().fill(Color(hex: 0x184DB7)); Capsule().fill(.white).frame(width: g.size.width * CGFloat(min(items.count, at + 1)) / CGFloat(max(1, items.count))).animation(.easeInOut(duration: 0.25), value: at) }
                 }
                 .frame(height: 12)
-                (Text("\(min(items.count, at + 1))").fontWeight(.semibold).foregroundStyle(.white) + Text("/ \(items.count)").foregroundStyle(.white.opacity(0.5))).font(.system(size: 14)).monospacedDigit().fixedSize()
+                (Text("\(min(items.count, at + 1))").fontWeight(.semibold).foregroundStyle(.white) + Text(" / \(items.count)").foregroundStyle(.white.opacity(0.5))).font(.system(size: 14)).monospacedDigit().fixedSize()
             }
             .padding(.leading, 24).padding(.trailing, 20).padding(.top, 3).frame(height: 56).accessibilityElement(children: .ignore).accessibilityLabel("\(items.count)개 중 \(min(items.count, at + 1))번째")
             Group { if over { result(items.count) } else if items.indices.contains(at) { question(items[at]) } else { Color.clear } }

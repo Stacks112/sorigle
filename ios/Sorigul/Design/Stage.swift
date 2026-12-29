@@ -70,9 +70,11 @@ import SwiftUI
         }
     }
 
-    func say(_ text: String) {
+    /// stay 이면 다음 안내가 올 때까지 남는다
+    func say(_ text: String, stay: Bool = false) {
         toastTask?.cancel()
         withAnimation(.easeInOut(duration: 0.2)) { toast = text }
+        if stay { return }
         toastTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
             guard !Task.isCancelled else { return }

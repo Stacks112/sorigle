@@ -575,7 +575,7 @@ private struct FormEditor: View {
                 let how = how.trimmingCharacters(in: .whitespacesAndNewlines)
                 save(.init(id: form?.id ?? "my-" + UUID().uuidString, name: title, about: how.isEmpty ? clean.joined(separator: ", ") : how, group: FormPicker.mine, what: "녹음", how: how.isEmpty ? "읽기 쉽게" : how + " —", heads: clean)); stage.close()
             }
-            .padding(.horizontal, 24).padding(.bottom, 24)
+            .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 24)
         }
         .onAppear { if let form { name = form.name; how = form.how == "읽기 쉽게" ? "" : form.about; heads = form.heads } }
     }

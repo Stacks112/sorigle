@@ -128,7 +128,7 @@ private struct AddLesson: View {
         .padding(.top, 8).padding(.bottom, 24)
     }
     private func read(_ image: UIImage) {
-        stage.say("시간표를 읽고 있어요")
+        stage.say("시간표를 읽고 있어요", stay: true)
         Task {
             do {
                 let found = try await Lesson.read(image)

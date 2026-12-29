@@ -157,13 +157,13 @@ struct NoticeSetup: View {
             if !allowed {
                 VStack(spacing: 16) {
                     HStack(spacing: 16) {
-                        Pic("bell.slash").face(18, .regular, Look.faint).frame(width: 48, height: 48).background(Look.page, in: .circle)
+                        Pic("bell.slash").face(18, .regular, Look.faint).frame(width: 50, height: 50).background(Look.well, in: .circle)
                         Text("기기 알림이 꺼져 있어요.\n알림을 켜면 끝난 일을 바로 알려 드려요.").face(15).lineSpacing(4)
                         Spacer(minLength: 0)
                     }
-                    PillButton(title: "기기 알림 켜기", tone: .main, height: 44) { Task { allowed = await Bell.ask(stage) } }
+                    PillButton(title: "기기 알림 켜기", height: 44) { Task { allowed = await Bell.ask(stage) } }
                 }
-                .padding(.horizontal, 16).padding(.top, 17).padding(.bottom, 20).background(Look.card, in: .rect(cornerRadius: 20))
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20).background(Look.card, in: .rect(cornerRadius: 20))
             }
             Group20(title: "기능 알림") { CardSwitch(title: "앱 푸시", on: bind(\.notify)) }
             Group20(title: "시간표 알림") { CardSwitch(title: "앱 푸시", on: Binding { prefs.notifyLesson } set: { on in turn(on, \.notifyLesson) { Bell.lessons(library.lessons, on: $0) } }) }
