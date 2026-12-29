@@ -28,10 +28,10 @@ async function open(hash) {
   check("#records shows the frequent words of the record", kws.length > 0 && line === kws, [line, kws]);
   const tags = () => Array.from(o.d.querySelectorAll("#script-rows button.spk")).map(b => b.textContent);
   check("#record speaker tags on every paragraph", tags().length === 24 && tags()[0] === "참석자 1" && tags()[2] === "박준호" && new Set(tags()).size === 4, tags().slice(0, 4));
-  o.d.querySelector('#script-rows button.spk[data-spk="1"]').click(); o.d.getElementById("spk-rename").click();
-  o.d.getElementById("name-input").value = "최 팀장"; o.d.getElementById("name-ok").click();
+  o.d.querySelector('#script-rows button.spk[data-spk="1"]').click(); o.d.getElementById("spk-all").click();
+  const q = o.d.getElementById("spk-q"); q.value = "최 팀장"; q.dispatchEvent(new o.d.defaultView.Event("input", { bubbles: true })); o.d.getElementById("spk-new").click();
   await sleep(300);
-  check("#record rename a speaker", !vis(o.d, "dlg-name") && tags()[0] === "최 팀장" && !tags().includes("참석자 1") && tags()[2] === "박준호", tags().slice(0, 4));
+  check("#record rename a speaker", !vis(o.d, "spk-pop") && tags()[0] === "최 팀장" && !tags().includes("참석자 1") && tags()[2] === "박준호", tags().slice(0, 4));
   o.d.getElementById("opt-pill").click(); o.d.getElementById("opt-forms").click();
   await sleep(100);
   check("#record 틀 관리 lists the demo form and the built-in ones with their headings", vis(o.d, "dlg-forms") && o.d.querySelectorAll("#forms-mine li").length === 1 && o.d.querySelectorAll("#forms-built li").length === 14 &&

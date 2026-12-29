@@ -107,7 +107,7 @@ INSTALL = """      <div class="set-sec" id="set-install">
 # #set-done-sec: 웹판의 '끝나면 알림 받기'는 일하는 동안의 안내 막대에 있다 (backend.js).
 # 노치와 홈 막대에 단추가 가려지지 않게 그만큼 비운다 (PC 에서는 모두 0 이라 달라지지 않는다. #web-work 는 backend.js 의 안내 막대).
 # 묻기 판이 열려 있으면 안내 막대가 묻는 칸이나 접힌 이름 줄을 가리지 않게 비켜 놓는다.
-# 기록 화면에서는 재생 단추를 덮지 않게 그 위로 올리고, 오른쪽 아래의 둥근 묻기 단추(#ask-fab)와 겹치지 않게 좁힌다.
+# 기록 화면에서는 두 칸에 걸친 재생 막대를 덮지 않게 그 위로 올리고(둥근 묻기 단추도 함께), 오른쪽 아래의 둥근 묻기 단추(#ask-fab)와 겹치지 않게 좁힌다.
 # 휴대폰(640px 까지)에서는 설치판의 화면이 아래쪽 탭 막대까지 셈해서 스스로 비우므로, 여기서는 안내 막대만 탭 막대 위로 올린다
 EXTRA_CSS = """<style>
 #btn-open-folder, #gone { display: none !important; }
@@ -119,9 +119,10 @@ EXTRA_CSS = """<style>
 .dialog { max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); }
 .toast { bottom: calc(44px + env(safe-area-inset-bottom, 0px)); }
 #web-work { bottom: calc(16px + env(safe-area-inset-bottom, 0px)) !important; }
-body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work { bottom: calc(108px + env(safe-area-inset-bottom, 0px)) !important; }
-body:has(> #web-work):has(#view-rec:not(.hidden) #player:not(.hidden)) .toast { bottom: calc(172px + env(safe-area-inset-bottom, 0px)); }
+body:has(#view-rec:not(.hidden) #player:not(.hidden)) #web-work { bottom: calc(124px + env(safe-area-inset-bottom, 0px)) !important; }
+body:has(> #web-work):has(#view-rec:not(.hidden) #player:not(.hidden)) .toast { bottom: calc(188px + env(safe-area-inset-bottom, 0px)); }
 #ask-fab { right: calc(24px + env(safe-area-inset-right, 0px)); bottom: calc(54px + env(safe-area-inset-bottom, 0px)); }
+#player:not(.hidden) ~ #ask-fab { bottom: calc(128px + env(safe-area-inset-bottom, 0px)); }
 body:has(> .app.on-rec) #web-work { max-width: min(100vw - 172px, 560px) !important; }
 body:has(> .app.asking) #web-work { left: calc(50% - 200px) !important; max-width: min(100vw - 448px, 560px) !important; }
 }

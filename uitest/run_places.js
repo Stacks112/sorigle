@@ -93,20 +93,20 @@ const A = "20261226-100000-aaaaaa", B = "20261225-110000-bbbbbb", C = "20261224-
   $("nav-new").click(); check("list: 새 받아쓰기 opens the usual dialog", vis("dlg-new")); $("new-close").click();
   check("list: 전체, 중요 표시, 문서, 휴지통, then the folders with a + beside the word", all("#fixed-filters .pick .nm").map(x => x.textContent).join() === "전체,중요 표시한 기록,문서,휴지통" && all("#folder-list .pick .nm").map(x => x.textContent).join() === "온실,화단" && order("fixed-filters", "btn-add-folder", "folder-list"), all("#fixed-filters .pick .nm").map(x => x.textContent));
   all("#fixed-filters .pick").find(b => /문서/.test(b.textContent)).click(); check("list: 문서 shows the documents", rows().map(r => r.getAttribute("data-id")).join() === C); all("#fixed-filters .pick")[0].click();
-  $("btn-filter").click(); check("list: 필터 unfolds the choices that were always there", vis("filterbar") && ["flt-when", "flt-kind", "flt-sum"].every(vis) && $("btn-filter").getAttribute("aria-expanded") === "true" && !$("btn-filter").classList.contains("on"));
-  P.set("flt-kind", "live"); $("btn-filter").click();
-  check("list: folded again with a choice on, a dot stays on 필터", !vis("filterbar") && $("btn-filter").classList.contains("on") && /켜 둔 조건/.test($("btn-filter").getAttribute("aria-label")) && rows().length === 1);
+  $("btn-filter").click(); check("list: 필터 opens a panel with the choices that were always there", vis("filterbar") && ["flt-when", "flt-kinds", "flt-sum"].every(vis) && $("btn-filter").getAttribute("aria-expanded") === "true" && !$("btn-filter").classList.contains("on"));
+  all("#flt-kinds button").find(b => b.textContent === "바로 녹음").click(); $("flt-apply").click();
+  check("list: closed again with a choice on, a dot stays on 필터", !vis("filterbar") && $("btn-filter").classList.contains("on") && /켜 둔 조건/.test($("btn-filter").getAttribute("aria-label")) && rows().length === 1);
   $("btn-flt-clear").click(); check("list: no choice, no dot", !$("btn-filter").classList.contains("on") && rows().length === 4);
   // 표
   check("table: a box, 이름, 길이, 폴더, 만든 날", all("#rec-table thead th").map(t => t.textContent.trim()).join("|") === "|이름|길이|폴더|만든 날 ↓|더 보기" && $("rec-table").querySelector("thead th input") === $("sel-page"), all("#rec-table thead th").map(t => t.textContent.trim()));
-  check("table: title, star beside it, one grey line of frequent words; else how it begins", row(A).querySelector(".pv").textContent === "화분 · 꽃집 · 이름표 · 받침 · 창가" && row(B).querySelector(".pv").textContent === "월요일에 물을 줘요." && all(".pv", row(A)).length === 1 && !!row(A).querySelector(".ttl .star-btn") && !!(row(A).querySelector(".ttl b").compareDocumentPosition(row(A).querySelector(".star-btn")) & w.Node.DOCUMENT_POSITION_FOLLOWING), [row(A).querySelector(".pv").textContent, row(B).querySelector(".pv").textContent]);
+  check("table: the box and the star before the title, one grey line of frequent words; else how it begins", row(A).querySelector(".pv").textContent === "화분 · 꽃집 · 이름표 · 받침 · 창가" && row(B).querySelector(".pv").textContent === "월요일에 물을 줘요." && all(".pv", row(A)).length === 1 && row(A).querySelector(".selbox").nextElementSibling === row(A).querySelector(".star-btn") && !!(row(A).querySelector(".star-btn").compareDocumentPosition(row(A).querySelector(".ttl b")) & w.Node.DOCUMENT_POSITION_FOLLOWING), [row(A).querySelector(".pv").textContent, row(B).querySelector(".pv").textContent]);
   check("table: length, folder, day", row(B).querySelector("td.num").textContent === "12초" && row(B).querySelector("td.fold").textContent === "온실");
   $("sort-created").click(); check("table: 만든 날 turns the order round, with its arrow", rows()[0].getAttribute("data-id") === M && P.text("sort-arrow") === "↑" && $("th-created").getAttribute("aria-sort") === "ascending"); $("sort-created").click();
   row(B).querySelector("td:last-child button").click(); check("table: the row's own ⋯ is still there", vis("menu") && names().includes("지우기"), names()); key("Escape");
   // 고르기
   check("choosing: nothing chosen, no bar", !vis("selbar") && rows().every(r => !r.querySelector(".selbox").checked));
   box(A).click(); box(B).click();
-  check("choosing: ticking boxes brings the bar above the table", vis("selbar") && P.text("sel-count") === "2개 선택됨" && order("selbar", "rec-table") && !vis("menu") && vis("view-records"), P.text("sel-count"));
+  check("choosing: ticking boxes brings the bar over the head of the table", vis("selbar") && P.text("sel-count") === "2개 선택됨" && order("selbar", "rec-table") && !vis("menu") && vis("view-records"), P.text("sel-count"));
   check("choosing: picture buttons for every bulk job", ["sel-zip", "sel-folder", "sel-star", "sel-make", "sel-trash", "sel-close"].every(id => vis(id) && $(id).querySelector("svg") && $(id).title && $(id).getAttribute("aria-label")));
   $("sel-page").click(); check("choosing: the box at the top takes the whole page", P.text("sel-count") === "4개 선택됨"); $("sel-page").click(); check("choosing: and lets it go", !vis("selbar"));
   box(A).click(); $("sel-close").click(); check("choosing: ✕ lets go", !vis("selbar") && !box(A).checked);
@@ -126,7 +126,7 @@ const A = "20261226-100000-aaaaaa", B = "20261225-110000-bbbbbb", C = "20261224-
   $("btn-share").click(); check("record: 공유 saves the one file that others can open", await until(() => P.st.saved.length === 2, 4000) && /\.html$/.test(P.st.saved[1].name), P.st.saved.map(f => f.name));
   $("btn-export").click(); check("record: 내보내기 opens the usual menu", vis("menu") && !!$("btn-save") && names().includes("문서로 받기"), names()); key("Escape");
   $("btn-rec-more").click();
-  check("record: what is in ⋯", names().join("|") === "기록 정보|폴더 옮기기|중요 표시|AI로 제목 짓기|다시 받아쓰기|지우기" && menu()[5].classList.contains("danger"), names());
+  check("record: what is in ⋯", names().join("|") === "기록 정보|폴더 옮기기|중요 표시|AI로 제목 짓기|다시 받아쓰기|단축키|지우기" && menu()[6].classList.contains("danger"), names());
   $("btn-rec-info").click(); check("⋯ 기록 정보", vis("rec-info") && !vis("menu") && ["rec-date", "rec-people", "rec-folder"].every(vis)); key("Escape");
   recMenu(d, "rec-move").click(); check("⋯ 폴더 옮기기: one step down", names().join("|") === "폴더 옮기기|폴더 없음|온실|화단|새 폴더 만들어 옮기기", names()); menu().find(b => b.textContent === "온실").click();
   check("⋯ 폴더 옮기기: moved", await until(async () => (await S.rec(A)).folder === "온실", 4000) && $("rec-folder").value === "온실" && /‘온실’ 폴더로 옮겼어요/.test(toast()), toast());
@@ -148,7 +148,7 @@ const A = "20261226-100000-aaaaaa", B = "20261225-110000-bbbbbb", C = "20261224-
 
   // ---- 책갈피 탭
   await w.sorigul.openRecord(A); await until(() => all("#script-rows .srow").length === 4, 4000); $("tab-marks").click();
-  const marks = () => all("#marks-list li"), line = li => [li.querySelector(".stamp").textContent, li.querySelector(".marktxt") ? li.querySelector(".marktxt").textContent : ""];
+  const marks = () => all("#marks-list li"), line = li => [li.querySelector(".markhead .stamp").textContent, li.querySelector(".marktxt") ? li.querySelector(".marktxt").textContent : ""];
   check("책갈피: time and line of each one", vis("marks-panel") && !vis("doc-panel") && marks().length === 2 && line(marks()[0])[0] === "00:08" && /꽃집 화분은 이름표와/.test(line(marks()[0])[1]) && line(marks()[1])[0] === "00:20" && !vis("marks-none") && !vis("marks-off"), marks().map(line));
   $("audio").currentTime = 0; marks()[1].querySelector(".markgo").click();
   check("책갈피: a press goes to that line and moves the player", await until(() => $("audio").currentTime === 20 && all("#script-rows .srow")[3].classList.contains("now"), 3000), $("audio").currentTime);

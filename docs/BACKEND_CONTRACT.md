@@ -1238,7 +1238,7 @@ Same code; the answers go through the awaited twins above.
 ### Page
 - `#nav-ask` (every screen) opens `#ask-panel` (`.askp`, not modal). `.app.asking` while it is open. From 1200 px it pushes the page (a record page, which has two columns, from 1400 px), below that it lies
   over the right side; at phone width it is a sheet above the tab bar and `.mini` leaves only its name line (after a move to another screen or a cite).
-- `#askp-chats` (name; opens `#askp-list` > `.chatrow[data-id]`), `#askp-new`, `#askp-more` (`#chat-rename`, `#chat-delete`), `#askp-mini`, `#askp-close`, `#askp-items` > `.askitem[data-id]`, `#askp-scope` (chip;
+- `#nav-ask` toggles the panel and leaves the screen as it is; `#askp-title` (name), `#askp-chats` (opens `#askp-list`: `#askp-rows` > `.chatrow[data-id]`, with `#askp-more` in its head: `#chat-rename`, `#chat-delete`), `#askp-new`, `#askp-mini`, `#askp-close`, `#askp-items` > `.askitem[data-id]`, `#askp-scope` (chip;
   menu `#scope-record|ids|folder|person|all|none`), `#askp-form`, `#askp-q`, `#btn-askp`, `#btn-askp-cancel`, `#askp-error`, `#askp-note`.
 - `#ask-fab`, the round button at the bottom right of a record (not on phones, where 묻기 is in the bar), opens the panel with this record as its scope, whatever was chosen before (`askHere`). Hidden while the panel is open.
 - Follows the record: opening a record shows the conversation used last for that record, or a new one, unless the scope was chosen by hand (`pin`) or the record was opened from a cite in the panel.
@@ -1259,10 +1259,22 @@ Same code; the answers go through the awaited twins above.
 - `#dlg-new` and `#dlg-rec-opts` show language, `auto`, folder, speakers and word list in this order and fold the rest under `#new-adv-btn` / `#ro-adv-btn` (`setFold`; open or not is kept in `localStorage` `sorigul.folds`). `#new-adv-sum` /
   `#ro-adv-sum` (`foldNote`, `optDiffs`) say which folded options differ from the defaults. The fold opens by itself when a refusal is about something inside, or when an event brought names that will be added to the people list.
 - Record, top line: `#btn-back`, title, `#save-state`, `#btn-rec-slides`, `#btn-rec-quiz` (`openMade`; in the ⋯ menu on phones: `#rec-more-slides|quiz`), `#btn-share` (`shareHtml`), `#btn-export`, `#btn-rec-more`. The ⋯ menu (`recItems`) is made when
-  it is opened: `#btn-rec-info` (opens the panel `#rec-info`), `#rec-move`, `#rec-star`, `#btn-ai-title`, `#rec-prev` (only when an older transcript is kept), `#btn-again` (only with the sound), `#rec-delete`. `#btn-rec-more.on` is the dot that
+  it is opened: `#btn-rec-info` (opens the panel `#rec-info`), `#rec-move`, `#rec-star`, `#btn-ai-title`, `#rec-prev` (only when an older transcript is kept), `#btn-again` (only with the sound), `#rec-keys` (not on phones), `#rec-delete`. `#btn-rec-more.on` is the dot that
   says there is something to look at in 기록 정보.
-- Record, tabs: `summary`, `minutes`, `tasks`, `memo`, `marks`; `quiz` and `slides` only while open or once made (`renderTabs`). Tab 책갈피: `#marks-list` > `li[data-t]`, one per bookmark with its line; while the time display is off
+- Record, tabs: `summary`, `minutes`, `tasks`, `memo`, `marks`; `quiz` and `slides` only while open or once made (`renderTabs`). Tab 책갈피: `#marks-title` counts, `#marks-list` > `li[data-t]`, one per bookmark: `.markhead` (name, time) and `.marktxt`; while the time display is off
   the times stay and `#marks-off` offers to switch it on.
+- Record, player: `#player` is a child of `#view-rec` after `.panes`, so it stays under both panes and on every tab (on phones only beside the script). `#pl-marks` > `button.pl-mark[data-t]` are the bookmarks on the bar (`renderPlayMarks`;
+  `--p` is the place from 0 to 1); a press only moves the sound.
+- Record, script: a row (`.srow`) is `.shead` (`button.spk` with its face `.ava` and the name, then `.stamp`), `.sbody` > `.stext`, and `.sacts` (`.mark-btn`, `.copy-btn`, `.line-btn`; seen on hover or keyboard focus, always on touch screens).
+  A row without a time and a speaker has no `.shead` and is `.bare`. `.marked` is tinted and shows `.mark-flag`. `spkColor(n)` is the one place that gives a speaker a colour.
+- 참석자 지정 (`#spk-pop`, `openSpk`): opened by a chip in `#rec-who-chips` (`openWho`: goes to that person's first row first; the whole person), by `button.spk` in a row, or by Ctrl+Enter in a row. `#spk-one` / `#spk-all` choose how far (only from a row),
+  `#spk-q` filters `#spk-list`: who speaks in the record, `#spk-line-new` (one row only), the attendees, the people list, and `#spk-new`, the typed words as a new name. One row goes through `/api/record/line-speaker`, the whole person through
+  `/api/record/speaker-name` (`renameSpk`), which still asks before it makes two speakers one. `#name-voice-row` (remember the voice) is in this panel, for the whole person only. A refusal is said in `#spk-pop-error`.
+- Shortcuts (`#dlg-keys`, `openKeys`): on the record screen and with no dialog open. `keyMap` (`play` F2, `back` F1, `fwd` F3) can be changed there and is kept in `localStorage` `sorigul.keys` as `{"play","back","fwd"}`, each `F1`-`F4`, `F8`-`F10` or an `e.code` of a letter, digit or sign.
+  Letters never act while something is being typed. Fixed: Ctrl+F (the script's find box; the browser's while the whole script is edited or a translation is shown), Ctrl+S (while editing), Ctrl+Enter, Esc. On a Mac ⌘ takes the place of Ctrl.
+  Esc in the whole-script editor puts back the text from before the edit (`scriptCancel`) and offers it again in the notice.
+- `#next-steps` (`renderNext`) under a summary: `#next-slides`, `#next-quiz`, and `#next-minutes`, `#next-tasks` while there is none. The first two open their tab, the others also press `#btn-make`.
+- Memo: `#memo-undo|redo|ul|ol|out|in` work on the plain text of `#memo` (`- `, `1. `, two spaces). Undo is the page's own list of steps (`memoLog`), also for Ctrl+Z, and starts anew with each record.
 - 요약: `#opt-pill` carries the name of the chosen form and is the menu of forms, with `#opt-forms` (틀 관리) at its end; the value is held by the hidden `#sum-form`. `#btn-remake` makes the shown document again. `#doc-opts` keeps the model,
   the language and the reference files.
 - 내보내기: `exportItems()` gives `#btn-save`, `#btn-pdf-summary`, `#btn-share-html` first and then groups. An item with `items` in `openMenu` is a group: click or → goes in, its name on top or ← goes back.
@@ -1445,9 +1457,11 @@ before the suffix, and get ` (2)`, ` (3)` when equal ignoring case. Records that
   answer stays; a late answer to older words is dropped; if it fails the title filter stays and `#find-note` says so.
 - A hit is `button.hit[data-part]` in the row; a title hit is marked in the title with a `제목` badge. Clicking it (or the row: first hit) opens the record there:
   `showFoundRow` puts `find` into the script's own find box and goes to `line`; documents open their tab with the words marked.
-- `#btn-filter` shows or hides `#filterbar`; `.on` (a dot) while a condition is on. Filters `#flt-when` (by `created`, a week starts on Sunday like the calendar), `#flt-kind`, `#flt-sum` work on the briefs in the page and are kept only in memory. Kinds: `doc`,
+- `#btn-filter` opens the panel `#filterbar`; `.on` (a dot) while a condition or a folder is on. Filters `#flt-when` (by `created`, a week starts on Sunday like the calendar), `#flt-folder` (the same as choosing it in the left column), `#flt-kind` (hidden; the buttons in `#flt-kinds` set it)
+  and `#flt-sum` take effect with `#flt-apply` or Enter (`fltApply`); `#flt-reset` clears them at once. They work on the briefs in the page and are kept only in memory. Kinds: `doc`,
   else 바로 녹음 when `filename` ends in `.webm` (the recorder always names its file `<제목>.webm`, as `is_auto_title` assumes), else 녹음 파일.
-- Choosing records: `input.selbox` in the first column of every row (Shift takes a range), `#sel-page` in the head for the page. While any is chosen `#selbar` stands above the table: `#sel-count`, `#sel-all` (all that the list shows, other pages too),
+- Rows: `input.selbox` and `.star-btn` stand before the title (`.ckbox`) and are seen on hover or keyboard focus, when ticked or starred, and always on touch screens. `.ren-btn` after the title or `#row-rename` in the ⋯ menu turns the title into `input.ren-in` (`startRename`, `endRename`; saved through `/api/record/save`).
+- Choosing records: `input.selbox` in the first column of every row (Shift takes a range), `#sel-page` in the head for the page. While any is chosen `#selbar` covers the head row of the table, at the same height: `#sel-count`, `#sel-all` (all that the list shows, other pages too),
   `#sel-zip|folder|star|make|trash`, `#sel-close` (or Escape). A click on the row still opens the record. Actions touch only chosen records that the current list shows. The zip goes through `downloadBlob`, like every other file, so the phone app's `native.js` shares it.
 
 ## Language of the AI documents (요약 언어) — added after 1.5.0, VERSION not bumped
@@ -1493,7 +1507,7 @@ spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the 
 - Gears: `#btn-home-rec-opts`, `#btn-rec-opts`. The web version hides `#ro-level-field` (`web/build.py`).
 - Bookmarks: `#btn-rec-mark` or Ctrl+B (⌘B) while recording or paused, `#btn-rec-unmark` takes the last one back, `#rec-marks-text` counts. They wait with the unsaved recording
   (retry sends them again) and leave with it as `marks`.
-- Speaker label (`button.spk`) opens a menu: 이 줄만 다른 사람으로 (the others, `#spk-line-new`) and 이 사람의 모든 줄 (`#spk-rename`, the dialog as before).
+- Speaker label (`button.spk`) opens 참석자 지정 (see "Menus, folded options and sections").
 
 ## Cloud AI (클라우드 AI, optional) — 1.7.0
 

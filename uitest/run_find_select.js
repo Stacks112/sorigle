@@ -91,7 +91,7 @@ function unzip(b) {
   const d = w.document, $ = id => d.getElementById(id);
   const vis = e => { if (typeof e === "string") e = $(e); while (e && e !== d) { if (e.classList && e.classList.contains("hidden")) return false; e = e.parentNode; } return !!e; };
   const type = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event("input", { bubbles: true })); };
-  const pick = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event("change", { bubbles: true })); };
+  const pick = (id, v) => { $(id).value = v; $(id).dispatchEvent(new w.Event("change", { bubbles: true })); $("flt-apply").click(); };      // 판의 칸을 바꾸고 ‘적용’
   const key = (e, k, more) => e.dispatchEvent(new w.KeyboardEvent("keydown", Object.assign({ key: k, bubbles: true, cancelable: true }, more)));
   const click = (e, more) => e.dispatchEvent(new w.MouseEvent("click", Object.assign({ bubbles: true, cancelable: true }, more)));
   const rows = () => Array.from(d.querySelectorAll("#rec-rows tr")), row = id => d.querySelector('#rec-rows tr[data-id="' + id + '"]');
@@ -177,10 +177,9 @@ function unzip(b) {
 
   // ================================================================ 골라 보기: ‘필터’ 단추가 고르는 칸들을 여닫는다
   $("btn-filter").click();
-  check("filter button: shows the choices", vis("filterbar") && ["flt-when", "flt-kind", "flt-sum"].every(vis) && $("btn-filter").getAttribute("aria-expanded") === "true" && !$("btn-filter").classList.contains("on"));
+  check("filter button: shows the choices", vis("filterbar") && ["flt-when", "flt-folder", "flt-kinds", "flt-sum"].every(vis) && $("btn-filter").getAttribute("aria-expanded") === "true" && !$("btn-filter").classList.contains("on"));
   pick("flt-when", "today");
-  check("filter button: a dot while a condition is on, also with the choices folded", $("btn-filter").classList.contains("on") && ($("btn-filter").click(), !vis("filterbar") && $("btn-filter").classList.contains("on")) && /켜/.test($("btn-filter").getAttribute("aria-label") || $("btn-filter").title) && vis("flt-chips"), [$("btn-filter").className, $("btn-filter").getAttribute("aria-label"), $("btn-filter").title]);
-  $("btn-filter").click();
+  check("filter button: a dot while a condition is on, also with the choices folded", !vis("filterbar") && $("btn-filter").classList.contains("on") && /켜/.test($("btn-filter").getAttribute("aria-label") || $("btn-filter").title) && vis("flt-chips"), [$("btn-filter").className, $("btn-filter").getAttribute("aria-label"), $("btn-filter").title]);
   check("filter: today", same(ids(), [LIVE]) && same(chips(), ["오늘"]) && $("find-note").textContent === "조건에 맞는 기록 1개", [ids(), chips()]);
   pick("flt-when", "week");
   check("filter: this week starts on Sunday like the calendar", same(ids(), [LIVE, WEEK]) && same(chips(), ["이번 주"]), ids());
@@ -204,8 +203,9 @@ function unzip(b) {
   $("btn-flt-clear").click();
   check("'모두 지우기' clears every condition and keeps the search words", !vis("flt-chips") && $("flt-when").value === "" && $("flt-sum").value === "" && $("list-title").textContent === "전체 기록" && $("rec-q").value === "받침" && same(ids(), [LIVE, WEEK]), ids());
   type("rec-q", "");
-  pick("flt-when", "pick");
-  check("filter: picking dates shows two date boxes, nothing filtered yet", vis("flt-days") && !vis("flt-chips") && rows().length === 20);
+  $("btn-filter").click(); $("flt-when").value = "pick"; $("flt-when").dispatchEvent(new w.Event("change", { bubbles: true }));
+  check("filter: picking dates shows two date boxes, nothing filtered yet", vis("flt-days") && !vis("flt-chips") && rows().length === 20); $("flt-apply").click();
+  check("filter: no day chosen, still nothing filtered", !vis("filterbar") && !vis("flt-chips") && rows().length === 20);
   pick("flt-from", "2026-11-01");
   check("filter: from a day", same(ids(), [LIVE, WEEK, DOC, NOV]) && same(chips(), ["11월 1일부터"]), chips());
   pick("flt-to", "2026-12-03");
@@ -230,7 +230,7 @@ function unzip(b) {
   const wide = $("sel-page");
   check("select: a checkbox in the first column of every row, none ticked, no bar", rows().length === 20 && rows().every(r => r.firstElementChild.classList.contains("ck") && r.firstElementChild.querySelector("input.selbox") && r.querySelector(".star-btn")) && on().length === 0 && !vis("selbar") && wide.closest("th") === d.querySelector("#rec-table thead th") && !wide.checked);
   box(WEEK).click();
-  check("select: ticking a box chooses the record, does not open it, and brings the bar above the table", vis("view-records") && box(WEEK).checked && same(on(), [WEEK]) && vis("selbar") && !!($("selbar").compareDocumentPosition($("rec-table")) & w.Node.DOCUMENT_POSITION_FOLLOWING) && $("sel-count").textContent === "1개 선택됨", $("sel-count").textContent);
+  check("select: ticking a box chooses the record, does not open it, and brings the bar over the head of the table", vis("view-records") && box(WEEK).checked && same(on(), [WEEK]) && vis("selbar") && !!($("selbar").compareDocumentPosition($("rec-table")) & w.Node.DOCUMENT_POSITION_FOLLOWING) && $("sel-count").textContent === "1개 선택됨", $("sel-count").textContent);
   check("select: the bar has a named picture button for each thing to do, and ✕", ["sel-zip", "sel-folder", "sel-star", "sel-make", "sel-trash", "sel-close"].every(id => vis(id) && !$(id).disabled && $(id).getAttribute("aria-label") && $(id).title && $(id).querySelector("svg") && !$(id).textContent.trim()), ["sel-zip", "sel-folder", "sel-star", "sel-make", "sel-trash", "sel-close"].map(id => $(id) && $(id).getAttribute("aria-label")));
   check("select: the box at the top shows that some are chosen", !wide.checked && wide.indeterminate);
   box(WEEK).click();

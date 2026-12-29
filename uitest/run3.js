@@ -261,8 +261,8 @@ process.on("exit", stopAll);
   const t2 = Number(st2.getAttribute("data-t"));
   const played0 = w.__played;
   st2.click();
-  check("stamp click seeks + plays", $("audio").currentTime === t2 && w.__played === played0 + 1 && st2.parentNode.classList.contains("now"), { t: $("audio").currentTime, t2 });
-  check("stamp click marks the row's first sentence", st2.parentNode.querySelectorAll(".sent.now").length === 1 && st2.parentNode.querySelector(".sent") === st2.parentNode.querySelector(".sent.now") && d.querySelectorAll("#script-rows .sent.now").length === 1);
+  check("stamp click seeks + plays", $("audio").currentTime === t2 && w.__played === played0 + 1 && st2.closest(".srow").classList.contains("now"), { t: $("audio").currentTime, t2 });
+  check("stamp click marks the row's first sentence", st2.closest(".srow").querySelectorAll(".sent.now").length === 1 && st2.closest(".srow").querySelector(".sent") === st2.closest(".srow").querySelector(".sent.now") && d.querySelectorAll("#script-rows .sent.now").length === 1);
   check("every row is made of sentence spans", Array.from(d.querySelectorAll("#script-rows .stext")).every(x => x.children.length >= 1 && Array.from(x.children).every(c => c.classList.contains("sent"))));
   $("speed").value = "1.5"; $("speed").dispatchEvent(new w.Event("change"));
   check("speed select", $("audio").playbackRate === 1.5);
@@ -567,7 +567,9 @@ process.on("exit", stopAll);
   d.querySelectorAll("#fixed-filters .pick")[0].click();
   const row2 = Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2);
   row2.querySelector("td:last-child button").click();
-  check("row menu with folders", vis("menu") && !!menuItem("우리 집") && !!menuItem("지우기"));
+  check("row menu: delete is there, the folders are behind 폴더 옮기기", vis("menu") && !!menuItem("지우기") && !!$("row-move") && !menuItem("우리 집"));
+  $("row-move").click();
+  check("row menu with folders", vis("menu") && !!menuItem("우리 집"));
   menuItem("우리 집").click();
   check("move to folder", await until(async () => (await server("/api/record?id=" + rid2)).folder === "우리 집", 3000) &&
     await until(() => Array.from(d.querySelectorAll("#rec-rows tr")).find(tr => tr.getAttribute("data-id") === rid2).querySelector("td.fold").textContent === "우리 집", 2000));
@@ -779,27 +781,29 @@ process.on("exit", stopAll);
   check("speakers: tags differ in colour", tags4()[0].style.getPropertyValue("--spk") !== tags4().find(b => b.textContent === "참석자 2").style.getPropertyValue("--spk"));
   check("speakers: record button says 'again'", openPart(d4, "btn-script-more").contains($4("btn-spk")) && vis4("btn-spk") && $4("btn-spk").textContent.trim() === "말한 사람 다시 나누기", $4("btn-spk").textContent);
 
-  // 이름 바꾸기
-  tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
-  check("rename: name dialog opens with the current name", vis4("dlg-name") && $4("name-title").textContent === "참석자 이름 바꾸기" && $4("name-label").textContent === "이름" && $4("name-input").value === "참석자 2" && $4("name-input").maxLength === 20);
-  type4("name-input", "박:준호"); $4("name-ok").click();
-  check("rename: bad name refused with the reason", await until(() => vis4("name-error") && $4("name-error").textContent.includes("쌍점"), 3000) && vis4("dlg-name"), $4("name-error").textContent);
-  check("rename: hint says the same name merges two speakers", tipText(d4, "name-hint").includes("한 사람으로 합칠 수 있어요"), $4("name-hint").textContent);
+  // 이름 바꾸기: 문단의 이름을 눌러 ‘참석자 지정’ 판을 열고 ‘이 사람의 모든 문단’을 고른다
+  const everyLine4 = name => { tags4().find(b => b.textContent === name).click(); $4("spk-all").click(); }, use4 = name => { type4("spk-q", name); d4.querySelector("#spk-list button.on").click(); };
+  everyLine4("참석자 2");
+  check("rename: the panel opens, the name it has now is marked", vis4("spk-pop") && $4("spk-pop-title").textContent === "참석자 지정" && $4("spk-all").getAttribute("aria-pressed") === "true" && d4.querySelector("#spk-list [aria-current]").textContent === "참석자 2" && $4("spk-q").value === "");
+  use4("박:준호");
+  check("rename: bad name refused with the reason", await until(() => vis4("spk-pop-error") && $4("spk-pop-error").textContent.includes("쌍점"), 3000) && vis4("spk-pop"), $4("spk-pop-error").textContent);
+  use4("이름이스무자를넘으면안되는데이것은스무자가넘어요");
+  check("rename: a name that is too long is refused too", await until(() => $4("spk-pop-error").textContent.includes("1~20자"), 3000) && vis4("spk-pop"), $4("spk-pop-error").textContent);
+  check("rename: hint says the same name merges two speakers", tipText(d4, "spk-pop-tip").includes("한 사람으로 합칠 수 있어요"), $4("spk-pop-tip").textContent);
   // 다른 참석자의 이름을 적으면 합칠지 물어본다. '아니요'면 그대로 둔다.
   w4.__confirm = false;
-  type4("name-input", "참석자 1"); $4("name-ok").click();
-  check("rename: same name asks before merging; 'no' keeps both", await until(() => $4("name-error").textContent.includes("합치지 않았어요"), 3000) && /한 말로 합칠까요/.test(w4.__confirmMsg || "") && /되돌릴 수 없어요/.test(w4.__confirmMsg || "") && vis4("dlg-name") && (await server4("/api/record?id=" + rid4)).speakers === 2, [$4("name-error").textContent, w4.__confirmMsg]);
+  use4("참석자 1");
+  check("rename: same name asks before merging; 'no' keeps both", await until(() => $4("toast-text").textContent.includes("합치지 않았어요"), 3000) && /한 말로 합칠까요/.test(w4.__confirmMsg || "") && /되돌릴 수 없어요/.test(w4.__confirmMsg || "") && (await server4("/api/record?id=" + rid4)).speakers === 2, [$4("toast-text").textContent, w4.__confirmMsg]);
   w4.__confirm = true;
-  type4("name-input", "박준호"); $4("name-ok").click();
-  check("rename: dialog closes, tags change", await until(() => !vis4("dlg-name") && tags4().some(b => b.textContent === "박준호") && !tags4().some(b => b.textContent === "참석자 2"), 4000), tags4().map(b => b.textContent));
+  everyLine4("참석자 2"); use4("박준호");
+  check("rename: the panel closes, tags change", await until(() => !vis4("spk-pop") && tags4().some(b => b.textContent === "박준호") && !tags4().some(b => b.textContent === "참석자 2"), 4000), tags4().map(b => b.textContent));
   check("rename: script text box follows", $4("text").value.includes("] 박준호: ") && !$4("text").value.includes("참석자 2"));
   check("rename: saved on server, exports follow", (await server4("/api/record?id=" + rid4)).speaker_names[1].name === "박준호" && (await (await fetch(base4 + "/api/record/srt?id=" + rid4)).text()).includes("\n박준호: "));
   check("rename: toast", /‘참석자 2’을\(를\) ‘박준호’\(으\)로 바꿨어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
 
   // 합치기 (1.4.1): 같은 사람이 둘로 나뉘었을 때, 다른 참석자와 같은 이름을 적고 '예'
-  tags4().find(b => b.textContent === "참석자 1").click(); $4("spk-rename").click();
-  type4("name-input", "박준호"); $4("name-ok").click();
-  check("merge: same name + yes -> every paragraph is one speaker", await until(() => !vis4("dlg-name") && tags4().length > 0 && tags4().every(b => b.textContent === "박준호"), 4000), tags4().map(b => b.textContent));
+  everyLine4("참석자 1"); use4("박준호");
+  check("merge: same name + yes -> every paragraph is one speaker", await until(() => !vis4("spk-pop") && !vis4("dlg-sure") && tags4().length > 0 && tags4().every(b => b.textContent === "박준호"), 4000), tags4().map(b => b.textContent));
   check("merge: toast, server has one speaker", /‘참석자 1’이\(가\) 한 말을 ‘박준호’에게 합쳤어요/.test($4("toast-text").textContent) && (await server4("/api/record?id=" + rid4)).speakers === 1 && !$4("text").value.includes("참석자 1"), $4("toast-text").textContent);
   check("merge: one colour left", new Set(tags4().map(b => b.style.getPropertyValue("--spk"))).size === 1);
 
@@ -839,11 +843,11 @@ process.on("exit", stopAll);
   await w4.sorigul.openRecord(rid4);
   await until(() => vis4("view-rec") && tags4().length > 0, 4000);
   check("voice: no recognised note on a record with no remembered voices", !vis4("voice-note"));
-  tags4().find(b => b.textContent === "참석자 2").click(); $4("spk-rename").click();
-  check("voice: remember checkbox shown in the rename dialog, off by default", vis4("dlg-name") && vis4("name-voice-row") && !$4("name-voice").checked && !vis4("name-voice-none") &&
+  everyLine4("참석자 2");
+  check("voice: remember checkbox shown when naming a person, off by default", vis4("spk-pop") && vis4("name-voice-row") && !$4("name-voice").checked && !vis4("name-voice-none") &&
     /다음 녹음에서도 이 이름으로/.test($4("name-voice-row").textContent) && /이 기기 안에만/.test($4("name-voice-row").textContent), $4("name-voice-row").textContent);
-  type4("name-input", "한빛나"); $4("name-voice").checked = true; $4("name-ok").click();
-  check("voice: rename with remember=1 and the voice is stored", await until(async () => !vis4("dlg-name") && (await server4("/api/voices")).voices.some(v => v.name === "한빛나"), 4000) &&
+  $4("name-voice").checked = true; use4("한빛나");
+  check("voice: rename with remember=1 and the voice is stored", await until(async () => !vis4("spk-pop") && (await server4("/api/voices")).voices.some(v => v.name === "한빛나"), 4000) &&
     posts4.some(u => /speaker-name\?.*&remember=1$/.test(u)), posts4.slice(-2));
   check("voice: toast says it was remembered", /목소리를 기억했어요/.test($4("toast-text").textContent), $4("toast-text").textContent);
   // 다음 녹음: 같은 목소리에 그 이름이 붙고, 참석자 줄 아래에 알림과 되돌리기
