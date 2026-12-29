@@ -2033,6 +2033,9 @@ def record_brief(rec):
     z = rec.get("quiz")
     if isinstance(z, dict) and isinstance(z.get("items"), list) and z["items"]:
         b["quiz"] = True
+    z = rec.get("trans")        # 번역본이 하나라도 있을 때만 (낡은 것도 센다. 원문과 견주지 않아 목록이 느려지지 않는다)
+    if isinstance(z, dict) and any(isinstance(z.get(k), dict) and isinstance(z[k].get("text"), str) and z[k].get("lang") in TRANS_LANGS for k in TRANS_KINDS):
+        b["trans"] = True
     if is_doc(rec):     # 문서 기록에만 붙인다 (녹음의 brief 는 예전과 똑같다)
         b["doc"] = True
         b["pages"] = doc_pages(rec)
