@@ -780,6 +780,7 @@ A record can hold the text of a document (PDF or plain-text file) instead of a r
   `"[p.1] 첫 문단\n\n둘째 문단\n\n[p.2] …"`. Text in the file that looks like a mark (`[p.3]`, `[12:40]`) gets a space after `[`.
 - `GET /api/record` always has `"doc": bool, "pages": int` (0 for recordings); for documents `times` and `marks` are `[]`.
 - `GET /api/records`: a document's brief adds `"doc": true, "pages": N`; a recording's brief is unchanged (no new keys).
+- `GET /api/records`: a brief adds `"slides": true` when the record holds a slide draft with at least one slide and `"quiz": true` when it holds a quiz with at least one question (the list's left column groups them); the keys are absent otherwise.
 - `GET /api/record/text?id=&ts=1` = the stored `script` (user edits included, page marks kept); `ts=0` = the same with the
   page marks at line starts removed. `GET /api/record/srt` -> 400 `"문서에는 자막 파일(.srt)이 없어요."`.
 - Refused for documents: `/api/ai/start` with `minutes` or `tasks` in `kinds` -> 400 `"문서에는 회의록과 할 일을 만들지 않아요. 요약을 만들어 주세요."`;
