@@ -32,7 +32,7 @@ struct RecordView: View {
                             HStack(spacing: 0) {
                                 Menu {
                                     Picker("왼쪽 화면", selection: Binding { left } set: { new in left = new; if right == new { right = Pane.allCases.last { $0 != new }! } }) { ForEach(Pane.allCases, id: \.self) { Text($0.rawValue).tag($0) } }.pickerStyle(.inline).labelsHidden()
-                                } label: { HStack(spacing: 7) { Text(left.rawValue).face(15, .semibold); Image(systemName: "chevron.down").face(10, .medium) }.padding(.horizontal, 6).frame(height: 48).contentShape(.rect) }
+                                } label: { HStack(spacing: 7) { Text(left.rawValue).face(15, .semibold); Pic("chevron.down").face(10, .medium) }.padding(.horizontal, 6).frame(height: 48).contentShape(.rect) }
                                 .buttonStyle(.plain).padding(.leading, 16).accessibilityLabel("왼쪽 화면 탭").accessibilityValue(left.rawValue)
                                 Spacer(minLength: 0)
                             }
@@ -82,9 +82,9 @@ struct RecordView: View {
     private var findBar: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "magnifyingglass").face(18, .regular, Look.sub)
+                Pic("magnifyingglass").face(18, .regular, Look.sub)
                 TextField("", text: $query, prompt: Text("스크립트에서 찾기").foregroundStyle(Look.faint)).face(16).focused($typing).autocorrectionDisabled().submitLabel(.search)
-                if !query.isEmpty { Text("\(hits)").face(13, .regular, Look.sub); Button { query = "" } label: { Image(systemName: "xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
+                if !query.isEmpty { Text("\(hits)").face(13, .regular, Look.sub); Button { query = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
                 Button("취소") { finding = false; query = "" }.font(.system(size: 15)).foregroundStyle(Look.sub).buttonStyle(.plain)
             }
             .padding(.horizontal, 20).frame(height: 56)
@@ -122,7 +122,7 @@ struct RecordView: View {
         if !record.segments.isEmpty {
             HStack(spacing: 8) {
                 if script, !record.isDoc {
-                    Button { mark() } label: { Image(systemName: "bookmark").face(18).frame(width: 50, height: 50).background(Look.page, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).accessibilityLabel("북마크 추가")
+                    Button { mark() } label: { Pic("bookmark").face(18).frame(width: 50, height: 50).background(Look.page, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).accessibilityLabel("북마크 추가")
                 }
                 AskButton(small: script) { stage.sheet(tall: true) { AskSheet(record: record) } }
             }
@@ -153,13 +153,13 @@ private struct SummaryMenu: View {
             row(0, "맞춤 요약", (form ?? "meeting") == "meeting" ? "checkmark" : nil)
             row(1, "짧은 요약", form == "simple" ? "checkmark" : nil)
             Rectangle().fill(Look.edge).frame(height: 0.7).padding(.horizontal, 24).frame(height: 21)
-            row(2, "요약 템플릿 선택", "list.bullet.rectangle", 10)
+            row(2, "요약 템플릿 선택", "template", 10)
         }
         .padding(.vertical, 10).frame(width: 240)
     }
     private func row(_ i: Int, _ name: String, _ icon: String?, _ gap: CGFloat = 6) -> some View {
         Button { stage.close { pick(i) } } label: {
-            HStack(spacing: gap) { Group { if let icon { Image(systemName: icon).face(i == 2 ? 16 : 13) } else { Color.clear } }.frame(width: 24, height: 24); Text(name).face(16); Spacer(minLength: 0) }.padding(.leading, 24).frame(height: 40).contentShape(.rect)
+            HStack(spacing: gap) { Group { if let icon { Pic(icon).face(i == 2 ? 16 : 13) } else { Color.clear } }.frame(width: 24, height: 24); Text(name).face(16); Spacer(minLength: 0) }.padding(.leading, 24).frame(height: 40).contentShape(.rect)
         }
         .buttonStyle(RowPressed(inset: 0)).accessibilityAddTraits(icon == "checkmark" ? .isSelected : [])
     }
@@ -187,11 +187,11 @@ private struct SummaryPane: View {
                             Text("일반").face(14, .regular, Look.blueText)
                             Rectangle().fill(Look.line).frame(width: 1, height: 12)
                             Text(doc?.formName.isEmpty == false ? doc!.formName : "맞춤 요약").face(14)
-                            Image(systemName: "chevron.down").face(10, .regular)
+                            Pic("chevron.down").face(10, .regular)
                         }
                         .padding(.horizontal, 12).frame(height: 36).hairline(.capsule)
                     }
-                    Button { stage.sheet { RefSheet(record: record) } } label: { HStack(spacing: 8) { Image(systemName: "paperclip").frame(width: 16); Text("파일 추가") }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
+                    Button { stage.sheet { RefSheet(record: record) } } label: { HStack(spacing: 8) { Pic("paperclip").frame(width: 16); Text("파일 추가") }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
                 }
                 .padding(.bottom, 24)
                 if let live {
@@ -261,7 +261,7 @@ struct Failed: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(spacing: 14) {
-            Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(Look.red)
+            Pic("exclamationmark.circle").font(.system(size: 30)).foregroundStyle(Look.red)
             Text(text).face(15).multilineTextAlignment(.center).lineSpacing(4).padding(.horizontal, 24)
             if record.isBoard { PillButton(title: "다시 받아쓰기", tone: .main, height: 44, wide: false) { stage.sheet { AgainSheet(record: record) } } }
         }
@@ -278,11 +278,11 @@ struct Markdown: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                 switch r.kind {
-                case 1: Text(r.text).face(24, .bold).lineSpacing(5).padding(.top, r.gap)
-                case 2: Text(r.text).face(20, .bold).padding(.top, r.gap)
-                case 3: Text(r.text).face(17, .semibold).padding(.top, r.gap)
-                case 4: HStack(alignment: .firstTextBaseline, spacing: 8) { Text("•").face(15); Text(r.text).face(15).lineSpacing(4) }.padding(.leading, 12 + CGFloat(r.depth) * 18).padding(.top, r.gap)
-                default: Text(r.text).face(15).lineSpacing(5).padding(.top, r.gap)
+                case 1: Text(r.text).face(28, .bold).padding(.top, r.gap)
+                case 2: Text(r.text).face(24, .bold).padding(.top, r.gap)
+                case 3: Text(r.text).face(20, .bold).padding(.top, r.gap)
+                case 4: HStack(alignment: .firstTextBaseline, spacing: 11) { Text("•").face(15); Text(r.text).face(15) }.padding(.leading, 13 + CGFloat(r.depth) * 18).padding(.top, r.gap)
+                default: Text(r.text).face(15).padding(.top, r.gap)
                 }
             }
         }
@@ -296,7 +296,7 @@ struct Markdown: View {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line == "---" { continue }
             let first = out.isEmpty
-            if line.hasPrefix("### ") { out.append(.init(kind: 3, depth: 0, text: Markdown.inline(line.dropFirst(4)), gap: first ? 0 : 22)) }
+            if line.hasPrefix("### ") { out.append(.init(kind: 3, depth: 0, text: Markdown.inline(line.dropFirst(4)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("## ") { out.append(.init(kind: 2, depth: 0, text: Markdown.inline(line.dropFirst(3)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("# ") { out.append(.init(kind: 1, depth: 0, text: Markdown.inline(line.dropFirst(2)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") { out.append(.init(kind: 4, depth: min(depth, 3), text: Markdown.inline(line.dropFirst(2)), gap: 8)) }
@@ -330,7 +330,7 @@ struct Face: View {
     static let colors: [UInt32] = [0x1F8A70, 0x2F6FDB, 0x8A3FC4, 0x159C9C, 0x4C5BD4, 0xB4552D, 0xA83E6F, 0x6B8E23]
     var body: some View {
         let c = Color(hex: Face.colors[(max(1, spk) - 1) % Face.colors.count])
-        Circle().fill(c.opacity(0.35)).frame(width: size, height: size).overlay(Image(systemName: "person.fill").font(.system(size: size * 0.55)).foregroundStyle(c)).clipShape(.circle)
+        Circle().fill(c.opacity(0.35)).frame(width: size, height: size).overlay(Pic("person.fill").font(.system(size: size * 0.55)).foregroundStyle(c)).clipShape(.circle)
     }
 }
 
@@ -381,10 +381,10 @@ private struct ScriptPane: View {
     private var people: some View {
         Button { stage.sheet { PeopleSheet(record: record) } } label: {
             HStack(spacing: 7) {
-                Image(systemName: "person.2").face(15); Text("참석자 \(record.speakers.count)명").face(14, .medium)
+                Pic("person.2").face(15); Text("참석자 \(record.speakers.count)명").face(14, .medium)
                 Spacer()
                 HStack(spacing: -7) { ForEach(record.speakers.prefix(5), id: \.self) { Face(spk: $0, size: 22) } }
-                Text("더보기").face(13, .regular, Look.sub); Image(systemName: "chevron.right").face(11, .medium, Look.sub)
+                Text("더보기").face(13, .regular, Look.sub); Pic("chevron.right").face(11, .medium, Look.sub)
             }
             .padding(.horizontal, 16).frame(height: 50).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 0.7) }.contentShape(.rect)
         }
@@ -404,7 +404,7 @@ private struct ScriptPane: View {
                         Face(spk: p.spk ?? 1).padding(.trailing, 4)
                         if p.spk != nil { Text(record.name(p.spk)).face(15, .bold) }
                         Text(clock(p.start)).face(13, .regular, Look.sub).monospacedDigit()
-                        if ScriptMark.on(p.start, record) { Image(systemName: "bookmark.fill").face(12, .regular, Look.blueText) }
+                        if ScriptMark.on(p.start, record) { Pic("bookmark.fill").face(12, .regular, Look.blueText) }
                     }
                     Spacer(minLength: 0)
                 }
@@ -445,8 +445,8 @@ private struct ParaMenu: View {
         VStack(spacing: 0) {
             if para.page == nil {
                 SheetRow(icon: "person.crop.circle", title: "참석자 이름 변경") { stage.close { nav.go(.people(record, para.id)) } }
-                SheetRow(icon: "pencil", title: "스크립트 편집") { stage.close { nav.go(.edit(record)) } }
-                SheetRow(icon: "bookmark", title: ScriptMark.on(para.start, record) ? "북마크 지우기" : "북마크 추가") { stage.close { ScriptMark.toggle(para.start, record, library, stage) } }
+                SheetRow(icon: "pencil", title: "스크립트 편집") { stage.close { nav.go(.edit(record, para.id)) } }
+                SheetRow(icon: ScriptMark.on(para.start, record) ? "bookmark" : "bookmark.plus", title: ScriptMark.on(para.start, record) ? "북마크 지우기" : "북마크 추가") { stage.close { ScriptMark.toggle(para.start, record, library, stage) } }
             }
             SheetRow(icon: "doc.on.doc", title: "단락 복사") { UIPasteboard.general.string = para.text; stage.close { stage.say("단락을 복사했어요") } }
             SheetRow(icon: "doc.on.clipboard", title: "스크립트 전체 복사") { UIPasteboard.general.string = record.script; stage.close { stage.say("스크립트를 모두 복사했어요") } }
@@ -497,7 +497,7 @@ private struct PlayBar: View {
             HStack(spacing: 4) {
                 Text(clock(hold ?? player.at) + " / " + clock(player.length)).face(13, .regular, Look.sub).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
                 IconButton("gobackward.5", "5초 앞으로") { player.seek(player.at - 5) }
-                Button { player.toggle() } label: { Image(systemName: player.on ? "pause.fill" : "play.fill").font(.system(size: 18)).foregroundStyle(Look.mainInk).frame(width: 44, height: 44).background(Look.main, in: .circle) }.buttonStyle(Pressed()).accessibilityLabel(player.on ? "일시정지" : "재생")
+                Button { player.toggle() } label: { Pic(player.on ? "pause.fill" : "play.fill").font(.system(size: 18)).foregroundStyle(Look.mainInk).frame(width: 44, height: 44).background(Look.main, in: .circle) }.buttonStyle(Pressed()).accessibilityLabel(player.on ? "일시정지" : "재생")
                 IconButton("goforward.5", "5초 뒤로") { player.seek(player.at + 5) }
                 Button { let all: [Float] = [1, 1.25, 1.5, 2, 0.75]; player.rate = all[((all.firstIndex(of: player.rate) ?? 0) + 1) % all.count] } label: { Text("\(Double(player.rate).formatted())x").face(14, .medium).frame(width: 52, height: 32).hairline(.capsule) }.buttonStyle(Pressed()).accessibilityLabel("재생 속도").frame(maxWidth: .infinity, alignment: .trailing)
             }

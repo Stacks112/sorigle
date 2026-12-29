@@ -102,7 +102,7 @@ struct Home: View {
                     HStack(spacing: 8) {
                         SpaceMark(size: 30)
                         Text(prefs.space).face(20, .bold).lineLimit(1)
-                        Image(systemName: "chevron.down").face(14, .medium)
+                        Pic("chevron.down").face(14, .medium)
                     }
                     .padding(.leading, 8).frame(height: 48).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                 }
@@ -123,7 +123,7 @@ struct Home: View {
                                 }
                                 .buttonStyle(Pressed())
                             }
-                            Button { stage.sheet { HomeSetup() } } label: { Image(systemName: "gearshape").face(18, .regular, Look.sub).frame(width: 44, height: 44).hairline(.circle).contentShape(.circle) }.buttonStyle(Pressed()).accessibilityLabel("홈 사용자 지정").padding(.leading, 8)
+                            Button { stage.sheet { HomeSetup() } } label: { Pic("gearshape").face(18, .regular, Look.sub).frame(width: 44, height: 44).hairline(.circle).contentShape(.circle) }.buttonStyle(Pressed()).accessibilityLabel("홈 사용자 지정").padding(.leading, 8)
                         }
                         .padding(.horizontal, 16)
                     }
@@ -174,7 +174,7 @@ private struct RecentRow: View {
     let record: Record
     var body: some View {
         HStack(spacing: 14) {
-            Image(systemName: record.kindIcon).face(13, .medium).frame(width: 34, height: 34).background(Look.note, in: .circle)
+            Pic(record.kindIcon).face(13, .medium).frame(width: 34, height: 34).background(Look.note, in: .circle)
             VStack(alignment: .leading, spacing: 5) {
                 Text(record.title).face(15, .medium).lineLimit(1)
                 if record.progress != nil { HStack(spacing: 6) { Ring(size: 11); Text(record.stage).face(13, .regular, Look.blueText) } }
@@ -227,7 +227,7 @@ private struct Banners: View {
             HStack {
                 Text(b.title).font(.system(size: 15, weight: .semibold)).lineSpacing(4).multilineTextAlignment(.leading).foregroundStyle(b.dark ? .white : Color(hex: 0x17181A))
                 Spacer()
-                Image(systemName: b.icon).font(.system(size: 36)).symbolRenderingMode(.hierarchical).foregroundStyle(b.dark ? Color(hex: 0x9FB8FF) : Color(hex: 0x3A5A8C)).padding(.trailing, 26)
+                Pic(b.icon).font(.system(size: 36)).symbolRenderingMode(.hierarchical).foregroundStyle(b.dark ? Color(hex: 0x9FB8FF) : Color(hex: 0x3A5A8C)).padding(.trailing, 26)
             }
             .padding(.leading, 20).padding(.top, 8).frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LinearGradient(colors: [Color(hex: b.from), Color(hex: b.to)], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -296,7 +296,7 @@ private struct SpaceSheet: View {
                     SpaceMark(size: 38)
                     VStack(alignment: .leading, spacing: 4) { Text(prefs.space).face(15, .semibold); Text("이 기기에만 저장").face(13, .regular, Look.sub) }
                     Spacer()
-                    Image(systemName: "checkmark").face(16, .medium).padding(.trailing, 4)
+                    Pic("checkmark").face(16, .medium).padding(.trailing, 4)
                 }
                 .padding(.horizontal, 25).frame(height: 66).contentShape(.rect)
             }
@@ -323,7 +323,7 @@ private struct ScheduleSheet: View {
     private func card(_ icon: String, _ tint: UInt32, _ title: String, _ about: String, _ new: Bool, _ go: @escaping () -> Void) -> some View {
         Button { stage.close(then: go) } label: {
             VStack(spacing: 0) {
-                Image(systemName: icon).font(.system(size: 18)).foregroundStyle(Color(hex: tint)).frame(height: 24).padding(.top, 12)
+                Pic(icon).font(.system(size: 18)).foregroundStyle(Color(hex: tint)).frame(height: 24).padding(.top, 12)
                 Text(title).face(13, .medium).frame(height: 20).padding(.top, 7)
                 Text(about).face(11, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(1).padding(.top, 3)
                 Spacer(minLength: 0)

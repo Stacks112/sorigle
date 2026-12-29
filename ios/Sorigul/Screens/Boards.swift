@@ -11,12 +11,12 @@ struct WorkTab: View {
             Text("내 작업").face(24, .bold).padding(.horizontal, 16).frame(height: 56)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    row("doc.text", "PDF 분석") { nav.go(.pdfs) }
-                    row("checkmark.square", "AI 퀴즈") { nav.go(.quizzes) }
-                    row("rectangle.on.rectangle", "AI 슬라이드") { nav.go(.decks) }
-                    row("character.bubble", "AI 문서 번역") { nav.go(.translations) }
+                    row("pdf", "PDF 분석") { nav.go(.pdfs) }
+                    row("quiz", "AI 퀴즈") { nav.go(.quizzes) }
+                    row("slides", "AI 슬라이드") { nav.go(.decks) }
+                    row("trans", "AI 문서 번역") { nav.go(.translations) }
                     Text("받아쓰기").face(12, .regular, Look.sub).frame(height: 16).padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 12)
-                    row("rectangle.lefthalf.inset.filled", "전체 보드") { nav.go(.boards(.all)) }
+                    row("board", "전체 보드") { nav.go(.boards(.all)) }
                     row("star", "중요 보드") { nav.go(.boards(.star)) }
                     HStack(spacing: 0) {
                         row(open ? "chevron.down" : "chevron.right", "폴더", 44) { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }.accessibilityValue(open ? "펼침" : "접힘")
@@ -42,11 +42,11 @@ struct WorkTab: View {
     }
 
     private func small(_ icon: String, _ name: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Image(systemName: icon).face(15, .regular, Look.faint).frame(width: 32, height: 32).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name).padding(.trailing, 16)
+        Button(action: go) { Pic(icon).face(15, .regular, Look.faint).frame(width: 32, height: 32).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(name).padding(.trailing, 16)
     }
     private func row(_ icon: String, _ name: String, _ high: CGFloat = 48, _ go: @escaping () -> Void) -> some View {
         Button(action: go) {
-            HStack(spacing: 12) { Image(systemName: icon).face(icon.hasPrefix("chevron") ? 14 : 18).frame(width: 24); Text(name).face(15, .medium); Spacer() }
+            HStack(spacing: 12) { Pic(icon).face(icon.hasPrefix("chevron") ? 14 : 18).frame(width: 24); Text(name).face(15, .medium); Spacer() }
                 .padding(.horizontal, 20).frame(height: high).contentShape(.rect)
         }
         .buttonStyle(RowPressed())
@@ -73,7 +73,7 @@ struct FolderMenu: View {
     @Environment(Nav.self) private var nav
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) { Image(systemName: "folder.fill").font(.system(size: 12)).frame(width: 16); Text(name.isEmpty ? Library.base : name) }.face(13, .regular, Look.sub).frame(height: 18).padding(.horizontal, 24).padding(.bottom, 12)
+            HStack(spacing: 4) { Pic("folder.fill").font(.system(size: 12)).frame(width: 16); Text(name.isEmpty ? Library.base : name) }.face(13, .regular, Look.sub).frame(height: 18).padding(.horizontal, 24).padding(.bottom, 12)
             SheetRow(icon: "pencil", title: "이름 변경") {
                 stage.close { stage.dialog { NameBox(title: "이름 변경", hint: "폴더 이름", limit: 48, start: name.isEmpty ? Library.base : name) { new in
                     if library.folders.contains(new) { stage.say("같은 이름의 폴더가 이미 있어요") } else { library.renameFolder(name, new); if nav.path.last == .boards(.folder(name)) { nav.replace(.boards(.folder(new))) } }
@@ -212,9 +212,9 @@ struct BoardCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) { Image(systemName: record.kindIcon).font(.system(size: 11)); Text(record.kindName) }.face(12, .regular, Look.sub).frame(height: 18)
+                HStack(spacing: 6) { Pic(record.kindIcon).font(.system(size: 11)); Text(record.kindName) }.face(12, .regular, Look.sub).frame(height: 18)
                 HStack(spacing: 6) {
-                    if record.star { Image(systemName: "star.fill").font(.system(size: 12)).foregroundStyle(Color(hex: 0xF5BE2E)) }
+                    if record.star { Pic("star.fill").font(.system(size: 12)).foregroundStyle(Color(hex: 0xF5BE2E)) }
                     Text(record.title).face(15, .medium).lineLimit(1)
                 }
                 .frame(height: 22).padding(.vertical, 2)
@@ -231,9 +231,9 @@ struct BoardCard: View {
             }
             Spacer(minLength: 8)
             if let pick {
-                Image(systemName: pick ? "checkmark.square.fill" : "square").face(18, .regular, pick ? Look.blue : Look.sub).frame(width: 48, height: 48).padding(.top, 7).accessibilityLabel(pick ? "선택함" : "선택 안 함")
+                Pic(pick ? "checkmark.square.fill" : "square").face(18, .regular, pick ? Look.blue : Look.sub).frame(width: 48, height: 48).padding(.top, 7).accessibilityLabel(pick ? "선택함" : "선택 안 함")
             } else {
-                Button(action: more) { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.sub).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).padding(.trailing, 2).accessibilityLabel("더보기")
+                Button(action: more) { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.sub).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).padding(.trailing, 2).accessibilityLabel("더보기")
             }
         }
         .padding(.leading, 18).padding(.vertical, 16)
@@ -252,7 +252,7 @@ struct BoardMenu: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 4) { Image(systemName: "folder.fill").font(.system(size: 12)).frame(width: 16); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.sub).frame(height: 18)
+                HStack(spacing: 4) { Pic("folder.fill").font(.system(size: 12)).frame(width: 16); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.sub).frame(height: 18)
                 Text(record.title).face(16, .medium).lineLimit(2).frame(minHeight: 24)
                 Text(dayText(record.created)).face(13, .regular, Look.sub).frame(height: 20)
             }
@@ -311,7 +311,7 @@ struct SortButton: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         Button { stage.sheet { SortSheet(sort: $sort, up: $up) } } label: {
-            HStack(spacing: 12) { Text(sort.rawValue); Image(systemName: "chevron.down").font(.system(size: 12)) }.face(14).frame(height: 24).contentShape(.rect)
+            HStack(spacing: 12) { Text(sort.rawValue); Pic("chevron.down").font(.system(size: 12)) }.face(14).frame(height: 24).contentShape(.rect)
         }
         .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 8).accessibilityLabel("정렬").accessibilityValue(sort.rawValue)
     }
@@ -363,7 +363,7 @@ struct MoveSheet: View {
         let now = !picking && records.count == 1 ? records[0].folder : nil
         VStack(alignment: .leading, spacing: 0) {
             if let now { HStack(spacing: 6) {
-                Image(systemName: "folder.fill").font(.system(size: 13)).frame(width: 18)
+                Pic("folder.fill").font(.system(size: 13)).frame(width: 18)
                 Text(now.isEmpty ? Library.base : now)
             }
             .face(13, .regular, Look.sub).frame(height: 18).padding(.leading, 12).padding(.top, 12).padding(.bottom, 12) }
@@ -405,10 +405,10 @@ struct Search: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").face(20, .regular, Look.sub).frame(width: 24)
+                    Pic("magnifyingglass").face(20, .regular, Look.sub).frame(width: 24)
                     TextField("", text: $text, prompt: Text("검색어를 입력해 주세요").foregroundStyle(Look.faint)).face(18).focused($typing).submitLabel(.search).autocorrectionDisabled()
                         .onSubmit { seek(text) }
-                    if !text.isEmpty { Button { text = ""; asked = "" } label: { Image(systemName: "xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
+                    if !text.isEmpty { Button { text = ""; asked = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
                     Button { stage.close() } label: { Text("취소").face(14).frame(width: 56, height: 32).contentShape(.rect) }.buttonStyle(.plain)
                 }
                 .padding(.leading, 20).padding(.trailing, 8).frame(height: 48)
@@ -459,7 +459,7 @@ struct Search: View {
     }
     private var dates: String { let f = DateFormatter(); f.dateFormat = "M.d"; return f.string(from: from!) + (to == nil || to == from ? "" : "–" + f.string(from: to!)) }
     private func chip(_ t: String, _ on: Bool, _ clear: @escaping () -> Void, _ go: @escaping () -> Void) -> some View {
-        Button { typing = false; go() } label: { HStack(spacing: 5) { Text(t).lineLimit(1); Image(systemName: on ? "xmark" : "chevron.down").font(.system(size: 11)).foregroundStyle(Look.ink) }.face(14, .regular, on ? Look.blueText : Look.ink).padding(.horizontal, 12).frame(height: 36).background(on ? Look.mark : .clear, in: .capsule).hairline(.capsule, on ? Look.blue : Look.edge) }.buttonStyle(Pressed())
+        Button { typing = false; go() } label: { HStack(spacing: 5) { Text(t).lineLimit(1); Pic(on ? "xmark" : "chevron.down").font(.system(size: 11)).foregroundStyle(Look.ink) }.face(14, .regular, on ? Look.blueText : Look.ink).padding(.horizontal, 12).frame(height: 36).background(on ? Look.mark : .clear, in: .capsule).hairline(.capsule, on ? Look.blue : Look.edge) }.buttonStyle(Pressed())
             .overlay(alignment: .trailing) { if on { Button(action: clear) { Color.clear.frame(width: 30, height: 36).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("필터 해제") } }
     }
 }
@@ -493,13 +493,13 @@ private struct CheckSheet<T: Hashable>: View {
 struct CheckMark: View {
     let on: Bool
     var body: some View {
-        RoundedRectangle(cornerRadius: 5.5).fill(on ? Look.blueText : .clear).overlay { if on { Image(systemName: "checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Look.page) } else { RoundedRectangle(cornerRadius: 5.5).strokeBorder(Look.faint, lineWidth: 1) } }.frame(width: 20, height: 20)
+        RoundedRectangle(cornerRadius: 5.5).fill(on ? Look.blueText : .clear).overlay { if on { Pic("checkmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(Look.page) } else { RoundedRectangle(cornerRadius: 5.5).strokeBorder(Look.faint, lineWidth: 1) } }.frame(width: 20, height: 20)
     }
 }
 
 struct ResetButton: View {
     let go: () -> Void
-    var body: some View { Button(action: go) { HStack(spacing: 5) { Text("초기화"); Image(systemName: "arrow.trianglehead.2.clockwise").font(.system(size: 12)) }.face(14).padding(.horizontal, 12).frame(height: 30).contentShape(.rect) }.buttonStyle(.plain) }
+    var body: some View { Button(action: go) { HStack(spacing: 5) { Text("초기화"); Pic("arrow.trianglehead.2.clockwise").font(.system(size: 12)) }.face(14).padding(.horizontal, 12).frame(height: 30).contentShape(.rect) }.buttonStyle(.plain) }
 }
 
 private struct DaySheet: View {
@@ -531,7 +531,7 @@ private struct DaySheet: View {
             HStack(spacing: 18) {
                 IconButton("chevron.left", "이전 달", size: 16) { month = cal.date(byAdding: .month, value: -1, to: month)! }
                 Button { let c = cal.dateComponents([.year, .month], from: month); year = c.year!; chosen = c.month!; picking = true } label: {
-                    HStack(spacing: 14) { Text(month.formatted(.verbatim("\(year: .defaultDigits). \(month: .defaultDigits).", timeZone: .current, calendar: cal))).face(24, .bold); Image(systemName: "arrowtriangle.down.fill").face(9) }.frame(minWidth: 134, minHeight: 44).contentShape(.rect)
+                    HStack(spacing: 14) { Text(month.formatted(.verbatim("\(year: .defaultDigits). \(month: .defaultDigits).", timeZone: .current, calendar: cal))).face(24, .bold); Pic("arrowtriangle.down.fill").face(9) }.frame(minWidth: 134, minHeight: 44).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityLabel("월 선택")
                 let last = month >= cal.dateInterval(of: .month, for: today)!.start

@@ -71,7 +71,7 @@ struct Drawing: View {
         case .sources:
             HStack(spacing: 10) {
                 ForEach(Array([("mic.fill", 0x2F9E63), ("doc.fill", 0x4C8BFF), ("play.rectangle.fill", 0xE5484D), ("folder.fill", 0xF5BE2E)].enumerated()), id: \.offset) { i, v in
-                    VStack(spacing: 8) { Image(systemName: v.0).font(.system(size: 22)).foregroundStyle(Color(hex: UInt32(v.1))); bar(30, 5) }.frame(width: 58, height: 74).background(.white, in: .rect(cornerRadius: 12)).shadow(color: .black.opacity(0.07), radius: 5, y: 3).offset(y: i % 2 == 0 ? -8 : 8)
+                    VStack(spacing: 8) { Pic(v.0).font(.system(size: 22)).foregroundStyle(Color(hex: UInt32(v.1))); bar(30, 5) }.frame(width: 58, height: 74).background(.white, in: .rect(cornerRadius: 12)).shadow(color: .black.opacity(0.07), radius: 5, y: 3).offset(y: i % 2 == 0 ? -8 : 8)
                 }
             }
         case .options:
@@ -94,7 +94,7 @@ struct Drawing: View {
             ZStack {
                 card(116, 130) { bar(60, 9, Self.clay); bar(92); bar(80); bar(88); bar(56) }.offset(x: 44, y: -8)
                 card(116, 130) { bar(70, 9, Self.leaf); bar(88); bar(92); bar(64); bar(80) }.offset(x: -44, y: 10)
-                HStack(spacing: 5) { Text("가"); Image(systemName: "arrow.right").font(.system(size: 10, weight: .bold)); Text("A") }.font(.system(size: 13, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 13).frame(height: 30).background(Self.ink, in: .capsule).offset(y: 62)
+                HStack(spacing: 5) { Text("가"); Pic("arrow.right").font(.system(size: 10, weight: .bold)); Text("A") }.font(.system(size: 13, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 13).frame(height: 30).background(Self.ink, in: .capsule).offset(y: 62)
             }
         }
     }

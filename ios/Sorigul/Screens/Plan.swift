@@ -29,7 +29,7 @@ struct Lessons: View {
             }
             if library.lessons.isEmpty {
                 VStack(spacing: 0) {
-                    Image(systemName: "alarm.fill").font(.system(size: 29)).foregroundStyle(Color(hex: 0xE5554C)).frame(height: 36)
+                    Pic("alarm.fill").font(.system(size: 29)).foregroundStyle(Color(hex: 0xE5554C)).frame(height: 36)
                     Text("시간표를 추가해 볼까요?").face(16, .medium).frame(height: 24).padding(.top, 16)
                     Notes(lines: ["수업을 넣으면 같은 이름의 폴더가 생겨요", "수업 시작 1분 전에 녹음 알림을 보내 드려요", "알림을 누르면 수업 이름과 폴더로 바로 녹음해요"], size: 14, fill: Look.well, tint: Look.ink, gap: 7).padding(.top, 16)
                     PillButton(title: "시간표 추가하기", tone: .line, height: 44, wide: false, action: add).padding(.top, 24)
@@ -39,10 +39,10 @@ struct Lessons: View {
                 if quiet {
                     Button { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "bell.slash").face(17).frame(width: 36, height: 36).background(Look.note, in: .circle)
+                            Pic("bell.slash").face(17).frame(width: 36, height: 36).background(Look.note, in: .circle)
                             Text("기기 알림이 꺼져있어요.\n기기에서 알림을 설정해 주세요.").face(13).lineSpacing(4).multilineTextAlignment(.leading)
                             Spacer()
-                            Image(systemName: "chevron.right").face(13, .medium, Look.sub)
+                            Pic("chevron.right").face(13, .medium, Look.sub)
                         }
                         .padding(.leading, 16).padding(.trailing, 22).frame(height: 64).background(Look.well, in: .rect(cornerRadius: 14)).contentShape(.rect)
                     }
@@ -77,7 +77,7 @@ struct Lessons: View {
                                 Button { stage.sheet { LessonMenu(lesson: l) } } label: {
                                     VStack(alignment: .leading, spacing: 2) { Text(l.name).face(11, .medium).lineLimit(2); if !l.room.isEmpty { Text(l.room).face(10, .regular, Look.sub).lineLimit(1) } }
                                         .padding(.horizontal, 5).padding(.top, 5).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).background(paint(l.color))
-                                        .overlay(alignment: .bottomTrailing) { if l.remind { Image(systemName: "alarm").face(9).frame(width: 15, height: 15).background(Look.page, in: .circle).padding(4) } }
+                                        .overlay(alignment: .bottomTrailing) { if l.remind { Pic("alarm").face(9).frame(width: 15, height: 15).background(Look.page, in: .circle).padding(4) } }
                                         .contentShape(.rect)
                                 }
                                 .buttonStyle(Pressed()).accessibilityLabel(l.name).frame(height: max(20, CGFloat(s.end - s.start) / 60 * high)).offset(y: CGFloat(s.start - from * 60) / 60 * high)
@@ -240,15 +240,15 @@ struct NewLesson: View {
                 VStack(spacing: 0) {
                     line(56, 0) { Button { naming = false; stage.sheet { ColorSheet(color: $l.color) } } label: { Circle().fill(paint(l.color)).frame(width: 20, height: 20).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityLabel("수업 색상") } content: {
                         TextField("", text: $l.name, prompt: Text("수업 이름을 입력해 주세요").foregroundStyle(Look.faint)).face(16).focused($naming)
-                        if naming, !l.name.isEmpty { Button { l.name = "" } label: { Image(systemName: "xmark.circle.fill").face(16, .regular, Look.faint) }.buttonStyle(.plain).padding(.trailing, 4).accessibilityLabel("텍스트 지우기") }
+                        if naming, !l.name.isEmpty { Button { l.name = "" } label: { Pic("xmark.circle.fill").face(16, .regular, Look.faint) }.buttonStyle(.plain).padding(.trailing, 4).accessibilityLabel("텍스트 지우기") }
                     }
                     line { mark("alarm") } content: { Text("수업 1분 전 알림").face(16); Spacer(); Switch("수업 1분 전 알림", on: $l.remind, tint: Look.blue).padding(.trailing, -2) }
                     ForEach(l.slots.indices, id: \.self) { i in
                         line {
-                            if l.slots.count > 1 { Button { l.slots.remove(at: i) } label: { Image(systemName: "minus.circle.fill").font(.system(size: 19)).symbolRenderingMode(.palette).foregroundStyle(Look.page, Look.red).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("삭제") }
+                            if l.slots.count > 1 { Button { l.slots.remove(at: i) } label: { Pic("minus.circle.fill").font(.system(size: 19)).symbolRenderingMode(.palette).foregroundStyle(Look.page, Look.red).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("삭제") }
                             else { mark("calendar") }
                         } content: {
-                            Button { naming = false; stage.sheet(grip: false) { DayWheel(day: $l.slots[i].day) } } label: { HStack(spacing: 10) { Text(days[l.slots[i].day] + "요일").face(16); Image(systemName: "chevron.down").face(12, .regular, Look.sub) }.frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("요일").accessibilityValue(days[l.slots[i].day] + "요일")
+                            Button { naming = false; stage.sheet(grip: false) { DayWheel(day: $l.slots[i].day) } } label: { HStack(spacing: 10) { Text(days[l.slots[i].day] + "요일").face(16); Pic("chevron.down").face(12, .regular, Look.sub) }.frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("요일").accessibilityValue(days[l.slots[i].day] + "요일")
                             Spacer()
                             time(i, true); Text("–").face(13, .regular, Look.faint).padding(.horizontal, 2); time(i, false)
                         }
@@ -269,7 +269,7 @@ struct NewLesson: View {
         }
         .background(Look.page.ignoresSafeArea()).onAppear { if let old { l = old } else if l.color == 0 { l.color = 9 } }
     }
-    @ViewBuilder private func mark(_ n: String) -> some View { if n.isEmpty { Color.clear.frame(width: 48, height: 48) } else { Image(systemName: n).face(18).frame(width: 48, height: 48) } }
+    @ViewBuilder private func mark(_ n: String) -> some View { if n.isEmpty { Color.clear.frame(width: 48, height: 48) } else { Pic(n).face(18).frame(width: 48, height: 48) } }
     /// 칸 높이 48, 아래 선. 칸과 칸 사이는 12
     private func line(_ x: CGFloat = 64, _ top: CGFloat = 12, @ViewBuilder icon: () -> some View, @ViewBuilder content: () -> some View) -> some View {
         HStack(spacing: 0) { icon(); HStack(spacing: 8) { content() }.frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }.padding(.leading, x - 56) }.padding(.leading, 8).padding(.trailing, 16).padding(.top, top)
@@ -336,7 +336,7 @@ private struct ColorSheet: View {
         VStack(spacing: 0) {
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(44), spacing: 2), count: 7), spacing: 2) {
                 ForEach(colors.indices, id: \.self) { i in
-                    Button { mine = i } label: { Circle().fill(paint(i)).frame(width: 30, height: 30).overlay { if mine == i { Image(systemName: "checkmark").face(12, .medium) } }.frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityLabel("색상 \(i + 1)").accessibilityAddTraits(mine == i ? .isSelected : [])
+                    Button { mine = i } label: { Circle().fill(paint(i)).frame(width: 30, height: 30).overlay { if mine == i { Pic("checkmark").face(12, .medium) } }.frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityLabel("색상 \(i + 1)").accessibilityAddTraits(mine == i ? .isSelected : [])
                 }
             }
             PillButton(title: "확인") { color = mine; stage.close() }.padding(.top, 24)

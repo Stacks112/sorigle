@@ -31,7 +31,7 @@ struct MemoPad: View {
     }
     private var bar: some View { Rectangle().fill(Look.line).frame(width: 1, height: 16).padding(.horizontal, 6) }
     private func tool(_ icon: String, _ name: String, _ on: Bool, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Image(systemName: icon).face(15, .regular, on ? Look.ink : Look.faint).frame(width: 24, height: 24).contentShape(.rect) }.buttonStyle(.plain).disabled(!on).accessibilityLabel(name)
+        Button(action: go) { Pic(icon).face(15, .regular, on ? Look.ink : Look.faint).frame(width: 24, height: 24).contentShape(.rect) }.buttonStyle(.plain).disabled(!on).accessibilityLabel(name)
     }
 }
 

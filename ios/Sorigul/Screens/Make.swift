@@ -29,8 +29,8 @@ struct NewVideo: View {
                 HStack(spacing: 8) {
                     TextField("", text: $link, prompt: Text("YouTube 링크를 붙여 넣어 주세요").foregroundStyle(Look.faint)).face(15).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().focused($typing).submitLabel(.go).onSubmit(look)
                         .onChange(of: link) { name = nil }
-                    if !link.isEmpty { Button { link = "" } label: { Image(systemName: "xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
-                    Button(action: look) { Group { if checking { Ring() } else { Image(systemName: "arrow.right").face(15, .semibold, id == nil ? Look.faint : Look.mainInk) } }.frame(width: 32, height: 32).background(id == nil ? Look.off : Look.main, in: .circle) }.buttonStyle(Pressed()).disabled(id == nil).accessibilityLabel("확인")
+                    if !link.isEmpty { Button { link = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
+                    Button(action: look) { Group { if checking { Ring() } else { Pic("arrow.right").face(15, .semibold, id == nil ? Look.faint : Look.mainInk) } }.frame(width: 32, height: 32).background(id == nil ? Look.off : Look.main, in: .circle) }.buttonStyle(Pressed()).disabled(id == nil).accessibilityLabel("확인")
                 }
                 .padding(.leading, 16).padding(.trailing, 8).frame(height: 48).background(Look.well, in: .rect(cornerRadius: 12)).padding(16)
                 if let name, let id {
@@ -125,7 +125,7 @@ struct PickRow: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) { Text(title).face(16); Spacer(); Text(value).face(14, .regular, Look.sub).lineLimit(1); Image(systemName: "chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect)
+            HStack(spacing: 4) { Text(title).face(16); Spacer(); Text(value).face(14, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect)
         }
         .buttonStyle(RowPressed(inset: 4)).accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value).accessibilityAddTraits(.isButton)
     }
@@ -249,7 +249,7 @@ struct NewTrans: View {
                     Text("번역 언어 설정").face(14).frame(height: 22)
                     HStack(spacing: 12) {
                         pill("원본 언어", $from)
-                        Image(systemName: "arrow.right").face(16).frame(width: 20)
+                        Pic("arrow.right").face(16).frame(width: 20)
                         pill("번역 언어", $to)
                     }
                 }
@@ -327,7 +327,7 @@ private struct ItemRow: View {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 4) { Text(record.title).face(14, .medium).lineLimit(1).frame(height: 20); state }.padding(.leading, 16)
                     Spacer(minLength: 0)
-                    Button { menu() } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.sub).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 2)
+                    Button { menu() } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.faint).frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 12)
                 }
                 .frame(height: 66).hairline(.rect(cornerRadius: 16)).contentShape(.rect).padding(.horizontal, 18)
             }
@@ -350,12 +350,12 @@ private struct HoldTip: View {
             Color.white.frame(height: 72).overlay {
                 VStack(alignment: .leading, spacing: 8) { Capsule().fill(Color(hex: 0xDDE1E8)).frame(width: 150, height: 12); Capsule().fill(Color(hex: 0xEDEFF3)).frame(width: 96, height: 9) }
                     .padding(.horizontal, 14).frame(width: 190, height: 52, alignment: .leading).background(Color(hex: 0xF7F8FA), in: .rect(cornerRadius: 10))
-                    .overlay(alignment: .trailing) { ZStack { Circle().fill(Color(hex: 0x2F9E63).opacity(0.22)).frame(width: 34); Circle().strokeBorder(Color(hex: 0x2F9E63), lineWidth: 2).frame(width: 22); Image(systemName: "hand.point.up.left.fill").font(.system(size: 22)).foregroundStyle(Color(hex: 0xE8A97C)).offset(x: 12, y: 13) }.offset(x: 4) }
+                    .overlay(alignment: .trailing) { ZStack { Circle().fill(Color(hex: 0x2F9E63).opacity(0.22)).frame(width: 34); Circle().strokeBorder(Color(hex: 0x2F9E63), lineWidth: 2).frame(width: 22); Pic("hand.point.up.left.fill").font(.system(size: 22)).foregroundStyle(Color(hex: 0xE8A97C)).offset(x: 12, y: 13) }.offset(x: 4) }
             }
             .clipShape(.rect(cornerRadius: 12)).padding(.top, 12).accessibilityHidden(true)
             PillButton(title: "확인", height: 44, action: done).padding(.top, 20)
         }
-        .padding(.horizontal, 20).padding(.vertical, 16).background(Look.well, in: .rect(cornerRadius: 16)).padding(.horizontal, 16)
+        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 20).background(Look.well, in: .rect(cornerRadius: 16)).padding(.horizontal, 16)
     }
 }
 

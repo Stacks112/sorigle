@@ -1,9 +1,9 @@
 import SwiftUI
 
 enum Route: Hashable {
-    case boards(BoardList), record(Record), recordMore(Record), download(Record), forms(Record), people(Record, Int), edit(Record)
+    case boards(BoardList), record(Record), recordMore(Record), download(Record), forms(Record), people(Record, Int), edit(Record, Int)
     case pdfs, quizzes, decks, translations, deck(Record), quiz(Record), play(Record, String), pickBoards(Basket, Bool), sources(Basket), translation(Record)
-    case youtube, newDeck, newQuiz, newTranslation, room(String, String?)
+    case youtube, newDeck, newQuiz, newTranslation, room(String, String?), rooms(String)
     case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, privacy, network, storage, ai, space, about, terms, guide, spread
     var hidesBar: Bool {
         switch self { case .boards, .pdfs, .quizzes, .decks, .translations: false; default: true }
@@ -38,6 +38,8 @@ enum BoardList: Hashable {
     }
     func back() { _ = paths[tab]?.popLast() }
     func replace(_ r: Route) { if paths[tab]?.isEmpty == false { paths[tab]![paths[tab]!.count - 1] = r } else { go(r) } }
+    /// 위에 쌓인 화면 몇 장을 걷고 새 화면을 연다.
+    func swap(_ n: Int, _ r: Route) { var p = paths[tab] ?? []; p.removeLast(min(n, p.count)); p.append(r); paths[tab] = p }
     func home() { paths[tab] = [] }
 
     @ObservationIgnored private var stopping: Task<Void, Never>?
@@ -99,7 +101,7 @@ private struct Page: View {
         case .download(let r): Download(records: [r])
         case .forms(let r): FormPicker(record: r)
         case .people(let r, let p): Rename(record: r, para: p)
-        case .edit(let r): EditScript(record: r)
+        case .edit(let r, let n): EditScript(record: r, start: n)
         case .pdfs: PDFList()
         case .quizzes: QuizList()
         case .decks: DeckList()
@@ -114,7 +116,8 @@ private struct Page: View {
         case .newDeck: NewDeck()
         case .newQuiz: NewQuiz()
         case .newTranslation: NewTrans()
-        case .room(let m, let id): Room(model: m, chat: id)
+        case .room(let m, let id): Room(model: m, chat: id).id(id ?? m)
+        case .rooms(let id): Rooms(now: id)
         case .notices: Notices()
         case .noticeSetup: NoticeSetup()
         case .features: Features()
@@ -159,7 +162,7 @@ private struct Bar: View {
                 if tab == nav.tab { nav.home() } else { nav.tab = tab }
             }
             Button { stage.sheet { NewSheet() } } label: {
-                Image(systemName: "plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 43, height: 43).background(Look.blue, in: .circle)
+                Pic("plus").font(.system(size: 20, weight: .medium)).foregroundStyle(.white).frame(width: 43, height: 43).background(Look.blue, in: .circle)
                     .padding(2.5).background(Look.page, in: .circle)
             }
             .buttonStyle(Pressed()).accessibilityLabel("새로 만들기").padding(.top, 7)
@@ -246,15 +249,15 @@ struct ToolMark: View {
         switch tool {
         case "record": sign("mic.fill", Color(hex: 0x3F7BFF))
         case "file": sign("folder.fill", Color(hex: 0xF5BE2E))
-        case "youtube": box(Color(hex: 0xE8423F), wide: true) { Image(systemName: "play.fill").font(.system(size: size * 0.36)).foregroundStyle(.white) }
+        case "youtube": box(Color(hex: 0xE8423F), wide: true) { Pic("play.fill").font(.system(size: size * 0.36)).foregroundStyle(.white) }
         case "pdf": box(Color(hex: 0x12A150)) { Text("PDF").font(.system(size: size * 0.3, weight: .heavy)).foregroundStyle(.white) }
-        case "slides": box(Color(hex: 0xEE6B2F)) { Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }
+        case "slides": box(Color(hex: 0xEE6B2F)) { Pic("rectangle.on.rectangle.angled").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }
         case "quiz": box(Color(hex: 0x6D5DF6)) { Text("Q").font(.system(size: size * 0.58, weight: .heavy)).foregroundStyle(.white) }
-        case "trans": box(Color(hex: 0x4B83F0)) { Image(systemName: "character.bubble.fill").font(.system(size: size * 0.52)).foregroundStyle(.white) }
+        case "trans": box(Color(hex: 0x4B83F0)) { Pic("character.bubble.fill").font(.system(size: size * 0.52)).foregroundStyle(.white) }
         default: box(Color(hex: 0x1F6BFF)) { Text("AI").font(.system(size: size * 0.48, weight: .heavy)).foregroundStyle(.white) }
         }
     }
-    private func sign(_ n: String, _ c: Color) -> some View { Image(systemName: n).font(.system(size: size * 0.85)).foregroundStyle(c).frame(width: size * 1.15, height: size) }
+    private func sign(_ n: String, _ c: Color) -> some View { Pic(n).font(.system(size: size * 0.85)).foregroundStyle(c).frame(width: size * 1.15, height: size) }
     private func box(_ c: Color, wide: Bool = false, @ViewBuilder _ v: () -> some View) -> some View {
         RoundedRectangle(cornerRadius: size * 0.24).fill(c).frame(width: size * (wide ? 1.15 : 0.95), height: size * (wide ? 0.8 : 0.95)).overlay(content: v).frame(height: size)
     }

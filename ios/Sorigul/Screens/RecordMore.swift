@@ -13,7 +13,7 @@ struct RecordMore: View {
             Header("더보기")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 6) { Image(systemName: "folder.fill").font(.system(size: 13)).frame(width: 18); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.sub).frame(height: 18)
+                    HStack(spacing: 6) { Pic("folder.fill").font(.system(size: 13)).frame(width: 18); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.sub).frame(height: 18)
                     Text(record.title).face(18, .semibold).padding(.top, 9)
                     Text(dayText(record.created)).face(13, .regular, Look.sub).padding(.top, 7)
                 }
@@ -29,7 +29,7 @@ struct RecordMore: View {
                 .padding(.vertical, 8)
                 if record.isBoard {
                     HStack(spacing: 6) {
-                        Image(systemName: "info.circle.fill").face(16, .regular, Look.blueText).frame(width: 18)
+                        Pic("info.circle.fill").face(16, .regular, Look.blueText).frame(width: 18)
                         Text("다른 언어로 받아쓰기 할까요?").face(14)
                         Spacer()
                         PillButton(title: "다시 받아쓰기", tone: .line, height: 32, wide: false) { stage.sheet { AgainSheet(record: record) } }
@@ -41,7 +41,7 @@ struct RecordMore: View {
         .background(Look.page.ignoresSafeArea())
     }
     private func row(_ icon: String, _ title: String, _ tint: Color = Look.ink, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 10) { Image(systemName: icon).face(18, .regular, tint).frame(width: 24); Text(title).face(15, .regular, tint); Spacer() }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 10) { Pic(icon).face(18, .regular, tint).frame(width: 24); Text(title).face(15, .regular, tint); Spacer() }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 
@@ -86,7 +86,7 @@ struct SetupRows: View {
         }
     }
     private func row(_ t: String, _ v: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 6) { Text(t).face(16); Spacer(); Text(v).face(15, .regular, Look.sub).lineLimit(1); Image(systemName: "chevron.right").face(13, .medium, Look.sub).frame(width: 24) }.padding(.horizontal, side).frame(height: height).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 6) { Text(t).face(16); Spacer(); Text(v).face(15, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(13, .medium, Look.sub).frame(width: 24) }.padding(.horizontal, side).frame(height: height).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 
@@ -178,7 +178,7 @@ private struct ExportRows: View {
         VStack(alignment: .leading, spacing: 0) {
             Text("파일 형식").face(14, .regular, Look.sub).frame(height: 20).padding(.horizontal, sheet ? 16 : 18).padding(.bottom, 8)
             Button { stage.sheet { PickSheet(title: "파일 형식", items: Export.types.map { ($0, Export.name($0)) }, now: type) { type = $0 } } } label: {
-                HStack { Text(Export.name(type)).face(15); Spacer(); Image(systemName: "chevron.down").face(13, .medium, Look.sub) }.padding(.horizontal, sheet ? 20 : 16).frame(height: 56).background(Look.well, in: .rect(cornerRadius: 16))
+                HStack { Text(Export.name(type)).face(15); Spacer(); Pic("chevron.down").face(13, .medium, Look.sub) }.padding(.horizontal, sheet ? 20 : 16).frame(height: 56).background(Look.well, in: .rect(cornerRadius: 16))
             }
             .buttonStyle(Pressed()).padding(.horizontal, 16)
             Divide(side: 16).padding(.vertical, sheet ? 20 : 16)
@@ -268,44 +268,69 @@ struct Rename: View {
     @Environment(Nav.self) private var nav
     @Environment(Library.self) private var library
     @Environment(Stage.self) private var stage
-    @State private var all = true
+    @State private var all = false
     @State private var text = ""
+    @FocusState private var typing: Bool
+
     var body: some View {
-        let p = record.paragraphs.first { $0.id == para }
-        let spk = p?.spk ?? 1
         VStack(spacing: 0) {
-            Header(title: "참석자 이름 변경") { IconButton("pencil", "참석자 관리") { nav.go(.persons) } }
+            Header(title: "", closeMark: true) { IconButton("pencil", "참석자 관리") { nav.go(.persons) } }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 10) { Face(spk: spk, size: 32); VStack(alignment: .leading, spacing: 3) { Text(record.name(spk)).face(16, .semibold); Text(p?.text ?? "").face(13, .regular, Look.sub).lineLimit(1) } }.padding(16)
-                    HStack(spacing: 0) {
-                        ForEach([true, false], id: \.self) { v in
-                            Button { all = v } label: { Text(v ? "전체 구간" : "이 구간만").face(14, all == v ? .semibold : .regular, all == v ? Look.ink : Look.sub).frame(maxWidth: .infinity).frame(height: 40).background(all == v ? Look.note : .clear, in: .rect(cornerRadius: 10)) }.buttonStyle(.plain)
-                        }
-                    }
-                    .padding(4).background(Look.well, in: .rect(cornerRadius: 14)).padding(.horizontal, 16)
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").face(16, .regular, Look.sub)
-                        TextField("", text: $text, prompt: Text("이름을 찾거나 새로 적어 주세요").foregroundStyle(Look.faint)).face(15).submitLabel(.done).onSubmit { use(text, spk) }
-                        if !clean.isEmpty { Button("추가") { use(text, spk) }.font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.blueText) }
-                    }
-                    .padding(.horizontal, 16).frame(height: 48).background(Look.well, in: .rect(cornerRadius: 12)).padding(16)
                     ForEach(names, id: \.self) { n in
-                        SheetRow(icon: "person", title: n, mark: n == record.name(spk) ? "checkmark" : nil) { use(n, spk) }
+                        Button { use(n) } label: {
+                            HStack(spacing: 8) {
+                                Text(String(n.prefix(1))).face(12, .regular, Look.sub).frame(width: 24, height: 24).background(Look.edge, in: .circle)
+                                Text(n).face(15).lineLimit(1)
+                                if library.people.contains(where: { $0.me && $0.name == n }) { Text("나").face(10, .regular, Look.sub).frame(width: 24, height: 22).background(Look.well, in: .capsule) }
+                                Spacer(minLength: 0)
+                                if n == record.name(spk) { Pic("checkmark").face(15, .medium, Look.blueText) }
+                            }
+                            .padding(.horizontal, 24).frame(height: 48).contentShape(.rect)
+                        }
+                        .buttonStyle(RowPressed())
                     }
-                    if record.names[String(spk)] != nil { SheetRow(icon: "arrow.uturn.backward", title: "‘참석자 \(spk)’(으)로 되돌리기", tint: Look.sub) { library.rename(spk, "", in: record); nav.back() } }
+                    if names.isEmpty { Text(clean.isEmpty ? "아래 칸에 이름을 적어 넣어 주세요" : "'\(clean)'에 대한 검색 결과가 없어요").face(16, .regular, Look.faint).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 4) }
+                    if clean.isEmpty, record.names[String(spk)] != nil { SheetRow(icon: "arrow.uturn.backward", title: "‘참석자 \(spk)’(으)로 되돌리기", tint: Look.sub) { library.rename(spk, "", in: record); nav.back() } }
                 }
+                .padding(.top, 10)
             }
+            .scrollBounceBehavior(.basedOnSize).scrollDismissesKeyboard(.interactively)
+            Divide(side: 0)
+            HStack(spacing: 0) { choice(false, "이 구간만"); choice(true, "전체 구간") }.padding(.horizontal, 12).frame(height: 56)
+            HStack(spacing: 8) {
+                Pic("magnifyingglass").face(14, .regular, Look.faint).frame(width: 20)
+                TextField("", text: $text, prompt: Text("참석자를 검색 또는 새로 추가").foregroundStyle(Look.faint)).face(15).focused($typing).submitLabel(.done).onSubmit { use(text) }
+                if !text.isEmpty { Button { text = "" } label: { Pic("xmark.circle.fill").face(15, .regular, Look.faint).frame(width: 28, height: 32).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("입력 내용 지우기") }
+                Button { use(text) } label: { Text("추가").face(14, .medium, clean.isEmpty ? Look.faint : Look.mainInk).frame(width: 57, height: 32).background(clean.isEmpty ? Look.off : Look.main, in: .capsule) }.buttonStyle(Pressed()).disabled(clean.isEmpty)
+            }
+            .padding(.horizontal, 16).frame(height: 56)
         }
         .background(Look.page.ignoresSafeArea())
     }
+
+    private func choice(_ v: Bool, _ name: String) -> some View {
+        Button { all = v } label: {
+            HStack(spacing: 14) {
+                Circle().strokeBorder(all == v ? Look.blue : Look.edge, lineWidth: all == v ? 6 : 1.4).frame(width: 20, height: 20)
+                Text(name).face(15)
+                Spacer(minLength: 0)
+            }
+            .padding(.leading, 18).frame(maxWidth: .infinity).frame(height: 48).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(all == v ? .isSelected : [])
+    }
+
+    private var spk: Int { record.paragraphs.first { $0.id == para }?.spk ?? 1 }
     private var clean: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// 넣어 둔 참석자(나부터)와 이 기록에서 이미 쓴 이름
     private var names: [String] {
         var seen = Set<String>()
-        return (record.speakers.map { record.name($0) } + library.people.map(\.name)).filter { seen.insert($0).inserted && (clean.isEmpty || $0.localizedCaseInsensitiveContains(clean)) }
+        let mine = library.people.sorted { ($0.me ? 0 : 1, $0.name) < ($1.me ? 0 : 1, $1.name) }.map(\.name)
+        return (mine + record.speakers.compactMap { record.names[String($0)] }).filter { !$0.isEmpty && seen.insert($0).inserted && (clean.isEmpty || $0.localizedCaseInsensitiveContains(clean)) }
     }
-    private func use(_ raw: String, _ spk: Int) {
-        let name = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
+    private func use(_ raw: String) {
+        let name = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)), spk = spk
         guard !name.isEmpty else { return }
         if all {
             record.names[String(spk)] = name
@@ -318,52 +343,73 @@ struct Rename: View {
             record.segments = segs
             if record.name(to) != name { record.names[String(to)] = name }
         }
+        if !library.people.contains(where: { $0.name == name }), !record.speakers.contains(where: { name == "참석자 \($0)" }) { var p = Person(); p.name = name; library.people.append(p) }
         library.save(record)
-        stage.say("이름을 바꿨어요"); nav.back()
+        typing = false; stage.say("이름을 바꿨어요"); nav.back()
     }
 }
 
 struct EditScript: View {
     let record: Record
+    var start: Int?
     @Environment(Nav.self) private var nav
     @Environment(Library.self) private var library
     @Environment(Stage.self) private var stage
     @State private var texts: [Int: String] = [:]
     @State private var old: [Int: String] = [:]
+    @State private var past: [[Int: String]] = []
+    @State private var next: [[Int: String]] = []
+    @State private var last = Date.distantPast
     @FocusState private var at: Int?
-    @Environment(\.undoManager) private var undo
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                IconButton("xmark", "닫기") { if changed { stage.dialog { AskBox(title: "저장하지 않고 나갈까요?", message: "고친 내용이 사라져요.", no: "이어서 편집", yes: "나가기", tone: .red) { nav.back() } } } else { nav.back() } }
+                IconButton("xmark", "닫기") { at = nil; if changed { stage.dialog { AskBox(title: "저장하지 않고 나갈까요?", message: "고친 내용이 사라져요.", no: "이어서 편집", yes: "나가기", tone: .red) { nav.back() } } } else { nav.back() } }
                 Spacer()
-                Button("저장") { save() }.font(.system(size: 16, weight: .medium)).foregroundStyle(changed ? Look.blueText : Look.faint).disabled(!changed).padding(.trailing, 16)
+                Button("저장") { save() }.font(.system(size: 15)).foregroundStyle(changed ? Look.blueText : Look.faint).disabled(!changed).padding(.trailing, 24)
             }
             .padding(.leading, 4).frame(height: 56)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(record.paragraphs) { p in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 8) { Face(spk: p.spk ?? 1); if p.spk != nil { Text(record.name(p.spk)).face(15, .bold) }; Text(clock(p.start)).face(13, .regular, Look.sub) }.frame(height: 26)
-                            TextField("", text: Binding { texts[p.id] ?? p.text } set: { texts[p.id] = $0 }, axis: .vertical).face(15).lineSpacing(3.5).focused($at, equals: p.id).padding(.leading, 32)
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(record.paragraphs) { p in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 0) { Face(spk: p.spk ?? 1).padding(.trailing, 12); if p.spk != nil { Text(record.name(p.spk)).face(15, .bold).padding(.trailing, 8) }; Text(clock(p.start)).face(13, .regular, Look.sub) }.frame(height: 24)
+                                TextField("", text: Binding { texts[p.id] ?? p.text } set: { put(p.id, $0, p.text) }, axis: .vertical).face(15).lineSpacing(1.5).focused($at, equals: p.id).submitLabel(.done).padding(.leading, 36)
+                            }
+                            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).background(at == p.id ? Look.write : .clear).contentShape(.rect).onTapGesture { at = p.id }.id(p.id)
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 8).background(at == p.id ? Look.mark : .clear).contentShape(.rect).onTapGesture { at = p.id }
                     }
+                    .padding(.bottom, 80)
                 }
-                .padding(.bottom, 80)
+                .onAppear {
+                    old = Dictionary(uniqueKeysWithValues: record.paragraphs.map { ($0.id, $0.text) })
+                    if let start { Task { try? await Task.sleep(for: .milliseconds(350)); scroll.scrollTo(start, anchor: .top); at = start } }
+                }
+            }
+            if at != nil {
+                Divide(side: 0)
+                HStack(spacing: 0) {
+                    tool("arrow.counterclockwise", "되돌리기", !past.isEmpty) { next.append(texts); texts = past.removeLast(); last = .distantPast }
+                    tool("arrow.clockwise", "다시", !next.isEmpty) { past.append(texts); texts = next.removeLast(); last = .distantPast }
+                    Spacer()
+                    tool("keyboard.chevron.compact.down", "자판 닫기", true) { at = nil }
+                }
+                .padding(.horizontal, 10).frame(height: 52)
             }
         }
         .background(Look.page.ignoresSafeArea())
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Button("되돌리기", systemImage: "arrow.uturn.backward") { undo?.undo() }
-                Button("다시", systemImage: "arrow.uturn.forward") { undo?.redo() }
-                Spacer()
-                Button("자판 닫기", systemImage: "keyboard.chevron.compact.down") { at = nil }
-            }
-        }
-        .onAppear { old = Dictionary(uniqueKeysWithValues: record.paragraphs.map { ($0.id, $0.text) }) }
+    }
+    private func tool(_ icon: String, _ name: String, _ on: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Pic(icon).face(16, .regular, on ? Look.ink : Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).disabled(!on).accessibilityLabel(name)
+    }
+    /// 잇달아 적는 동안은 한 번으로 묶어 되돌린다.
+    private func put(_ id: Int, _ new: String, _ was: String) {
+        if new.contains("\n"), !(texts[id] ?? was).contains("\n") { at = nil; return }      // 자판의 완료
+        guard new != (texts[id] ?? was) else { return }
+        if Date.now.timeIntervalSince(last) > 0.8 { past.append(texts); if past.count > 100 { past.removeFirst() } }
+        last = .now; next = []; texts[id] = new
     }
     private var changed: Bool { texts.contains { $0.value != old[$0.key] } }
 
@@ -463,16 +509,16 @@ struct FormPicker: View {
     private func card(_ f: Form, _ icon: String) -> some View {
         Button { picked = f } label: {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: icon).face(16, .regular, Look.ink).frame(width: 24, height: 22)
+                Pic(icon).face(16, .regular, Look.ink).frame(width: 24, height: 22)
                 VStack(alignment: .leading, spacing: 0) { Text(f.name).face(14, .semibold).frame(minHeight: 22); Text(f.about).face(12, .regular, Look.faint).multilineTextAlignment(.leading).frame(minHeight: 18) }
                 Spacer(minLength: 0)
-                if f.group == Self.mine { Button { menu(f) } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.sub).frame(width: 32, height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기") }
+                if f.group == Self.mine { Button { menu(f) } label: { Pic("ellipsis").rotationEffect(.degrees(90)).face(15, .regular, Look.sub).frame(width: 32, height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기") }
             }
             .padding(14).frame(minHeight: 68).hairline(.rect(cornerRadius: 12), picked == f ? Look.blue : Look.edge, picked == f ? 2 : 1).contentShape(.rect)
         }
         .buttonStyle(Pressed()).accessibilityAddTraits(picked == f ? .isSelected : [])
     }
-    static let icons = ["": "wand.and.stars", "simple": "list.bullet.rectangle", "phone": "phone", "minutes": "person.2.wave.2", "board": "building.columns", "townhall": "person.3", "weekly": "calendar", "one_on_one": "person.2", "brainstorm": "lightbulb", "project": "flag", "kickoff": "paperplane", "standup": "timer", "retro": "arrow.counterclockwise", "class": "graduationcap", "cornell": "note.text", "exam": "checklist", "seminar": "chart.bar.doc.horizontal", "training": "book", "sermon": "book.closed", "talk": "mic", "interview": "person.text.rectangle", "user": "bubble.left.and.text.bubble.right", "call": "headphones", "advice": "scalemass", "mind": "heart", "student": "backpack", "clinic": "stethoscope", "invest": "banknote", "earnings": "chart.line.uptrend.xyaxis", "video": "play.rectangle", "client": "briefcase", "discover": "magnifyingglass", "deal": "signature"]
+    static let icons = ["": "template", "simple": "list.bullet.rectangle", "phone": "phone", "minutes": "person.2.wave.2", "board": "building.columns", "townhall": "person.3", "weekly": "calendar", "one_on_one": "person.2", "brainstorm": "lightbulb", "project": "flag", "kickoff": "paperplane", "standup": "timer", "retro": "arrow.counterclockwise", "class": "graduationcap", "cornell": "note.text", "exam": "checklist", "seminar": "chart.bar.doc.horizontal", "training": "book", "sermon": "book.closed", "talk": "mic", "interview": "person.text.rectangle", "user": "bubble.left.and.text.bubble.right", "call": "headphones", "advice": "scalemass", "mind": "heart", "student": "backpack", "clinic": "stethoscope", "invest": "banknote", "earnings": "chart.line.uptrend.xyaxis", "video": "play.rectangle", "client": "briefcase", "discover": "magnifyingglass", "deal": "signature"]
 
     private func hold() { held = true; Task { try? await Task.sleep(for: .milliseconds(450)); held = false } }
     private func follow() {
@@ -493,7 +539,7 @@ struct FormPicker: View {
         stage.sheet(tall: true) { FormEditor(form: f) { new in if let i = prefs.forms.firstIndex(where: { $0.id == new.id }) { prefs.forms[i] = new } else { prefs.forms.append(new) }; picked = new } }
     }
     private func row(_ t: String, _ v: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 6) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub); Image(systemName: "chevron.right").face(13, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 6) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub); Pic("chevron.right").face(13, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 
@@ -556,7 +602,7 @@ struct RefSheet: View {
             VStack(spacing: 0) {
                 if refs.isEmpty { Text("넣은 파일이 없어요").face(14, .regular, Look.faint).frame(height: 64) }
                 ForEach(refs.indices, id: \.self) { i in
-                    HStack(spacing: 8) { Image(systemName: "doc.text").face(16, .regular, Look.sub); Text(refs[i].str("name")).face(14).lineLimit(1); Spacer(); IconButton("xmark", "빼기", size: 13, color: Look.sub) { refs.remove(at: i); keep() } }.padding(.leading, 16).frame(height: 48)
+                    HStack(spacing: 8) { Pic("doc.text").face(16, .regular, Look.sub); Text(refs[i].str("name")).face(14).lineLimit(1); Spacer(); IconButton("xmark", "빼기", size: 13, color: Look.sub) { refs.remove(at: i); keep() } }.padding(.leading, 16).frame(height: 48)
                 }
             }
             .frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 16))

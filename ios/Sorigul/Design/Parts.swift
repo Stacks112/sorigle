@@ -21,7 +21,7 @@ struct Header<Right: View>: View {
                         Button(action: onTitle) {
                             HStack(spacing: 8) {
                                 Text(title).face(18, .semibold).lineLimit(1)
-                                Image(systemName: "chevron.down").face(13, .medium)
+                                Pic("chevron.down").face(13, .medium)
                             }
                             .frame(height: 40).contentShape(.rect)
                         }
@@ -49,7 +49,7 @@ struct IconButton: View {
         self.name = name; self.label = label; self.size = size; self.color = color; self.action = action
     }
     var body: some View {
-        Button(action: action) { Image(systemName: name).face(size, .regular, color).frame(width: 48, height: 48).contentShape(.rect) }
+        Button(action: action) { Pic(name).face(size, .regular, color).frame(width: 48, height: 48).contentShape(.rect) }
             .buttonStyle(.plain).accessibilityLabel(label)
     }
 }
@@ -68,7 +68,7 @@ struct PillButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                if let icon { Image(systemName: icon).font(.system(size: 14, weight: .medium)) }
+                if let icon { Pic(icon).font(.system(size: 14, weight: .medium)) }
                 Text(title).font(.system(size: height < 40 ? 14 : height < 50 ? 15 : 16, weight: height < 40 ? .regular : .semibold)).lineLimit(1)
             }
             .foregroundStyle(on ? ink : Look.faint)
@@ -119,13 +119,13 @@ struct SheetRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let icon { Image(systemName: icon).face(18, .regular, tint).frame(width: 24) }
+                if let icon { Pic(icon).face(18, .regular, tint).frame(width: 24) }
                 Text(title).face(16, .regular, tint)
                 if let note { Tip(note) }
                 Spacer()
                 if let value { Text(value).face(14, .regular, Look.sub).lineLimit(1) }
-                if arrow { Image(systemName: "chevron.right").face(13, .medium, Look.sub) }
-                if let mark { Image(systemName: mark).face(15, .medium, mark == "checkmark" ? Look.blueText : Look.sub) }
+                if arrow { Pic("chevron.right").face(13, .medium, Look.sub) }
+                if let mark { Pic(mark).face(15, .medium, mark == "checkmark" ? Look.blueText : Look.sub) }
             }
             .padding(.horizontal, 24).frame(height: 48).contentShape(.rect)
         }
@@ -147,7 +147,7 @@ struct SwitchRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let icon { Image(systemName: icon).face(18).frame(width: 24) }
+            if let icon { Pic(icon).face(18).frame(width: 24) }
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) { Text(title).face(size); if let note { Tip(note) } }
                 if let detail { Text(detail).face(12, .regular, Look.sub) }
@@ -183,7 +183,7 @@ struct Tip: View {
             timer?.cancel()
             withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
             timer = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { open = false } } }
-        } label: { Image(systemName: "info.circle").face(16, .regular, Look.sub).frame(width: 22, height: 32).contentShape(.rect) }
+        } label: { Pic("info.circle").face(16, .regular, Look.sub).frame(width: 22, height: 32).contentShape(.rect) }
         .buttonStyle(.plain).accessibilityLabel("설명").accessibilityHint(text)
         .overlay(alignment: .bottomLeading) {
             if open { Balloon(text: text).fixedSize().offset(x: -18, y: -30).transition(.opacity) }
@@ -248,7 +248,7 @@ struct NameBox: View {
                 TextField("", text: $text, prompt: Text(hint).foregroundStyle(Look.faint)).face(16).focused($typing).submitLabel(.done)
                     .onChange(of: text) { if text.count > limit { text = String(text.prefix(limit)) } }
                 if typing, !text.isEmpty {
-                    Button { text = "" } label: { Image(systemName: "xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기")
+                    Button { text = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기")
                 }
             }
             .frame(height: 41).overlay(alignment: .bottom) { Rectangle().fill(typing ? Look.blue : Look.faint).frame(height: typing ? 2 : 1) }.padding(.top, 3)
@@ -276,7 +276,7 @@ struct Empty: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Image(systemName: icon).font(.system(size: detail == nil ? 24 : 27)).foregroundStyle(tint).frame(height: detail == nil ? 28 : 32)
+            Pic(icon).font(.system(size: detail == nil ? 24 : 27)).foregroundStyle(tint).frame(height: detail == nil ? 28 : 32)
             Text(title).face(detail == nil ? 14 : 16, detail == nil ? .regular : .medium, detail == nil ? Look.sub : Look.ink).frame(minHeight: detail == nil ? 20 : 24).padding(.top, 16)
             if let detail { Text(detail).face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3).frame(minHeight: 20).padding(.top, 4) }
             if let button { PillButton(title: button, icon: plus ? "plus" : nil, tone: .main, height: 44, wide: false, action: action).padding(.top, 24) }
@@ -348,14 +348,14 @@ struct LinkRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                if let icon { Image(systemName: icon).face(17, .regular, tint == Look.ink ? Look.sub : tint).frame(width: 24) }
+                if let icon { Pic(icon).face(17, .regular, tint == Look.ink ? Look.sub : tint).frame(width: 24) }
                 Text(title).face(icon == nil ? 16 : 15, .regular, tint)
                 Spacer()
                 if let value { Text(value).face(14, .regular, Look.sub).lineLimit(1).padding(.trailing, arrow ? -4 : 0) }
-                if arrow { Image(systemName: "chevron.right").face(13, .regular, Look.sub).frame(width: 24) }
+                if arrow { Pic("chevron.right").face(13, .regular, Look.sub).frame(width: 24) }
             }
             .padding(.horizontal, 16).frame(height: 56).padding(.bottom, last ? 0 : 1).contentShape(.rect)
-            .overlay(alignment: .bottom) { if !last { Rectangle().fill(Look.line).frame(height: 0.7).padding(.leading, icon == nil ? 16 : 48).padding(.trailing, 16) } }
+            .overlay(alignment: .bottom) { if !last { Rectangle().fill(Look.line).frame(height: 1).padding(.leading, icon == nil ? 16 : 48).padding(.trailing, 16) } }
         }
         .buttonStyle(RowPressed(inset: 4))
     }
@@ -381,7 +381,7 @@ struct Notes: View {
 
 struct Divide: View {
     var side: CGFloat = 24
-    var body: some View { Rectangle().fill(Look.line).frame(height: 0.7).padding(.horizontal, side) }
+    var body: some View { Rectangle().fill(Look.line).frame(height: 1).padding(.horizontal, side) }
 }
 
 /// 작은 상자 안의 줄들
