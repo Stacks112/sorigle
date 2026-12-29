@@ -215,13 +215,14 @@ struct AskButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Spark(size: 20)
-                if !small { Text("소리챗").face(15, .medium) }
+            Group {
+                if small { Spark(size: 44) } else {
+                    HStack(spacing: 5) { Spark(size: 20); Text("소리챗").face(15, .medium) }
+                        .frame(width: 112, height: 44).background(Look.page, in: .capsule)
+                        .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1.5))
+                }
             }
-            .frame(width: small ? 50 : 112, height: 50).background(Look.page, in: .capsule)
-            .overlay(Capsule().strokeBorder(Look.rainbow, lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.18), radius: 8, y: 2)
+            .shadow(color: .black.opacity(0.06), radius: 6, y: 1)
         }
         .buttonStyle(Pressed()).accessibilityLabel("소리챗")
     }

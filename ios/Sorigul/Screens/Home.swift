@@ -128,7 +128,7 @@ struct Home: View {
                         .padding(.horizontal, 16)
                     }
                     .scrollIndicators(.hidden).padding(.top, 24)
-                    Text("최근 작업 내역").face(16, .bold).padding(.horizontal, 16).padding(.top, 27)
+                    Text("최근 작업 내역").face(16, .bold).padding(.horizontal, 16).padding(.top, 28).padding(.bottom, 1.5)
                     if recent.isEmpty {
                         VStack(spacing: 6) {
                             Text("아직 작업한 내역이 없어요").face(15, .medium)
@@ -254,14 +254,14 @@ struct NewSheet: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(Maker.allCases) { m in
                     Button { let start = Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work); stage.close { start(m) } } label: {
-                        VStack(spacing: 10) { ToolMark(tool: m.rawValue, size: 22); Text(m.short).face(12) }
+                        VStack(spacing: 12.5) { ToolMark(tool: m.rawValue, size: 24); Text(m.short).face(12, .medium) }.padding(.bottom, 4)
                             .frame(maxWidth: .infinity).frame(height: 78).hairline(.rect(cornerRadius: 16)).contentShape(.rect)
                     }
                     .buttonStyle(Pressed())
                 }
             }
         }
-        .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 30)
+        .padding(.horizontal, 24).padding(.top, 14).padding(.bottom, 32)
     }
 }
 

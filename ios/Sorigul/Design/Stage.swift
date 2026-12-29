@@ -151,7 +151,7 @@ private struct LayerView: View {
         case .sheet:
             VStack(spacing: 0) {
                 if layer.grip {
-                    Capsule().fill(Look.grip).frame(width: 40, height: 4).padding(.top, 8).padding(.bottom, 8)
+                    Capsule().fill(Look.grip).frame(width: 32, height: 4).padding(.top, 8).padding(.bottom, 8)
                         .frame(maxWidth: .infinity).contentShape(.rect)
                 } else { Color.clear.frame(height: 20) }
                 layer.view

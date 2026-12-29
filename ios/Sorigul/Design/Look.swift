@@ -20,7 +20,7 @@ enum Look {
     static let red = Color(hex: 0xF55E53)          // 글자
     static let danger = Color(hex: 0xEF4B3F)       // 단추 바탕
     static let green = Color(hex: 0x1FAF6B)
-    static let grip = pair(0x4A4B50, 0xD8D9DE)
+    static let grip = pair(0x3B3C3F, 0xD8D9DE)
     static let write = pair(0x112955, 0xE3EDFF)      // 고치고 있는 문단
     static let mark = pair(0x1E2F55, 0xE3EDFF)       // 고른 문단, 지금 나오는 대목
 

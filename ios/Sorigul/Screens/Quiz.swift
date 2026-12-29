@@ -334,7 +334,7 @@ struct QuizPlay: View {
                     if checked {
                         VStack(alignment: .leading, spacing: 0) {
                             if !q.short { Divide(side: 0).padding(.top, 48).padding(.bottom, 24) } else { Color.clear.frame(height: 32) }
-                            HStack(spacing: 8) { Pic(ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette).foregroundStyle(.white, ok ? Color(hex: 0x28C26C) : Color(hex: 0xEE4A3E)).frame(width: 28, height: 28); Text(ok ? "정답입니다" : "오답입니다").face(18, .semibold) }.frame(height: 28)
+                            HStack(spacing: 8) { Pic(ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette).foregroundStyle(.white, ok ? Color(hex: 0x28C26C) : Color(hex: 0xEE4A3E)).frame(width: 28, height: 28); Text(ok ? "정답입니다" : "오답입니다").face(20, .semibold) }.frame(height: 28)
                             if q.short, !ok { Text("정답: \(q.word)").face(15, .semibold).frame(minHeight: 24).padding(.top, 12) }
                             if !q.why.isEmpty { Text(q.why).face(14).lineSpacing(5).padding(.top, q.short && !ok ? 4 : 8) }
                         }
@@ -364,7 +364,7 @@ struct QuizPlay: View {
         .buttonStyle(.plain).allowsHitTesting(!checked).accessibilityAddTraits(i == picked ? .isSelected : []).accessibilityValue(good ? "정답입니다" : bad ? "오답입니다" : "")
     }
     private static let green = Color(uiColor: UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0x12502B : 0xDDF6E7) })
-    private static let red = Color(uiColor: UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0x6A1D15 : 0xFDE3E1) })
+    private static let red = Color(uiColor: UIColor { UIColor(hex: $0.userInterfaceStyle == .dark ? 0x6A1D15 : 0xFCE0DC) })
 
     private func result(_ n: Int) -> some View {
         VStack(spacing: 0) {

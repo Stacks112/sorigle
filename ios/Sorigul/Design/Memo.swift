@@ -11,18 +11,18 @@ struct MemoPad: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 2) {
-                tool("arrow.uturn.backward", "실행 취소", pad.canUndo) { pad.view?.undoManager?.undo(); pad.look() }
-                tool("arrow.uturn.forward", "다시 실행", pad.canRedo) { pad.view?.undoManager?.redo(); pad.look() }
+                tool("undo", "실행 취소", pad.canUndo) { pad.view?.undoManager?.undo(); pad.look() }
+                tool("redo", "다시 실행", pad.canRedo) { pad.view?.undoManager?.redo(); pad.look() }
                 bar
-                tool("list.bullet", "글머리 목록", true) { pad.lines { $0.hasPrefix("• ") ? String($0.dropFirst(2)) : "• " + Pad.bare($0) } }
-                tool("list.number", "번호 목록", true) { pad.number() }
+                tool("dots", "글머리 목록", true) { pad.lines { $0.hasPrefix("• ") ? String($0.dropFirst(2)) : "• " + Pad.bare($0) } }
+                tool("numbers", "번호 목록", true) { pad.number() }
                 bar
-                tool("decrease.indent", "내어쓰기", pad.indented) { pad.lines { $0.hasPrefix("    ") ? String($0.dropFirst(4)) : $0 } }
-                tool("increase.indent", "들여쓰기", !text.isEmpty) { pad.lines { "    " + $0 } }
+                tool("outdent", "내어쓰기", pad.indented) { pad.lines { $0.hasPrefix("    ") ? String($0.dropFirst(4)) : $0 } }
+                tool("indent", "들여쓰기", !text.isEmpty) { pad.lines { "    " + $0 } }
                 Spacer()
             }
             .padding(.horizontal, side - 4).frame(height: 41)
-            .overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 0.7) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
             ZStack(alignment: .topLeading) {
                 PadView(text: $text, pad: pad, side: side)
                 if text.isEmpty { Text(hint).face(15, .regular, Look.faint).padding(.horizontal, side + 8).padding(.top, 24).allowsHitTesting(false) }
@@ -31,7 +31,7 @@ struct MemoPad: View {
     }
     private var bar: some View { Rectangle().fill(Look.line).frame(width: 1, height: 16).padding(.horizontal, 6) }
     private func tool(_ icon: String, _ name: String, _ on: Bool, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Pic(icon).face(15, .regular, on ? Look.ink : Look.faint).frame(width: 24, height: 24).contentShape(.rect) }.buttonStyle(.plain).disabled(!on).accessibilityLabel(name)
+        Button(action: go) { Pic(icon).face(14, .regular, on ? Look.ink : Look.faint).frame(width: 24, height: 24).contentShape(.rect) }.buttonStyle(.plain).disabled(!on).accessibilityLabel(name)
     }
 }
 

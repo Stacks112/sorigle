@@ -19,13 +19,14 @@ struct RecordView: View {
     @State private var finding = false
     @State private var query = ""
     @State private var saveTask: Task<Void, Never>?
+    @State private var wide = false                 // 가로로 넓을 때만 두 칸으로 나눈다
     @FocusState private var typing: Bool
+    private var two: Bool { prefs.split && wide }
+    private static var window: CGSize? { UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow?.bounds.size }.first }
 
     var body: some View {
-        GeometryReader { g in
-            let two = prefs.split && g.size.width >= 700
             VStack(spacing: 0) {
-                if finding { findBar } else { top(wide: g.size.width >= 700, two: two) }
+                if finding { findBar } else { top }
                 if two {
                     HStack(spacing: 0) {
                         VStack(spacing: 0) {
@@ -36,17 +37,18 @@ struct RecordView: View {
                                 .buttonStyle(.plain).padding(.leading, 16).accessibilityLabel("왼쪽 화면 탭").accessibilityValue(left.rawValue)
                                 Spacer(minLength: 0)
                             }
-                            Rectangle().fill(Look.line).frame(height: 0.7)
+                            Rectangle().fill(Look.line).frame(height: 1)
                             pane(left)
                         }
-                        Rectangle().fill(Look.line).frame(width: 0.7).ignoresSafeArea(edges: .bottom)
+                        Rectangle().fill(Look.line).frame(width: 1).ignoresSafeArea(edges: .bottom)
                         VStack(spacing: 0) { tabs(Pane.allCases.filter { $0 != left }, $right); pane(right) }
                     }
                 } else { tabs(record.isDoc ? [.summary, .memo, .script] : Pane.allCases, $one); pane(one) }
                 if player.ready { PlayBar(player: player, record: record) }
             }
-            .overlay(alignment: .bottomTrailing) { floating(script: two ? (left == .script || right == .script) : one == .script) }
-        }
+            .overlay(alignment: .bottomTrailing) { floating(script: !two && one == .script) }
+            // 자판이 올라오면 이 화면의 높이가 줄어든다. 가로세로는 창의 크기로 가린다
+            .background { GeometryReader { g in Color.clear.onChange(of: g.size, initial: true) { let s = Self.window ?? g.size; wide = s.width >= 700 && s.width > s.height } } }
         .background(Look.page.ignoresSafeArea())
         .onAppear { if !player.ready { player.open(library.audio(record)) }; if record.isDoc, record.docs["summary"] == nil, AI.place == .none { one = .script } }
         .task(id: nav.jump) {
@@ -66,11 +68,11 @@ struct RecordView: View {
 
     private var now: Double { record.kind == .youtube ? video.at : player.at }
     private func jump(_ t: Double, play: Bool) {
-        if prefs.split { if left != .script { right = .script } } else { one = .script }
+        if two { if left != .script { right = .script } } else { one = .script }
         if record.kind == .youtube { video.seek(t) } else { player.seek(t, play: play) }
     }
 
-    private func top(wide: Bool, two: Bool) -> some View {
+    private var top: some View {
         Header(title: record.title, center: false) {
             if wide { IconButton(two ? "rectangle.split.2x1.fill" : "rectangle.split.2x1", "화면 분할") { prefs.split.toggle() }.accessibilityAddTraits(two ? .isSelected : []) }
             Button { stage.sheet { ShareSheet(record: record) } } label: { ShareMark().stroke(Look.ink, lineWidth: 1.5).frame(width: 18, height: 18).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("공유하기")
@@ -100,14 +102,14 @@ struct RecordView: View {
         HStack(spacing: 6) {
             ForEach(list, id: \.self) { p in
                 Button { on.wrappedValue = p } label: {
-                    Text(p == .script && record.isDoc ? "본문" : p.rawValue).face(15, on.wrappedValue == p ? .semibold : .regular, on.wrappedValue == p ? Look.ink : Look.sub).padding(.horizontal, 6).frame(height: 48)
-                        .overlay(alignment: .bottom) { if on.wrappedValue == p { Rectangle().fill(Look.ink).frame(height: 2) } }.contentShape(.rect)
+                    Text(p == .script && record.isDoc ? "본문" : p.rawValue).face(15, on.wrappedValue == p ? .semibold : .regular, on.wrappedValue == p ? Look.ink : Look.faint).padding(.horizontal, 6).frame(height: 48)
+                        .overlay(alignment: .bottom) { if on.wrappedValue == p { Rectangle().fill(Look.main).frame(height: 2) } }.contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityAddTraits(on.wrappedValue == p ? .isSelected : [])
             }
             Spacer()
         }
-        .padding(.horizontal, 16).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 0.7) }
+        .padding(.horizontal, 16).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
     }
 
     @ViewBuilder private func pane(_ p: Pane) -> some View {
@@ -119,14 +121,14 @@ struct RecordView: View {
     }
 
     @ViewBuilder private func floating(script: Bool) -> some View {
-        if !record.segments.isEmpty {
+        if !record.segments.isEmpty, two || one != .memo {
             HStack(spacing: 8) {
                 if script, !record.isDoc {
-                    Button { mark() } label: { Pic("bookmark").face(18).frame(width: 50, height: 50).background(Look.page, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).accessibilityLabel("북마크 추가")
+                    Button { mark() } label: { Pic("bookmark").face(18).frame(width: 54, height: 54).background(Look.page, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).accessibilityLabel("북마크 추가")
                 }
                 AskButton(small: script) { stage.sheet(tall: true) { AskSheet(record: record) } }
             }
-            .padding(.trailing, 20).padding(.bottom, player.ready ? 88 : 20)
+            .padding(.trailing, script ? 24 : 20).padding(.bottom, player.ready ? 88 : 20)
         }
     }
     private func mark() {
@@ -384,9 +386,9 @@ private struct ScriptPane: View {
                 Pic("person.2").face(15); Text("참석자 \(record.speakers.count)명").face(14, .medium)
                 Spacer()
                 HStack(spacing: -7) { ForEach(record.speakers.prefix(5), id: \.self) { Face(spk: $0, size: 22) } }
-                Text("더보기").face(13, .regular, Look.sub); Pic("chevron.right").face(11, .medium, Look.sub)
+                Text("더보기").face(13, .regular, Look.faint); Pic("chevron.right").face(11, .medium, Look.faint)
             }
-            .padding(.horizontal, 16).frame(height: 50).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 0.7) }.contentShape(.rect)
+            .padding(.horizontal, 16).frame(height: 50).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }.contentShape(.rect)
         }
         .buttonStyle(Pressed())
     }

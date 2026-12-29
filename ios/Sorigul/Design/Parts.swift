@@ -72,7 +72,7 @@ struct PillButton: View {
                 Text(title).font(.system(size: height < 40 ? 14 : height < 50 ? 15 : 16, weight: height < 40 ? .regular : .semibold)).lineLimit(1)
             }
             .foregroundStyle(on ? ink : Look.faint)
-            .padding(.horizontal, height < 40 ? 14 : 20)
+            .padding(.horizontal, height < 40 ? 16 : 20)
             .frame(maxWidth: wide ? .infinity : nil).frame(height: height)
             .background(on ? fill : Look.off, in: .capsule)
             .overlay { if on, tone == .line || tone == .redLine { Capsule().strokeBorder(tone == .line ? Look.edge : Look.red, lineWidth: 1) } }

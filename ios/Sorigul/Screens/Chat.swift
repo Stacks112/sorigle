@@ -178,7 +178,7 @@ struct AskSheet: View {
             Spark(size: 24)
             Text("소리챗").face(18, .semibold).padding(.leading, 12)
             Tip(record == nil ? "내 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요." : "이 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요.").padding(.leading, 6)
-            Text("Beta").font(.system(size: 11, weight: .medium)).foregroundStyle(Look.blueText).padding(.horizontal, 6).frame(height: 18).background(Look.blue.opacity(0.27), in: .capsule).padding(.leading, 4)
+            Text("Beta").font(.system(size: 11, weight: .medium)).foregroundStyle(Look.blueText).padding(.horizontal, 6).frame(height: 18).background(Look.blue.opacity(0.14), in: .capsule).padding(.leading, 4)
             Spacer()
             if record == nil { IconButton("list.bullet", "최근 채팅") { typing = false; withAnimation(.easeInOut(duration: 0.3)) { history = true } } }
             IconButton("square.and.pencil", "새 채팅") { fresh() }
@@ -248,14 +248,14 @@ struct AskSheet: View {
                 SendButton(on: !clean.isEmpty, busy: asking != nil, send: { send(text) }, stop: { task?.cancel() }).padding(.leading, 8)
             }
         }
-        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8).background(Look.page, in: .rect(cornerRadius: 20))
-        .overlay { if typing || !text.isEmpty { RoundedRectangle(cornerRadius: 20).strokeBorder(Look.rainbow, lineWidth: 1) } else { RoundedRectangle(cornerRadius: 20).strokeBorder(Look.edge, lineWidth: 1) } }
+        .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 8).background(Look.page, in: .rect(cornerRadius: 24))
+        .overlay { if typing || !text.isEmpty { RoundedRectangle(cornerRadius: 24).strokeBorder(Look.rainbow, lineWidth: 1) } else { RoundedRectangle(cornerRadius: 24).strokeBorder(Look.edge, lineWidth: 1) } }
         .animation(.easeInOut(duration: 0.2), value: typing)
         .overlay(alignment: .top) { VStack(spacing: 0) { if let panel { board(panel).transition(.opacity) } }.frame(height: 0, alignment: .bottom).offset(y: -8) }
         .padding(.horizontal, 16).padding(.bottom, 16)
     }
     private func tool(_ icon: String, _ name: String, on: Bool, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Pic(icon).face(17, .regular, asking == nil ? Look.ink : Look.faint).frame(width: 32, height: 32).background(on ? Look.note : .clear, in: .circle).contentShape(.rect) }.buttonStyle(Pressed()).disabled(asking != nil).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
+        Button(action: go) { Pic(icon).face(15, .regular, asking == nil ? Look.ink : Look.faint).frame(width: 32, height: 32).background(on ? Look.note : .clear, in: .circle).contentShape(.rect) }.buttonStyle(Pressed()).disabled(asking != nil).accessibilityLabel(name).accessibilityAddTraits(on ? .isSelected : [])
     }
     private func show(_ p: Panel?) { withAnimation(.easeInOut(duration: 0.2)) { panel = p } }
 

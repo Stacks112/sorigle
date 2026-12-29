@@ -149,7 +149,7 @@ struct Boards: View {
                             ForEach(g.1) { r in card(r).padding(.bottom, 12) }
                         }
                     }
-                    .padding(.horizontal, 16).padding(.bottom, 150)
+                    .padding(.horizontal, 18).padding(.bottom, 150)
                 }
                 .scrollIndicators(.hidden)
             }
@@ -212,10 +212,10 @@ struct BoardCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) { Pic(record.kindIcon).font(.system(size: 11)); Text(record.kindName) }.face(12, .regular, Look.sub).frame(height: 18)
+                HStack(spacing: 6) { Pic(record.kindIcon).font(.system(size: 11)); Text(record.kindName) }.face(12, .regular, Look.faint).frame(height: 18)
                 HStack(spacing: 6) {
                     if record.star { Pic("star.fill").font(.system(size: 12)).foregroundStyle(Color(hex: 0xF5BE2E)) }
-                    Text(record.title).face(15, .medium).lineLimit(1)
+                    Text(record.title).face(16, .semibold).lineLimit(1)
                 }
                 .frame(height: 22).padding(.vertical, 2)
                 Group {
@@ -225,7 +225,7 @@ struct BoardCard: View {
                 }
                 .frame(height: 18)
                 if !words.isEmpty {
-                    HStack(spacing: 8) { ForEach(words, id: \.self) { w in Text(w).face(11, .regular, Look.sub).lineLimit(1).fixedSize().padding(.horizontal, 8).frame(height: 22).background(Look.well, in: .capsule) } }
+                    HStack(spacing: 4) { ForEach(words, id: \.self) { w in Text(w).face(11, .regular, Look.sub).lineLimit(1).fixedSize().padding(.horizontal, 8).frame(height: 22).background(Look.well, in: .capsule) } }
                         .frame(maxWidth: .infinity, alignment: .leading).clipped().padding(.top, 8)
                 }
             }
@@ -233,10 +233,10 @@ struct BoardCard: View {
             if let pick {
                 Pic(pick ? "checkmark.square.fill" : "square").face(18, .regular, pick ? Look.blue : Look.sub).frame(width: 48, height: 48).padding(.top, 7).accessibilityLabel(pick ? "선택함" : "선택 안 함")
             } else {
-                Button(action: more) { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.sub).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).padding(.trailing, 2).accessibilityLabel("더보기")
+                Button(action: more) { Pic("ellipsis").rotationEffect(.degrees(90)).face(16, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).padding(.top, 7).accessibilityLabel("더보기")
             }
         }
-        .padding(.leading, 18).padding(.vertical, 16)
+        .padding(.leading, 16).padding(.vertical, 16)
         .background(Look.card, in: .rect(cornerRadius: 12))
         .overlay { if pick == true || chosen { RoundedRectangle(cornerRadius: 12).strokeBorder(Look.blue, lineWidth: 2) } }
         .contentShape(.rect(cornerRadius: 12))
@@ -311,7 +311,7 @@ struct SortButton: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         Button { stage.sheet { SortSheet(sort: $sort, up: $up) } } label: {
-            HStack(spacing: 12) { Text(sort.rawValue); Pic("chevron.down").font(.system(size: 12)) }.face(14).frame(height: 24).contentShape(.rect)
+            HStack(spacing: 10) { Text(sort.rawValue); Pic("chevron.down").font(.system(size: 12)) }.face(14).frame(height: 24).contentShape(.rect)
         }
         .buttonStyle(.plain).frame(maxWidth: .infinity, alignment: .trailing).padding(.top, 8).accessibilityLabel("정렬").accessibilityValue(sort.rawValue)
     }

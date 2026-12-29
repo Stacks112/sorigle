@@ -13,11 +13,11 @@ struct RecordMore: View {
             Header("더보기")
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 6) { Pic("folder.fill").font(.system(size: 13)).frame(width: 18); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.sub).frame(height: 18)
-                    Text(record.title).face(18, .semibold).padding(.top, 9)
-                    Text(dayText(record.created)).face(13, .regular, Look.sub).padding(.top, 7)
+                    HStack(spacing: 6) { Pic("folder.fill").font(.system(size: 13)).frame(width: 18); Text(record.folder.isEmpty ? Library.base : record.folder) }.face(13, .regular, Look.faint).frame(height: 18)
+                    Text(record.title).face(18, .semibold).padding(.top, 13)
+                    Text(dayText(record.created)).face(13, .regular, Look.faint).padding(.top, 9)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 5).padding(.bottom, 18)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 9).padding(.bottom, 15)
                 Divide(side: 16)
                 VStack(spacing: 0) {
                     row("pencil", "이름 변경") { stage.dialog { RenameBox(record: record) } }
@@ -26,7 +26,6 @@ struct RecordMore: View {
                     if !record.segments.isEmpty { row("doc.text", record.isDoc ? "본문 다운로드" : "스크립트 다운로드") { nav.go(.download(record)) } }
                     row("trash", "삭제", Look.red) { stage.dialog { TrashBox(records: [record]) { nav.home() } } }
                 }
-                .padding(.vertical, 8)
                 if record.isBoard {
                     HStack(spacing: 6) {
                         Pic("info.circle.fill").face(16, .regular, Look.blueText).frame(width: 18)
@@ -41,7 +40,7 @@ struct RecordMore: View {
         .background(Look.page.ignoresSafeArea())
     }
     private func row(_ icon: String, _ title: String, _ tint: Color = Look.ink, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 10) { Pic(icon).face(18, .regular, tint).frame(width: 24); Text(title).face(15, .regular, tint); Spacer() }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 8) { Pic(icon).face(18, .regular, tint).frame(width: 24); Text(title).face(16, .regular, tint); Spacer() }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 
@@ -176,15 +175,15 @@ private struct ExportRows: View {
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("파일 형식").face(14, .regular, Look.sub).frame(height: 20).padding(.horizontal, sheet ? 16 : 18).padding(.bottom, 8)
+            Text("파일 형식").face(14, .regular, sheet ? Look.sub : Look.ink).frame(height: 20).padding(.horizontal, sheet ? 16 : 18).padding(.bottom, sheet ? 8 : 10)
             Button { stage.sheet { PickSheet(title: "파일 형식", items: Export.types.map { ($0, Export.name($0)) }, now: type) { type = $0 } } } label: {
-                HStack { Text(Export.name(type)).face(15); Spacer(); Pic("chevron.down").face(13, .medium, Look.sub) }.padding(.horizontal, sheet ? 20 : 16).frame(height: 56).background(Look.well, in: .rect(cornerRadius: 16))
+                HStack { Text(Export.name(type)).face(15); Spacer(); Pic("chevron.down").face(13, .medium, Look.sub) }.padding(.horizontal, 20).frame(height: 56).background(Look.well, in: .rect(cornerRadius: 16))
             }
-            .buttonStyle(Pressed()).padding(.horizontal, 16)
-            Divide(side: 16).padding(.vertical, sheet ? 20 : 16)
+            .buttonStyle(Pressed()).padding(.horizontal, sheet ? 16 : 18)
+            Divide(side: sheet ? 16 : 18).padding(.top, 20).padding(.bottom, sheet ? 20 : 8)
             if type != "sorigul" {
-                SwitchRow(title: "참석자 표시", note: "말한 사람의 이름을 함께 적어요", height: height, side: sheet ? 24 : 16, size: sheet ? 16 : 15, on: $people)
-                if ["txt", "docx"].contains(type) { SwitchRow(title: "타임스탬프", height: height, side: sheet ? 24 : 16, size: sheet ? 16 : 15, on: $stamps) }
+                SwitchRow(title: "참석자 표시", note: "말한 사람의 이름을 함께 적어요", height: height, side: sheet ? 24 : 16, size: 16, on: $people)
+                if ["txt", "docx"].contains(type) { SwitchRow(title: "타임스탬프", height: height, side: sheet ? 24 : 16, size: 16, on: $stamps) }
             }
         }
     }
