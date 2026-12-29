@@ -1507,10 +1507,12 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
 // 잠금, 저장소(fake-idb.js), 탭 사이의 알림(BroadcastChannel, storage 이벤트), sessionStorage 는 모두 진짜가 아니라 같은 약속을 흉내 낸 것이다.
 {
   const PULL = 'return import(PYODIDE_URL + "pyodide.mjs");';
+  // 새 판은 받아 오지 못하면 다시 받아 본다: 몇 번째인지(again)를 받는다. 시험은 window.pullPyodide 로 실패를 흉내 낸다
+  const PULL_NOW = 'return import(PYODIDE_URL + "pyodide.mjs" + (again ? "?again=" + again : ""));';
   const src = readFileSync(path.join(root, "web/backend.js"), "utf8");
-  ok(src.split(PULL).length === 2, "tabs: the place where Pyodide is loaded");
+  ok(src.split(PULL_NOW).length === 2, "tabs: the place where Pyodide is loaded");
   const names = ["window", "document", "navigator", "Worker", "Notification", "console", "Date", "setTimeout", "setInterval"];
-  const run = new Function(...names, src.replace(PULL, "return window.pyodideModule;"));
+  const run = new Function(...names, src.replace(PULL_NOW, "return window.pullPyodide ? window.pullPyodide(again) : window.pyodideModule;"));
   const lib = createRequire(import.meta.url)(path.join(root, "web/lib.js"));
   // 예전 판(2026-12-26 에 올라가 있던 것): 새 판이 옮긴 뒤에도 한동안 어딘가에서 계속 돈다 (낡은 탭, 휴대폰 앱에 든 것, 되돌림). 깃에서 꺼내 그대로 돌리고 지운다
   const OLD_BUILD = "fa0160d27c1ffb79bb67dde3683bea5f9d716ed9", OLD_DIR = path.join(root, "tmp-backend", "old-build");
@@ -1614,11 +1616,15 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         return tab.py = await loadPyodide();
       } },
     };
+    if (o.pulls) {      // o.pulls: 처음 몇 번은 부품을 받아 오지 못한다 (기다리는 시간은 줄인다)
+      tab.pulls = [];
+      window.pullPyodide = (again) => { tab.pulls.push(again); return tab.pulls.length <= o.pulls ? Promise.reject(new TypeError(o.why || "Failed to fetch dynamically imported module: x")) : window.pyodideModule; };
+    }
     class TabDate extends Date { static now() { return Date.now() + tab.skew; } }
     br.tabs.push(tab);
     (old ? old.run : run)(window, document,
       { locks: br.locks ? locks : undefined, storage: br.estimate ? { estimate: async () => br.estimate() } : undefined, gpu: { requestAdapter: async () => ({ features: { has: () => true } }) } },
-      FakeWorker, undefined, { debug(...a) { tab.logs.push(a.join(" ")); } }, TabDate, (f, ms) => setTimeout(alive(f), ms), (f, ms) => setInterval(alive(f), ms));
+      FakeWorker, undefined, { debug(...a) { tab.logs.push(a.join(" ")); } }, TabDate, (f, ms) => setTimeout(alive(f), o.pulls ? Math.min(ms, 30) : ms), (f, ms) => setInterval(alive(f), ms));
     tab.left = o.left === undefined ? Infinity : o.left;
     tab.send = async (method, url) => { const r = await window.fetch(url, { method }); return { code: r.status, json: await r.json() }; };
     tab.fetch = (url, o) => window.fetch(url, o);
@@ -1640,6 +1646,21 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
   const onDisk = (br, name) => br.disk.has(name) ? JSON.parse(new TextDecoder().decode(br.disk.get(name))) : null;
   const saved = (br, n = 1) => until(() => ((onDisk(br, RID + ".json").notes_part || {}).parts || []).length === n, "tabs: " + n + " pieces are stored");
   const mark = (br) => JSON.parse(br.ls.get("sorigul.web.ai_inflight") || "null");
+
+  // 시작할 때 부품을 받아 오지 못하면 쉬었다가 다시 받아 본다
+  {
+    const b1 = browser(), t = await open(b1, { pulls: 2 });
+    ok(t.pulls.join() === "0,1,2" && (await t.send("GET", "/api/state")).code === 200 && t.logs.filter((l) => /the runtime did not come/.test(l)).length === 2, "tabs: a failed download of the runtime is asked for again, with a new address each time: " + t.pulls.join());
+    t.kill();
+    const b2 = browser(); let err = null;
+    try { await open(b2, { pulls: 99 }); } catch (e) { err = e; }
+    ok(err && /Failed to fetch/.test(err.message) && b2.tabs[0].pulls.join() === "0,1,2,3,4,5", "tabs: after the last wait it gives up and says so: " + (b2.tabs[0].pulls || []).join());
+    b2.tabs[0].kill();
+    const b3 = browser(); err = null;
+    try { await open(b3, { pulls: 99, why: "WebAssembly is not there" }); } catch (e) { err = e; }
+    ok(err && b3.tabs[0].pulls.join() === "0", "tabs: a failure that is not about the network is not asked for again: " + (b3.tabs[0].pulls || []).join());
+    b3.tabs[0].kill();
+  }
 
   // 탭을 닫았거나 브라우저가 꺼졌을 때, 그리고 탭이 둘일 때
   let br = browser(), a = await open(br, { left: 1 });
