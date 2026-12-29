@@ -298,7 +298,7 @@ const FAKE_PAGES = [
   $("doc-cancel").click();
 
   // 휴대폰 너비: 첫 화면 카드는 한 줄에 하나, 대화상자는 화면 폭에 맞춘다
-  check("phone width rules", /\.newgrid, \.starts \{ grid-template-columns: 1fr; \}/.test(html) && /\.starts \{ display: grid; grid-template-columns: repeat\(auto-fit, minmax\(220px, 1fr\)\);/.test(html) && /id="dlg-doc"[^>]*>\s*<div class="dialog md">/.test(html));
+  check("phone width rules, and the document dialog wide enough for its two columns", /\.newgrid, \.starts \{ grid-template-columns: 1fr; \}/.test(html) && /\.starts \{ display: grid; grid-template-columns: repeat\(auto-fit, minmax\(220px, 1fr\)\);/.test(html) && /id="dlg-doc"[^>]*>\s*<div class="dialog lg">/.test(html));
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
