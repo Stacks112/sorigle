@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261230b";
+  var V = "20261230c";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1622,15 +1622,38 @@
       return r.text();
     });
   }
+  // 파이썬을 돌리는 부품을 받아 온다. 받아 오는 곳이 잠깐 닿지 않아도(막 켠 기기, 끊겼다 붙는 인터넷) 한 번의 실패로 멈추지 않고,
+  // 쉬었다가 몇 번 다시 받아 본다. 다시 받을 때는 주소에 꼬리를 붙인다: 브라우저가 실패한 모듈 주소를 기억해 두고 다시 받지 않는 일이 있다.
+  // 인터넷과 상관없는 실패(브라우저가 못 돌리는 것 등)는 기다리지 않고 바로 알린다.
+  var PULL_WAITS = [2000, 4000, 8000, 16000, 30000];
+  function pullPyodide(again) {
+    return import(PYODIDE_URL + "pyodide.mjs" + (again ? "?again=" + again : ""));
+  }
+  function loadRuntime() {
+    var again = 0;
+    function go() {
+      return Promise.resolve(again).then(pullPyodide).then(function (mod) {
+        return mod.loadPyodide({ indexURL: PYODIDE_URL });
+      }).catch(function (e) {
+        var why = String(e && e.message || e);
+        if (again >= PULL_WAITS.length || !/fetch|network|load failed|import/i.test(why)) throw e;
+        log("the runtime did not come (" + why + "), asking again in", PULL_WAITS[again], "ms");
+        showBanner("소리글을 준비하는 중…\n인터넷에서 받아 오지 못해 다시 받아 보고 있어요.");
+        return new Promise(function (r) { setTimeout(r, PULL_WAITS[again++]); }).then(go);
+      });
+    }
+    return go().then(function (p) {
+      if (again) showBanner("소리글을 준비하는 중…\n처음 열 때는 조금 걸려요.");
+      return p;
+    });
+  }
   function boot() {
     var stage = "gpu";
     showBanner("소리글을 준비하는 중…\n처음 열 때는 조금 걸려요.");
     return detectGpu().then(function (g) {
       gpu = g; log("gpu:", JSON.stringify(g));
       stage = "pyodide";
-      return import(PYODIDE_URL + "pyodide.mjs");
-    }).then(function (mod) {
-      return mod.loadPyodide({ indexURL: PYODIDE_URL });
+      return loadRuntime();
     }).then(function (p) {
       py = p;
       stage = "storage";
