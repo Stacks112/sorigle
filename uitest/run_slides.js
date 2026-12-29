@@ -236,6 +236,15 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   check("phone width rules", /\.slide \{[^}]*aspect-ratio: 16 \/ 9; width: 100%/.test(html) && /container-type: inline-size/.test(html) &&
     /\.slide \.slidetitle \{[^}]*font-size: clamp\(/.test(html) && /\.slidefoot \{ gap: 8px; align-items: center; flex-wrap: wrap; \}/.test(html) && /\.slide \{[^}]*background: #fff; color: #000;/.test(html));
 
+  // 목록: 만든 기록에만 표시가 붙고, 왼쪽에 묶음이 생겨 누르면 그 기록만 남는다
+  { const rs = (await server("/api/records")).records, made = rs.filter(r => r.slides === true).map(r => r.id);
+    $("nav-records").click();
+    const group = () => Array.from(d.querySelectorAll("#fixed-filters .fitem")).find(e => e.querySelector(".nm").textContent === "슬라이드");
+    check("list: a record with slides is marked, the others carry no such key", made.length > 0 && rs.filter(r => r.slides !== true).every(r => !("slides" in r)), rs.map(r => r.slides));
+    check("list: a group for them in the left column, with their number", await until(() => group() && group().querySelector(".n").textContent === String(made.length), 8000));
+    if (group()) group().querySelector("button.pick").click();
+    check("list: the group shows only those records", await until(() => { const ids = Array.from(d.querySelectorAll("#rec-rows tr.r")).map(r => r.getAttribute("data-id")); return ids.length === made.length && ids.every(i => made.indexOf(i) >= 0); }, 5000)); }
+
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);

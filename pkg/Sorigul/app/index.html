@@ -642,8 +642,15 @@
   .askafter { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
   .askafter > span { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .askafter button.link { flex: 0 0 auto; font-size: 13px; }
-  .askform { display: flex; gap: 8px; }
-  .askform input { flex: 1; min-width: 0; }
+  /* 묻는 칸: 질문, 물어볼 기록, 보내기 단추를 둥근 상자 하나에 */
+  .askform { display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 8px 10px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+  .askform:has(#askp-q:focus) { outline: 2px solid var(--focus); outline-offset: 0; border-color: transparent; }
+  .askform input:focus { outline: none; }
+  .askform input { width: 100%; min-width: 0; min-height: 36px; padding: 0 4px; border: 0; background: transparent; box-shadow: none; outline: none; }
+  .askp-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+  .askp-bar .askp-where-row { flex: 1 1 auto; }
+  button.askp-send { flex: none; width: 36px; min-height: 36px; padding: 0; border-radius: 50%; }
+  .askp-send svg.ic { width: 18px; height: 18px; }
   /* ---------- 퀴즈 ---------- */
   .quizbox { display: flex; flex-direction: column; gap: 12px; }
   .quizmake { gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -1920,11 +1927,13 @@
     <div class="askp-foot">
       <div class="askafter hidden" id="askp-after" role="status"><span></span><button type="button" id="btn-askp-fresh" class="link">취소</button></div>
       <div class="askp-run hidden" id="askp-run"><span class="lb"><span id="askp-status" role="status"></span><span class="tip note" id="askp-run-tip" data-tip="걸리는 시간"></span></span><button type="button" class="link" id="btn-askp-cancel">그만하기</button></div>
-      <div class="askp-where-row"><button type="button" class="askp-scope" id="askp-scope" title="물어볼 기록 바꾸기" aria-haspopup="menu" aria-expanded="false"><i data-icon="list"></i><span id="askp-scope-text">모든 기록</span><i data-icon="down"></i></button><span class="tip optnote" id="askp-tip" data-tip="답"></span></div>
       <form class="askform" id="askp-form" autocomplete="off">
         <label class="sr-only" for="askp-q">질문</label>
         <input id="askp-q" maxlength="300" placeholder="무엇이든 물어보세요">
-        <button type="submit" class="primary" id="btn-askp">묻기</button>
+        <div class="askp-bar">
+          <div class="askp-where-row"><button type="button" class="askp-scope" id="askp-scope" title="물어볼 기록 바꾸기" aria-haspopup="menu" aria-expanded="false"><i data-icon="list"></i><span id="askp-scope-text">모든 기록</span><i data-icon="down"></i></button><span class="tip optnote" id="askp-tip" data-tip="답"></span></div>
+          <button type="submit" class="primary askp-send" id="btn-askp" title="묻기" aria-label="묻기"><i data-icon="send"></i></button>
+        </div>
       </form>
       <p class="optnote" id="askp-note"></p>
     </div>
@@ -2667,6 +2676,7 @@
     home: "M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z",
     add: "M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 8v8M8 12h8",
     plus: "M12 5v14M5 12h14",
+    send: "M12 19V5M6 11l6-6 6 6",
     list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     book: "M6 4h11a1 1 0 0 1 1 1v15H7.5A2.5 2.5 0 0 1 5 17.5V5a1 1 0 0 1 1-1zM5 17.5A2.5 2.5 0 0 1 7.5 15H18M9 8.5h5",
     gear: "M12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 0 0 0-5M12 6a6 6 0 1 0 0 12a6 6 0 0 0 0-12M12 6V3.5M12 18v2.5M6 12H3.5M18 12h2.5M7.8 7.8 6 6M16.2 16.2 18 18M16.2 7.8 18 6M7.8 16.2 6 18",
@@ -3464,6 +3474,8 @@
     var out = records.filter(function (r) {
       if (listFilter.kind === "star" && !r.star) return false;
       if (listFilter.kind === "doc" && !isDocRec(r)) return false;
+      if (listFilter.kind === "slides" && !r.slides) return false;
+      if (listFilter.kind === "quiz" && !r.quiz) return false;
       if (listFilter.kind === "folder" && (r.folder || "") !== listFilter.folder) return false;
       if (days) { var k = dayKey(new Date((r.created || 0) * 1000)); if ((days[0] && k < days[0]) || (days[1] && k > days[1])) return false; }
       if (flt.kind && recKind(r) !== flt.kind) return false;
@@ -3583,6 +3595,8 @@
     if (listFilter.kind === "folder") out.push({ name: "폴더: " + listFilter.folder, off: all });
     if (listFilter.kind === "star") out.push({ name: "중요 표시", off: all });
     if (listFilter.kind === "doc") out.push({ name: "문서", off: all });
+    if (listFilter.kind === "slides") out.push({ name: "슬라이드를 만든 기록", off: all });
+    if (listFilter.kind === "quiz") out.push({ name: "퀴즈를 만든 기록", off: all });
     if (fltDays()) out.push({ name: fltDaysText(), off: function () { flt.when = flt.from = flt.to = ""; } });
     if (flt.kind) out.push({ name: KIND_OF[flt.kind], off: function () { flt.kind = ""; } });
     if (flt.sum) out.push({ name: SUM_NAME[flt.sum], off: function () { flt.sum = ""; } });
@@ -3811,6 +3825,11 @@
     fx.appendChild(filterItem("중요 표시한 기록", records.filter(function (r) { return r.star; }).length, listFilter.kind === "star",
       function () { setFilter({ kind: "star", folder: "" }); }, "star"));
     if (docs) fx.appendChild(filterItem("문서", docs, listFilter.kind === "doc", function () { setFilter({ kind: "doc", folder: "" }); }, "doc"));
+    [["slides", "슬라이드"], ["quiz", "퀴즈"]].forEach(function (m) {      // 만든 것이 있을 때만 보인다
+      var n = records.filter(function (r) { return r[m[0]]; }).length;
+      if (listFilter.kind === m[0] && !n) listFilter = { kind: "all", folder: "" };
+      if (n) fx.appendChild(filterItem(m[1], n, listFilter.kind === m[0], function () { setFilter({ kind: m[0], folder: "" }); }, m[0]));
+    });
     fx.appendChild(filterItem("휴지통", trashCount, listFilter.kind === "trash", function () { setFilter({ kind: "trash", folder: "" }); loadTrash(); }, "trash"));
     var inTrash = listFilter.kind === "trash";
     $("view-records").querySelector(".rmain").classList.toggle("trash", inTrash);
@@ -3834,7 +3853,7 @@
       renderTrash(); renderSel();
       return;
     }
-    $("list-title").textContent = listFilter.kind === "star" ? "중요 표시한 기록" : listFilter.kind === "doc" ? "문서" : listFilter.kind === "folder" ? listFilter.folder : "전체 기록";
+    $("list-title").textContent = listFilter.kind === "star" ? "중요 표시한 기록" : listFilter.kind === "doc" ? "문서" : listFilter.kind === "slides" ? "슬라이드를 만든 기록" : listFilter.kind === "quiz" ? "퀴즈를 만든 기록" : listFilter.kind === "folder" ? listFilter.folder : "전체 기록";
     $("sort-phone").value = sortDesc ? "desc" : "asc";
     $("sort-arrow").textContent = sortDesc ? "↓" : "↑";
     $("th-created").setAttribute("aria-sort", sortDesc ? "descending" : "ascending");

@@ -2027,6 +2027,12 @@ def record_brief(rec):
         "folder": rec["folder"], "star": rec["star"], "has_audio": bool(p and p.is_file()),
         "preview": script_preview(rec.get("script")), "words": brief_words(rec), "filename": rec.get("filename") or "",
     }
+    z = rec.get("slides")       # 만든 것이 있을 때만 붙인다 (목록 왼쪽의 '슬라이드', '퀴즈' 묶음)
+    if isinstance(z, dict) and _slide_items(z.get("items")):
+        b["slides"] = True
+    z = rec.get("quiz")
+    if isinstance(z, dict) and isinstance(z.get("items"), list) and z["items"]:
+        b["quiz"] = True
     if is_doc(rec):     # 문서 기록에만 붙인다 (녹음의 brief 는 예전과 똑같다)
         b["doc"] = True
         b["pages"] = doc_pages(rec)

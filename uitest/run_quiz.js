@@ -288,6 +288,15 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   // 휴대폰 너비: 줄이 넘치면 다음 줄로, 보기는 한 줄에 하나씩
   check("phone width rules", /\.quizmake \{ gap: 10px; flex-wrap: wrap;/.test(html) && /\.quizfoot \{ gap: 8px; flex-wrap: wrap; \}/.test(html) && /\.quizchoices button \{[^}]*width: 100%/.test(html));
 
+  // 목록: 만든 기록에만 표시가 붙고, 왼쪽에 묶음이 생겨 누르면 그 기록만 남는다
+  { const rs = (await server("/api/records")).records, made = rs.filter(r => r.quiz === true).map(r => r.id);
+    $("nav-records").click();
+    const group = () => Array.from(d.querySelectorAll("#fixed-filters .fitem")).find(e => e.querySelector(".nm").textContent === "퀴즈");
+    check("list: a record with quiz is marked, the others carry no such key", made.length > 0 && rs.filter(r => r.quiz !== true).every(r => !("quiz" in r)), rs.map(r => r.quiz));
+    check("list: a group for them in the left column, with their number", await until(() => group() && group().querySelector(".n").textContent === String(made.length), 8000));
+    if (group()) group().querySelector("button.pick").click();
+    check("list: the group shows only those records", await until(() => { const ids = Array.from(d.querySelectorAll("#rec-rows tr.r")).map(r => r.getAttribute("data-id")); return ids.length === made.length && ids.every(i => made.indexOf(i) >= 0); }, 5000)); }
+
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
   process.exit(fail ? 1 : 0);
