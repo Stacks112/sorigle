@@ -840,7 +840,7 @@
   @media (max-width: 560px) { .seg.seg3 { grid-template-columns: 1fr; } }
   .seg label:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
   /* 접어 두는 설정: 새 받아쓰기 창과 녹음 설정 */
-  .fold { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-top: 14px; border-top: 1px solid var(--line); }
+  div.fold { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding-top: 14px; border-top: 1px solid var(--line); }
   button.fold-btn { min-height: 32px; padding: 0 8px 0 0; border: 0; background: transparent; font-size: 14.5px; }
   button.fold-btn:hover:not(:disabled) { background: transparent; text-decoration: underline; text-underline-offset: 3px; }
   .fold-btn svg.ic { width: 18px; height: 18px; transition: transform .15s; }
@@ -3460,11 +3460,16 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
 
   // ---------------------------------------------------------------- 기록 목록 불러오기
+  // 늦게 도착한 옛 답이 새 목록을 덮지 않게: 가장 나중에 보낸 물음의 답만 받는다
+  var recSeq = 0, recWaiting = 0;
   function loadRecords() {
+    var my = ++recSeq; recWaiting++;
     return Promise.all([
       getJSON("/api/records").catch(function () { return null; }),
       getJSON("/api/folders").catch(function () { return null; })
     ]).then(function (res) {
+      recWaiting--;
+      if (my !== recSeq) return;
       if (res[0]) { records = res[0].records || []; trashCount = res[0].trash || 0; recordsLoaded = true; }
       if (listFilter.kind === "trash") loadTrash();
       if (res[1]) folders = res[1].folders || [];
@@ -4036,6 +4041,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       if (rec && rec.id === r.id) { Object.keys(change).forEach(function (k) { rec[k] = change[k]; }); renderRecMeta(); }
       if ("folder" in change) toast(change.folder ? "‘" + change.folder + "’ 폴더로 옮겼어요." : "폴더에서 뺐어요.");
       if ("title" in change) { toast("이름을 바꿨어요."); if (rec && rec.id === r.id) takeTitle({ title: change.title }); }      // 이름 칸에서 벗어나며 그 기록을 바로 열었을 때는 기록 화면의 제목도
+      if (recWaiting) loadRecords();      // 저장 전에 보낸 목록 물음이 아직 오는 중이면 그 답은 옛것이다
       renderRecords(); renderHome();
     }).catch(function () { toast("저장하지 못했어요."); if ("title" in change) loadRecords(); });
   }
