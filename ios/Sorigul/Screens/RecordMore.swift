@@ -344,14 +344,11 @@ struct Rename: View {
         let name = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60)), spk = spk
         guard !name.isEmpty else { return }
         if all {
-            record.names[String(spk)] = name; record.guessed.removeAll { $0 == spk }
+            library.rename(spk, name, in: record)
         } else if let p = record.paragraphs.first(where: { $0.id == para }) {
             let to = record.speakers.first { record.name($0) == name } ?? ((record.speakers.max() ?? 0) + 1)
             guard to <= 99 else { return }
-            var segs = record.segments
-            for q in record.paragraphs { segs[q.id].p = true }         // 문단이 나뉜 자리를 그대로 둔다
-            for i in p.id...p.last { segs[i].spk = to }
-            record.segments = segs
+            record.give(p.id...p.last, to: to)
             if record.name(to) != name { record.names[String(to)] = name }
         }
         if !library.people.contains(where: { $0.name == name }), !record.speakers.contains(where: { name == "참석자 \($0)" }) { var p = Person(); p.name = name; library.people.append(p) }

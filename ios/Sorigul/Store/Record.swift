@@ -250,6 +250,13 @@ extension [String: Any] {
         set { raw["spk_guess"] = newValue.isEmpty ? nil : newValue }
     }
     var speakers: [Int] { Array(Set(segments.compactMap(\.spk))).sorted() }
+    /// 이 대목들을 다른 사람의 말로 바꾼다. 문단이 나뉜 자리는 그대로 둔다.
+    func give(_ list: some Sequence<Int>, to spk: Int) {
+        var segs = segments
+        for q in paragraphs { segs[q.id].p = true }
+        for i in list { segs[i].spk = spk }
+        segments = segs
+    }
     func name(_ spk: Int?) -> String { let n = spk ?? 1; return names[String(n)] ?? "참석자 \(n)" }
 
     var script: String { text(stamps: true) }

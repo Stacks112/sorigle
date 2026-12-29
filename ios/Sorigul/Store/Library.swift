@@ -158,7 +158,14 @@ struct GoneFolder: Codable, Identifiable {
         gone.removeAll { $0.id == g.id }
     }
 
+    /// 이 녹음에 이미 있는 사람의 이름을 주면 그 사람과 하나가 된다.
     func rename(_ spk: Int, _ name: String, in r: Record) {
+        if let to = r.speakers.first(where: { $0 != spk && r.name($0) == name }) {
+            r.give(r.segments.indices.filter { r.segments[$0].spk == spk }, to: to)
+            r.names.removeValue(forKey: String(spk)); r.guessed.removeAll { $0 == spk || $0 == to }
+            save(r)
+            return
+        }
         if name.isEmpty { r.names.removeValue(forKey: String(spk)) } else { r.names[String(spk)] = name }
         r.guessed.removeAll { $0 == spk }
         save(r)
