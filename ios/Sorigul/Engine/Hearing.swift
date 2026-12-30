@@ -32,7 +32,7 @@ enum Hearing {
         let part: Step = { await step(people ? $0 * 0.6 : $0, $1) }
         var said: [Word] = [], keen = keen
         if keen {
-            do { said = try await KeenEar.hear(sound, model: await Keen.shared.home, lang: lang, step: part) } catch {
+            do { said = try await KeenEar.hear(sound, model: await Keen.shared.home, lang: lang, step: part); await Keen.shared.settle() } catch {
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 keen = false
             }
@@ -45,7 +45,7 @@ enum Hearing {
                 if crowd {
                     // 앱을 새로 깐 뒤 첫 번에는 모델을 기기에 맞게 다시 준비하느라 1분쯤 걸린다
                     await step(0.6, "참석자 구분을 준비하는 중..")
-                    do { let home = await Keen.crowd.home; turns = try await KeenEar.away { try await Voices.turns(sound, Crowd(home), Voices.load("Voice"), step: tell) } } catch { if error is CancellationError || Task.isCancelled { throw CancellationError() } }
+                    do { let home = await Keen.crowd.home; turns = try await KeenEar.away { try await Voices.turns(sound, Crowd(home), Voices.load("Voice"), step: tell) }; await Keen.crowd.settle() } catch { if error is CancellationError || Task.isCancelled { throw CancellationError() } }
                 }
                 if turns.isEmpty { turns = try await Voices.turns(sound, Voices.models(), step: tell) }
                 if !turns.isEmpty { return (Voices.lines(said, turns), keen) }

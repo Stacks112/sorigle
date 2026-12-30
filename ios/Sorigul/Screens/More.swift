@@ -400,6 +400,7 @@ private struct KeenCard: View {
         case .none: "\(keen.size)를 한 번 내려받아 이 기기 안에서 \(crowd ? "참석자를 나눠요" : "받아써요"). 녹음은 밖으로 나가지 않아요."
         case .getting: "내려받는 중이에요. 앱을 열어 두세요."
         case .fitting: "이 기기에 맞게 준비하는 중이에요. 몇 분 걸려요."
+        case .ready where keen.cramped: "다시 준비할 빈 공간이 모자라 지금은 기본 방식으로 \(crowd ? "나눠요" : "받아써요"). \(keen.again) 넘게 비우면 다시 써요."
         case .ready: "이 기기 안에서 \(crowd ? "참석자를 나눠요" : "받아써요"). 녹음은 밖으로 나가지 않아요."
         case .halted(let why): why.isEmpty ? "다 받지 못했어요. 받은 데부터 이어 받을 수 있어요." : why
         }

@@ -22,10 +22,22 @@ import UIKit
     @ObservationIgnored private let spare: Int
     /// 받은 뒤 이 기기에 맞게 준비한다. 처음 한 번은 몇 분이 걸리므로 미리 해 둔다.
     @ObservationIgnored private let fit: @Sendable (URL) async throws -> Void
-    /// 다 받고 준비까지 끝났다는 표시
+    /// 다 받고 준비까지 끝났다는 표시. 안에는 그때 앱이 깔린 자리를 적는다: 앱을 새로 깔면 자리가 바뀌고 준비도 다시 해야 한다.
     private var seal: URL { home.appending(path: "ready") }
+    private var free: Int {
+        var u = URL.applicationSupportDirectory; u.removeAllCachedResourceValues()
+        return Int((try? u.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage ?? 0)
+    }
+    /// 다시 준비해야 하는데 그럴 자리가 없다. 그대로 돌리면 몇 분을 헛돌다 실패하므로 처음부터 쓰지 않는다.
+    var cramped: Bool { state == .ready && (try? String(contentsOf: seal, encoding: .utf8)) != Bundle.main.bundlePath && free < spare }
+    /// 지금 이 모델로 해도 되는가
+    var fits: Bool { state == .ready && !cramped }
+    /// 이 자리에 깔린 앱에서 돌았다고 적는다.
+    func settle() { if state == .ready { try? Data(Bundle.main.bundlePath.utf8).write(to: seal) } }
     /// 처음 받을 때 비어 있어야 하는 자리
     var room: String { ByteCountFormatter.string(fromByteCount: Int64(bytes + spare), countStyle: .file) }
+    /// 다시 준비할 때 비어 있어야 하는 자리
+    var again: String { ByteCountFormatter.string(fromByteCount: Int64(spare), countStyle: .file) }
     var size: String { ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file) }
 
     /// 이 모델이 돌 만한 기기인가: 뉴럴 엔진이 있고 메모리가 4GB 이상
@@ -43,7 +55,7 @@ import UIKit
         got = NanoFetch.got(home, parts)
         if FileManager.default.fileExists(atPath: seal.path) { state = .ready } else if got > 0 { state = .halted("") }
     }
-    func hears(_ lang: String) -> Bool { state == .ready && NanoShelf.langs.contains(lang) }
+    func hears(_ lang: String) -> Bool { NanoShelf.langs.contains(lang) && fits }
     var part: Double { Double(got) / Double(bytes) }
 
     /// 내려받고 이 기기에 맞게 준비한다. 받다 만 것이 있으면 이어 받는다.
@@ -58,15 +70,12 @@ import UIKit
             do {
                 try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
                 var home = home, keep = URLResourceValues(); keep.isExcludedFromBackup = true; try home.setResourceValues(keep)
-                home.removeAllCachedResourceValues()
-                let room = try home.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage ?? 0
-                let need = Int64(bytes - got + spare)
+                let room = Int64(free), need = Int64(bytes - got + spare)
                 guard room >= need else { throw Trouble("빈 공간이 \(ByteCountFormatter.string(fromByteCount: need, countStyle: .file)) 넘게 있어야 해요. 지금은 \(ByteCountFormatter.string(fromByteCount: room, countStyle: .file))예요.") }
                 try await NanoFetch(root: home, parts: parts).run { @MainActor in self.got = $0 }
                 state = .fitting
                 let fit = fit, at = home; try await KeenEar.away { try await fit(at) }
-                try Data().write(to: seal)
-                state = .ready
+                state = .ready; settle()
             } catch is CancellationError { state = got > 0 ? .halted("") : .none
             } catch { state = .halted(Self.why(error)) }
         }
