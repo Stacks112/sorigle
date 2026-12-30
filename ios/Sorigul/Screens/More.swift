@@ -403,7 +403,7 @@ private struct KeenCard: View {
         Group20 {
             CardSwitch(title: "더 정확한 받아쓰기", detail: detail, last: !prefs.keen || keen.state == .ready, on: Binding { prefs.keen } set: { on in
                 if !on { prefs.keen = false } else if keen.state == .ready { prefs.keen = true } else {
-                    stage.dialog { AskBox(title: "받아쓰기 모델을 내려받을까요?", message: "\(Keen.size)를 와이파이로 한 번 내려받아요. 빈 공간이 \(Keen.room) 넘게 있어야 해요.\n다 받을 때까지 앱을 열어 두세요.", yes: "내려받기") { prefs.keen = true; keen.get() } }
+                    stage.dialog { AskBox(title: "받아쓰기 모델을 내려받을까요?", message: "\(Keen.size)를 와이파이로 한 번 내려받아요.\n빈 공간이 \(Keen.room) 넘게 있어야 해요.\n다 받을 때까지 앱을 열어 두세요.", yes: "내려받기") { prefs.keen = true; keen.get() } }
                 }
             })
             if prefs.keen {
@@ -440,7 +440,7 @@ struct Storage: View {
             }
             Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요.", "휴지통으로 옮긴 보드는 30일 뒤에 완전히 지워져요."], gap: 4.4, pad: 16).padding(.top, -16)
             PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
-            if Keen.shared.got > 0 { PillButton(title: "받아쓰기 모델 삭제", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "받아쓰기 모델을 삭제할까요?", message: "‘더 정확한 받아쓰기’가 꺼져요.\n다시 켜면 또 내려받아야 해요.", yes: "삭제", tone: .red) { prefs.keen = false; Task { await Keen.shared.drop(); stage.say("모델을 지웠어요") } } } } }
+            if Keen.shared.got > 0 { PillButton(title: "받아쓰기 모델 삭제", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "받아쓰기 모델을 삭제할까요?", message: "‘더 정확한 받아쓰기’가 꺼져요.\n다시 켜면 또 내려받아야 해요.\n빈 공간은 조금 늦게 늘어날 수 있어요.", yes: "삭제", tone: .red) { prefs.keen = false; Task { await Keen.shared.drop(); stage.say("모델을 지웠어요") } } } } }
         }
         .onAppear { bytes = library.soundBytes }
     }
