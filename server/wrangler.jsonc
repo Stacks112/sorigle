@@ -1,0 +1,14 @@
+{
+  // 소리글 서버. 비밀 값(GEMINI_KEY, SIGN_KEY)과 APP_ID 는 여기에 적지 않고 `wrangler secret put` 으로 넣는다.
+  "name": "sorigul-ai",
+  "main": "src/index.js",
+  "compatibility_date": "2026-05-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // 구글이 막는 나라에서 부르지 않게 서울 가까이에서 돈다
+  "placement": { "region": "gcp:asia-northeast3" },
+  // 요청 내용을 남기지 않는다
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "PERSON", "class_name": "Person" }, { "name": "TOTAL", "class_name": "Total" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Person", "Total"] }],
+  "vars": { "MODELS": "gemini-3.5-flash-lite", "PRODUCTS": "io.github.stacks112.sorigul.plus.month", "DAY_LIMIT_USD": "5", "DEV": "0", "SANDBOX": "0" }
+}
