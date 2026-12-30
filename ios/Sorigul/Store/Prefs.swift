@@ -14,6 +14,7 @@ import Security
     var theme: Theme { didSet { keep("theme", theme.rawValue) } }
     var hidden: [String] { didSet { keep("hidden", hidden) } }
     var lang: String { didSet { keep("lang", lang) } }
+    var lastForm: String { didSet { keep("form", lastForm) } }
     var showPeople: Bool { didSet { keep("showPeople", showPeople) } }
     var useWords: Bool { didSet { keep("useWords", useWords) } }
     var autoTitle: Bool { didSet { keep("autoTitle", autoTitle) } }
@@ -21,6 +22,7 @@ import Security
     var split: Bool { didSet { keep("split", split) } }
     var notify: Bool { didSet { keep("notify", notify) } }
     var notifyLesson: Bool { didSet { keep("notifyLesson", notifyLesson) } }
+    var notifyAgenda: Bool { didSet { keep("notifyAgenda", notifyAgenda) } }
     var cellular: Bool { didSet { keep("cellular", cellular) } }
     /// 받아쓰는 길: 둘 다 끄면 기기의 받아쓰기. 하나를 켜면 다른 하나는 꺼진다
     var cloudHear: Bool { didSet { keep("cloudHear", cloudHear); if cloudHear, keen { keen = false } } }
@@ -37,6 +39,8 @@ import Security
     /// 사용자가 직접 만든 요약 틀
     var forms: [Form] { didSet { keep("forms", (try? JSONEncoder().encode(forms)) ?? Data()) } }
     func form(_ id: String) -> Form? { (forms + Prompts.forms).first { $0.id == id } }
+    /// 새로 받아쓸 때의 옵션: 지난번에 고른 언어·요약 틀·참석자·단어장
+    var setup: Work.Setup { .init(lang: lang, form: form(lastForm) == nil ? "" : lastForm, people: showPeople, words: useWords) }
     var space: String { didSet { keep("space", space) } }
     private(set) var hasKey: Bool
 
@@ -48,10 +52,10 @@ import Security
         read = d.stringArray(forKey: "read") ?? []
         if d.object(forKey: "since") == nil { d.set(Date.now.timeIntervalSince1970, forKey: "since") }
         since = d.double(forKey: "since"); looked = max(d.double(forKey: "looked"), d.double(forKey: "since"))
-        lang = d.string(forKey: "lang") ?? "ko"
+        lang = d.string(forKey: "lang") ?? "ko"; lastForm = d.string(forKey: "form") ?? ""
         showPeople = yes("showPeople"); useWords = d.bool(forKey: "useWords"); autoTitle = yes("autoTitle"); autoSummary = yes("autoSummary")
         split = d.object(forKey: "split") as? Bool ?? (UIDevice.current.userInterfaceIdiom == .pad)
-        notify = d.bool(forKey: "notify"); notifyLesson = d.bool(forKey: "notifyLesson"); cellular = d.bool(forKey: "cellular"); cloudHear = d.bool(forKey: "cloudHear"); keen = d.bool(forKey: "keen"); crowd = d.bool(forKey: "crowd")
+        notify = d.bool(forKey: "notify"); notifyLesson = d.bool(forKey: "notifyLesson"); notifyAgenda = d.bool(forKey: "notifyAgenda"); cellular = d.bool(forKey: "cellular"); cloudHear = d.bool(forKey: "cloudHear"); keen = d.bool(forKey: "keen"); crowd = d.bool(forKey: "crowd")
         model = d.string(forKey: "model") ?? "auto"
         seen = d.stringArray(forKey: "seen") ?? []
         searches = d.stringArray(forKey: "searches") ?? []

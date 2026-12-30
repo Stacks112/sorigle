@@ -97,6 +97,21 @@ private struct CardSwitch: View {
         stage.dialog { AskBox(title: "알림이 꺼져 있어요", message: "기기 설정에서 소리글의 알림을 켜 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) } }
         return false
     }
+    /// 연결한 캘린더의 두 주 안 일정이 시작되기 1분 전에 알린다. 일정은 바뀌므로 앱을 열 때와 캘린더가 바뀔 때마다 다시 건다.
+    static func agenda(on: Bool) {
+        let soon = on ? Agenda.events().filter { !$0.isAllDay && $0.status != .canceled && $0.startDate.timeIntervalSinceNow > 75 }.prefix(30) : []
+        let list = soon.map { (id: "event-\(Int($0.startDate.timeIntervalSince1970))-" + ($0.eventIdentifier ?? ""), title: $0.title ?? "일정", place: $0.location ?? "", wait: $0.startDate.timeIntervalSinceNow - 60) }
+        agendas = Task { [before = agendas] in
+            await before?.value
+            let c = UNUserNotificationCenter.current()
+            c.removePendingNotificationRequests(withIdentifiers: await c.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix("event-") })
+            for e in list {
+                let n = UNMutableNotificationContent(); n.title = e.title; n.body = "1분 뒤에 일정이 시작돼요. 눌러서 바로 녹음하세요" + (e.place.isEmpty ? "" : " · " + e.place.split(separator: "\n")[0]); n.sound = .default
+                try? await c.add(UNNotificationRequest(identifier: e.id, content: n, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1, e.wait), repeats: false)))
+            }
+        }
+    }
+    private static var agendas: Task<Void, Never>?
     /// 수업 시작 1분 전에 해마다가 아니라 주마다 울리게 다시 건다.
     static func lessons(_ list: [Lesson], on: Bool) {
         let c = UNUserNotificationCenter.current()
@@ -117,6 +132,7 @@ private struct CardSwitch: View {
 }
 
 struct Notices: View {
+    @Environment(\.scenePhase) private var phase
     @Environment(Nav.self) private var nav
     @Environment(Stage.self) private var stage
     @Environment(Library.self) private var library
@@ -146,7 +162,7 @@ struct Notices: View {
                 .padding(.bottom, 40)
             }
         }
-        .background(Look.page.ignoresSafeArea()).task { allowed = await Bell.allowed() }
+        .background(Look.page.ignoresSafeArea()).task(id: phase) { allowed = await Bell.allowed() }
         .onAppear { prefs.looked = Date.now.timeIntervalSince1970 }
     }
     private func row(_ r: Record) -> some View {
@@ -170,6 +186,7 @@ struct Notices: View {
 }
 
 struct NoticeSetup: View {
+    @Environment(\.scenePhase) private var phase
     @Environment(Stage.self) private var stage
     @Environment(Prefs.self) private var prefs
     @Environment(Library.self) private var library
@@ -189,14 +206,16 @@ struct NoticeSetup: View {
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 20).background(Look.card, in: .rect(cornerRadius: 20))
             }
             Group20(title: "기능 알림") { CardSwitch(title: "앱 푸시", on: bind(\.notify)) }
+            Group20(title: "캘린더 알림") { CardSwitch(title: "앱 푸시", on: Binding { prefs.notifyAgenda } set: { on in turn(on, \.notifyAgenda) { Bell.agenda(on: $0) } }) }
             Group20(title: "시간표 알림") { CardSwitch(title: "앱 푸시", on: Binding { prefs.notifyLesson } set: { on in turn(on, \.notifyLesson) { Bell.lessons(library.lessons, on: $0) } }) }
         }
-        .task { allowed = await Bell.allowed() }
+        .task(id: phase) { allowed = await Bell.allowed() }       // 기기 설정에서 켜고 돌아왔을 때도
     }
     private func bind(_ k: ReferenceWritableKeyPath<Prefs, Bool>) -> Binding<Bool> { Binding { prefs[keyPath: k] } set: { turn($0, k) { _ in } } }
     private func turn(_ on: Bool, _ k: ReferenceWritableKeyPath<Prefs, Bool>, _ then: @escaping (Bool) -> Void) {
-        prefs[keyPath: k] = on; then(on)
-        if on { Task { allowed = await Bell.ask(stage); if !allowed { prefs[keyPath: k] = false; then(false) } } }
+        prefs[keyPath: k] = on
+        // 허용을 받기 전에 건 알림은 사라지므로 받은 뒤에 건다
+        if on { Task { allowed = await Bell.ask(stage); if !allowed { prefs[keyPath: k] = false }; then(allowed) } } else { then(false) }
     }
 }
 

@@ -48,7 +48,7 @@ struct NewVideo: View {
             .foot()
         }
         .background(Look.page.ignoresSafeArea())
-        .onAppear { if setup.lang == "ko", setup.form.isEmpty { setup = .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords) } }
+        .onAppear { if setup.lang == "ko", setup.form.isEmpty { setup = prefs.setup } }
     }
     private var id: String? { Video.id(link) }
     /// 영상 이름을 유튜브의 공개 주소에서 받는다.

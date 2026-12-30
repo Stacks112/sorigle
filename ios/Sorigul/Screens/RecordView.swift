@@ -195,7 +195,7 @@ private struct SummaryPane: View {
                     HStack(spacing: 8) { Ring(size: 14); Shimmer(text: live.isEmpty ? "내용을 읽고 있어요" : "요약하고 있어요"); Spacer(); Button("멈추기") { work.stopSummary(record) }.font(Look.font(13)).foregroundStyle(Look.sub) }.padding(.bottom, 18)
                     Markdown(text: Work.tidy(live))
                 } else if let doc {
-                    Markdown(text: doc.text).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+                    Markdown(text: doc.text) { n in record.docs["summary"]?.text = Markdown.ticked(doc.text, n); library.save(record) }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         .onTapGesture { stage.sheet { SheetRow(icon: "doc.on.clipboard", title: "전체 복사") { UIPasteboard.general.string = doc.text; stage.close { stage.say("요약이 전체 복사되었어요") } }.padding(.bottom, 24) } }
                     next.padding(.top, 32)
                 } else { wait }
@@ -277,15 +277,18 @@ struct Failed: View {
             Text(text).face(15).multilineTextAlignment(.center).lineSpacing(4).padding(.horizontal, 24)
             if record.isBoard { PillButton(title: "다시 받아쓰기", tone: .main, height: 44, wide: false) { stage.sheet { AgainSheet(record: record) } } }
             else if record.isDoc, !record.file.isEmpty, record.segments.isEmpty { PillButton(title: "다시 읽기", tone: .main, height: 44, wide: false) { work.reread(record) } }
+            else if let redo = work.redo[record.id] { PillButton(title: "다시 하기", tone: .main, height: 44, wide: false, action: redo) }
         }
         .frame(maxWidth: .infinity)
     }
 }
 
-/// 요약의 글: # 제목, ## 소제목, ### 작은 제목, - 목록. 시각 표시는 누르면 그 자리로 간다.
+/// 요약의 글: # 제목, ## 소제목, ### 작은 제목, - 목록, - [ ] 할 일, 표, 인용, 코드. 시각 표시는 누르면 그 자리로 간다.
 struct Markdown: View {
     let text: String
-    private struct Row { var kind: Int, depth: Int, text: AttributedString, gap: CGFloat, mark: String? = nil }
+    /// 할 일의 네모를 눌렀을 때. 몇 번째 줄인지 준다
+    var tick: ((Int) -> Void)? = nil
+    private struct Row { var kind: Int, depth: Int, text: AttributedString, gap: CGFloat, mark: String? = nil, at = 0, table: [[AttributedString]] = [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -298,6 +301,15 @@ struct Markdown: View {
                     Group { if let m = r.mark { Text(m).face(15).fixedSize() } else { Circle().fill(Look.ink).frame(width: 4.5, height: 4.5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3.3 }.padding(.trailing, 3) } }.frame(width: 22, alignment: .trailing)
                     Text(r.text).face(15)
                 }.padding(.leading, CGFloat(r.depth) * 18).padding(.top, r.gap)
+                case 5: HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Button { tick?(r.at) } label: { CheckMark(on: r.mark != nil).frame(width: 18, height: 18).frame(width: 22, alignment: .trailing).contentShape(.rect.inset(by: -8)) }.buttonStyle(.plain).disabled(tick == nil).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }
+                        .accessibilityLabel("할 일").accessibilityValue(r.mark != nil ? "끝냄" : "아직").accessibilityAddTraits(.isToggle)
+                    Text(r.text).strikethrough(r.mark != nil).face(15, .regular, r.mark != nil ? Look.sub : Look.ink)
+                }.padding(.leading, CGFloat(r.depth) * 18).padding(.top, r.gap)
+                case 6: sheet(r.table).padding(.top, r.gap)
+                case 7: Text(r.text).font(.system(size: 13, design: .monospaced)).foregroundStyle(Look.ink).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Look.note, in: .rect(cornerRadius: 12)).padding(.top, r.gap)
+                case 8: Text(r.text).face(15, .regular, Look.sub).padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(Look.line).frame(width: 3) }.padding(.top, r.gap)
+                case 9: Text(r.text).face(17, .bold, Look.head).padding(.top, r.gap)
                 default: Text(r.text).face(15).padding(.top, r.gap)
                 }
             }
@@ -305,9 +317,40 @@ struct Markdown: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// 칸이 넷까지는 폭에 맞추고, 더 많으면 옆으로 민다
+    @ViewBuilder private func sheet(_ rows: [[AttributedString]]) -> some View {
+        let many = (rows.first?.count ?? 0) > 4
+        let body = VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, row in
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, c in Text(c).face(14, i == 0 ? .semibold : .regular).padding(.horizontal, 10).padding(.vertical, 9).frame(width: many ? 132 : nil, alignment: .leading).frame(maxWidth: many ? nil : .infinity, alignment: .leading) }
+                }
+                .background(i == 0 ? Look.note : .clear)
+                if i < rows.count - 1 { Rectangle().fill(Look.line).frame(height: 1) }
+            }
+        }
+        .clipShape(.rect(cornerRadius: 12)).overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Look.line, lineWidth: 1))
+        if many { ScrollView(.horizontal, showsIndicators: false) { body } } else { body }
+    }
+
     private var rows: [Row] {
-        var out: [Row] = []
-        for raw in text.components(separatedBy: "\n") {
+        var out: [Row] = [], table: [[String]] = [], code: [String]?
+        func close() {   // 모아 둔 표를 놓는다. 둘째 줄이 |---|---| 이면 뺀다
+            guard !table.isEmpty else { return }
+            let cells = table.filter { !$0.allSatisfy { !$0.isEmpty && $0.allSatisfy { "-: ".contains($0) } } }, wide = cells.map(\.count).max() ?? 0
+            if !cells.isEmpty { out.append(.init(kind: 6, depth: 0, text: "", gap: out.isEmpty ? 0 : 12, table: cells.map { c in (0..<wide).map { Markdown.inline(($0 < c.count ? c[$0] : "")[...]) } })) }
+            table = []
+        }
+        for (at, raw) in text.components(separatedBy: "\n").enumerated() {
+            if raw.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                close()
+                if let c = code { out.append(.init(kind: 7, depth: 0, text: AttributedString(c.joined(separator: "\n")), gap: 10)); code = nil } else { code = [] }
+                continue
+            }
+            if code != nil { code!.append(raw); continue }
+            let bar = raw.trimmingCharacters(in: .whitespaces)
+            if bar.hasPrefix("|"), bar.count > 2 { table.append(bar.dropFirst().dropLast(bar.hasSuffix("|") ? 1 : 0).components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }); continue }
+            close()
             let depth = raw.prefix { $0 == " " }.count / 2
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line == "---" { continue }
@@ -315,11 +358,27 @@ struct Markdown: View {
             if line.hasPrefix("### ") { out.append(.init(kind: 3, depth: 0, text: Markdown.inline(line.dropFirst(4)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("## ") { out.append(.init(kind: 2, depth: 0, text: Markdown.inline(line.dropFirst(3)), gap: first ? 0 : 32)) }
             else if line.hasPrefix("# ") { out.append(.init(kind: 1, depth: 0, text: Markdown.inline(line.dropFirst(2)), gap: first ? 0 : 32)) }
+            else if let m = line.firstMatch(of: #/^#{4,6}\s+/#) { out.append(.init(kind: 9, depth: 0, text: Markdown.inline(line[m.range.upperBound...]), gap: first ? 0 : 20)) }
+            else if let m = line.firstMatch(of: #/^(?:[-*•]\s+)?\[([ xX✓])\]\s+/#) { out.append(.init(kind: 5, depth: min(depth, 3), text: Markdown.inline(line[m.range.upperBound...]), gap: 8, mark: m.1 == " " ? nil : "x", at: at)) }
+            else if line.hasPrefix("> ") { out.append(.init(kind: 8, depth: 0, text: Markdown.inline(line.dropFirst(2)), gap: first ? 0 : 10)) }
             else if line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("• ") { out.append(.init(kind: 4, depth: min(depth, 3), text: Markdown.inline(line.dropFirst(2)), gap: 8)) }
             else if let m = line.firstMatch(of: #/^\d{1,3}[.)]\s/#) { out.append(.init(kind: 4, depth: min(depth, 3), text: Markdown.inline(line[m.range.upperBound...]), gap: 8, mark: String(m.0.dropLast()))) }
             else { out.append(.init(kind: 0, depth: 0, text: Markdown.inline(line[...]), gap: first ? 0 : 10)) }
         }
+        close()
+        if let c = code, !c.isEmpty { out.append(.init(kind: 7, depth: 0, text: AttributedString(c.joined(separator: "\n")), gap: 10)) }
         return out
+    }
+    /// 글만 있는 파일에 넣을 때: 제목과 굵은 글씨 표시를 빼고 할 일은 네모로 적는다
+    static func plain(_ text: String) -> String {
+        [("(?m)^#+ ", ""), ("(?m)^(\\s*)(?:[-*•]\\s+)?\\[ \\]\\s+", "$1☐ "), ("(?m)^(\\s*)(?:[-*•]\\s+)?\\[[xX✓]\\]\\s+", "$1☑ "), ("\\*\\*|`", "")].reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression) }
+    }
+    /// n 번째 줄의 할 일을 끝냄과 아직 사이에서 바꾼다
+    static func ticked(_ text: String, _ n: Int) -> String {
+        var lines = text.components(separatedBy: "\n")
+        guard lines.indices.contains(n), let m = lines[n].firstMatch(of: #/\[([ xX✓])\]/#) else { return text }
+        lines[n].replaceSubrange(m.range, with: m.1 == " " ? "[x]" : "[ ]")
+        return lines.joined(separator: "\n")
     }
 
     static func inline(_ s: Substring) -> AttributedString {
@@ -344,7 +403,13 @@ struct Markdown: View {
     }
     private static func bold(_ s: Substring) -> AttributedString {
         var out = AttributedString()
-        for (i, part) in s.components(separatedBy: "**").enumerated() { var a = AttributedString(part); if i % 2 == 1 { a.inlinePresentationIntent = .stronglyEmphasized }; out += a }
+        for (i, part) in s.components(separatedBy: "**").enumerated() {
+            for (k, bit) in part.components(separatedBy: "`").enumerated() {
+                var a = AttributedString(bit); if i % 2 == 1 { a.inlinePresentationIntent = .stronglyEmphasized }
+                if k % 2 == 1 { a.font = .system(size: 14, design: .monospaced) }
+                out += a
+            }
+        }
         return out
     }
 }

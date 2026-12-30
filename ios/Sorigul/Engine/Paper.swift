@@ -52,52 +52,128 @@ enum Paper {
     }
     /// 종이의 줄들과 굵은 글씨인지. 멀리 떨어진 칸은 나누고, tabs 면 한 줄의 칸들을 탭으로 이어 표의 줄로 만든다
     private static func rows(_ doc: PDFDocument, tabs: Bool) -> [(Row, Bool)] {
-        var out: [(Row, Bool)] = []
+        var lines: [Line] = [], seen: [Int: [Int: Int]] = [:], fonts: [String: Int] = [:]
         for n in 0..<doc.pageCount {
             guard let p = doc.page(at: n), let all = p.selection(for: p.bounds(for: tabs ? .mediaBox : .cropBox)), let whole = p.string as NSString? else { continue }
-            var open = false
-            for l in all.selectionsByLine() {
-                let raw = l.string ?? "", thick = !tabs && heavy(l)
-                for (t, box) in cells(l, p, whole) {
-                    // 웹 브라우저가 만든 PDF 는 한 줄을 여러 토막으로 적는다. 같은 높이에서 바로 옆에 이어지면 한 줄이다
-                    if let (a, b) = out.last, a.page == n, abs(a.box.midY - box.midY) < max(a.box.height, box.height) * 0.3, case let gap = box.minX - a.box.maxX, gap > -box.height * 0.3, tabs || gap < box.height * 1.1 {
-                        let blank = gap >= box.height * 1.1 ? "\t" : open || raw.first?.isWhitespace == true || gap > box.height * 0.1 ? " " : ""
-                        out[out.count - 1] = (Row(text: a.text + blank + t, box: a.box.union(box), page: n), b && thick)
-                    } else { out.append((Row(text: t, box: box, page: n), thick)) }
-                    open = raw.last.map { $0 == " " || $0 == "\u{A0}" } == true
-                }
+            for l in all.selectionsByLine() { if let l = Line(l, p, whole, n, &fonts) { lines.append(l); for m in l.marks where m.key > 0 { seen[m.key, default: [:]][Int((m.box.width * 20).rounded()), default: 0] += 1 } } }
+        }
+        // 글자마다 가장 흔한 너비가 본디 너비다
+        let wide = seen.compactMapValues { w in w.max { ($0.value, $1.key) < ($1.value, $0.key) }.flatMap { $0.value > 2 ? CGFloat($0.key) / 20 : nil } }
+        var out: [(Row, Bool)] = [], from = 0
+        while from < lines.count {
+            let n = lines[from].page, to = lines[from...].firstIndex { $0.page != n } ?? lines.count
+            var bits: [Bit] = []
+            for l in lines[from..<to] {
+                let cut = l.cells(wide)
+                for (i, (t, box)) in cut.enumerated() { bits.append(Bit(text: t, box: box, bold: l.bold, front: i == 0 && space(l.raw.first), back: i == cut.count - 1 && space(l.raw.last))) }
             }
+            for b in mend(bits) {
+                if tabs, let (a, _) = out.last, a.page == n, level(a.box, b.box), b.box.minX > a.box.maxX { out[out.count - 1].0 = Row(text: a.text + "\t" + b.text, box: a.box.union(b.box), page: n) }
+                else { out.append((Row(text: b.text, box: b.box, page: n), b.bold)) }
+            }
+            from = to
         }
         return out
     }
-    private static func heavy(_ l: PDFSelection) -> Bool {
-        guard let a = l.attributedString, a.length > 0 else { return false }
-        var n = 0
-        a.enumerateAttribute(.font, in: NSRange(location: 0, length: a.length)) { f, r, _ in
-            guard let f, CFGetTypeID(f as CFTypeRef) == CTFontGetTypeID() else { return }
-            let t = CTFontCopyTraits(f as! CTFont) as NSDictionary, name = CTFontCopyPostScriptName(f as! CTFont) as String
-            if (t[kCTFontWeightTrait] as? Double ?? 0) > 0.25 || ["Bold", "bold", "Heavy", "Black"].contains(where: name.contains) { n += r.length }
+    /// 종이에서 읽은 글 한 토막. front 와 back 은 앞뒤에 빈칸이 있었는지
+    struct Bit { var text: String, box: CGRect, bold: Bool, front = false, back = false }
+    private static func space(_ c: Character?) -> Bool { c == " " || c == "\u{A0}" || c == "\t" }
+    private static func level(_ a: CGRect, _ b: CGRect) -> Bool { abs(a.midY - b.midY) < max(a.height, b.height) * 0.3 }
+    /// 웹 브라우저가 만든 PDF 는 한 줄을 여러 토막으로 적고, iOS 26 은 그 토막들을 위아래 줄과 섞어서 준다. 같은 높이에서 바로 옆에 이어지는 것을 한 줄로 잇는다
+    static func mend(_ bits: [Bit]) -> [Bit] {
+        func near(_ a: Bit, _ b: Bit, _ far: CGFloat) -> CGFloat? {   // b 가 a 의 바로 오른쪽이면 그 사이
+            let tall = max(a.box.height, b.box.height), gap = b.box.minX - a.box.maxX
+            return level(a.box, b.box) && gap > -tall * 0.3 && gap < tall * far ? abs(gap) : nil
         }
-        return n * 2 > a.length
+        func tie(_ a: Bit, _ b: Bit) -> Bit {
+            let blank = a.back || b.front || b.box.minX - a.box.maxX > b.box.height * 0.1
+            return Bit(text: a.text + (blank ? " " : "") + b.text, box: a.box.union(b.box), bold: a.bold && b.bold, front: a.front, back: b.back)
+        }
+        var out: [Bit?] = []
+        for b in bits {
+            // 바로 앞에 온 토막은 조금 멀어도 잇고, 섞여 온 것은 옆 단의 줄과 헷갈리지 않게 더 가까울 때만 잇는다
+            func best(_ gap: (Bit, CGFloat) -> CGFloat?) -> Int? {
+                out.indices.compactMap { i in out[i].flatMap { gap($0, i == out.count - 1 ? 1.1 : 0.7) }.map { (i, $0) } }.min { $0.1 < $1.1 }?.0
+            }
+            let left = best { near($0, b, $1) }, right = best { near(b, $0, $1) }
+            switch (left, right) {
+            case let (l?, r?) where l != r:
+                out[min(l, r)] = tie(tie(out[l]!, b), out[r]!); out[max(l, r)] = nil
+            case let (l?, _): out[l] = tie(out[l]!, b)
+            case let (nil, r?): out[r] = tie(b, out[r]!)
+            default: out.append(b)
+            }
+        }
+        return out.compactMap { $0 }
     }
-    private static func cells(_ l: PDFSelection, _ p: PDFPage, _ whole: NSString) -> [(String, CGRect)] {
-        let all = (l.string ?? "").trimmingCharacters(in: .whitespacesAndNewlines), box = l.bounds(for: p)
-        guard !all.isEmpty else { return [] }
-        guard l.numberOfTextRanges(on: p) == 1, case let r = l.range(at: 0, on: p), r.length > 2, NSMaxRange(r) <= whole.length else { return [(all, box)] }
-        var out: [(String, CGRect)] = [], from = r.location, edge: CGRect?, end = r.location
-        func add() {
-            let t = (p.selection(for: NSRange(location: from, length: end - from))?.string ?? "").components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty, let edge { out.append((t, CGRect(x: edge.minX, y: box.minY, width: edge.width, height: box.height))) }
+    /// 종이의 한 줄과 글자마다의 자리
+    private struct Line {
+        struct Mark { let at: Int, size: Int, box: CGRect, key: Int }   // key: 글꼴과 글자(한글·한자·가나는 빼고, 모르면 0)
+        let raw: String, box: CGRect, page: Int, text: NSString, start: Int
+        var bold = false, marks: [Mark] = []
+
+        init?(_ l: PDFSelection, _ p: PDFPage, _ whole: NSString, _ n: Int, _ fonts: inout [String: Int]) {
+            raw = l.string ?? ""; box = l.bounds(for: p); page = n
+            guard !raw.allSatisfy(\.isWhitespace) else { return nil }
+            let one = l.numberOfTextRanges(on: p) == 1, r = one ? l.range(at: 0, on: p) : NSRange()
+            let fits = r.length > 2 && NSMaxRange(r) <= whole.length
+            text = fits ? whole.substring(with: r) as NSString : ""; start = r.location
+            var kinds = [Int](repeating: 0, count: text.length), thick = 0
+            if let a = l.attributedString, a.length > 0 {
+                let same = text.hasPrefix(a.string)   // 줄 끝의 줄바꿈은 빠져 있다
+                a.enumerateAttribute(.font, in: NSRange(location: 0, length: a.length)) { any, r, _ in
+                    guard let any, CFGetTypeID(any as CFTypeRef) == CTFontGetTypeID() else { return }
+                    let f = any as! CTFont, t = CTFontCopyTraits(f) as NSDictionary, name = CTFontCopyPostScriptName(f) as String
+                    if (t[kCTFontWeightTrait] as? Double ?? 0) > 0.25 || ["Bold", "bold", "Heavy", "Black"].contains(where: name.contains) { thick += r.length }
+                    let id = "\(name) \(Int(CTFontGetSize(f) * 10))", k = fonts[id] ?? fonts.count + 1; fonts[id] = k
+                    if same { for i in r.location..<NSMaxRange(r) { kinds[i] = k } }
+                }
+                bold = thick * 2 > a.length
+            }
+            for i in 0..<text.length {
+                let u = text.character(at: i); if UTF16.isTrailSurrogate(u) || u == 32 || u == 9 || u == 10 || u == 13 || u == 0xA0 { continue }
+                // characterBounds 는 빈칸을 세지 않아 번호가 어긋난다. 한 글자를 고른 자리로 잰다
+                let size = UTF16.isLeadSurrogate(u) && i + 1 < text.length ? 2 : 1
+                guard let b = p.selection(for: NSRange(location: start + i, length: size))?.bounds(for: p), b.width > 0 else { continue }
+                marks.append(Mark(at: i, size: size, box: b, key: (u < 0x1100 || 0x2000..<0x2070 ~= u) && kinds[i] > 0 ? kinds[i] << 16 | Int(u) : 0))
+            }
         }
-        for i in r.location..<NSMaxRange(r) {
-            let u = whole.character(at: i); if u == 32 || u == 9 || u == 10 || u == 13 || u == 0xA0 { continue }
-            // characterBounds 는 빈칸을 세지 않아 번호가 어긋난다. 한 글자를 고른 자리로 잰다
-            guard let b = p.selection(for: NSRange(location: i, length: 1))?.bounds(for: p), b.width > 0 else { continue }
-            if let e = edge, b.minX - e.maxX > box.height * 1.1 { add(); from = i; edge = b } else { edge = edge?.union(b) ?? b }
-            end = i + 1
+
+        /// 멀리 떨어진 곳에서 나눈 칸들
+        func cells(_ wide: [Int: CGFloat]) -> [(String, CGRect)] {
+            var out: [(String, CGRect)] = [], word: [UInt16] = [], edge: CGRect?, last = 0
+            let gaps = gaps(wide)
+            func put(_ from: Int, _ to: Int) { for i in from..<to { let u = text.character(at: i); word.append(u == 10 || u == 13 ? 32 : u) } }
+            func add() { let t = String(decoding: word, as: UTF16.self).trimmingCharacters(in: .whitespaces); if !t.isEmpty, let edge { out.append((t, CGRect(x: edge.minX, y: box.minY, width: edge.width, height: box.height))) }; word = []; edge = nil }
+            for (i, m) in marks.enumerated() {
+                if let e = edge, m.box.minX - e.maxX > box.height * 1.1 { add() } else if edge != nil { put(last, m.at); if gaps.contains(i) { word.append(32) } }
+                put(m.at, m.at + m.size); edge = edge?.union(m.box) ?? m.box; last = m.at + m.size
+            }
+            add()
+            return out.count > 1 || !gaps.isEmpty ? out : [(raw.trimmingCharacters(in: .whitespacesAndNewlines), box)]
         }
-        add()
-        return out.count > 1 ? out : [(all, box)]
+        /// 빈칸을 적지 않은 PDF 에서 iOS 27 은 가끔 빈칸을 빠뜨리고 그 자리를 양옆 글자의 너비에 반씩 얹는다. 앞에 빈칸이 있어야 할 marks 의 번호
+        private func gaps(_ wide: [Int: CGFloat]) -> Set<Int> {
+            var out = Set<Int>(), i = 0; let least = box.height * 0.085
+            while i < marks.count {
+                var j = i + 1; while j < marks.count, marks[j].at == marks[j - 1].at + marks[j - 1].size { j += 1 }
+                defer { i = j }
+                let more = (i..<j).map { k -> CGFloat? in
+                    // fi 처럼 두 글자를 한 글자로 찍은 곳은 둘의 자리가 겹친다
+                    let b = marks[k].box, joined = k > i && marks[k - 1].box.maxX - b.minX > b.width * 0.3 || k + 1 < j && b.maxX - marks[k + 1].box.minX > b.width * 0.3
+                    return joined ? nil : wide[marks[k].key].map { b.width - $0 }
+                }, known = more.compactMap { $0 }
+                // 굵은 글씨처럼 글꼴이 달라서 너비가 다른 낱말은 건드리지 않는다
+                guard known.contains(where: { $0 > least }), !known.contains(where: { $0 < -least }), known.count(where: { abs($0) < least * 0.35 }) * 5 >= known.count * 2 else { continue }
+                var right: CGFloat? = 0
+                for (k, x) in more.enumerated() {
+                    var left: CGFloat = 0
+                    if k > 0, let r = right, r > least * 0.7, let x, x > r * 0.7, r + x > least * 2, !".,;:?)]}’”".utf16.contains(text.character(at: marks[i + k].at)) { out.insert(i + k); left = r }
+                    right = x.flatMap { right == nil && $0 > least ? nil : $0 - left }
+                }
+            }
+            return out
+        }
     }
 
     /// 줄의 처음과 끝이 아닌 낱말들. 줄에서 나뉘지 않은 것이 확실하다.

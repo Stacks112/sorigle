@@ -1,3 +1,4 @@
+import EventKit
 import SwiftUI
 import UserNotifications
 
@@ -8,11 +9,13 @@ struct SorigulApp: App {
     @State private var library: Library
     @State private var prefs: Prefs
     @State private var work: Work
+    @Environment(\.scenePhase) private var phase
 
     init() {
         let l = Library(), p = Prefs()
         _library = State(initialValue: l); _prefs = State(initialValue: p); _work = State(initialValue: Work(library: l, prefs: p))
         UNUserNotificationCenter.current().delegate = Tap.shared
+        Wrist.shared.open()
         SorigulApp.sweep()
     }
 
@@ -22,12 +25,23 @@ struct SorigulApp: App {
                 .onOpenURL { url in open(url) }
                 .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); Shop.shared.open(); if Keen.able { if prefs.keen { Keen.shared.get() }; if prefs.crowd { Keen.crowd.get() } } }
                 .task { let n = await work.mend(); if n > 0 { stage.say(n == 1 ? "앱이 꺼지기 전까지의 녹음을 보드로 남겼어요" : "앱이 꺼지기 전까지의 녹음 \(n)개를 보드로 남겼어요") } }
+                .onChange(of: phase, initial: true) { wrist(); if phase == .active { Bell.agenda(on: prefs.notifyAgenda) } }
+                .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in Bell.agenda(on: prefs.notifyAgenda) }
         }
     }
 
-    /// 수업 알림을 누르면 그 수업 이름과 폴더로 녹음을 시작하고, 끝난 일의 알림을 누르면 그 기록을 연다.
+    /// 애플워치에서 온 녹음은 앱이 앞에 있을 때 보드로 만든다
+    private func wrist() {
+        guard phase == .active else { Wrist.shared.came = nil; return }
+        Wrist.shared.came = wrist
+        Task { let n = await work.wrist(); if n > 0 { stage.say(n == 1 ? "워치에서 녹음한 소리를 받아쓰고 있어요" : "워치에서 녹음한 소리 \(n)개를 받아쓰고 있어요") } }
+    }
+
+    /// 수업과 일정의 알림을 누르면 그 이름으로 녹음을 시작하고, 끝난 일의 알림을 누르면 그 기록을 연다.
     private func tapped(_ id: String) {
-        if id.hasPrefix("lesson-"), let l = library.lessons.first(where: { id.hasPrefix("lesson-\($0.id)-") }) { stage.cover { RecordScreen(name: l.name, folder: library.folders.contains(l.name) ? l.name : nil) } }
+        if Recorder.live != nil, id.hasPrefix("lesson-") || id.hasPrefix("event-") { stage.say("지금 녹음하고 있어요") }
+        else if id.hasPrefix("event-") { stage.cover { RecordScreen(name: Agenda.title(id)) } }
+        else if id.hasPrefix("lesson-"), let l = library.lessons.first(where: { id.hasPrefix("lesson-\($0.id)-") }) { stage.cover { RecordScreen(name: l.name, folder: library.folders.contains(l.name) ? l.name : nil) } }
         else if let r = library.alive.first(where: { id.hasSuffix($0.id) }) { nav.go(r.route) }
     }
 

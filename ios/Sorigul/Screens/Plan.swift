@@ -1,3 +1,4 @@
+import UserNotifications
 import EventKit
 import PhotosUI
 import SwiftUI
@@ -348,6 +349,8 @@ private struct ColorSheet: View {
 // MARK: 캘린더
 @MainActor enum Agenda {
     static let store = EKEventStore()
+    /// 일정 알림을 눌렀을 때 그 일정의 이름. 알림 이름표는 event-시작한 때-일정 번호
+    static func title(_ id: String) -> String { store.event(withIdentifier: String(id.dropFirst(6).drop { $0 != "-" }.dropFirst()))?.title ?? "일정" }
     static var allowed: Bool { EKEventStore.authorizationStatus(for: .event) == .fullAccess }
     static func events() -> [EKEvent] {
         guard allowed else { return [] }
@@ -359,12 +362,13 @@ private struct ColorSheet: View {
 struct CalendarView: View {
     @Environment(Nav.self) private var nav
     @Environment(Stage.self) private var stage
+    @Environment(Prefs.self) private var prefs
     @State private var on = Agenda.allowed
     @State private var events: [EKEvent] = []
     var body: some View {
         VStack(spacing: 0) {
             Header(title: "캘린더") { IconButton("gearshape", "알림 설정") { nav.go(.noticeSetup) } }
-            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 56) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events() } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
+            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 56) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events(); prefs.notifyAgenda = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true; Bell.agenda(on: prefs.notifyAgenda) } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
             else if events.isEmpty { Empty(icon: "calendar", title: "앞으로 두 주 동안 일정이 없어요", low: 56) }
             else {
                 ScrollView {

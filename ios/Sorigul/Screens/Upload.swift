@@ -57,7 +57,7 @@ struct UploadView: View {
         .background(Look.page.ignoresSafeArea())
     }
 
-    private var fresh: Work.Setup { .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords) }
+    private var fresh: Work.Setup { prefs.setup }
 
     private func card(_ item: Upload.Item) -> some View {
         HStack(spacing: 0) {

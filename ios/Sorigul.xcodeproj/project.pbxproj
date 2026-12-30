@@ -6,13 +6,39 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		50A000000000000000000063 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 50A000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 50A000000000000000000060;
+			remoteInfo = SorigulWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		50A000000000000000000064 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				50A000000000000000000062 /* SorigulWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		50A000000000000000000005 /* Sorigul.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sorigul.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		50A000000000000000000006 /* SorigulUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SorigulUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		50A000000000000000000061 /* SorigulWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SorigulWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXBuildFile section */
 		50A0000000000000000000A3 /* NanoKit in Frameworks */ = {isa = PBXBuildFile; productRef = 50A0000000000000000000A2 /* NanoKit */; };
+		50A000000000000000000062 /* SorigulWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 50A000000000000000000061 /* SorigulWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -22,6 +48,13 @@
 				Info.plist,
 			);
 			target = 50A000000000000000000010 /* Sorigul */;
+		};
+		50A00000000000000000006D /* Exceptions for "SorigulWatch" folder in "SorigulWatch" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 50A000000000000000000060 /* SorigulWatch */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -37,6 +70,14 @@
 		50A000000000000000000008 /* SorigulUITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = SorigulUITests;
+			sourceTree = "<group>";
+		};
+		50A000000000000000000065 /* SorigulWatch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				50A00000000000000000006D /* Exceptions for "SorigulWatch" folder in "SorigulWatch" target */,
+			);
+			path = SorigulWatch;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -57,6 +98,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		50A000000000000000000067 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -65,6 +113,7 @@
 			children = (
 				50A000000000000000000007 /* Sorigul */,
 				50A000000000000000000008 /* SorigulUITests */,
+				50A000000000000000000065 /* SorigulWatch */,
 				50A000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -74,6 +123,7 @@
 			children = (
 				50A000000000000000000005 /* Sorigul.app */,
 				50A000000000000000000006 /* SorigulUITests.xctest */,
+				50A000000000000000000061 /* SorigulWatch.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -88,10 +138,12 @@
 				50A000000000000000000011 /* Sources */,
 				50A000000000000000000012 /* Frameworks */,
 				50A000000000000000000013 /* Resources */,
+				50A000000000000000000064 /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				50A000000000000000000069 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				50A000000000000000000007 /* Sorigul */,
@@ -126,6 +178,28 @@
 			productReference = 50A000000000000000000006 /* SorigulUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		50A000000000000000000060 /* SorigulWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 50A00000000000000000006A /* Build configuration list for PBXNativeTarget "SorigulWatch" */;
+			buildPhases = (
+				50A000000000000000000066 /* Sources */,
+				50A000000000000000000067 /* Frameworks */,
+				50A000000000000000000068 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				50A000000000000000000065 /* SorigulWatch */,
+			);
+			name = SorigulWatch;
+			packageProductDependencies = (
+			);
+			productName = SorigulWatch;
+			productReference = 50A000000000000000000061 /* SorigulWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -155,6 +229,7 @@
 			targets = (
 				50A000000000000000000010 /* Sorigul */,
 				50A000000000000000000020 /* SorigulUITests */,
+				50A000000000000000000060 /* SorigulWatch */,
 			);
 		};
 /* End PBXProject section */
@@ -168,6 +243,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		50A000000000000000000023 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		50A000000000000000000068 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -191,7 +273,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		50A000000000000000000066 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		50A000000000000000000069 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 50A000000000000000000060 /* SorigulWatch */;
+			targetProxy = 50A000000000000000000063 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		50A000000000000000000031 /* Debug */ = {
@@ -287,6 +384,50 @@
 			};
 			name = Release;
 		};
+		50A00000000000000000006B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SorigulWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "소리글";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "녹음한 소리를 글로 받아쓰는 데 마이크를 씁니다.";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = io.github.stacks112.sorigul;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.stacks112.sorigul.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Debug;
+		};
+		50A00000000000000000006C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ENABLE_PREVIEWS = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SorigulWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "소리글";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "녹음한 소리를 글로 받아쓰는 데 마이크를 씁니다.";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown";
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = io.github.stacks112.sorigul;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.stacks112.sorigul.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -313,6 +454,15 @@
 			buildConfigurations = (
 				50A000000000000000000035 /* Debug */,
 				50A000000000000000000036 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		50A00000000000000000006A /* Build configuration list for PBXNativeTarget "SorigulWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				50A00000000000000000006B /* Debug */,
+				50A00000000000000000006C /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

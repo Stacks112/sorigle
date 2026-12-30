@@ -37,8 +37,22 @@ import UserNotifications
         let list = cut; cut = []
         if inside { for r in list where library.audio(r) != nil { again.append(r.id); hear(r, Setup(lang: r.lang, folder: r.folder, people: prefs.showPeople, words: prefs.useWords)) } }
         for r in library.all where r.isDoc && r.progress == nil { if let n = r.raw["reading"] as? Int { if n < 2 { reread(r) } else { r.raw["reading"] = nil; library.save(r, touch: false) } } }
+        return await save(Take.left(but: Recorder.live).filter { $0.note["watch"] == nil })
+    }
+
+    @ObservationIgnored private var taking = false
+    /// 애플워치에서 받아 둔 녹음을 보드로 만들고 받아쓴다. 만든 수를 돌려준다.
+    func wrist() async -> Int {
+        guard !taking else { return 0 }
+        taking = true; defer { taking = false }
         var n = 0
-        for take in Take.left(but: Recorder.live) {
+        while case let k = await save(Take.left(but: Recorder.live).filter { $0.note["watch"] != nil }), k > 0 { n += k }     // 만드는 사이에 온 것까지
+        return n
+    }
+
+    private func save(_ takes: [Take]) async -> Int {
+        var n = 0
+        for take in takes {
             var note = take.note
             let tries = (note["tries"] as? Int ?? 0) + 1
             note["tries"] = tries; take.note = note
@@ -52,10 +66,11 @@ import UserNotifications
     /// 녹음을 보드로 만들고 받아쓴다. late 는 나중에 살려 낸 녹음(만든 때를 녹음한 때로 적는다), quiet 면 받아쓰지 않고 둔다.
     func keep(_ take: Take, _ url: URL, late: Bool = false, quiet: Bool = false) throws {
         let n = take.note, name = n.str("title").trimmingCharacters(in: .whitespaces)
-        let setup = Setup(lang: n.str("lang").isEmpty ? prefs.lang : n.str("lang"), form: n.str("form"), folder: n.str("folder"), people: n["people"] as? Bool ?? true, words: n["words"] as? Bool ?? false)
+        let setup = n["watch"] != nil ? prefs.setup : Setup(lang: n.str("lang").isEmpty ? prefs.lang : n.str("lang"), form: n.str("form"), folder: n.str("folder"), people: n["people"] as? Bool ?? true, words: n["words"] as? Bool ?? false)
         let r = try add(sound: url, title: name.isEmpty ? "녹음" : name, kind: .record, memo: n.str("memo"), marks: n["marks"] as? [Double] ?? [], setup: setup, move: true, quiet: quiet, made: late ? n["began"] as? Double : nil)
         // 시간표와 일정의 녹음은 받아쓴 뒤에 [수업 이름] 뒤로 이름을 지어 붙인다. 직접 바꾼 이름은 그대로 둔다
         if !n.str("plan").isEmpty { r.raw["title_head"] = n.str("plan") } else if !name.isEmpty, !name.hasSuffix(" 녹음") { r.raw["title_by"] = "user" }
+        if quiet, n["watch"] != nil { r.failure = inside ? "워치에서 온 녹음이에요. 다시 받아쓰기를 눌러 주세요." : "워치에서 온 녹음이에요. 다시 받아쓰기를 누르면 구글로 보내 받아써요." }
         if !n.list("refs").isEmpty { r.raw["refs"] = n.list("refs") }
         library.save(r, touch: false)
     }
@@ -358,13 +373,19 @@ import UserNotifications
         return out
     }
 
+    /// 멈추었거나 하지 못한 만들기를 처음부터 다시 하는 길. 앱을 껐다 켜면 고른 파일이 없으므로 사라진다.
+    private(set) var redo: [String: () -> Void] = [:]
+
     private func make(_ r: Record, _ stage: String, _ run: @escaping @MainActor () async throws -> Void) -> Record {
-        r.progress = 0; r.stage = stage
+        r.progress = 0; r.stage = stage; redo[r.id] = nil
         if library.find(r.id) == nil { library.add(r) } else { library.save(r) }
         Shift.shared.begin(r.id, r.title) { (r.progress ?? 0, r.stage) }
         tasks[r.id] = Task {
             defer { Shift.shared.end(r.id); r.progress = nil; tasks[r.id] = nil }
-            do { try await run(); done(r) } catch is CancellationError { r.failure = "만들기를 멈췄어요." } catch { r.failure = (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요." }
+            do { try await run(); done(r) } catch {
+                r.failure = error is CancellationError ? "만들기를 멈췄어요." : (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요."
+                redo[r.id] = { [weak self] in guard r.progress == nil else { return }; r.failure = nil; _ = self?.make(r, stage, run) }
+            }
             library.save(r)
         }
         return r

@@ -59,7 +59,7 @@ struct AgainSheet: View {
     @State private var setup = Work.Setup()
     var body: some View {
         VStack(spacing: 0) {
-            SetupRows(setup: $setup, height: 48, side: 24)
+            SetupRows(setup: $setup, height: 48, side: 24, keep: false)
             PillButton(title: "받아쓰기") {
                 let s = setup
                 stage.close {
@@ -79,13 +79,15 @@ struct SetupRows: View {
     @Binding var setup: Work.Setup
     var height: CGFloat = 56
     var side: CGFloat = 16
+    /// 고른 언어와 요약 틀을 다음에도 쓰는가. 한 기록만 다시 받아쓸 때는 두지 않는다
+    var keep = true
     @Environment(Stage.self) private var stage
     @Environment(Library.self) private var library
     @Environment(Prefs.self) private var prefs
     var body: some View {
         VStack(spacing: 0) {
-            row("언어", Lang.name(setup.lang)) { stage.sheet { PickSheet(items: Lang.hear, now: setup.lang) { setup.lang = $0 } } }
-            row("요약", prefs.form(setup.form)?.name ?? "맞춤 요약") { stage.sheet { PickSheet(items: [("", "맞춤 요약")] + (prefs.forms + Prompts.forms).map { ($0.id, $0.name) }, now: setup.form) { setup.form = $0 } } }
+            row("언어", Lang.name(setup.lang)) { stage.sheet { PickSheet(items: Lang.hear, now: setup.lang) { setup.lang = $0; if keep { prefs.lang = $0 } } } }
+            row("요약", prefs.form(setup.form)?.name ?? "맞춤 요약") { stage.sheet { PickSheet(items: [("", "맞춤 요약")] + (prefs.forms + Prompts.forms).map { ($0.id, $0.name) }, now: setup.form) { setup.form = $0; if keep { prefs.lastForm = $0 } } } }
             row("저장 폴더", setup.folder.isEmpty ? Library.base : setup.folder) { stage.sheet { PickSheet(items: ([""] + library.folders).map { ($0, $0.isEmpty ? Library.base : $0) }, now: setup.folder) { setup.folder = $0 } } }
             SwitchRow(title: "참석자 표시", note: "대화에 참여한 사람을 목소리로 나눠서 보여 줘요. 목소리가 비슷하거나 겹치면 틀릴 수 있어요.", height: height, side: side, on: Binding { setup.people } set: { setup.people = $0; prefs.showPeople = $0 })
             SwitchRow(title: "단어장", note: "단어장에 넣은 말을 더 정확하게 알아들어요", height: height, side: side, on: Binding { setup.words } set: { setup.words = $0; prefs.useWords = $0 })
@@ -279,7 +281,7 @@ struct ShareSheet: View {
     }
     private var text: String {
         var out = record.title + "\n" + dayText(record.created)
-        if withSummary, let d = record.docs["summary"] { out += "\n\n" + d.text.replacingOccurrences(of: "(?m)^#+ ", with: "", options: .regularExpression) }
+        if withSummary, let d = record.docs["summary"] { out += "\n\n" + Markdown.plain(d.text) }
         if withScript { out += "\n\n" + record.script }
         return out
     }
