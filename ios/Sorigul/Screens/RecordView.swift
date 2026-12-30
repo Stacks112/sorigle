@@ -207,8 +207,8 @@ private struct SummaryPane: View {
     private func again(_ form: Form?) {
         guard AI.place != .none else { nav.go(.ai); return }
         guard !record.segments.isEmpty else { stage.say("받아쓴 글이 있어야 요약할 수 있어요"); return }
-        if record.docs["summary"] == nil { work.summarize(record, form: form); return }
-        stage.dialog { AskBox(title: "다시 요약할까요?", message: "지금 요약은 새 요약으로 바뀌어요.", yes: "요약하기") { work.summarize(record, form: form) } }
+        if record.docs["summary"] == nil { askSummary(stage, prefs) { work.summarize(record, form: form) }; return }
+        stage.dialog { AskBox(title: "다시 요약할까요?", message: "지금 요약은 새 요약으로 바뀌어요.", yes: "요약하기") { askSummary(stage, prefs) { work.summarize(record, form: form) } } }
     }
 
     @ViewBuilder private var wait: some View {
@@ -228,7 +228,7 @@ private struct SummaryPane: View {
             VStack(spacing: 0) {
                 HStack(spacing: 6) { Pic("grid.mix").face(11); Text("이어서 만들기").face(14, .medium); Spacer() }.padding(.leading, 12).frame(height: 36).background(Look.well)
                 VStack(spacing: 0) {
-                    card(.slides, "발표 자료로 만들어요") { nav.go(.deck(work.slides(topic: "", from: [record], lang: "ko", web: false))) }
+                    card(.slides, "발표 자료로 만들어요") { consent(stage, prefs) { nav.go(.deck(work.slides(topic: "", from: [record], lang: "ko", web: false))) } }
                     card(.quiz, "문제를 풀며 복습해요") { stage.cover { QuizOptions { l, s, n in consent(stage, prefs) { nav.go(.quiz(work.quizPack(from: [record], level: l, short: s, lang: n))) } } } }
                 }
                 .padding(.vertical, 8)

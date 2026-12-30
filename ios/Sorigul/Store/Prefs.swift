@@ -63,10 +63,13 @@ import Security
     func first(_ what: String) -> Bool { !seen.contains(what) }
     func done(_ what: String) { if first(what) { seen.append(what) } }
 
+    /// 요약하려고 글을 구글로 보내기 전에 물어보는가. 처음에는 묻는다.
+    var asksSummary: Bool { get { first("sum") } set { if newValue { seen.removeAll { $0 == "sum" } } else { done("sum") } } }
+
     func setKey(_ key: String?) -> Bool {
         let ok = Key.write(key)
         hasKey = Key.read() != nil
-        if !hasKey { cloudHear = false; model = "auto" }
+        if !hasKey { cloudHear = false; model = "auto"; seen.removeAll { ["ai", "sum", "photo"].contains($0) } }
         return ok
     }
 }

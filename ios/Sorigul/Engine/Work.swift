@@ -82,7 +82,7 @@ import UserNotifications
                 }
                 done(r); library.save(r)
                 tell(r.title, "받아쓰기가 끝났어요", r.id)
-                if AI.place != .none {
+                if free {
                     if prefs.autoTitle, r.raw["title_by"] == nil || r.raw.str("title_by") == "auto" { await name(r) }
                     if prefs.autoSummary { summarize(r, form: prefs.form(setup.form), refs: RefSheet.text(r)) }
                 }
@@ -122,15 +122,17 @@ import UserNotifications
         }
         if r.segments.isEmpty { r.failure = "이 PDF에서 글자를 찾지 못했어요. 그림으로만 된 문서일 수 있어요." }
         library.add(r)
-        if !r.segments.isEmpty, AI.place != .none, prefs.autoSummary { summarize(r, form: nil, refs: RefSheet.text(r)) }
+        if !r.segments.isEmpty, free, prefs.autoSummary { summarize(r, form: nil, refs: RefSheet.text(r)) }
         return r
     }
 
     // MARK: 요약
+    /// 받아쓴 뒤에 묻지 않고 요약하고 이름을 지어도 되는가. 글이 구글로 나가면 ‘다음부터 묻지 않기’를 고른 사람만 된다.
+    private var free: Bool { switch AI.place { case .device: true; case .google: !prefs.asksSummary; case .none: false } }
     func summarize(_ r: Record, form: Form?, refs: String = "", lang: String = "ko") {
         guard !busy.contains(r.id) else { return }
         busy.insert(r.id); writing[r.id] = ""
-        let t = RecordText(r)
+        let t = RecordText(r), new = r.docs["summary"] == nil && r.kind != .pdf
         tasks["sum" + r.id] = Task {
             defer { busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
             do {
@@ -140,6 +142,7 @@ import UserNotifications
                 r.docs["summary"] = Doc(text: Work.tidy(text), model: AI.name, form: form?.id ?? "meeting", formName: form?.name ?? "")
                 library.save(r)
                 tell(r.title, "요약이 끝났어요", r.id)
+                if new, prefs.autoTitle, ["", "auto"].contains(r.raw.str("title_by")) { await name(r) }
             } catch is CancellationError {} catch { r.failure = r.segments.isEmpty ? r.failure : nil; trouble = (error as? Trouble)?.text ?? "요약하지 못했어요. 잠시 뒤에 다시 해 주세요." }
         }
     }

@@ -22,14 +22,41 @@ enum Finder {
 }
 
 /// 처음 한 번, 적은 내용이 밖으로 나간다는 것을 알리고 허락을 받는다.
-@MainActor func consent(_ stage: Stage, _ prefs: Prefs, _ go: @escaping () -> Void) {
-    guard AI.place == .google, prefs.first("ai") else { go(); return }
+@MainActor func consent(_ stage: Stage, _ prefs: Prefs, model: String? = nil, _ go: @escaping () -> Void) {
+    guard AI.spot(model) == .google, prefs.first("ai") else { go(); return }
     stage.dialog {
         VStack(spacing: 0) {
             Text("AI 기능 사용 동의").face(16, .semibold).frame(height: 24)
             Text("답을 만들기 위해 적은 말과 답에 필요한\n받아쓴 글이, 내가 넣은 키로 구글에 보내져요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
             Text("무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 넣지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).padding(.top, 16)
             PillButton(title: "동의하고 계속", tone: .blue, height: 44) { stage.close { prefs.done("ai"); go() } }.padding(.top, 24)
+            PillButton(title: "취소", tone: .gray, height: 44) { stage.close() }.padding(.top, 8)
+        }
+        .padding(.horizontal, 18).padding(.vertical, 24)
+    }
+}
+
+/// 요약은 기록의 글을 통째로 보내므로 할 때마다 묻는다. ‘다음부터 묻지 않기’를 고르면 받아쓴 뒤의 자동 요약도 된다.
+@MainActor func askSummary(_ stage: Stage, _ prefs: Prefs, _ go: @escaping () -> Void) {
+    guard AI.place == .google, prefs.asksSummary else { go(); return }
+    stage.dialog { SummaryBox(go: go) }
+}
+
+private struct SummaryBox: View {
+    let go: () -> Void
+    @Environment(Stage.self) private var stage
+    @Environment(Prefs.self) private var prefs
+    @State private var never = false
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("받아쓴 글을 구글로 보낼까요?").face(16, .semibold).frame(minHeight: 24)
+            Text("요약을 만들려면 이 기록의 글과 메모,\n참고 자료가 내가 넣은 키로 구글에 보내져요.\n녹음은 보내지 않아요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
+            Text("무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 보내지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+            Button { never.toggle() } label: {
+                HStack(spacing: 8) { Pic(never ? "checkmark.circle.fill" : "circle").face(18, .regular, never ? Look.blue : Look.faint); Text("다음부터 묻지 않기").face(14) }.frame(height: 44).contentShape(.rect)
+            }
+            .buttonStyle(Pressed()).accessibilityAddTraits(never ? .isSelected : []).padding(.top, 8)
+            PillButton(title: "보내고 요약하기", tone: .blue, height: 44) { stage.close { if never { prefs.asksSummary = false }; go() } }.padding(.top, 8)
             PillButton(title: "취소", tone: .gray, height: 44) { stage.close() }.padding(.top, 8)
         }
         .padding(.horizontal, 18).padding(.vertical, 24)
@@ -331,7 +358,7 @@ struct AskSheet: View {
         let scope = record.map { [$0] } ?? library.alive.filter { r in !r.segments.isEmpty && r.kind != .trans && (picks.isEmpty || picks.contains { $0.has(r) }) }
         let texts = scope.map { RecordText($0) }
         let before = chat.turns.suffix(4).map { AI.Turn(q: $0.q, a: $0.a) }
-        let useWeb = web, model = fast ? "fast" : nil
+        let google = AI.place == .google, useWeb = web && google, model = fast && google ? "fast" : nil
         task = Task {
             defer { asking = nil; live = "" }
             do {
@@ -686,14 +713,14 @@ struct Room: View {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty, asking == nil else { return }
         guard AI.place != .none else { nav.go(.ai); return }
-        consent(stage, prefs) {
+        consent(stage, prefs, model: brain.id) {
             text = ""; asking = q; live = ""
             let before = now.turns.suffix(10).map { AI.Turn(q: $0.q, a: $0.a) }, file = refs, id = brain.id, useWeb = web
             refs = nil
             task = Task {
                 defer { asking = nil; live = "" }
                 do {
-                    let a = try await AI.shared.ask((file.map { "[첨부 자료: \($0.0)]\n\($0.1.prefix(AI.room))\n[자료 끝]\n\n" } ?? "") + q, system: "당신은 친절하고 정확한 한국어 비서입니다. 모르는 것은 모른다고 말하고 지어내지 않습니다. 필요하면 '## ' 소제목과 '- ' 목록을 씁니다.", turns: before, web: useWeb, model: id) { part in await MainActor.run { live = part } }
+                    let a = try await AI.shared.ask((file.map { "[첨부 자료: \($0.0)]\n\($0.1.prefix(AI.room(id)))\n[자료 끝]\n\n" } ?? "") + q, system: "당신은 친절하고 정확한 한국어 비서입니다. 모르는 것은 모른다고 말하고 지어내지 않습니다. 필요하면 '## ' 소제목과 '- ' 목록을 씁니다.", turns: before, web: useWeb, model: id) { part in await MainActor.run { live = part } }
                     now.turns.append(.init(q: q, a: a, at: Date().timeIntervalSince1970)); now.at = Date().timeIntervalSince1970
                     library.chats.removeAll { $0.id == now.id }; library.chats.insert(now, at: 0)
                 } catch is CancellationError { text = q } catch { text = q; stage.say((error as? Trouble)?.text ?? "답을 받지 못했어요. 잠시 뒤에 다시 해 주세요") }

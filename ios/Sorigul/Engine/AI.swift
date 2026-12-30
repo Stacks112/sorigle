@@ -14,10 +14,11 @@ actor AI {
     static let hearModel = "gemini-3.5-transcribe"
 
     enum Place { case google, device, none }
-    static var place: Place {
-        if Key.read() != nil { return .google }
-        if case .available = SystemLanguageModel.default.availability { return .device }
-        return .none
+    static var place: Place { spot() }
+    /// 이 모델에 물으면 글이 어디로 가는가. 고르지 않았으면 기본 모델을 따른다. 이 기기의 AI를 고른 사람의 글은 키가 있어도 구글로 보내지 않는다.
+    static func spot(_ model: String? = nil) -> Place {
+        if (model ?? UserDefaults.standard.string(forKey: "model")) == "device", hasDevice { return .device }
+        return Key.read() != nil ? .google : hasDevice ? .device : .none
     }
     static var hasDevice: Bool { if case .available = SystemLanguageModel.default.availability { return true }; return false }
     static var name: String { switch place { case .google: "구글 Gemini"; case .device: "Apple Intelligence"; case .none: "" } }
@@ -30,7 +31,7 @@ actor AI {
 
     /// prompt 에 답한다. live 는 답이 자라는 대로 지금까지의 글을 받는다.
     func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, video: String? = nil, image: Data? = nil, model: String? = nil, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
-        switch model == "device" && AI.hasDevice ? .device : AI.place {
+        switch video != nil && Key.read() != nil ? .google : AI.spot(model) {
         case .google:
             var talk: [[String: Any]] = turns.flatMap { [["role": "user", "parts": [["text": $0.q]]], ["role": "model", "parts": [["text": $0.a]]]] }
             var parts: [[String: Any]] = [["text": prompt]]
@@ -52,7 +53,8 @@ actor AI {
     }
 
     /// 한 번에 읽힐 수 있는 글자 수
-    static var room: Int { place == .device ? 2400 : 150_000 }
+    static var room: Int { room() }
+    static func room(_ model: String? = nil) -> Int { spot(model) == .device ? 2400 : 150_000 }
 
     /// 고를 수 있는 구글 모델들. 못 받으면 기본 하나만.
     func list() async -> [String] {
@@ -195,10 +197,16 @@ actor AI {
         let noUp = Trouble("구글로 소리를 올리지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.")
         var r = try request("POST", "/upload/v1beta/files", ["file": ["display_name": "sound"]], key: nil)
         for (k, v) in ["Protocol": "resumable", "Command": "start", "Header-Content-Length": String(data.count), "Header-Content-Type": "audio/mp4"] { r.setValue(v, forHTTPHeaderField: "X-Goog-Upload-" + k) }
-        guard let place = (try? await URLSession.shared.data(for: r))?.1 as? HTTPURLResponse, let to = place.value(forHTTPHeaderField: "x-goog-upload-url"),
+        let mobile = UserDefaults.standard.bool(forKey: "cellular")
+        r.allowsCellularAccess = mobile
+        let opened: URLResponse
+        do { opened = try await URLSession.shared.data(for: r).1 } catch let e as URLError where !mobile && e.networkUnavailableReason == .cellular {
+            throw Trouble("녹음을 와이파이에서만 보내게 되어 있어요. 와이파이에 연결하거나 더보기의 ‘모바일 네트워크’에서 켜 주세요.")
+        } catch { throw noUp }
+        guard let place = opened as? HTTPURLResponse, let to = place.value(forHTTPHeaderField: "x-goog-upload-url"),
               to.hasPrefix(AI.host + "/upload/"), let up = URL(string: to) else { throw noUp }
         var put = URLRequest(url: up, timeoutInterval: 600)
-        put.httpMethod = "POST"
+        put.httpMethod = "POST"; put.allowsCellularAccess = mobile
         put.setValue("0", forHTTPHeaderField: "X-Goog-Upload-Offset"); put.setValue("upload, finalize", forHTTPHeaderField: "X-Goog-Upload-Command")
         guard let sent = (try? await URLSession.shared.upload(for: put, from: data))?.0 else { throw noUp }
         let file = ((try? JSONSerialization.jsonObject(with: sent) as? [String: Any]) ?? [:]).dict("file")

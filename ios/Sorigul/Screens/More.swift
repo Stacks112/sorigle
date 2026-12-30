@@ -374,7 +374,7 @@ struct Privacy: View {
             }) }
             Group20(title: "소리글이 지키는 것") {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(["녹음과 받아쓴 글은 이 기기 안에만 두어요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
+                    ForEach(["녹음과 받아쓴 글은 이 기기에만 저장해요. 위 설정을 켜지 않으면 녹음은 밖으로 나가지 않아요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
                 }
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -431,10 +431,10 @@ struct AISetup: View {
     var body: some View {
         @Bindable var prefs = prefs
         Settings(title: "AI 키와 모델") {
-            Group20(title: "지금 쓰는 AI") { LinkRow(icon: "sparkles", title: AI.place == .none ? "아직 없어요" : AI.name, value: prefs.hasKey ? "내 구글 키" : AI.hasDevice ? "이 기기 안에서" : nil, arrow: false, last: true) {}.disabled(true) }
+            Group20(title: "지금 쓰는 AI") { LinkRow(icon: "sparkles", title: AI.place == .none ? "아직 없어요" : AI.name, value: AI.place == .google ? "내 구글 키" : AI.hasDevice ? "이 기기 안에서" : nil, arrow: false, last: true) {}.disabled(true) }
             if prefs.hasKey {
                 Group20(title: "모델") { LinkRow(title: "기본 모델", value: Brain.of(prefs.model).name, last: true) { stage.sheet { BrainSheet(now: prefs.model) { prefs.model = $0.id } } } }
-                Group20 { CardSwitch(title: "받아쓴 뒤 자동으로 요약", last: false, on: $prefs.autoSummary); CardSwitch(title: "보드 이름 자동 생성", on: $prefs.autoTitle) }
+                Group20 { CardSwitch(title: "요약하기 전에 물어보기", detail: "켜 두면 받아쓴 뒤 저절로 요약하지 않아요", last: false, on: $prefs.asksSummary); CardSwitch(title: "받아쓴 뒤 자동으로 요약", last: false, on: $prefs.autoSummary); CardSwitch(title: "보드 이름 자동 생성", on: $prefs.autoTitle) }
                 PillButton(title: "키 지우기", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "키를 지울까요?", message: "이 기기에서 구글 키가 지워져요.\n받아쓴 글과 요약은 그대로 남아요.", yes: "지우기", tone: .red) { _ = prefs.setKey(nil); Task { await AI.shared.forget() }; stage.say("키를 지웠어요") } } }
             } else {
                 VStack(alignment: .leading, spacing: 14) {

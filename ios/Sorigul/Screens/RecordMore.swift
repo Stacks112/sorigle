@@ -495,7 +495,7 @@ struct FormPicker: View {
                 row("요약 언어", Lang.name(lang)) { stage.sheet { PickSheet(items: [("ko", "한국어"), ("en", "영어"), ("ja", "일본어")], now: lang) { lang = $0 } } }
                 PillButton(title: "요약하기", on: picked != nil && !record.segments.isEmpty) {
                     guard AI.place != .none else { nav.go(.ai); return }
-                    work.summarize(record, form: picked.flatMap { $0.id.isEmpty ? nil : $0 }, refs: RefSheet.text(record), lang: lang); nav.back()
+                    askSummary(stage, prefs) { work.summarize(record, form: picked.flatMap { $0.id.isEmpty ? nil : $0 }, refs: RefSheet.text(record), lang: lang); nav.back() }
                 }
                 .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 24)
             }
