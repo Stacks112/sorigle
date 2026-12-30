@@ -32,6 +32,8 @@ import UIKit.UIGestureRecognizerSubclass
 /// 탭 막대까지 덮어야 하므로 앱의 맨 위에서 한 번에 그린다.
 @MainActor @Observable final class Stage {
     enum Kind { case sheet, dialog, cover, instant, pop }
+    /// 떠 있는 것을 닫고 요금제 화면으로 간다. 뿌리 화면이 채운다.
+    @ObservationIgnored var plans: () -> Void = {}
 
     @Observable final class Layer: Identifiable {
         let id = UUID()

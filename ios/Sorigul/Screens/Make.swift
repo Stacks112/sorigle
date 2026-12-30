@@ -337,7 +337,7 @@ struct NewTrans: View {
                     case .supported:
                         guard OnDevice.roomy else { stage.say("기기의 저장 공간이 모자라 언어 자료를 받을 수 없어요"); return }
                         fetch = .init(source: OnDevice.lang(from), target: OnDevice.lang(to)); waiting = true
-                    default: if AI.place == .none { nav.go(.ai) } else { start(inside: false) }
+                    default: if AI.place == .none { nav.go(.ai) } else { consent(stage, prefs) { start(inside: false) } }
                     }
                 }
             }

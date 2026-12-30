@@ -4,7 +4,7 @@ enum Route: Hashable {
     case boards(BoardList), record(Record), recordMore(Record), download(Record), forms(Record), people(Record, Int), edit(Record, Int)
     case pdfs, quizzes, decks, translations, deck(Record), quiz(Record), play(Record, String), pickBoards(Basket, Bool), sources(Basket), translation(Record)
     case upload(Upload), youtube, newDeck, newQuiz, newTranslation, room(String, String?), rooms(String)
-    case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, privacy, network, storage, ai, space, about, terms, credits, guide, spread
+    case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, privacy, network, storage, ai, plans, space, about, terms, credits, guide, spread
     var hidesBar: Bool {
         switch self { case .boards, .pdfs, .quizzes, .decks, .translations: false; default: true }
     }
@@ -88,10 +88,10 @@ struct Root: View {
         }
         .animation(.easeOut(duration: 0.18), value: nav.barHidden)
         .tint(Look.blueText)
-        .onAppear { dress() }
+        .onAppear { dress(); stage.plans = { stage.close { nav.go(.plans) } } }
         .onChange(of: prefs.theme) { dress() }
         .onChange(of: library.saveError) { if let e = library.saveError { stage.say(e) } }
-        .onChange(of: work.trouble) { if let e = work.trouble { work.trouble = nil; stage.dialog { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "확인") {} } } }
+        .onChange(of: work.trouble) { if let e = work.trouble { work.trouble = nil; stage.dialog { if Ours.ready, !prefs.hasKey, !Ours.left.plus, e.contains("구글 키를 넣으면") { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "요금제 보기") { nav.go(.plans) } } else { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "확인") {} } } } }
     }
 
     private func dress() {
@@ -142,6 +142,7 @@ private struct Page: View {
         case .network: Network()
         case .storage: Storage()
         case .ai: AISetup()
+        case .plans: Plans()
         case .space: SpaceSetup()
         case .about: About()
         case .terms: Terms()

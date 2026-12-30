@@ -71,7 +71,8 @@ import Security
     func setKey(_ key: String?) -> Bool {
         let ok = Key.write(key)
         hasKey = Key.read() != nil
-        if !hasKey { cloudHear = false; model = "auto"; seen.removeAll { ["ai", "sum", "photo"].contains($0) } }
+        if !hasKey { cloudHear = false; model = "auto" }
+        seen.removeAll { ["ai", "sum", "photo"].contains($0) }   // 글이 가는 곳이 바뀌었으니 다시 묻는다
         return ok
     }
 }

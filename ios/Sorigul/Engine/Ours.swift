@@ -1,0 +1,140 @@
+import CryptoKit
+import DeviceCheck
+import Foundation
+import StoreKit
+
+/// 소리글 서버(저장소의 server/). 구글 키가 없는 사람의 글을 받아 구글 AI 의 답을 돌려준다.
+/// 녹음은 보내지 않는다. 앱에 서버 주소(Info.plist 의 SorigulServer)가 없으면 이 기능은 아예 보이지 않는다.
+/// 서버는 사람을 묻지 않는다: 진짜 소리글 앱인지는 App Attest 로, 구독했는지는 App Store 가 서명한 거래로만 안다.
+actor Ours {
+    static let shared = Ours()
+    static let host: String? = (Bundle.main.object(forInfoDictionaryKey: "SorigulServer") as? String).flatMap { $0.hasPrefix("https://") ? $0 : nil }
+    static var ready: Bool { host != nil && DCAppAttestService.shared.isSupported }
+    static let plans = ["io.github.stacks112.sorigul.plus.month"]
+
+    enum Job: String { case sum, ask, name }
+    /// 이번 달(구독은 이번 결제 기간)에 남은 것
+    struct Left: Codable, Equatable {
+        var plus = false, sum = 3600, ask = 0
+        var line: String { (plus ? "구독 · 요약 " : "무료 · 이번 달 요약 ") + Left.time(sum) + (plus ? ", 질문 \(ask)번 남음" : " 남음") }
+        static func time(_ s: Int) -> String { let m = s / 60; return m >= 60 ? "\(m / 60)시간" + (m % 60 > 0 ? " \(m % 60)분" : "") : "\(m)분" }
+    }
+    /// 서버가 마지막으로 알려 준 것
+    static var left: Left {
+        get { UserDefaults.standard.data(forKey: "oursLeft").flatMap { try? JSONDecoder().decode(Left.self, from: $0) } ?? Left() }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: "oursLeft") }
+    }
+
+    private var ticket: (text: String, at: Date)?
+    private var joining: Task<String, Error>?
+
+    func write(_ job: Job, _ prompt: String, system: String, turns: [AI.Turn], image: Data?, seconds: Double, live: (@Sendable (String) async -> Void)?) async throws -> String {
+        var d: [String: Any] = ["job": job.rawValue, "system": system, "prompt": prompt]
+        if !turns.isEmpty { d["turns"] = turns.map { ["q": $0.q, "a": $0.a] } }
+        if let image { d["image"] = image.base64EncodedString() }
+        if seconds > 0 { d["seconds"] = Int(seconds.rounded(.up)) }
+        let (bytes, code) = try await send("/v1/write", d)
+        do {
+            if code != 200 { var all = Data(); for try await b in bytes { all.append(b); if all.count > 20_000 { break } }; throw Ours.trouble(Ours.read(all), job) }
+            var text = ""
+            for try await line in bytes.lines {
+                guard line.hasPrefix("data:") else { continue }
+                let e = Ours.read(Data(line.dropFirst(5).utf8))
+                if let t = e["t"] as? String { text += t; await live?(text) }
+                if e["left"] != nil { Ours.note(e) }
+                if e["error"] != nil { throw Ours.trouble(e, job) }
+                if e["done"] != nil { return text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            }
+            throw Ours.trouble(["error": "cut"], job)
+        } catch let e as URLError { throw e.code == .cancelled ? CancellationError() : text(e) }
+    }
+
+    /// 얼마나 남았는지 서버에 묻는다.
+    func look() async throws -> Left {
+        let (bytes, code) = try await send("/v1/left", [:])
+        var all = Data(); for try await b in bytes { all.append(b); if all.count > 20_000 { break } }
+        let d = Ours.read(all); guard code == 200 else { throw Ours.trouble(d, .sum) }
+        Ours.note(d); return Ours.left
+    }
+
+    // MARK: 보내기
+    private func send(_ path: String, _ d: [String: Any]) async throws -> (URLSession.AsyncBytes, Int) {
+        var body = d
+        if let r = await Ours.receipt() { body["receipt"] = r }
+        for go in 0..<3 {
+            try Task.checkCancellation()
+            do {
+                body["challenge"] = try await challenge()
+                let key = try await device(), data = try JSONSerialization.data(withJSONObject: body)
+                let proof = try await DCAppAttestService.shared.generateAssertion(key, clientDataHash: Data(SHA256.hash(data: data)))
+                var r = try request("POST", path); r.httpBody = data
+                r.setValue(key, forHTTPHeaderField: "x-key"); r.setValue(proof.base64EncodedString(), forHTTPHeaderField: "x-proof")
+                let (bytes, resp) = try await URLSession.shared.bytes(for: r), code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard code == 401, go < 2 else { return (bytes, code) }
+                var all = Data(); for try await b in bytes { all.append(b); if all.count > 2000 { break } }
+                ticket = nil; if Ours.read(all).str("error") == "device" { forget(key) }
+            } catch let e as DCError where e.code == .invalidKey && go < 2 { forget(UserDefaults.standard.string(forKey: "oursKey") ?? "") }
+            catch let e as DCError { throw Trouble(e.code == .serverUnavailable ? "애플 서버에서 이 앱을 확인하지 못했어요. 잠시 뒤에 다시 해 주세요." : "이 기기에서 소리글 앱인지 확인하지 못했어요. 앱을 새 판으로 바꾸고 다시 해 주세요.") }
+            catch let e as URLError { throw e.code == .cancelled ? CancellationError() : text(e) }
+        }
+        throw Ours.trouble([:], .sum)
+    }
+    private func request(_ method: String, _ path: String) throws -> URLRequest {
+        guard let host = Ours.host, let url = URL(string: host + path) else { throw Trouble(AI.needKey) }
+        var r = URLRequest(url: url, timeoutInterval: 180); r.httpMethod = method; r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type"); return r
+    }
+    private func challenge() async throws -> String {
+        if let t = ticket, t.at > .now - 600 { return t.text }
+        let (data, resp) = try await URLSession.shared.data(for: request("GET", "/v1/challenge")), text = Ours.read(data).str("challenge")
+        guard (resp as? HTTPURLResponse)?.statusCode == 200, !text.isEmpty else { throw Ours.trouble([:], .sum) }
+        ticket = (text, .now); return text
+    }
+
+    /// 이 기기의 열쇠. 처음 한 번 만들어 애플의 확인을 받아 서버에 알린다. 앱을 지우면 함께 사라진다.
+    private func device() async throws -> String {
+        if let k = UserDefaults.standard.string(forKey: "oursKey") { return k }
+        if let joining { return try await joining.value }
+        let c = try await challenge()
+        let t = Task { () throws -> String in
+            let key = try await DCAppAttestService.shared.generateKey()
+            let proof = try await DCAppAttestService.shared.attestKey(key, clientDataHash: Data(SHA256.hash(data: Data(c.utf8))))
+            var r = try request("POST", "/v1/device"); r.httpBody = try JSONSerialization.data(withJSONObject: ["challenge": c, "key": key, "proof": proof.base64EncodedString()])
+            let (data, resp) = try await URLSession.shared.data(for: r)
+            guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw Ours.trouble(Ours.read(data), .sum) }
+            UserDefaults.standard.set(key, forKey: "oursKey"); return key
+        }
+        joining = t; defer { joining = nil }
+        return try await t.value
+    }
+    private func forget(_ key: String) { if UserDefaults.standard.string(forKey: "oursKey") == key { UserDefaults.standard.removeObject(forKey: "oursKey") } }
+
+    static func receipt() async -> String? {
+        for await one in Transaction.currentEntitlements { if case .verified(let t) = one, plans.contains(t.productID), t.revocationDate == nil { return one.jwsRepresentation } }
+        return nil
+    }
+
+    // MARK: 답 읽기
+    private static func read(_ d: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: d) as? [String: Any]) ?? [:] }
+    private static func note(_ d: [String: Any]) {
+        let l = d.dict("left"); guard !l.isEmpty else { return }
+        left = Left(plus: d["plan"] == nil ? left.plus : d.str("plan") == "plus", sum: Int(l.num("sum")), ask: Int(l.num("ask")))
+    }
+    private func text(_ e: URLError) -> Trouble { Trouble(e.code == .networkConnectionLost ? "답을 받다가 연결이 끊겼어요. 다시 하면 남은 시간을 더 쓰지 않아요." : "소리글 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.") }
+    static func trouble(_ d: [String: Any], _ job: Job) -> Trouble {
+        switch d.str("error") {
+        case "limit":
+            note(d); let l = left, need = Int(d.num("need"))
+            if job == .ask { return Trouble(l.plus ? "이번 결제 기간의 질문을 다 썼어요. ‘AI 키와 모델’에 내 구글 키를 넣으면 계속 쓸 수 있어요." : "무료로는 요약만 할 수 있어요. ‘AI 키와 모델’에 내 구글 키를 넣으면 이 기능도 쓸 수 있어요.") }
+            let rest = l.plus ? "이번 결제 기간의 요약" : "이번 달 무료 요약"
+            return Trouble(l.sum < 60 ? "\(rest) 시간을 다 썼어요. ‘AI 키와 모델’에 내 구글 키를 넣으면 계속 쓸 수 있어요." : "\(rest) 시간이 \(Left.time(l.sum)) 남았는데, 이 기록은 \(Left.time(max(60, need)))이에요.")
+        case "rest": return Trouble("오늘은 소리글 AI를 쓰는 사람이 많아 잠시 쉬고 있어요. 내일 다시 해 주세요.")
+        case "blocked": return Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.")
+        case "long": return Trouble("글이 너무 길어 한 번에 보낼 수 없어요.")
+        case "cut": return Trouble("답을 받다가 연결이 끊겼어요. 다시 하면 남은 시간을 더 쓰지 않아요.")
+        case "empty": return Trouble("AI가 빈 답을 돌려줬어요. 다시 해 주세요.")
+        case "device": return Trouble("이 기기에서 소리글 앱인지 확인하지 못했어요. 앱을 새 판으로 바꾸고 다시 해 주세요.")
+        default: return Trouble("지금 소리글의 AI가 붐벼요. 잠시 뒤에 다시 해 주세요.")
+        }
+    }
+}

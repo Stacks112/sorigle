@@ -23,12 +23,17 @@ enum Finder {
 
 /// 처음 한 번, 적은 내용이 밖으로 나간다는 것을 알리고 허락을 받는다.
 @MainActor func consent(_ stage: Stage, _ prefs: Prefs, model: String? = nil, _ go: @escaping () -> Void) {
-    guard AI.spot(model) == .google, prefs.first("ai") else { go(); return }
+    let ours = AI.spot(model) == .ours
+    if ours, !Ours.left.plus, Ours.left.ask == 0 {
+        stage.dialog { AskBox(title: "구독하면 쓸 수 있어요", message: "무료로는 요약만 할 수 있어요.\n질문, 퀴즈, 슬라이드는 구독하거나\n내 구글 키를 넣으면 쓸 수 있어요.", no: "닫기", yes: "요금제 보기") { stage.plans() } }
+        return
+    }
+    guard ours || AI.spot(model) == .google, prefs.first("ai") else { go(); return }
     stage.dialog {
         VStack(spacing: 0) {
             Text("AI 기능 사용 동의").face(16, .semibold).frame(height: 24)
-            Text("답을 만들기 위해 적은 말과 답에 필요한\n받아쓴 글이, 내가 넣은 키로 구글에 보내져요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
-            Text("무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 넣지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).padding(.top, 16)
+            Text(ours ? "답을 만들기 위해 적은 말과 답에 필요한\n받아쓴 글이, 소리글 서버를 거쳐 구글 AI로 가요." : "답을 만들기 위해 적은 말과 답에 필요한\n받아쓴 글이, 내가 넣은 키로 구글에 보내져요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
+            Text(ours ? "소리글 서버는 글을 저장하지 않아요. 비밀스러운 내용은 넣지 않게 주의해 주세요." : "무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 넣지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).padding(.top, 16)
             PillButton(title: "동의하고 계속", tone: .blue, height: 44) { stage.close { prefs.done("ai"); go() } }.padding(.top, 24)
             PillButton(title: "취소", tone: .gray, height: 44) { stage.close() }.padding(.top, 8)
         }
@@ -38,7 +43,7 @@ enum Finder {
 
 /// 요약은 기록의 글을 통째로 보내므로 할 때마다 묻는다. ‘다음부터 묻지 않기’를 고르면 받아쓴 뒤의 자동 요약도 된다.
 @MainActor func askSummary(_ stage: Stage, _ prefs: Prefs, _ go: @escaping () -> Void) {
-    guard AI.place == .google, prefs.asksSummary else { go(); return }
+    guard [.google, .ours].contains(AI.spot(nil, .sum)), prefs.asksSummary else { go(); return }
     stage.dialog { SummaryBox(go: go) }
 }
 
@@ -47,11 +52,12 @@ private struct SummaryBox: View {
     @Environment(Stage.self) private var stage
     @Environment(Prefs.self) private var prefs
     @State private var never = false
+    private let ours = AI.spot(nil, .sum) == .ours
     var body: some View {
         VStack(spacing: 0) {
-            Text("받아쓴 글을 구글로 보낼까요?").face(16, .semibold).frame(minHeight: 24)
-            Text("요약을 만들려면 이 기록의 글과 메모,\n참고 자료가 내가 넣은 키로 구글에 보내져요.\n녹음은 보내지 않아요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
-            Text("무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 보내지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+            Text(ours ? "받아쓴 글을 보내 요약할까요?" : "받아쓴 글을 구글로 보낼까요?").face(16, .semibold).frame(minHeight: 24)
+            Text(ours ? "요약을 만들려면 이 기록의 글과 메모,\n참고 자료가 소리글 서버를 거쳐 구글 AI로 가요.\n녹음은 보내지 않아요." : "요약을 만들려면 이 기록의 글과 메모,\n참고 자료가 내가 넣은 키로 구글에 보내져요.\n녹음은 보내지 않아요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
+            Text(ours ? "소리글 서버는 글을 저장하지 않아요.\n\(Ours.left.line)" : "무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 보내지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
             Button { never.toggle() } label: {
                 HStack(spacing: 8) { Pic(never ? "checkmark.circle.fill" : "circle").face(18, .regular, never ? Look.blue : Look.faint); Text("다음부터 묻지 않기").face(14) }.frame(height: 44).contentShape(.rect)
             }

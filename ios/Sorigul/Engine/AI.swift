@@ -3,8 +3,8 @@ import Foundation
 import FoundationModels
 
 /// 요약·질문·번역·퀴즈·슬라이드를 만드는 AI.
-/// 사용자가 자기 구글 키를 넣었으면 구글로 보내고, 아니면 이 기기의 Apple Intelligence 를 쓴다.
-/// 저절로 밖으로 보내지 않는다: 키가 없으면 구글로는 아무것도 나가지 않는다.
+/// 사용자가 자기 구글 키를 넣었으면 그 키로 구글에 보내고, 아니면 소리글 서버(주소가 있을 때만)나 이 기기의 Apple Intelligence 를 쓴다.
+/// 저절로 밖으로 보내지 않는다: 처음 보내기 전에, 요약은 할 때마다 묻는다.
 actor AI {
     static let shared = AI()
     static let system = "당신은 회의나 통화 녹음을 받아쓴 글을 정리하는 한국어 비서입니다. 받아쓴 글에 있는 내용만 쓰고, 없는 내용은 지어내지 않습니다. 음성 인식이 잘못 알아들은 낱말은 문맥에 맞게 바로잡아 읽습니다. 답은 한국어로 쓰고, 인사말이나 머리말, 맺음말 없이 요청한 형식만 씁니다."
@@ -13,15 +13,19 @@ actor AI {
     static let fallback = "gemini-3.8-flash"
     static let hearModel = "gemini-3.5-transcribe"
 
-    enum Place { case google, device, none }
+    enum Place { case google, ours, device, none }
     static var place: Place { spot() }
     /// 이 모델에 물으면 글이 어디로 가는가. 고르지 않았으면 기본 모델을 따른다. 이 기기의 AI를 고른 사람의 글은 키가 있어도 구글로 보내지 않는다.
-    static func spot(_ model: String? = nil) -> Place {
+    static func spot(_ model: String? = nil, _ job: Ours.Job = .ask) -> Place {
         if (model ?? UserDefaults.standard.string(forKey: "model")) == "device", hasDevice { return .device }
-        return Key.read() != nil ? .google : hasDevice ? .device : .none
+        if Key.read() != nil { return .google }
+        // 무료로는 요약만 된다. 질문은 이 기기의 AI가 있으면 거기서 답한다.
+        if Ours.ready, job != .ask || !hasDevice || Ours.left.ask > 0 { return .ours }
+        return hasDevice ? .device : .none
     }
     static var hasDevice: Bool { if case .available = SystemLanguageModel.default.availability { return true }; return false }
-    static var name: String { switch place { case .google: "구글 Gemini"; case .device: "Apple Intelligence"; case .none: "" } }
+    static var name: String { name(.ask) }
+    static func name(_ job: Ours.Job) -> String { switch spot(nil, job) { case .google: "구글 Gemini"; case .ours: "소리글 AI"; case .device: "Apple Intelligence"; case .none: "" } }
 
     private var models: [String]?
     private var rest: [String: Date] = [:]
@@ -30,8 +34,8 @@ actor AI {
     struct Turn { var q: String, a: String }
 
     /// prompt 에 답한다. live 는 답이 자라는 대로 지금까지의 글을 받는다.
-    func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, video: String? = nil, image: Data? = nil, model: String? = nil, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
-        switch video != nil && Key.read() != nil ? .google : AI.spot(model) {
+    func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, video: String? = nil, image: Data? = nil, model: String? = nil, job: Ours.Job = .ask, seconds: Double = 0, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
+        switch video != nil && Key.read() != nil ? .google : AI.spot(model, job) {
         case .google:
             var talk: [[String: Any]] = turns.flatMap { [["role": "user", "parts": [["text": $0.q]]], ["role": "model", "parts": [["text": $0.a]]]] }
             var parts: [[String: Any]] = [["text": prompt]]
@@ -39,6 +43,9 @@ actor AI {
             if let image { parts.insert(["inline_data": ["mime_type": "image/jpeg", "data": image.base64EncodedString()]], at: 0) }
             talk.append(["role": "user", "parts": parts])
             return try await google(talk, system: system, web: web, pick: model, live: live)
+        case .ours:
+            if video != nil { throw Trouble("YouTube 영상을 받아쓰려면 구글의 무료 키가 필요해요. 더보기의 ‘AI 키와 모델’에서 넣어 주세요.") }
+            return try await Ours.shared.write(job, prompt, system: system, turns: turns, image: image, seconds: seconds, live: live)
         case .device:
             if video != nil { throw Trouble("YouTube 영상을 받아쓰려면 구글의 무료 키가 필요해요. 더보기의 ‘AI 키와 모델’에서 넣어 주세요.") }
             let before = turns.suffix(3).map { "[앞 질문]\n\($0.q)\n[앞 답]\n\($0.a)\n\n" }.joined()
@@ -54,7 +61,7 @@ actor AI {
 
     /// 한 번에 읽힐 수 있는 글자 수
     static var room: Int { room() }
-    static func room(_ model: String? = nil) -> Int { spot(model) == .device ? 2400 : 150_000 }
+    static func room(_ model: String? = nil, _ job: Ours.Job = .ask) -> Int { spot(model, job) == .device ? 2400 : 150_000 }
 
     /// 고를 수 있는 구글 모델들. 못 받으면 기본 하나만.
     func list() async -> [String] {

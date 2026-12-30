@@ -206,7 +206,8 @@ private struct Banners: View {
     private struct Item { let tag: String, title: String, icon: String, from: UInt32, to: UInt32, dark: Bool, go: Route? }
     private let items = [
         Item(tag: "안심", title: "녹음은 이 기기 안에만\n두고 받아써요", icon: "lock.shield.fill", from: 0xE4F4EA, to: 0xC9E9D6, dark: false, go: .privacy),
-        Item(tag: "시작", title: "구글의 무료 키를 넣고\n요약과 질문을 써 보세요", icon: "key.fill", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .ai),
+        Ours.ready ? Item(tag: "시작", title: "한 달에 1시간까지\nAI 요약을 무료로 써 보세요", icon: "sparkles", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .plans)
+            : Item(tag: "시작", title: "구글의 무료 키를 넣고\n요약과 질문을 써 보세요", icon: "key.fill", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .ai),
         Item(tag: "도움", title: "자주 쓰는 말을 단어장에\n넣으면 더 정확해요", icon: "character.book.closed.fill", from: 0x20253A, to: 0x2B3560, dark: true, go: .words),
         Item(tag: "학습", title: "강의를 받아쓰고\n퀴즈로 복습해 보세요", icon: "checklist", from: 0xFBEADB, to: 0xF6D5B8, dark: false, go: .newQuiz),
         Item(tag: "도움", title: "윈도우와 안드로이드의\n소리글 기록도 열려요", icon: "arrow.left.arrow.right.circle.fill", from: 0xEFE8FF, to: 0xD9CBFF, dark: false, go: .guide),

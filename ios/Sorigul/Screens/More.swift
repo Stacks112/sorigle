@@ -24,6 +24,7 @@ struct MoreTab: View {
                 .buttonStyle(Pressed())
                 Group20(title: "AI") {
                     LinkRow(icon: "spark", title: "AI 키와 모델", value: AI.place == .none ? "넣지 않음" : AI.name) { nav.go(.ai) }
+                    if Ours.ready { LinkRow(icon: "sparkles", title: "요금제", value: Ours.left.plus ? "구독" : "무료") { nav.go(.plans) } }
                     LinkRow(icon: "gift", title: "앱 알려 주기", last: true) { nav.go(.spread) }
                 }
                 Group20(title: "스페이스") { LinkRow(icon: "gearshape", title: "일반", last: true) { nav.go(.space) } }
@@ -355,7 +356,7 @@ struct Links: View {
                 row("sparkles", "구글 AI", prefs.hasKey, false) { nav.go(.ai) }
                 row("calendar", "기기 캘린더", calendar, true) { nav.go(.calendar) }
             }
-            Notes(lines: ["소리글에는 서버가 없어요. 연결한 것만 이 기기에서 바로 써요.", "다른 앱으로 보낼 때는 기록의 ‘공유하기’와 ‘내보내기’를 써 주세요."])
+            Notes(lines: [Ours.ready ? "연결한 것은 이 기기에서 바로 써요." : "소리글에는 서버가 없어요. 연결한 것만 이 기기에서 바로 써요.", "다른 앱으로 보낼 때는 기록의 ‘공유하기’와 ‘내보내기’를 써 주세요."])
         }
         .onAppear { calendar = Agenda.allowed }
     }
@@ -376,7 +377,7 @@ struct Privacy: View {
             if Keen.able { KeenCard() }
             Group20(title: "소리글이 지키는 것") {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(["녹음과 받아쓴 글은 이 기기에만 저장해요. 위 설정을 켜지 않으면 녹음은 밖으로 나가지 않아요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
+                    ForEach(["녹음과 받아쓴 글은 이 기기에만 저장해요. 위 설정을 켜지 않으면 녹음은 밖으로 나가지 않아요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요."] + (Ours.ready ? ["소리글 서버는 글과 답을 저장하지 않고 구글 AI에 전하기만 해요."] : []) + ["구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
                 }
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -465,25 +466,29 @@ struct AISetup: View {
     @State private var key = ""
     @State private var busy = false
     @State private var brains: [Brain] = []
+    @State private var left = Ours.left
     @FocusState private var typing: Bool
     var body: some View {
         @Bindable var prefs = prefs
         Settings(title: "AI 키와 모델") {
-            Group20(title: "지금 쓰는 AI") { LinkRow(icon: "sparkles", title: AI.place == .none ? "아직 없어요" : AI.name, value: AI.place == .google ? "내 구글 키" : AI.hasDevice ? "이 기기 안에서" : nil, arrow: false, last: true) {}.disabled(true) }
+            Group20(title: "지금 쓰는 AI") { LinkRow(icon: "sparkles", title: AI.place == .none ? "아직 없어요" : AI.name(.sum), value: AI.place == .google ? "내 구글 키" : AI.spot(nil, .sum) == .ours ? left.line : AI.hasDevice ? "이 기기 안에서" : nil, arrow: false, last: true) {}.disabled(true) }
+            if prefs.hasKey || AI.spot(nil, .sum) == .ours {
+                Group20 { CardSwitch(title: "요약하기 전에 물어보기", detail: "켜 두면 받아쓴 뒤 저절로 요약하지 않아요", last: false, on: $prefs.asksSummary); CardSwitch(title: "받아쓴 뒤 자동으로 요약", last: false, on: $prefs.autoSummary); CardSwitch(title: "보드 이름 자동 생성", on: $prefs.autoTitle) }
+            }
             if prefs.hasKey {
                 Group20(title: "모델") { LinkRow(title: "기본 모델", value: Brain.of(prefs.model).name, last: true) { stage.sheet { BrainSheet(now: prefs.model) { prefs.model = $0.id } } } }
-                Group20 { CardSwitch(title: "요약하기 전에 물어보기", detail: "켜 두면 받아쓴 뒤 저절로 요약하지 않아요", last: false, on: $prefs.asksSummary); CardSwitch(title: "받아쓴 뒤 자동으로 요약", last: false, on: $prefs.autoSummary); CardSwitch(title: "보드 이름 자동 생성", on: $prefs.autoTitle) }
                 PillButton(title: "키 지우기", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "키를 지울까요?", message: "이 기기에서 구글 키가 지워져요.\n받아쓴 글과 요약은 그대로 남아요.", yes: "지우기", tone: .red) { _ = prefs.setKey(nil); Task { await AI.shared.forget() }; stage.say("키를 지웠어요") } } }
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("구글의 무료 키 넣기").face(16, .semibold)
+                    Text(Ours.ready ? "내 구글 키 넣기" : "구글의 무료 키 넣기").face(16, .semibold)
                     SecureField("", text: $key, prompt: Text("키를 붙여 넣어 주세요").foregroundStyle(Look.faint)).face(15).focused($typing).textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).padding(.horizontal, 16).frame(height: 52).background(Look.well, in: .rect(cornerRadius: 12))
                     PillButton(title: busy ? "확인하는 중…" : "확인하고 저장", height: 44, on: !busy && !clean.isEmpty, action: save)
                     Button { UIApplication.shared.open(URL(string: "https://aistudio.google.com/apikey")!) } label: { HStack(spacing: 5) { Text("구글에서 무료 키 받기"); Pic("arrow.up.right").font(.system(size: 11)) }.face(14, .medium, Look.blueText) }.buttonStyle(Pressed())
                 }
                 .padding(16).background(Look.card, in: .rect(cornerRadius: 20))
             }
-            Notes(lines: ["키는 이 기기의 키체인에만 저장돼요.", "요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요.", "YouTube 받아쓰기는 구글 키가 있어야 돼요."])
+            Notes(lines: (AI.spot(nil, .sum) == .ours ? ["요약할 때 받아쓴 글이 소리글 서버를 거쳐 구글 AI로 가요. 서버는 글을 저장하지 않아요.", "내 구글 키를 넣으면 글이 소리글 서버를 거치지 않고, 시간도 세지 않아요."] : ["요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요."]) + ["키는 이 기기의 키체인에만 저장돼요.", "YouTube 받아쓰기는 구글 키가 있어야 돼요."])
+                .task(id: prefs.hasKey) { if AI.spot(nil, .sum) == .ours, let l = try? await Ours.shared.look() { left = l } }
         }
     }
     private var clean: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -521,10 +526,10 @@ private struct Reading: View {
 }
 
 struct Terms: View { var body: some View { Reading(title: "개인정보 안내", rows: [
-    ("모으지 않아요", "소리글은 서버가 없고, 만든 사람에게 아무것도 보내지 않아요. 계정도, 광고도, 사용 기록 모으기도 없어요."),
+    ("모으지 않아요", Ours.ready ? "계정도, 광고도, 사용 기록 모으기도 없어요. 소리글 서버에는 남은 시간을 세는 숫자와, 진짜 소리글 앱인지 확인하는 열쇠만 남아요. 이름이나 메일 주소는 받지 않아요." : "소리글은 서버가 없고, 만든 사람에게 아무것도 보내지 않아요. 계정도, 광고도, 사용 기록 모으기도 없어요."),
     ("이 기기에 두는 것", "녹음, 받아쓴 글, 요약, 메모, 단어장, 참석자 이름, 시간표, 채팅은 모두 이 기기의 소리글 폴더에 있어요. 앱을 지우면 함께 지워져요."),
     ("참석자의 목소리", "참석자마다 ‘목소리 기억’을 켠 때에만 목소리의 특징을 숫자로 바꾸어 이 기기의 앱 안쪽에 두고, 이름을 저절로 붙이는 데에만 써요. 끄거나 참석자를 지우면 바로 지워져요."),
-    ("밖으로 나가는 때", "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가요. YouTube 화면은 유튜브에서 바로 불러와요. ‘더 정확한 받아쓰기’를 켜면 모델 파일을 허깅페이스(huggingface.co)에서 내려받는데, 이때 녹음이나 글은 보내지 않아요."),
+    ("밖으로 나가는 때", (Ours.ready ? "요약 같은 AI 기능을 쓸 때 필요한 글이 소리글 서버를 거쳐 구글 AI로 가요. 서버는 글과 답을 저장하지 않아요. 내 구글 키를 넣으면 서버를 거치지 않고 바로 구글로 나가요. " : "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ") + "‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가요. YouTube 화면은 유튜브에서 바로 불러와요. ‘더 정확한 받아쓰기’를 켜면 모델 파일을 허깅페이스(huggingface.co)에서 내려받는데, 이때 녹음이나 글은 보내지 않아요."),
     ("구글 키", "키는 이 기기의 키체인에만 두어요. 언제든 ‘AI 키와 모델’에서 지울 수 있어요."),
     ("녹음할 때", "함께 이야기하는 사람에게 녹음한다고 먼저 알려 주세요."),
 ]) } }
@@ -544,7 +549,7 @@ struct Credits: View { var body: some View { Reading(title: "오픈소스 라이
 
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     """),
-    ("Cohere Transcribe 2 nano · Whisper Notes 의 표시", ["NOTICE", "NOTICE-model"].map(NanoShelf.legal).joined(separator: "\n")),
+    ("Cohere Transcribe 2 nano · Whisper Notes 의 표시", ["NOTICE", "NOTICE-model", "CHANGES-sorigul"].map(NanoShelf.legal).joined(separator: "\n")),
     ("Apache License 2.0 (Cohere Transcribe 2 nano, Whisper Notes)", NanoShelf.legal("LICENSE")),
     ("SIL Open Font License 1.1 (Pretendard)", Bundle.main.url(forResource: "Pretendard-LICENSE", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""),
 ]) } }
@@ -553,7 +558,7 @@ struct Guide: View { var body: some View { Reading(title: "사용 가이드", ro
     ("녹음해서 받아쓰기", "아래의 + 를 누르고 ‘녹음’을 고르면 바로 녹음이 시작돼요. 녹음하면서 메모를 적고 책갈피를 남길 수 있어요. 종료하면 글로 바꾸고, 말한 사람도 나눠요."),
     ("파일 받아쓰기", "녹음 파일이나 동영상을 골라 글로 바꿔요. 다른 앱에서 ‘소리글로 열기’를 해도 돼요."),
     ("다시 듣기", "글에서 문단을 누르면 그 자리부터 들려요. 길게 누르면 이름 바꾸기, 고치기, 책갈피, 복사가 나와요."),
-    ("요약과 질문", "‘AI 키와 모델’에 구글의 무료 키를 넣으면 쓸 수 있어요. 답에 붙은 시각을 누르면 그 자리로 가요."),
+    ("요약과 질문", (Ours.ready ? "요약은 한 달에 1시간까지 무료예요. 더 쓰거나 질문하려면 ‘요금제’에서 구독하거나 ‘AI 키와 모델’에 내 구글 키를 넣어 주세요. " : "‘AI 키와 모델’에 구글의 무료 키를 넣으면 쓸 수 있어요. ") + "답에 붙은 시각을 누르면 그 자리로 가요."),
     ("다른 기기의 기록", "윈도우와 안드로이드 소리글에서 내보낸 기록 파일(.sorigul.json)을 ‘파일 받아쓰기’에서 고르면 그대로 열려요. 여기서 내보낸 것도 저쪽에서 열려요."),
 ]) } }
 

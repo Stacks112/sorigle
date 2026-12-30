@@ -121,7 +121,7 @@ private struct AddLesson: View {
                 stage.close {
                     guard AI.place != .none else { stage.dialog { AskBox(title: "AI가 필요해요", message: "시간표 사진을 읽으려면 AI가 필요해요.\n구글의 무료 키를 넣어 주세요.", yes: "키 넣기") { nav.go(.ai) } }; return }
                     let go = { PhotoPicker.shared.open { image in read(image) } }
-                    if AI.place == .google, prefs.first("photo") { stage.dialog { AskBox(title: "사진을 구글에 보내요", message: "고른 시간표 사진 한 장이\n내가 넣은 키로 구글에 보내져요.\n사진에 이름이나 학번이 있으면 가리고 넣어 주세요.", yes: "사진 고르기") { prefs.done("photo"); go() } } } else { go() }
+                    if [.google, .ours].contains(AI.place), prefs.first("photo") { stage.dialog { AskBox(title: "사진을 구글에 보내요", message: "고른 시간표 사진 한 장이\n\(AI.place == .ours ? "소리글 서버를 거쳐 구글 AI로 가요" : "내가 넣은 키로 구글에 보내져요").\n사진에 이름이나 학번이 있으면 가리고 넣어 주세요.", yes: "사진 고르기") { prefs.done("photo"); go() } } } else { go() }
                 }
             }
         }
@@ -169,7 +169,7 @@ extension Lesson {
         let small = UIGraphicsImageRenderer(size: size, format: form).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
         let rule = "수업마다 한 줄씩 이렇게만 쓰세요. 같은 수업이 여러 요일이면 줄을 나누세요. 없는 것은 지어내지 마세요.\n수업: 이름 | 요일(월~일 한 글자) | 시작(24시간 HH:MM) | 끝(HH:MM) | 강의실(없으면 없음)"
         let answer: String
-        if AI.place == .google { answer = try await AI.shared.ask("이 시간표 사진에 적힌 수업을 모두 옮겨 적으세요.\n" + rule, system: "당신은 시간표 사진을 읽어 옮겨 적는 사람입니다.", image: small.jpegData(compressionQuality: 0.8)) }
+        if [.google, .ours].contains(AI.place) { answer = try await AI.shared.ask("이 시간표 사진에 적힌 수업을 모두 옮겨 적으세요.\n" + rule, system: "당신은 시간표 사진을 읽어 옮겨 적는 사람입니다.", image: small.jpegData(compressionQuality: 0.8)) }
         else {
             guard let cg = small.cgImage else { throw Trouble("이 사진을 열지 못했어요") }
             let ask = VNRecognizeTextRequest(); ask.recognitionLanguages = ["ko-KR", "en-US"]; ask.recognitionLevel = .accurate

@@ -108,7 +108,7 @@ import UserNotifications
 
     private func name(_ r: Record) async {
         let t = RecordText(r)
-        guard let s = try? await AI.shared.ask(Prompts.title(t, t.text)) else { return }
+        guard let s = try? await AI.shared.ask(Prompts.title(t, t.text), job: .name) else { return }
         let clean = s.split(separator: "\n").first.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”#*.")) } ?? ""
         if !clean.isEmpty, clean.count <= 60 { r.title = clean; r.raw["title_by"] = "ai"; library.save(r) }
     }
@@ -132,7 +132,7 @@ import UserNotifications
 
     // MARK: 요약
     /// 받아쓴 뒤에 묻지 않고 요약하고 이름을 지어도 되는가. 글이 구글로 나가면 ‘다음부터 묻지 않기’를 고른 사람만 된다.
-    private var free: Bool { switch AI.place { case .device: true; case .google: !prefs.asksSummary; case .none: false } }
+    private var free: Bool { switch AI.spot(nil, .sum) { case .device: true; case .google, .ours: !prefs.asksSummary; case .none: false } }
     func summarize(_ r: Record, form: Form?, refs: String = "", lang: String = "ko") {
         guard !busy.contains(r.id) else { return }
         busy.insert(r.id); writing[r.id] = ""
@@ -140,10 +140,10 @@ import UserNotifications
         tasks["sum" + r.id] = Task {
             defer { busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
             do {
-                let source = try await Work.fit(t.text)
+                let source = try await Work.fit(t.text, .sum), by = AI.name(.sum)
                 let id = r.id
-                let text = try await AI.shared.ask(Prompts.summary(t, source: source, form: form, refs: refs, out: lang)) { @MainActor [weak self] in self?.writing[id] = $0 }
-                r.docs["summary"] = Doc(text: Work.tidy(text), model: AI.name, form: form?.id ?? "meeting", formName: form?.name ?? "")
+                let text = try await AI.shared.ask(Prompts.summary(t, source: source, form: form, refs: refs, out: lang), job: .sum, seconds: r.duration) { @MainActor [weak self] in self?.writing[id] = $0 }
+                r.docs["summary"] = Doc(text: Work.tidy(text), model: by, form: form?.id ?? "meeting", formName: form?.name ?? "")
                 library.save(r)
                 tell(r.title, "요약이 끝났어요", r.id)
                 if new, prefs.autoTitle, ["", "auto"].contains(r.raw.str("title_by")) { await name(r) }
@@ -154,9 +154,9 @@ import UserNotifications
     var trouble: String?
 
     /// AI가 한 번에 읽을 수 있게 줄인다. 구글은 대개 그대로, 기기 안의 AI는 부분마다 메모를 뽑아 잇는다.
-    nonisolated static func fit(_ text: String) async throws -> String {
-        guard text.count > AI.room else { return text }
-        if AI.place == .google { return String(text.prefix(600_000)) }
+    nonisolated static func fit(_ text: String, _ job: Ours.Job = .ask) async throws -> String {
+        guard text.count > AI.room(nil, job) else { return text }
+        if AI.spot(nil, job) != .device { return String(text.prefix(AI.spot(nil, job) == .ours ? 560_000 : 600_000)) }
         var notes = text
         for _ in 0..<3 where notes.count > AI.room {
             var parts: [String] = [], cur = ""
