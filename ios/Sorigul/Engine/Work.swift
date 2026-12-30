@@ -71,6 +71,7 @@ import UserNotifications
                     else { segs = try await Hearing.write(url, lang: setup.lang, words: words, people: setup.people, step: step); r.engine = ""; r.quality = "" }
                     if segs.isEmpty { throw Trouble("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.") }
                 }
+                segs = await Fixes.tidy(segs, words)
                 if !setup.people { segs = segs.map { var s = $0; s.spk = nil; return s } }
                 r.segments = segs
                 r.names = r.names.filter { k, _ in segs.contains { $0.spk == Int(k) } && !r.guessed.contains(Int(k) ?? 0) }
