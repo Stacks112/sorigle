@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261230f";
+  var V = "20261230g";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1439,7 +1439,7 @@
   }
   function takeRoute(method, name, path, body) {
     var asked = new URLSearchParams(path.split("?")[1] || ""), id = asked.get("id") || "", what = method + " " + name.slice(9);
-    if (what === "POST part") return takePart(asked, body instanceof Blob ? body : null);
+    if (what === "POST part") return takePart(asked, body instanceof Blob ? body : body instanceof ArrayBuffer || ArrayBuffer.isView(body) ? new Blob([body]) : null);
     if (what === "GET left") return takesLeft().then(function (list) { return jsonResponse(200, { recs: list }); });
     if (what === "GET sound") {
       return (L.takeOk(id) ? takeSound(id) : Promise.resolve(null)).then(function (blob) {
