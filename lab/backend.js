@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261230e";
+  var V = "20261230f";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1260,7 +1260,7 @@
   // 탭을 닫았거나 브라우저, PC 가 꺼진 때에는 스스로 시작하지 않습니다: 글 만들기는 화면이 이어서 만들지 묻습니다 (/api/unfinished 의 docs).
   // 표시와 맡아 둔 녹음은 탭마다 제 칸에 둡니다 (slot). 그래서 다른 탭을 새로 열거나 거기서 받아써도 지워지지 않습니다. 받아쓰는 동안에는
   // 칸 이름의 잠금도 쥡니다: '탭 복사'로 연 탭은 sessionStorage 까지 복사되어 번호가 같은데, 잠금이 쥐어져 있으면 새 번호를 씁니다.
-  var jobNow = null;             // 지금 도는 받아쓰기 { free: 칸의 잠금을 놓는 함수, slot: 칸의 번호, stored: 녹음을 맡겼는지, live: 마이크로 녹음한 것인지, keeping: 기록에 소리를 딸려 두는 일 }
+  var jobNow = null;             // 지금 도는 받아쓰기 { free: 칸의 잠금을 놓는 함수, slot: 칸의 번호, stored: 녹음을 맡겼는지, live: 마이크로 녹음한 것인지, keeping: 기록에 소리를 딸려 두는 일, take: 아직 치우지 못한, 녹음하는 동안의 조각들 (takeOver) }
   var stashTail = Promise.resolve();      // 맡기기와 치우기는 차례대로 합니다 (맡기는 사이에 일이 끝나도 어긋나지 않게)
   function stashDo(fn) { return stashTail = stashTail.then(fn).catch(function (e) { log("stash for resume failed:", e); }); }
   function slotHold() {
@@ -1280,7 +1280,7 @@
   // from: 맡아 둔 녹음(받아쓰지 못한 것)을 다시 받아쓰는 것이면 그 칸의 번호. 소리가 이미 거기 있으므로 그 칸을 이어받습니다
   function stashStart(path, staged, from) {
     var q = path.indexOf("?") >= 0 ? path.slice(path.indexOf("?") + 1) : "";
-    var me = jobNow = { free: null, q: q, name: staged.name || "", t: Date.now(), live: L.liveOf(q), blob: staged.blob, slot: "", stored: false, keeping: null };
+    var me = jobNow = { free: null, q: q, name: staged.name || "", t: Date.now(), live: L.liveOf(q), blob: staged.blob, slot: "", stored: false, keeping: null, take: "" };
     stashDo(function () {
       if (from) setTabId(from); else if (me.live && !tabId) newTabId();
       return slotHold().then(function (free) {
@@ -1300,6 +1300,7 @@
     var me = jobNow;
     jobNow = null;
     if (me && !me.live) { lsDel(slot("job_inflight")); if (me.free) me.free(); }
+    if (me && me.take) stashDo(function () { return takeDrop(me.take); });      // 이제 치웁니다. 난 자리에 아래에서 소리를 맡깁니다
     stashDo(function () {
       return Promise.resolve(me && me.keeping).then(function (lost) {
         if (me && me.live && (status !== "done" || lost)) return keepRec(me, lost || error || "");
@@ -1359,6 +1360,100 @@
       });
     });
   }
+
+  // ---- 녹음하는 동안 맡아 두기: 화면이 10초마다(그리고 멈추거나 끝내거나 가려질 때) 그때까지의 소리를 조각 하나로 보냅니다 (/api/rec/*, 설치판과 같은 주소와 답).
+  // 조각마다 따로 저장하고(긴 녹음을 매번 통째로 다시 쓰지 않게), 저장소에 정말 들어간 뒤에(oncomplete) 답합니다. 파이썬은 거치지 않습니다. 모든 탭이 함께 봅니다.
+  //   note: 녹음의 번호 → 제목·메모·책갈피와 조각의 수 (lib.js 의 takeNote), part: "번호:차례" → 소리(Blob)
+  var TAKES_DB = "sorigul-web-takes", takesDb = null;
+  function openTakes() {
+    if (takesDb) return takesDb;
+    takesDb = new Promise(function (resolve, reject) {
+      var req = window.indexedDB.open(TAKES_DB, 1);
+      req.onupgradeneeded = function () { req.result.createObjectStore("note"); req.result.createObjectStore("part"); };
+      req.onsuccess = function () { var db = req.result; db.onclose = function () { takesDb = null; }; db.onversionchange = function () { db.close(); takesDb = null; }; resolve(db); };
+      req.onerror = function () { takesDb = null; reject(req.error); };
+    });
+    return takesDb;
+  }
+  // fn(note, part, out): out 에 담은 것을 트랜잭션이 끝난 뒤에 돌려줍니다
+  function takeTx(mode, fn) {
+    return openTakes().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = mode === "readwrite" ? db.transaction(["note", "part"], mode, { durability: "strict" }) : db.transaction(["note", "part"], mode), out = {}, why = null;
+        tx.oncomplete = function () { resolve(out); };
+        tx.onerror = function (ev) { why = why || (ev && ev.target && ev.target.error) || null; };
+        tx.onabort = function () { reject(tx.error || why || new Error("take transaction failed")); };
+        fn(tx.objectStore("note"), tx.objectStore("part"), out);
+      });
+    });
+  }
+  function takePart(asked, blob) {
+    var id = asked.get("id") || "", seq = L.takeSeq(asked.get("seq")), size = blob ? blob.size : 0;
+    if (!L.takeOk(id) || !seq) return Promise.resolve(jsonResponse(400, { error: "녹음의 번호가 올바르지 않아요." }));
+    return takeTx("readwrite", function (note, part, out) {
+      var rq = note.get(id);
+      rq.onsuccess = function () {
+        var was = rq.result, have = was ? was.parts : 0, now;
+        if (seq > have + 1 || (seq === have + 1 && !size)) { out.code = 409; out.json = { error: "앞의 조각이 없어요.", parts: have }; return; }
+        now = seq < have ? was : L.takeNote(id, function (k) { return asked.get(k); }, was, Date.now() / 1000);
+        if (seq === have + 1) { now.parts = seq; now.bytes += size; part.put(blob, id + ":" + seq); }
+        if (seq >= have) note.put(now, id);
+        out.code = 200; out.json = { ok: true, parts: now.parts, bytes: now.bytes };
+      };
+    }).then(function (out) { return jsonResponse(out.code, out.json); }, function (e) {
+      var full = L.saveWhy(e) === "room";
+      log("recording part not saved:", e && (e.name + " " + e.message) || e);
+      if (!full) takesDb = null;      // 브라우저가 연결을 끊은 것일 수 있습니다: 다음에는 새로 엽니다
+      return jsonResponse(507, { error: full ? "저장 공간이 모자라요." : "녹음을 적어 두지 못했어요.", full: full });
+    });
+  }
+  // 이 탭이 지금 받아쓰는 녹음은 끝내지 못한 것이 아닙니다 (takeOver)
+  function takesLeft() {
+    return takeTx("readonly", function (note, part, out) { out.all = note.getAll(); }).then(function (out) {
+      return L.takesView(out.all.result.filter(function (x) { return !(jobNow && jobNow.take === x.id); }), Date.now() / 1000);
+    });
+  }
+  function takeSound(id) {
+    return takeTx("readonly", function (note, part, out) {
+      var rq = note.get(id);
+      out.rqs = [];
+      rq.onsuccess = function () { for (var i = 1; rq.result && i <= rq.result.parts; i++) out.rqs.push(part.get(id + ":" + i)); };
+    }).then(function (out) {
+      var got = [];
+      out.rqs.every(function (r) { if (r.result) got.push(r.result); return !!r.result; });
+      return got.length ? new Blob(got, { type: "audio/webm" }) : null;
+    });
+  }
+  function takeDrop(id) {
+    return takeTx("readwrite", function (note, part) {
+      var rq = note.get(id);
+      rq.onsuccess = function () { for (var i = 1; rq.result && i <= rq.result.parts; i++) part.delete(id + ":" + i); note.delete(id); };
+    });
+  }
+  // 받아쓰기로 넘긴 녹음(used=1)은 넘겨받은 칸에 소리가 들어간 뒤에 치웁니다. 자리가 모자라 거기 넣지 못했으면 받아쓰기가 끝날 때까지 둡니다 (jobOver)
+  function takeOver(id) {
+    return stashTail.then(function () {
+      if (jobNow && jobNow.live && !jobNow.stored) { jobNow.take = id; return null; }
+      return takeDrop(id);
+    });
+  }
+  function takeRoute(method, name, path, body) {
+    var asked = new URLSearchParams(path.split("?")[1] || ""), id = asked.get("id") || "", what = method + " " + name.slice(9);
+    if (what === "POST part") return takePart(asked, body instanceof Blob ? body : null);
+    if (what === "GET left") return takesLeft().then(function (list) { return jsonResponse(200, { recs: list }); });
+    if (what === "GET sound") {
+      return (L.takeOk(id) ? takeSound(id) : Promise.resolve(null)).then(function (blob) {
+        return blob ? new Response(blob, { status: 200, headers: { "Content-Type": "audio/webm" } }) : jsonResponse(404, { error: "맡아 둔 녹음을 찾지 못했어요." });
+      });
+    }
+    if (what !== "POST drop") return Promise.resolve(jsonResponse(404, { error: "not found" }));
+    if (!L.takeOk(id)) return Promise.resolve(jsonResponse(400, { error: "녹음의 번호가 올바르지 않아요." }));
+    return (asked.get("used") === "1" ? takeOver(id) : takeDrop(id)).then(takesLeft).then(function (list) { return jsonResponse(200, { ok: true, recs: list }); }, function (e) {
+      log("recording not removed:", e && (e.name + " " + e.message) || e);
+      return jsonResponse(500, { error: "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요." });
+    });
+  }
+
   // 닫힌 탭이 남긴 칸을 치웁니다. 재워진 탭은 아직 돌아올 수 있으므로 여섯 시간(RESUME.maxAgeMs)이 지난 것만.
   function sweepSlots(state) {
     var now = Date.now(), at = {}, stay = {}, late = [];
@@ -1481,6 +1576,7 @@
   }
   function route(method, path, body, ctype, from) {      // from: 맡아 둔 녹음을 다시 받아쓰는 것이면 그 칸의 번호 (recRoute)
     var name = path.split("?")[0], staged = null, bytes, again = method === "POST" && name === "/api/start" ? L.againOf(path) : "";
+    if (/^\/api\/rec\//.test(name)) return takeRoute(method, name, path, body);
     if (again) {        // 이미 받아쓴 기록을 다시 받아쓰기: 기록에 딸린 소리를 여기서 꺼내 엔진에 넘깁니다
       bytes = audioGet(again).catch(function (e) { log("kept audio read failed:", e); return null; }).then(function (it) {
         if (it && it.blob) staged = { blob: it.blob, name: it.name || "" };
@@ -1543,7 +1639,7 @@
     if (!path) return realFetch(input, init);
     var method = String((init && init.method) || "GET").toUpperCase();
     // 다른 탭이 그사이 바꾼 것을 먼저 읽어 옵니다 (낡은 글을 보이거나 낡은 글에 이어 고치지 않게). 자주 묻는 상태만 빼고
-    return ready.then(function () { return path.split("?")[0] === "/api/state" ? null : fresh(); })
+    return ready.then(function () { return /^\/api\/(state$|rec\/)/.test(path.split("?")[0]) ? null : fresh(); })
       .then(function () { return route(method, path, init && init.body, headerOf(init, "Content-Type")); });
   };
   // 창을 닫을 때 화면이 보내는 마지막 저장. 파이썬은 바로 답하므로 그 자리에서 처리합니다.
