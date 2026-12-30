@@ -103,7 +103,10 @@ def write(prompt, sys_text, start, kinds):
         marks = ["①", "②", "③", "④"]
         if not short: return "\n\n".join((f"### 문제 {i}: 지어낸 {i}번째 물음은 무엇인가요?\n" if i % 3 == 0 else f"**문제:** 지어낸 {i}번째 물음은 무엇인가요?\n" if i % 3 == 1 else f"문제: 지어낸 {i}번째 물음은 무엇인가요?\n") + "\n".join([f"{k + 1}) ", f"{marks[k]} ", f"{k + 1}. "][i % 3] + f"보기 {k + 1}-{i}" for k in range(4)) + f"\n**정답:** {marks[i % 4] if i % 3 == 1 else str(i % 4 + 1) + '번'}\n해설: 자료에 그렇게 적혀 있습니다." for i in range(1, n(5) + 1))
         return "\n\n".join(f"문제: 지어낸 {i}번째 물음은 무엇인가요?\n" + (f"정답: 답{i}\n다른 표현: 답 {i}, 해답{i}" if short else f"1) 보기 하나 {i}\n2) 보기 둘 {i}\n3) 보기 셋 {i}\n4) 보기 넷 {i}\n정답: {i % 4 + 1}") + "\n해설: 자료에 그렇게 적혀 있습니다." for i in range(1, n(5) + 1))
-    if "말할 내용:" in prompt: return "\n\n".join(f"제목: 지어낸 장 {i}\n- 첫째 요점 {i}\n- 둘째 요점 {i}\n- 셋째 요점 {i}\n말할 내용: {i}번째 장에서는 이렇게 말합니다." for i in range(1, 7))
+    if "말할 내용:" in prompt:
+        made = [("표지", ["지어낸 부제목", "시험용"]), ("목차", ["첫째 이야기", "둘째 이야기", "셋째 이야기"]), ("요점", ["하나: 첫째 설명", "둘: 둘째 설명", "셋: 셋째 설명"]), ("비교", ["앞: 느림 / 무거움", "뒤: 빠름 / 가벼움"]),
+                ("순서", ["준비: 자료를 모읍니다", "만들기: 글을 씁니다", "확인: 다시 읽습니다"]), ("숫자", ["3장: 지어낸 숫자", "120명: 지어낸 사람 수"]), ("한마디", ["지어낸 한마디입니다"]), ("정리", ["첫째 정리", "둘째 정리"])]
+        return "\n\n".join(f"모양: {k}\n제목: 지어낸 장 {i}\n" + "\n".join("- " + x for x in v) + f"\n말할 내용: {i}번째 장에서는 이렇게 말합니다." for i, (k, v) in enumerate(made, 1))
     if "번역가" in sys_text:
         rows = re.findall(r"^(\d+)\) (.+)$", prompt.split("[옮길 줄]")[-1], re.M)
         return "\n".join(f"{a}) translated: {b}" for a, b in rows if len(rows) < 5 or int(a) % 11)   # 긴 글에서는 일부러 몇 줄 빠뜨린다

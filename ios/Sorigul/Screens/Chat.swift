@@ -699,7 +699,7 @@ struct Room: View {
             }
             .frame(minHeight: 20)
             HStack(spacing: 2) {
-                Button { FilePicker.shared.open([.pdf, .plainText, .rtf]) { attach($0) } } label: { Pic("plus").face(14).frame(width: 32, height: 32).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityLabel("자료 첨부")
+                Button { FilePicker.shared.open(Reader.types) { attach($0) } } label: { Pic("plus").face(14).frame(width: 32, height: 32).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityLabel("자료 첨부")
                 if brain.id != "device" { Button { web.toggle() } label: { HStack(spacing: 4) { Pic("globe").face(13, .regular, web ? Look.blueText : Look.ink).frame(width: 16); Text("웹 검색") }.face(14, .regular, web ? Look.blueText : Look.ink).padding(.horizontal, 6).frame(height: 34).background(web ? Look.mark : .clear, in: .capsule).contentShape(.rect) }.buttonStyle(Pressed()).accessibilityAddTraits(web ? .isSelected : []) }
                 Spacer()
                 SendButton(on: !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, busy: asking != nil, size: 34, send: send, stop: { task?.cancel() })
@@ -713,7 +713,7 @@ struct Room: View {
     }
 
     private func swap(_ b: Brain) { guard b.id != brain.id else { return }; task?.cancel(); brain = b; now = Chat(model: b.id); prefs.model = b.id }
-    private func attach(_ u: URL) { if let t = Reader.text(u) { refs = (u.lastPathComponent, String(t.prefix(60000))) } else { stage.say("이 파일에서 글자를 찾지 못했어요") } }
+    private func attach(_ u: URL) { do { refs = (u.lastPathComponent, String(try Reader.text(u).prefix(60000))) } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") } }
 
     private func send() {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)

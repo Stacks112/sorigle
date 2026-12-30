@@ -129,13 +129,34 @@ enum Prompts {
     static func slides(_ topic: String, _ source: String, count: Int, lang: String) -> String {
         var p = source.isEmpty ? "" : "[자료]\n\(source)\n[자료 끝]\n\n"
         p += topic.isEmpty ? "" : "[발표 주제와 요구 사항]\n\(topic)\n\n"
-        return p + "\(source.isEmpty ? "주제로" : "자료에 있는 내용만으로") 발표 슬라이드를 \(count)장 안팎으로 만드세요.\n- 첫 장은 전체 제목, 마지막 장은 '정리'로 하세요.\n- 제목은 30자 안쪽, 요점은 3줄에서 5줄까지 한 줄에 60자 안쪽의 짧은 문장으로 쓰세요.\n- 지어낸 숫자나 이름을 쓰지 마세요.\n- \(Lang.name(lang))로, 장마다 아래 모양 그대로 쓰고 장 사이는 빈 줄로 나누세요. 다른 말은 쓰지 마세요.\n제목: (슬라이드 제목)\n- (요점)\n- (요점)\n말할 내용: (한두 문장)"
+        return p + """
+        \(source.isEmpty ? "주제로" : "자료에 있는 내용만으로") 발표 슬라이드를 \(count)장 안팎으로 만드세요.
+        - 첫 장의 모양은 '표지', 둘째 장은 '목차', 마지막 장은 '정리'로 하세요. 나머지 장은 내용에 맞는 모양을 고르고, 같은 모양을 세 장 넘게 잇지 마세요.
+        - 모양과 줄 쓰는 법:
+          표지 = 제목은 전체 제목. 첫 줄은 부제목, 둘째 줄은 누구를 위한 발표인지 짧은 꼬리표
+          목차 = 줄마다 다룰 내용 하나
+          요점 = 2~4줄, 줄마다 "머리말: 설명"
+          비교 = 둘이나 셋을 견줄 때. 줄마다 "이름: 특징 / 특징 / 특징"
+          순서 = 차례나 단계가 있을 때. 3~5줄, 줄마다 "단계 이름: 설명"
+          숫자 = \(source.isEmpty ? "널리 알려진 확실한 숫자가 있을 때만" : "자료에 숫자가 있을 때만"). 2~4줄, 줄마다 "숫자와 단위: 그 숫자의 뜻"
+          한마디 = 꼭 기억할 문장 하나만 한 줄
+          정리 = 3~5줄, 줄마다 기억할 것 하나
+        - 제목은 30자, 머리말은 12자, 설명은 60자 안쪽으로 쓰세요. 지어낸 숫자나 이름을 쓰지 마세요.
+        - \(Lang.name(lang))로 쓰되 '모양:', '제목:', '말할 내용:'과 모양 이름은 한국어 그대로 두세요. 장마다 아래 모양 그대로 쓰고 장 사이는 빈 줄로 나누세요. 다른 말은 쓰지 마세요.
+        모양: (모양 이름)
+        제목: (슬라이드 제목)
+        - (줄)
+        - (줄)
+        말할 내용: (한두 문장)
+        """
     }
     static func readSlides(_ text: String) -> [Slide] {
-        var out: [Slide] = []
+        let looks = ["표지", "목차", "요점", "비교", "순서", "숫자", "한마디", "정리"]
+        var out: [Slide] = [], look = ""
         for raw in text.split(separator: "\n") {
             let line = plain(raw)
-            if let m = line.firstMatch(of: /^(?:제목|Title|タイトル|标题)\s*\d*\s*[:：]\s*(.+)$/) { out.append(Slide(title: String(m.1.prefix(120)), bullets: [])) }
+            if let m = line.firstMatch(of: /^모양\s*[:：]\s*(.+)$/) { look = looks.first { m.1.contains($0) } ?? ""; continue }
+            if let m = line.firstMatch(of: /^(?:제목|Title|タイトル|标题)\s*\d*\s*[:：]\s*(.+)$/) { out.append(Slide(title: String(m.1.prefix(120)), bullets: [], look: look)); look = "" }
             else if let m = line.firstMatch(of: /^(?:말할 내용|Notes?|話す内容|讲稿)\s*[:：]\s*(.+)$/), !out.isEmpty { out[out.count - 1].notes = String(m.1) }
             else if line.hasPrefix("-") || line.hasPrefix("•") || line.hasPrefix("* "), !out.isEmpty { out[out.count - 1].bullets.append(line.dropFirst().trimmingCharacters(in: .whitespaces)) }
         }

@@ -256,10 +256,13 @@ import UserNotifications
     }
     /// inside 면 기기 안의 애플 번역으로, 아니면 AI로 옮긴다.
     func translate(_ url: URL, from: String, to lang: String, inside: Bool) throws -> Record {
-        let text: String
-        if url.pathExtension.lowercased() == "pdf" { text = PDFDocument(url: url)?.string ?? "" }
-        else if let a = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) { text = a.string } else { text = (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
-        let rows = text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        guard (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 <= 20_000_000 else { throw Trouble("20MB 이하인 파일만 번역할 수 있어요") }
+        let text = try Reader.text(url), subs = url.pathExtension.lowercased() == "srt"
+        guard text.count <= 300_000 else { throw Trouble("30만 자까지만 번역할 수 있어요") }
+        // 자막은 사이의 빈 줄이 있어야 자막 파일로 다시 쓸 수 있다
+        let lines = text.components(separatedBy: .newlines).map { $0.contains("\t") ? $0 : $0.trimmingCharacters(in: .whitespaces) }.filter { subs || !$0.isEmpty }
+        // 표의 줄은 칸마다 따로 옮긴다. 숫자와 기호뿐인 칸은 그대로 둔다
+        let table = lines.map { $0.components(separatedBy: "\t") }, all = table.flatMap { $0 }, words = all.indices.filter { all[$0].contains(where: \.isLetter) }, rows = words.map { all[$0] }
         guard !rows.isEmpty else { throw Trouble("이 파일에서 글자를 찾지 못했어요.") }
         let r = Record(title: url.deletingPathExtension().lastPathComponent, kind: .trans)
         r.filename = url.lastPathComponent; r.lang = lang
@@ -280,7 +283,10 @@ import UserNotifications
                 i = j
                 r.progress = Double(i) / Double(rows.count)
             }
-            r.segments = [Segment(text: out.joined(separator: "\n"), page: 1)]
+            var whole = all, at = 0
+            for (k, v) in zip(words, out) { whole[k] = v.components(separatedBy: .newlines).joined(separator: " ") }
+            let done = table.map { row in defer { at += row.count }; return whole[at..<at + row.count].joined(separator: "\t") }
+            r.segments = [Segment(text: done.joined(separator: "\n"), page: 1)]
             self?.tell(r.title, "번역이 끝났어요", r.id)
         }
     }

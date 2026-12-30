@@ -31,7 +31,7 @@ struct Sources: View {
                     HStack(spacing: 8) {
                         card("panel", "보드") { nav.go(.pickBoards(basket, false)) }
                         card("pdf.solid", "PDF 분석") { nav.go(.pickBoards(basket, true)) }
-                        card("paperclip", "파일") { FilePicker.shared.open([.pdf, .plainText, .rtf]) { add($0) } }
+                        card("paperclip", "파일") { FilePicker.shared.open(Reader.types) { add($0) } }
                     }
                     ForEach(basket.ids.compactMap(library.find)) { r in row(r) }
                 }
@@ -62,7 +62,7 @@ struct Sources: View {
     private func add(_ u: URL) {
         do {
             if u.pathExtension.lowercased() == "pdf" { basket.ids.append(try work.add(pdf: u).id) }
-            else if let t = Reader.text(u) { let r = Record(title: u.deletingPathExtension().lastPathComponent, kind: .pdf); r.filename = u.lastPathComponent; r.segments = [Segment(text: t, page: 1)]; library.add(r); basket.ids.append(r.id) } else { stage.say("이 파일에서 글자를 찾지 못했어요") }
+            else { let t = try Reader.text(u), r = Record(title: u.deletingPathExtension().lastPathComponent, kind: .pdf); r.filename = u.lastPathComponent; r.segments = [Segment(text: t, page: 1)]; library.add(r); basket.ids.append(r.id) }
         } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") }
     }
 }

@@ -2,15 +2,6 @@ import PDFKit
 import SwiftUI
 import Translation
 
-/// 파일에서 글만 꺼낸다 (PDF, TXT, MD, RTF)
-enum Reader {
-    static func text(_ u: URL) -> String? {
-        let t = u.pathExtension.lowercased() == "pdf" ? PDFDocument(url: u)?.string : (try? NSAttributedString(url: u, options: [:], documentAttributes: nil))?.string ?? (try? String(contentsOf: u, encoding: .utf8))
-        guard let t, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return t
-    }
-}
-
 // MARK: YouTube
 struct NewVideo: View {
     @Environment(Stage.self) private var stage
@@ -135,42 +126,6 @@ struct PickRow: View {
     }
 }
 
-struct SlidePage: View {
-    let slide: Slide
-    let n: Int
-    let cover: Bool
-    var body: some View {
-        GeometryReader { g in
-            let u = g.size.width / 100
-            ZStack(alignment: .topLeading) {
-                if cover {
-                    LinearGradient(colors: [Color(hex: 0x1E4D3A), Color(hex: 0x2F9E63)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    VStack(alignment: .leading, spacing: u * 3) {
-                        Rectangle().fill(.white).frame(width: u * 8, height: u * 0.6)
-                        Text(slide.title).font(Look.font(u * 5.6, .bold)).lineSpacing(u * 0.8)
-                        VStack(alignment: .leading, spacing: u * 1.2) { ForEach(slide.bullets.prefix(3), id: \.self) { Text($0).font(Look.font(u * 2.2)) } }.opacity(0.85)
-                    }
-                    .foregroundStyle(.white).padding(.horizontal, u * 8).frame(maxHeight: .infinity)
-                } else {
-                    Color.white
-                    Rectangle().fill(Color(hex: 0x2F9E63)).frame(width: u * 1.2)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(slide.title).font(Look.font(u * 3.8, .bold)).lineLimit(2)
-                        VStack(alignment: .leading, spacing: u * 2.1) {
-                            ForEach(slide.bullets.prefix(7), id: \.self) { b in HStack(alignment: .firstTextBaseline, spacing: u * 1.4) { Circle().fill(Color(hex: 0x2F9E63)).frame(width: u * 0.9, height: u * 0.9).offset(y: -u * 0.4); Text(b).font(Look.font(u * 2.3)).lineSpacing(u * 0.5) } }
-                        }
-                        .padding(.top, u * 4)
-                    }
-                    .minimumScaleFactor(0.6).foregroundStyle(Color(hex: 0x17181A)).padding(.leading, u * 7).padding(.trailing, u * 6).padding(.top, u * 6)
-                    Text("\(n)").font(Look.font(u * 1.5)).foregroundStyle(Color(hex: 0x8E9096)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(u * 2.5)
-                }
-            }
-        }
-        .aspectRatio(16 / 9, contentMode: .fit).clipped()
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct DeckView: View {
     let record: Record
     @Environment(Stage.self) private var stage
@@ -181,7 +136,7 @@ struct DeckView: View {
     @State private var hide: Task<Void, Never>?
     var body: some View {
         VStack(spacing: 0) {
-            Header(title: record.title, center: false) { IconButton("more", "더보기") { stage.sheet { ItemMenu(record: record, first: record.slides.isEmpty ? [] : [("square.and.arrow.down", "다운로드", export)], extra: record.slides.allSatisfy { $0.notes.isEmpty } ? [] : [("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } } }
+            Header(title: record.title, center: false) { IconButton("more", "더보기") { stage.sheet { ItemMenu(record: record, first: record.slides.isEmpty ? [] : [("square.and.arrow.down", "PPT 다운로드", { export("pptx") }), ("square.and.arrow.down", "PDF 다운로드", { export("pdf") })], extra: record.slides.allSatisfy { $0.notes.isEmpty } ? [] : [("doc.on.doc", "말할 내용 복사", copy)]) { nav.back() } } } }
             if record.slides.isEmpty { Group { if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "슬라이드가 없어요") } }.frame(maxHeight: .infinity) }
             else {
                 ZStack(alignment: .topLeading) {
@@ -221,9 +176,9 @@ struct DeckView: View {
         c.closePDF()
         return d as Data
     }
-    private func export() {
-        let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + ".pdf")
-        do { try data().write(to: u); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
+    private func export(_ type: String) {
+        let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + "." + type)
+        do { try (type == "pptx" ? Pptx.write(record.title, record.slides) : data()).write(to: u); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
     }
 }
 
@@ -311,10 +266,10 @@ struct NewTrans: View {
             Header("문서 번역")
             ScrollView { VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Notes(lines: ["PDF, TXT, MD, RTF 파일의 글을 번역해요.", "글이 길수록 시간이 더 걸려요.", "그림이나 표 안의 글자는 읽지 못할 수 있어요."], fill: Look.well, gap: 2, round: 16, near: true)
+                    Notes(lines: ["30만 자, 20MB 까지 번역해요. (pdf, docx, pptx, xlsx, hwpx, csv, srt, txt)", "글이 길수록 시간이 더 걸려요.", "그림이나 표 안의 글자는 읽지 못할 수 있어요."], fill: Look.well, gap: 2, round: 16, near: true)
                     if let file {
                         HStack(spacing: 12) { ToolMark(tool: file.pathExtension.lowercased() == "pdf" ? "pdf" : "file", size: 22); Text(file.lastPathComponent).face(15).lineLimit(1); Spacer(); IconButton("xmark", "빼기", size: 13, color: Look.sub) { self.file = nil } }.padding(.leading, 16).frame(height: 56).hairline(.rect(cornerRadius: 16)).padding(.top, 10)
-                    } else { PillButton(title: "파일 추가", height: 44) { FilePicker.shared.open([.pdf, .plainText, .rtf]) { file = $0 } }.padding(.top, 10) }
+                    } else { PillButton(title: "파일 추가", height: 44) { FilePicker.shared.open(Reader.types) { file = $0 } }.padding(.top, 10) }
                 }
                 .padding(.horizontal, 16).padding(.top, 8)
                 Rectangle().fill(Look.ground).frame(height: 10).padding(.top, 24)
@@ -401,20 +356,40 @@ struct TransView: View {
     @Environment(Stage.self) private var stage
     @Environment(Nav.self) private var nav
     var body: some View {
-        let text = record.segments.first?.text ?? ""
+        let text = record.segments.first?.text ?? "", wide = Self.widths(text)
         VStack(spacing: 0) {
             Header(title: record.title, center: false) {
                 if !text.isEmpty { IconButton("doc.on.doc", "전체 복사") { UIPasteboard.general.string = text; stage.say("번역을 모두 복사했어요") }; IconButton("square.and.arrow.up", "내보내기") { share(text) } }
                 IconButton("more", "더보기") { stage.sheet { ItemMenu(record: record) { nav.back() } } }
             }
             if text.isEmpty { Group { if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "번역한 글이 없어요") } }.frame(maxHeight: .infinity) }
-            else { ScrollView { LazyVStack(alignment: .leading, spacing: 12) { ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { Text($0.element).face(15).lineSpacing(5).textSelection(.enabled) } }.padding(16).padding(.bottom, 40).frame(maxWidth: .infinity, alignment: .leading) } }
+            else { ScrollView { LazyVStack(alignment: .leading, spacing: 12) { ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { line($0.element, wide: wide[$0.offset]) } }.padding(16).padding(.bottom, 40).frame(maxWidth: .infinity, alignment: .leading) } }
         }
         .background(Look.page.ignoresSafeArea())
     }
+    /// 줄마다 그 줄이 든 표의 칸 수. 표가 아닌 줄은 1
+    private static func widths(_ text: String) -> [Int] {
+        var out = text.components(separatedBy: "\n").map { $0.count { $0 == "\t" } + 1 }, i = 0
+        while i < out.count {
+            var j = i; while j < out.count, out[j] > 1 { j += 1 }
+            if j > i { let most = out[i..<j].max()!; for k in i..<j { out[k] = most } }
+            i = j + 1
+        }
+        return out
+    }
+    /// 표의 줄은 칸을 나란히 놓는다. 칸이 많으면 가운뎃점으로 이어 적는다.
+    @ViewBuilder private func line(_ s: String, wide: Int) -> some View {
+        let some = s.components(separatedBy: "\t"), cells = some + Array(repeating: "", count: max(0, wide - some.count))
+        if cells.count > 1, cells.count < 6 {
+            HStack(alignment: .top, spacing: 12) { ForEach(cells.indices, id: \.self) { Text(cells[$0]).face(15).lineSpacing(5).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) } }
+                .padding(.bottom, 12).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
+        } else { Text(cells.filter { !$0.isEmpty }.joined(separator: " · ")).face(15).lineSpacing(5).textSelection(.enabled) }
+    }
+    /// 자막은 자막 파일로, 표는 쉼표로 나눈 표로, 나머지는 워드 문서로 내보낸다.
     private func share(_ text: String) {
-        let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + ".docx")
-        do { try Docx.write([(record.title, .title), (text, .plain)]).write(to: u, options: .atomic); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
+        let from = (record.filename as NSString).pathExtension.lowercased(), type = from == "srt" ? "srt" : ["csv", "xlsx"].contains(from) ? "csv" : "docx"
+        let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + "." + type)
+        do { try (type == "srt" ? Data((text + "\n").utf8) : type == "csv" ? Reader.csv(text) : Docx.write([(record.title, .title), (text, .plain)])).write(to: u, options: .atomic); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
     }
 }
 

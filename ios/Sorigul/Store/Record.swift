@@ -130,14 +130,17 @@ struct Quiz: Equatable, Identifiable {
 
 struct Slide: Equatable {
     var title: String, bullets: [String], notes = ""
-    init(title: String, bullets: [String], notes: String = "") { self.title = title; self.bullets = bullets; self.notes = notes }
+    /// 표지·목차·요점·비교·순서·숫자·한마디·정리. 비어 있으면 글을 보고 정한다
+    var look = ""
+    init(title: String, bullets: [String], notes: String = "", look: String = "") { self.title = title; self.bullets = bullets; self.notes = notes; self.look = look }
     init?(_ d: [String: Any]) {
         guard let t = d["title"] as? String else { return nil }
-        title = t; bullets = d["bullets"] as? [String] ?? []; notes = d.str("notes")
+        title = t; bullets = d["bullets"] as? [String] ?? []; notes = d.str("notes"); look = d.str("look")
     }
     var json: [String: Any] {
         var d: [String: Any] = ["title": title, "bullets": bullets]
         if !notes.isEmpty { d["notes"] = notes }
+        if !look.isEmpty { d["look"] = look }
         return d
     }
 }

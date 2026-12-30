@@ -127,7 +127,7 @@ enum Export {
             try (type == "docx" ? Docx.write(rows) : Hwpx.write(r.title, rows)).write(to: u, options: .atomic)
             return u
         }
-        let esc = { (s: String) in s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;") }
+        let esc = Docx.clean
         func time(_ t: Double, _ dot: String) -> String { let ms = Int((t * 1000).rounded()); return String(format: "%02d:%02d:%02d%@%03d", ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, dot, ms % 1000) }
         let rows = r.segments.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty && $0.page == nil }
         let said = { (s: Segment) in (people && s.spk != nil ? r.name(s.spk) + ": " : "") + s.text }
@@ -147,7 +147,20 @@ enum Export {
 enum Docx {
     enum Style { case title, head, plain }
     /// XML 안에 넣을 수 있게 다듬는다.
-    static func clean(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").filter { $0 == "\t" || $0.unicodeScalars.first!.value >= 32 } }
+/// XML 에 넣을 글. 특수 문자를 바꾸고, XML 에 쓸 수 없는 글자는 뺀다.
+    static func clean(_ s: String) -> String {
+        var out = String.UnicodeScalarView()
+        for c in s.unicodeScalars {
+            switch c.value {
+            case 38: out.append(contentsOf: "&amp;".unicodeScalars)
+            case 60: out.append(contentsOf: "&lt;".unicodeScalars)
+            case 62: out.append(contentsOf: "&gt;".unicodeScalars)
+            case 9, 10, 32..<0xFFFE, 0x10000...: out.append(c)
+            default: break
+            }
+        }
+        return String(out)
+    }
     static func write(_ rows: [(String, Style)]) -> Data {
         let font = "<w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:eastAsia=\"Malgun Gothic\" w:cs=\"Arial\"/>"
         let page = "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1300\" w:bottom=\"1440\" w:left=\"1300\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>"   // A4
@@ -622,18 +635,14 @@ struct RefSheet: View {
                 }
             }
             .frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 16))
-            VStack(alignment: .leading, spacing: 2) { ForEach(["TXT, MD, PDF, RTF", "파일당 30MB 이하 · 최대 5개"], id: \.self) { t in HStack(spacing: 6) { Circle().fill(Look.faint).frame(width: 3, height: 3); Text(t).face(13, .regular, Look.faint) }.frame(height: 18) } }.padding(.leading, 7).padding(.top, 14)
-            PillButton(title: "자료 추가", tone: .main, on: refs.count < 5) { FilePicker.shared.open([.plainText, .pdf, .rtf]) { add($0) } }.padding(.top, 24)
+            VStack(alignment: .leading, spacing: 2) { ForEach(["TXT, MD, PDF, DOCX, HWPX, PPTX, XLSX", "파일당 30MB 이하 · 최대 5개"], id: \.self) { t in HStack(spacing: 6) { Circle().fill(Look.faint).frame(width: 3, height: 3); Text(t).face(13, .regular, Look.faint) }.frame(height: 18) } }.padding(.leading, 7).padding(.top, 14)
+            PillButton(title: "자료 추가", tone: .main, on: refs.count < 5) { FilePicker.shared.open(Reader.types) { add($0) } }.padding(.top, 24)
             if let record { PillButton(title: "템플릿 선택", tone: .blueLine) { stage.close { nav.go(.forms(record)) } }.padding(.top, 8) }
         }
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24).onAppear { refs = record?.raw.list("refs") ?? box?.list ?? [] }
     }
     private func add(_ u: URL) {
-        let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
-        let t = u.pathExtension.lowercased() == "pdf" ? PDFDocument(url: u)?.string : (try? NSAttributedString(url: u, options: [:], documentAttributes: nil))?.string
-        guard size <= 30_000_000 else { stage.say("30MB 이하인 파일만 넣을 수 있어요"); return }
-        guard let t, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { stage.say("이 파일에서 글자를 찾지 못했어요"); return }
-        refs.append(["name": u.lastPathComponent, "text": String(t.prefix(50000))]); keep()
+        do { refs.append(["name": u.lastPathComponent, "text": String(try Reader.text(u).prefix(50000))]); keep() } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") }
     }
     private func keep() { box?.list = refs; if let record { record.raw["refs"] = refs; library.save(record) } }
 }
