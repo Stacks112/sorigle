@@ -208,7 +208,8 @@ import UserNotifications
             self?.tell(r.title, "슬라이드가 준비됐어요", r.id)
         }
     }
-    func translate(_ url: URL, from: String, to lang: String) throws -> Record {
+    /// inside 면 기기 안의 애플 번역으로, 아니면 AI로 옮긴다.
+    func translate(_ url: URL, from: String, to lang: String, inside: Bool) throws -> Record {
         let text: String
         if url.pathExtension.lowercased() == "pdf" { text = PDFDocument(url: url)?.string ?? "" }
         else if let a = try? NSAttributedString(url: url, options: [:], documentAttributes: nil) { text = a.string } else { text = (try? String(contentsOf: url, encoding: .utf8)) ?? "" }
@@ -218,6 +219,7 @@ import UserNotifications
         r.filename = url.lastPathComponent; r.lang = lang
         return make(r, "번역하는 중") { [weak self] in
             var out = rows, i = 0
+            if inside { out = try await OnDevice.translate(rows, from: from, to: lang) { r.progress = $0 }; i = rows.count }
             while i < rows.count {
                 var j = i, size = 0
                 while j < rows.count, size < 1500 { size += rows[j].count; j += 1 }

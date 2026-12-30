@@ -1,5 +1,6 @@
 import PDFKit
 import SwiftUI
+import Translation
 
 /// 파일에서 글만 꺼낸다 (PDF, TXT, MD, RTF)
 enum Reader {
@@ -303,6 +304,7 @@ struct NewTrans: View {
     @State private var file: URL?
     @State private var from = ""
     @State private var to = ""
+    @State private var fetch: TranslationSession.Configuration?
     var body: some View {
         VStack(spacing: 0) {
             Header("문서 번역")
@@ -327,13 +329,30 @@ struct NewTrans: View {
             } }
             PillButton(title: "번역하기", on: file != nil && !from.isEmpty && !to.isEmpty) {
                 guard from != to else { stage.say("원본과 다른 언어를 골라 주세요"); return }
-                guard AI.place != .none else { nav.go(.ai); return }
-                consent(stage, prefs) { do { nav.replace(.translation(try work.translate(file!, from: from, to: to))) } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") } }
+                if AI.place == .google { consent(stage, prefs) { start(inside: false) }; return }
+                Task {
+                    switch await OnDevice.state(from, to) {
+                    case .installed: start(inside: true)
+                    case .supported: fetch = .init(source: OnDevice.lang(from), target: OnDevice.lang(to))
+                    default: if AI.place == .none { nav.go(.ai) } else { start(inside: false) }
+                    }
+                }
             }
             .foot()
         }
         .background(Look.page.ignoresSafeArea())
+        // 언어 자료가 없으면 애플의 내려받기 창이 뜬다. 다 받으면 바로 번역한다.
+        .translationTask(fetch) { session in
+            try? await session.prepareTranslation()
+            guard fetch != nil else { return }
+            fetch = nil
+            if await OnDevice.state(from, to) == .installed { start(inside: true) } else { stage.say("언어 자료를 받아야 번역할 수 있어요") }
+        }
         .onAppear { if prefs.first("trans") { stage.sheet { TransIntro { prefs.done("trans") } } } }
+    }
+    private func start(inside: Bool) {
+        guard let file else { return }
+        do { nav.replace(.translation(try work.translate(file, from: from, to: to, inside: inside))) } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") }
     }
     private func pill(_ t: String, _ v: Binding<String>) -> some View {
         Button { stage.sheet { PickSheet(title: t, items: Lang.trans, now: v.wrappedValue, big: 18) { v.wrappedValue = $0 } } } label: {
