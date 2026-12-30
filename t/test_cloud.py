@@ -116,7 +116,7 @@ class Pick(unittest.TestCase):
         rec = {"title": "가", "people": ""}
         plain, wide = (s.prompt_doc("summary", rec, "글", "받아쓴 글", roomy=r) for r in (False, True))
         self.assertIn("8개까지)", plain)
-        self.assertIn("12개까지. 소제목마다 항목은 3~8개", wide)
+        self.assertIn("12개까지. 소제목마다 항목은 짧은 녹음은 3~8개, 한 시간이 넘는 녹음은 8~14개", wide)
         self.assertIn("40개까지만", s.prompt_doc("tasks", rec, "글", "받아쓴 글", roomy=True))
         for kind in ("summary", "minutes", "tasks"):
             self.assertEqual(s.prompt_doc(kind, rec, "글", "받아쓴 글"), s.prompt_doc(kind, rec, "글", "받아쓴 글", roomy=False))
@@ -388,14 +388,52 @@ class Flow(Base):
         self.assertEqual((ai["chosen"], ai["device"]), ("gemma3:4b", "gemma3:4b"))
         self.assertEqual(self.srv.post("/api/cloud/test"), (200, {"ok": True, "model": "gemini-3.10-flash", "cloud": self.srv.get("/api/settings")["cloud"]}))
         self.assertEqual(self.srv.get("/api/settings")["cloud"], {
-            "has_key": True, "model": "auto", "default_on": False, "models": ["gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-pro"]})
+            "has_key": True, "model": "auto", "default_on": False, "tasks_on": True, "models": ["gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-pro"]})
         self.srv.post("/api/settings", {"cloud_default": True})
         self.srv.post("/api/cloud/key", {"key": ""})
         ai = self.srv.ai()
         self.assertNotIn("cloud", [c["tag"] for c in ai["choices"]])
-        self.assertEqual((ai["chosen"], ai["cloud"]), ("gemma3:4b", {"has_key": False, "model": "auto", "default_on": False, "models": []}))
+        self.assertEqual((ai["chosen"], ai["cloud"]), ("gemma3:4b", {"has_key": False, "model": "auto", "default_on": False, "tasks_on": False, "models": []}))
         self.srv.post("/api/cloud/key", {"key": KEY})
         self.assertFalse(self.srv.ai()["cloud"]["default_on"])          # 다시 넣어도 저절로 기본이 되지 않는다
+
+    def test_tasks_go_to_the_cloud_in_a_device_job(self):
+        # 키를 넣어 둔 사람: 기기 안의 AI로 만드는 일에서도 할 일만은 클라우드가 만든다. 요약은 기기 안의 AI가 쓴다
+        self.assertTrue(self.srv.ai()["cloud"]["tasks_on"])
+        job = self.srv.make(RID, "summary,tasks", model="gemma3:4b")
+        self.assertEqual(job["model"], "gemma3:4b")
+        reqs = self.srv.writes()
+        self.assertEqual(len(reqs), 1)                      # 할 일 하나만 구글로 갔다
+        self.assertIn("40개까지", reqs[0]["body"])
+        docs = self.srv.get("/api/record?id=" + RID)["docs"]
+        self.assertEqual(docs["tasks"]["model"], "cloud:gemini-3.10-flash")
+        self.assertEqual(docs["summary"]["model"], "gemma3:4b")
+        self.assertTrue(docs["summary"]["text"].strip())
+        self.assertIn(" | ", docs["tasks"]["text"])
+        self.assertEqual(self.srv.ai()["chosen"], "gemma3:4b")          # 고른 모델은 그대로
+
+    def test_tasks_only_job_is_done_by_the_cloud_alone(self):
+        self.srv.make(RID, "tasks", model="gemma3:4b")
+        self.assertEqual(len(self.srv.writes()), 1)
+        self.assertEqual(self.srv.get("/api/record?id=" + RID)["docs"]["tasks"]["model"], "cloud:gemini-3.10-flash")
+
+    def test_tasks_fall_back_to_the_device(self):
+        self.srv.knobs(busy_models=["gemini-3.10-flash", "gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.8-flash-lite", "gemini-3.8-pro"])
+        self.srv.make(RID, "tasks", model="gemma3:4b")                  # 구글이 붐벼도 일은 끝난다
+        self.assertEqual(self.srv.get("/api/record?id=" + RID)["docs"]["tasks"]["model"], "gemma3:4b")
+
+    def test_tasks_switch_off_keeps_everything_on_the_device(self):
+        code, r = self.srv.post("/api/settings", {"cloud_tasks": False})
+        self.assertEqual((code, r["cloud"]["tasks_on"]), (200, False))
+        try:
+            self.srv.make(RID, "tasks", model="gemma3:4b")
+            self.assertEqual(self.srv.log(), [])
+            self.assertEqual(self.srv.get("/api/record?id=" + RID)["docs"]["tasks"]["model"], "gemma3:4b")
+        finally:
+            self.srv.post("/api/settings", {"cloud_tasks": True})
+        self.assertEqual(self.srv.post("/api/settings", {"cloud_tasks": "yes"})[0], 400)
+        self.srv.post("/api/cloud/key", {"key": ""})
+        self.assertEqual(self.srv.post("/api/settings", {"cloud_tasks": True})[0], 400)       # 키 없이 켤 수는 없다
 
     def test_picking_cloud_once_is_not_remembered(self):
         self.srv.make()

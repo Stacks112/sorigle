@@ -79,9 +79,9 @@ async function open(name, ollama, keep) {
   w.sorigul.openSettings(); $("settab-cloud").click();
   await until(() => /아직 넣은 키가 없어요/.test($("cloud-state").textContent), 3000);
   const care = $("set-cloud").textContent;
-  check("settings: the four cautions are always there", ["고른 때에만 받아쓴 글이 구글 서버로 나가요", "다 받아쓰면 올린 소리는 바로 지워요", "글과 소리는", "사람이 읽거나 들을 수도 있어요", "회사 기밀이나 개인 정보", "키는 이 PC에만 저장돼요"].every(x => care.includes(x)) && vis(t.d.querySelector(".cloud-care")));
+  check("settings: the four cautions are always there", ["키를 넣어 두면 할 일을 만들 때 받아쓴 글이 구글 서버로 나가요", "클라우드 AI를 고른 때에만 나가요", "다 받아쓰면 올린 소리는 바로 지워요", "글과 소리는", "사람이 읽거나 들을 수도 있어요", "회사 기밀이나 개인 정보", "키는 이 PC에만 저장돼요"].every(x => care.includes(x)) && vis(t.d.querySelector(".cloud-care")));
   check("settings: link and hidden input", $("cloud-link").href === "https://aistudio.google.com/apikey" && $("cloud-link").rel === "noopener" && $("cloud-link").target === "_blank" && $("cloud-key").type === "password");
-  check("settings: nothing to press without a key", ["btn-cloud-save", "btn-cloud-clear", "btn-cloud-test", "cloud-model", "set-cloud-default"].every(id => $(id).disabled));
+  check("settings: nothing to press without a key", ["btn-cloud-save", "btn-cloud-clear", "btn-cloud-test", "cloud-model", "set-cloud-default", "set-cloud-tasks"].every(id => $(id).disabled));
 
   const steps = Array.from(t.d.querySelectorAll("#cloud-steps > li")), after = (a, b) => !!(a.compareDocumentPosition(b) & 4);
   check("settings: three steps above the field, the link in the first", steps.length === 3 && steps[0].contains($("cloud-link")) && /로그인/.test(steps[0].textContent) && /키를 복사해요/.test(steps[1].textContent) && /붙여 넣어요/.test(steps[2].textContent)
@@ -104,7 +104,15 @@ async function open(name, ollama, keep) {
 
   // 고르기 전에는 보내지 않는다
   check("list: shown with a key, not chosen", await until(() => t.tags().includes("cloud"), 6000) && $("ai-model").value === "gemma3:4b" && !vis("cloud-remind"), t.tags());
-  check("privacy line changes with a key", /클라우드 AI로 받아쓰거나 글을 만들 때에만 구글 서버로/.test(privacy()), privacy());
+  check("privacy line changes with a key", /할 일을 만들 때와 클라우드 AI를 골라 쓸 때에는 받아쓴 글이 구글 서버로/.test(privacy()), privacy());
+  // 할 일만은 키가 있으면 클라우드 AI가 만든다. 설정에서 끌 수 있다
+  t.openSettings && t.openSettings();
+  check("settings: tasks switch is on with a key", $("set-cloud-tasks").checked && !$("set-cloud-tasks").disabled);
+  $("set-cloud-tasks").click();
+  check("settings: tasks switch can be turned off", await until(async () => (await t.server("/api/settings")).cloud.tasks_on === false, 3000));
+  check("privacy line without the tasks switch", await until(() => /클라우드 AI로 받아쓰거나 글을 만들 때에만 구글 서버로/.test(privacy()), 4000), privacy());
+  $("set-cloud-tasks").click();
+  check("settings: tasks switch back on", await until(async () => (await t.server("/api/settings")).cloud.tasks_on === true, 3000));
   await t.knobs();
   $("btn-make").click();
   check("device AI writes the summary", await until(async () => !!((await t.server("/api/record?id=" + RID)).docs.summary), 15000) && (await t.writes()).length === 0);

@@ -1302,6 +1302,18 @@ ok(py.FS.analyzePath("/sorigul/기록/_settings.json").exists, "settings file si
   req("POST", "/api/ai/reset");
   post("/api/settings", { cloud_default: false });
 
+  // 할 일만은 키가 있으면 브라우저 안의 AI로 만드는 일에서도 클라우드가 만든다. 설정에서 끌 수 있다
+  await knobs();
+  const own = "/api/ai/start?id=" + id + "&kinds=tasks&model=" + encodeURIComponent("onnx-community/test-model-ONNX"), c0 = calls.chat.length;
+  r = req("POST", own); j = r.code === 200 ? await finish() : r; req("POST", "/api/ai/reset");
+  ok(j.status === "done" && calls.chat.length === c0 && (await writes()).length === 1 && req("GET", "/api/record?id=" + id).json.docs.tasks.model === "cloud:gemini-3.10-flash"
+     && req("GET", "/api/settings").json.cloud.tasks_on === true, "cloud: tasks go to the cloud in a browser job: " + (j.error || j.text || ""));
+  ok(post("/api/settings", { cloud_tasks: false }).json.cloud.tasks_on === false, "cloud: the tasks switch can be turned off");
+  await knobs();
+  r = req("POST", own); j = r.code === 200 ? await finish() : r; req("POST", "/api/ai/reset");
+  ok(j.status === "done" && (await seen()).length === 0 && calls.chat.length > c0 && !String(req("GET", "/api/record?id=" + id).json.docs.tasks.model).startsWith("cloud"), "cloud: with the switch off tasks stay in the browser: " + (j.error || j.text || ""));
+  post("/api/settings", { cloud_tasks: true });
+
   await knobs({ rate: 2, delay: "30s", gone: ["gemini-3.8-flash"] });
   j = await start(id, "summary");
   ok(j.status === "done" && (await writes()).length === 3, "cloud: waits for the free limit and tries again");

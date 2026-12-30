@@ -3862,6 +3862,8 @@ def start_ollama():
 #   기본은 늘 이 기기 안의 AI다. 받아쓴 글이 구글 서버로 나가므로, 요청이 model=cloud 라고 분명히 말하거나
 #   사용자가 '클라우드 AI를 기본으로 쓰기'(cloud_default, 기본은 꺼짐)를 켠 때에만 쓴다. 받아쓰기도 기기 안에서 하고,
 #   받아쓰는 방식으로 '클라우드 AI'(quality=cloud)를 고른 때에만 녹음의 소리를 보낸다 (아래 cloud_stt). cloud_default 와는 상관없다.
+#   하나만 다르다 (2026-12-30): 키를 넣어 둔 사람은 '할 일'을 클라우드 AI로 만든다 (cloud_tasks, 설정에서 끌 수 있다).
+#   실제 회의로 재 보니 할 일은 클라우드의 큰 AI가, 요약은 이 기기 안의 AI가 더 잘 맞았다. 요약·회의록은 그대로 기기 안에서 쓴다.
 #   키는 설정 파일의 cloud_key 한 칸에만 있다. 화면·내보내기·일지에 넣지 않고(cloud_view, mask_secrets),
 #   주소가 아니라 머리말(x-goog-api-key)로만 보낸다.
 #   웹판은 cloud_chat 등의 쌍둥이를 만들어 쓰고, 통신(cloud_call)과 기다리기(cloud_wait)만 바꿔 끼운다 (sorigul_web.py).
@@ -3873,7 +3875,7 @@ CLOUD_HOST = "https://generativelanguage.googleapis.com"
 CLOUD_MODEL_FALLBACK = "gemini-3.8-flash"   # 모델 목록을 받지 못했을 때
 CLOUD_DIRECT_MAX = 150000   # 이 글자 수까지는 받아쓴 글을 통째로 읽힌다 (문서 하나에 부탁 하나)
 CLOUD_ROOMY_CHARS = 15000   # 이보다 길거나 한 시간이 넘으면 요약과 할 일의 분량 한도를 늘린다
-CLOUD_DOC_TOKENS = 5000     # 그때의 문서 길이(토큰)
+CLOUD_DOC_TOKENS = 9000     # 그때의 문서 길이(토큰). 한 시간 넘는 회의의 자세한 요약이 잘리지 않을 만큼
 CLOUD_MIN_OUT = 8192        # 큰 AI는 생각하는 데에도 토큰을 쓰므로 답의 길이를 넉넉히 준다
 CLOUD_TRIES = 5             # 한 부탁에 써 보는 모델 수
 CLOUD_THINK = "low"         # 글 정리는 깊이 생각할 일이 아니다. 낮추면 첫 글자가 훨씬 빨리 나온다
@@ -3955,7 +3957,7 @@ def save_cloud_key(key):
             _secrets.add(key)       # 저장하다 난 오류의 글에도 남지 않게 먼저
             d["cloud_key"] = key
         else:
-            for k in ("cloud_key", "cloud_default", "cloud_model", "cloud_models"):
+            for k in ("cloud_key", "cloud_default", "cloud_tasks", "cloud_model", "cloud_models"):
                 d.pop(k, None)
         save_settings(d)
     cloud_forget()
@@ -4006,12 +4008,18 @@ def cloud_default(d=None):
     return d.get("cloud_default") is True and bool(cloud_key(d))
 
 
+def cloud_tasks(d=None):
+    """기기 안의 AI로 글을 만들 때에도 '할 일'만은 클라우드 AI에 맡기는가: 키가 있고 사용자가 끄지 않았을 때."""
+    d = load_settings() if d is None else d
+    return d.get("cloud_tasks") is not False and bool(cloud_key(d))
+
+
 def cloud_view(d=None):
     """화면에 알리는 것. 키는 넣지 않는다."""
     d = load_settings() if d is None else d
     fixed, ids = d.get("cloud_model"), d.get("cloud_models")
     return {"has_key": bool(cloud_key(d)), "model": fixed if isinstance(fixed, str) and CLOUD_ID_RE.match(fixed) else "auto",
-            "default_on": cloud_default(d),
+            "default_on": cloud_default(d), "tasks_on": cloud_tasks(d),
             "models": [x for x in ids if isinstance(x, str) and CLOUD_ID_RE.match(x)][:60] if isinstance(ids, list) else []}
 
 
@@ -6786,7 +6794,8 @@ def prompt_doc(kind, rec, source, label, style="", form="meeting", heads=None, l
             + stamps + "\n"
             "## " + w("한눈에 보기") + "\n- (가장 중요한 내용 2~3개) [시각]\n\n"
             "## (이야기한 주제를 나타내는 짧은 소제목)\n- (그 주제의 핵심 내용) [시각]\n"
-            + ("(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 12개까지. 소제목마다 항목은 3~8개. "
+            + ("(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 12개까지. 소제목마다 항목은 짧은 녹음은 3~8개, "
+               "한 시간이 넘는 녹음은 8~14개. 정한 규칙, 숫자, 조건, 예외, 나온 의견을 뭉뚱그리지 말고 항목 하나에 하나씩 따로. "
                "녹음의 처음부터 끝까지 빠짐없이)\n\n" if roomy else
                "(주제마다 소제목을 하나씩. 짧은 녹음은 2~5개, 한 시간이 넘는 녹음은 8개까지)\n\n") +
             "## " + w("결정된 것") + "\n- (결정 내용) [시각] (없으면 '- " + w("없음") + "')\n\n"
@@ -7707,14 +7716,46 @@ def run_ai_job(job):
         if len(script) < 20:
             raise UserError("정리할 글이 너무 짧아요.")
         script_src = trans_hash(script)     # 요약이 어느 글로 만든 것인지 (슬라이드 초안이 요약을 써도 되는지 본다)
-        ready_ai(job)
-        if not is_cloud(job):
-            threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
+        # 키를 넣어 둔 사람: 할 일만은 클라우드 AI에 먼저 맡긴다 (cloud_tasks). 받아쓴 글을 통째로 한 번 읽힌다.
+        # 안 되면(붐빔, 한도, 인터넷 끊김) 말없이 이 기기 안의 AI로 만든다. 만든 할 일은 바로 저장해, 요약을 쓰다 끊겨도 남는다.
+        cloud_rows = ""
+        if not is_cloud(job) and "tasks" in job.kinds and not job.doc and len(script) <= CLOUD_DIRECT_MAX and cloud_tasks():
+            device = job.model
+            try:
+                job.set(model=CLOUD, status="writing", kind="tasks", text="", step=0, steps=0)
+                wide = len(script) > CLOUD_ROOMY_CHARS or (rec.get("duration") or 0) > 3600
+                c_src, c_lab = doc_source("tasks", script, "받아쓴 글")
+                c_refs, c_used = refs_block(rec, c_src, True)
+                c_text = ai_chat(job, prompt_doc("tasks", rec, c_src, c_lab, lang=job.doc_lang, roomy=wide, refs=c_refs),
+                                 max_tokens=CLOUD_DOC_TOKENS if wide else AI_TASK_TOKENS)
+                c_text = clean_doc("tasks", drop_late_stamps(c_text, rec.get("duration")), job.doc_lang)
+                if task_rows(c_text):
+                    c_doc = {"text": c_text, "made": time.time(), "model": made_model(job), "lang": job.doc_lang}
+                    if c_used:
+                        c_doc["refs"] = c_used
+                    update_record(job.rid, lambda r, d=c_doc: set_doc(r, "tasks", d))
+                    with job.lock:
+                        job.done_kinds.append("tasks")
+                    cloud_rows = c_text
+                    log("ai tasks by cloud:", job.rid, made_model(job), "%d rows" % len(task_rows(c_text)))
+                else:
+                    log("ai tasks by cloud: no rows, falling back to the device")
+            except Cancelled:
+                raise
+            except Exception as e:
+                log("ai tasks by cloud failed, falling back to the device:", type(e).__name__, e)
+            finally:
+                job.set(model=device, note="", status="starting", kind="", text="", step=0, steps=0)
+        kinds_left = [k for k in job.kinds if not (k == "tasks" and cloud_rows)]     # 이 기기 안의 AI가 쓸 문서
+        if kinds_left:      # 할 일만 만드는 일이 클라우드에서 끝났으면 기기 안의 AI를 켜지 않는다
+            ready_ai(job)
+            if not is_cloud(job):
+                threading.Thread(target=watch_ai_proc, args=(job,), daemon=True).start()
         source, label = script, "받아쓴 글"
         cloud = is_cloud(job)
         # 클라우드의 큰 AI는 글을 통째로 읽는다. 긴 녹음은 소제목과 항목을 더 많이 쓰게 하고, 답의 길이도 그만큼 넉넉히 둔다
         roomy = cloud and (len(script) > CLOUD_ROOMY_CHARS or (rec.get("duration") or 0) > 3600)
-        if len(script) > (CLOUD_DIRECT_MAX if cloud else AI_DIRECT_MAX):
+        if kinds_left and len(script) > (CLOUD_DIRECT_MAX if cloud else AI_DIRECT_MAX):
             # 해시와 조각 나누기를 바꾸면 docs_steps 도 똑같이 바꾼다 (끊긴 일을 몇 단계까지 해 두었는지 센다)
             mode = job.model if job.speed == "full" else job.model + "\nfast"
             h = script_hash(script, mode + "\nnotes" + NOTES_VER)
@@ -7728,7 +7769,7 @@ def run_ai_job(job):
             have_notes = bool(cached.get("hash") == h and cached.get("text"))
             have_todo = kept_todo.get("hash") == h_todo and isinstance(kept_todo.get("text"), str)
             n_chunks = len(split_chunks(script, AI_FAST_CHUNK if job.speed == "fast" else AI_CHUNK))
-            need_todo = not have_todo and not job.doc       # 문서에는 할 일이 없다: 한 번 더 읽히지 않는다
+            need_todo = not have_todo and not job.doc and not cloud_rows      # 문서에는 할 일이 없다: 한 번 더 읽히지 않는다. 클라우드가 이미 만든 때에도
             total = n_chunks * ((not have_notes) + need_todo)
             job.set(had=n_chunks * (have_notes + (have_todo and not job.doc)))      # 앞서 끊긴 일이 다 마친 단계 (화면의 셈에만 쓴다)
             if have_notes:
@@ -7747,7 +7788,7 @@ def run_ai_job(job):
             source, label = drop_late_stamps((notes + "\n\n" + todo).strip() if todo else notes, rec.get("duration")), "메모"
         t_doc = None
         topics = None       # 긴 녹음: 메모를 부분마다 정리한 것. 요약과 회의록이 함께 쓴다
-        rows = None         # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다
+        rows = cloud_rows or None       # 긴 녹음: 정리한 할 일 줄. 요약·회의록·할 일이 함께 쓴다 (클라우드가 만들어 둔 것이 있으면 그것)
         fixes = []          # 긴 녹음: 참고 자료를 보고 바로잡은 (틀린 말, 바른 말). 다음 문서에도 똑같이 쓴다
         lang = job.doc_lang
         direct = todo_rows(task_lines(source)) if label == "메모" else []     # 받아쓴 글에서 바로 뽑은 할 일
@@ -7757,6 +7798,8 @@ def run_ai_job(job):
         for kind in job.kinds:
             if job.cancel.is_set():
                 raise Cancelled()
+            if kind == "tasks" and cloud_rows:      # 클라우드 AI가 이미 만들어 저장했다
+                continue
             left = len(job.kinds) - len(job.done_kinds)
             if t_doc is not None:     # 앞 문서에 걸린 시간으로 남은 시간을 다시 어림한다
                 job.set(eta_at=time.time() + (time.time() - t_doc) * left)
@@ -7845,7 +7888,8 @@ def run_ai_job(job):
             update_record(job.rid, lambda r, k=kind, d=doc: set_doc(r, k, d))   # 그 문서의 번역본은 지운다
             with job.lock:
                 job.done_kinds.append(kind)
-        auto_title(job)     # 글은 모두 저장했다. 제목 짓기는 실패해도 이 일은 잘 끝난 것이다
+        if kinds_left:      # 기기 안의 AI를 켜지 않은 일(클라우드가 할 일만 만든 일)은 제목을 짓지 않는다
+            auto_title(job)     # 글은 모두 저장했다. 제목 짓기는 실패해도 이 일은 잘 끝난 것이다
         forget_unfinished_docs(job.id)      # 끝났다고 알리기 전에 치운다 (아래도 같다)
         job.set(status="done", t_end=time.time())
         log("ai job done:", job.rid, ",".join(job.kinds), job.model, "in %.0fs" % (job.t_end - job.t_start))
@@ -15025,6 +15069,12 @@ class Handler(BaseHTTPRequestHandler):
                 if data["cloud_default"] and not cloud_key():
                     return self._send(400, {"error": CLOUD_NO_KEY})
                 change["cloud_default"] = data["cloud_default"]
+            if "cloud_tasks" in data:
+                if not isinstance(data["cloud_tasks"], bool):
+                    return self._send(400, {"error": "설정이 올바르지 않아요."})
+                if data["cloud_tasks"] and not cloud_key():
+                    return self._send(400, {"error": CLOUD_NO_KEY})
+                change["cloud_tasks"] = data["cloud_tasks"]
             if "cloud_model" in data:
                 mid = data["cloud_model"]
                 if mid != "auto" and not (isinstance(mid, str) and CLOUD_ID_RE.match(mid)):
