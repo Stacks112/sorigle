@@ -24,6 +24,7 @@ import Security
     var cellular: Bool { didSet { keep("cellular", cellular) } }
     /// 받아쓰는 길: 둘 다 끄면 기기의 받아쓰기. 하나를 켜면 다른 하나는 꺼진다
     var cloudHear: Bool { didSet { keep("cloudHear", cloudHear); if cloudHear, keen { keen = false } } }
+    var crowd: Bool { didSet { keep("crowd", crowd); if !crowd { Keen.crowd.stop() } } }
     var keen: Bool { didSet { keep("keen", keen); if keen { if cloudHear { cloudHear = false } } else { Keen.shared.stop() } } }
     var model: String { didSet { keep("model", model) } }
     var seen: [String] { didSet { keep("seen", seen) } }
@@ -50,7 +51,7 @@ import Security
         lang = d.string(forKey: "lang") ?? "ko"
         showPeople = yes("showPeople"); useWords = d.bool(forKey: "useWords"); autoTitle = yes("autoTitle"); autoSummary = yes("autoSummary")
         split = d.object(forKey: "split") as? Bool ?? (UIDevice.current.userInterfaceIdiom == .pad)
-        notify = d.bool(forKey: "notify"); notifyLesson = d.bool(forKey: "notifyLesson"); cellular = d.bool(forKey: "cellular"); cloudHear = d.bool(forKey: "cloudHear"); keen = d.bool(forKey: "keen")
+        notify = d.bool(forKey: "notify"); notifyLesson = d.bool(forKey: "notifyLesson"); cellular = d.bool(forKey: "cellular"); cloudHear = d.bool(forKey: "cloudHear"); keen = d.bool(forKey: "keen"); crowd = d.bool(forKey: "crowd")
         model = d.string(forKey: "model") ?? "auto"
         seen = d.stringArray(forKey: "seen") ?? []
         searches = d.stringArray(forKey: "searches") ?? []

@@ -7,20 +7,20 @@ public enum NanoHalt: Error, Equatable { case offline, wifi, server(Int), broken
 public struct NanoFetch: Sendable {
     static let step = 4 << 20                       // 한 번에 받는 크기
     struct Piece: Sendable { let part, at, count: Int }
-    static let pieces: [Piece] = NanoShelf.parts.enumerated().flatMap { i, p in stride(from: 0, to: p.size, by: step).map { Piece(part: i, at: $0, count: min(step, p.size - $0)) } }
 
-    let root: URL, source: URL, session: URLSession
+    let root: URL, parts: [NanoShelf.Part], pieces: [Piece], session: URLSession
     /// 받은 조각의 표. 조각마다 한 바이트
     static func sheet(_ root: URL) -> URL { root.appending(path: "got") }
-    static func marks(_ root: URL) -> Data {
-        guard let d = try? Data(contentsOf: sheet(root)), d.count == pieces.count else { return Data(count: pieces.count) }
+    static func cut(_ parts: [NanoShelf.Part]) -> [Piece] { parts.enumerated().flatMap { i, p in stride(from: 0, to: p.size, by: step).map { Piece(part: i, at: $0, count: min(step, p.size - $0)) } } }
+    static func marks(_ root: URL, _ count: Int) -> Data {
+        guard let d = try? Data(contentsOf: sheet(root)), d.count == count else { return Data(count: count) }
         return Data(d)
     }
     /// 지금까지 받은 크기
-    public static func got(_ root: URL) -> Int { zip(marks(root), pieces).reduce(0) { $0 + ($1.0 == 1 ? $1.1.count : 0) } }
+    public static func got(_ root: URL, _ parts: [NanoShelf.Part] = NanoShelf.parts) -> Int { let all = cut(parts); return zip(marks(root, all.count), all).reduce(0) { $0 + ($1.0 == 1 ? $1.1.count : 0) } }
 
-    public init(root: URL, source: URL = NanoShelf.source) {
-        self.root = root; self.source = source
+    public init(root: URL, parts: [NanoShelf.Part] = NanoShelf.parts) {
+        self.root = root; self.parts = parts; pieces = Self.cut(parts)
         let c = URLSessionConfiguration.ephemeral
         c.allowsExpensiveNetworkAccess = false       // 큰 파일이라 와이파이에서만 받는다
         c.timeoutIntervalForRequest = 60; c.urlCache = nil; c.httpMaximumConnectionsPerHost = 4
@@ -30,14 +30,14 @@ public struct NanoFetch: Sendable {
     /// 다 받을 때까지 돌아오지 않는다. tell 에 받은 크기를 알려 준다.
     public func run(_ tell: @escaping @Sendable (Int) async -> Void) async throws {
         defer { session.invalidateAndCancel() }
-        try NanoShelf.lay(root)
+        for p in parts { try FileManager.default.createDirectory(at: root.appending(path: p.path).deletingLastPathComponent(), withIntermediateDirectories: true) }
         for again in 0..<2 {
-            let bin = try Bin(root)
+            let bin = try Bin(root, parts, pieces)
             try await fill(bin, tell)
             try await bin.close()
             var bad = false
-            for (i, p) in NanoShelf.parts.enumerated() where try await Self.sum(root.appending(path: p.path)) != p.sha { try Bin.forget(root, i); bad = true }
-            if !bad { try NanoShelf.join(root); return }
+            for (i, p) in parts.enumerated() where try await Self.sum(root.appending(path: p.path)) != p.sha { try Bin.forget(root, pieces, i); bad = true }
+            if !bad { return }
             if again == 1 { throw NanoHalt.broken }
         }
     }
@@ -47,15 +47,15 @@ public struct NanoFetch: Sendable {
         await tell(await bin.bytes)
         try await withThrowingTaskGroup(of: Void.self) { group in
             var next = left.makeIterator()
-            func add() { if let i = next.next() { group.addTask { try await bin.put(i, try await self.piece(Self.pieces[i])); await tell(await bin.bytes) } } }
+            func add() { if let i = next.next() { group.addTask { try await bin.put(i, try await self.piece(self.pieces[i])); await tell(await bin.bytes) } } }
             for _ in 0..<4 { add() }
             while try await group.next() != nil { add() }
         }
     }
 
     private func piece(_ p: Piece) async throws -> Data {
-        let from = NanoShelf.parts[p.part].offset + p.at
-        var r = URLRequest(url: source); r.setValue("bytes=\(from)-\(from + p.count - 1)", forHTTPHeaderField: "Range")
+        let from = parts[p.part].offset + p.at
+        var r = URLRequest(url: parts[p.part].source); r.setValue("bytes=\(from)-\(from + p.count - 1)", forHTTPHeaderField: "Range")
         var wait = 1.0
         for turn in 0... {
             do {
@@ -83,18 +83,20 @@ public struct NanoFetch: Sendable {
 /// 받은 조각을 제자리에 쓰고 표를 고친다.
 private actor Bin {
     private var files: [FileHandle] = [], marks: Data
+    private let pieces: [NanoFetch.Piece]
     private let sheet: FileHandle
     var left: [Int] { marks.indices.filter { marks[$0] == 0 } }
-    var bytes: Int { zip(marks, NanoFetch.pieces).reduce(0) { $0 + ($1.0 == 1 ? $1.1.count : 0) } }
+    var bytes: Int { zip(marks, pieces).reduce(0) { $0 + ($1.0 == 1 ? $1.1.count : 0) } }
 
-    init(_ root: URL) throws {
+    init(_ root: URL, _ parts: [NanoShelf.Part], _ pieces: [NanoFetch.Piece]) throws {
         let fm = FileManager.default
-        var m = NanoFetch.marks(root)
-        for (i, p) in NanoShelf.parts.enumerated() {
+        var m = NanoFetch.marks(root, pieces.count)
+        self.pieces = pieces
+        for (i, p) in parts.enumerated() {
             let url = root.appending(path: p.path)
             if (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) != p.size {   // 파일이 없으면 표도 믿지 않는다
                 fm.createFile(atPath: url.path, contents: nil)
-                for (k, x) in NanoFetch.pieces.enumerated() where x.part == i { m[k] = 0 }
+                for (k, x) in pieces.enumerated() where x.part == i { m[k] = 0 }
             }
             let f = try FileHandle(forUpdating: url); try f.truncate(atOffset: UInt64(p.size)); files.append(f)
         }
@@ -102,16 +104,16 @@ private actor Bin {
         try m.write(to: NanoFetch.sheet(root)); sheet = try FileHandle(forUpdating: NanoFetch.sheet(root))
     }
     func put(_ i: Int, _ d: Data) throws {
-        let p = NanoFetch.pieces[i]
+        let p = pieces[i]
         try files[p.part].seek(toOffset: UInt64(p.at)); try files[p.part].write(contentsOf: d)
         marks[i] = 1
         try sheet.seek(toOffset: UInt64(i)); try sheet.write(contentsOf: Data([1]))
     }
     func close() throws { for f in files { try f.synchronize(); try f.close() }; try sheet.synchronize(); try sheet.close() }
     /// 확인값이 다른 파일은 처음부터 다시 받게 한다.
-    static func forget(_ root: URL, _ part: Int) throws {
-        var m = NanoFetch.marks(root)
-        for (k, x) in NanoFetch.pieces.enumerated() where x.part == part { m[k] = 0 }
+    static func forget(_ root: URL, _ pieces: [NanoFetch.Piece], _ part: Int) throws {
+        var m = NanoFetch.marks(root, pieces.count)
+        for (k, x) in pieces.enumerated() where x.part == part { m[k] = 0 }
         try m.write(to: NanoFetch.sheet(root))
     }
 }

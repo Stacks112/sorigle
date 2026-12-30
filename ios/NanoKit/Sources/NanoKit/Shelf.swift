@@ -3,8 +3,11 @@
 import Foundation
 
 public enum NanoShelf {
-    /// 받을 무게 파일 하나: 놓을 자리, 원본 묶음 안에서의 자리와 크기, 확인값
-    public struct Part: Sendable { public let path: String, offset, size: Int, sha: String }
+    /// 받을 파일 하나: 놓을 자리, 받을 곳, 그 안에서의 자리와 크기, 확인값
+    public struct Part: Sendable {
+        public let path: String, source: URL, offset, size: Int, sha: String
+        public init(path: String, source: URL = NanoShelf.source, offset: Int = 0, size: Int, sha: String) { self.path = path; self.source = source; self.offset = offset; self.size = size; self.sha = sha }
+    }
     public static let source = URL(string: "https://huggingface.co/whispernotes/cohere-transcribe-2-nano-coreml/resolve/f58c211559062c00539c1c8adc8e5be878581969/cohere-transcribe-2-nano-coreml.zip")!
     public static let parts: [Part] = [
         Part(path: "data/model/NanoBoundary.mlmodelc/weights/weight.bin", offset: 399_896_183, size: 7_763_904, sha: "11125af9dea59044410270dc5f4d874b2ef096fe5ad3e14414b1512560d8d6c9"),
@@ -20,7 +23,7 @@ public enum NanoShelf {
     /// 함께 넣어야 하는 라이선스와 표시
     public static func legal(_ name: String) -> String { Bundle.module.url(forResource: "Legal/" + name, withExtension: nil).flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? "" }
 
-    /// 뼈대를 root 에 놓는다. 무게 파일이 들어갈 폴더도 만들고, 이미 받은 것은 건드리지 않는다.
+    /// 뼈대를 root 에 놓는다. 이미 받은 것은 건드리지 않는다.
     public static func lay(_ root: URL) throws {
         let fm = FileManager.default
         guard let shell = Bundle.module.url(forResource: "Shell", withExtension: nil), let all = fm.enumerator(atPath: shell.path) else { throw CocoaError(.fileNoSuchFile) }
@@ -29,7 +32,6 @@ public enum NanoShelf {
             if (try from.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true { try fm.createDirectory(at: to, withIntermediateDirectories: true); continue }
             try Data(contentsOf: from).write(to: to, options: .atomic)
         }
-        for p in parts { try fm.createDirectory(at: root.appending(path: p.path).deletingLastPathComponent(), withIntermediateDirectories: true) }
     }
     /// 두 모델이 똑같은 무게 파일을 쓰므로 한 벌만 두고 잇는다.
     public static func join(_ root: URL) throws {

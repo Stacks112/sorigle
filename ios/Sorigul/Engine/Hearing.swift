@@ -25,13 +25,14 @@ enum Hearing {
 
     /// people: 말한 사람도 나눈다. 나누지 못하면 글만 돌려준다.
     /// keen: 내려받은 모델로 더 정확하게 받아쓴다. 안 되면 기기의 받아쓰기로 한다. 돌려주는 keen 은 정말로 그 모델이 썼는지
-    static func write(_ url: URL, lang: String, words: [String], people: Bool, keen: Bool = false, step: @escaping Step) async throws -> (segs: [Segment], keen: Bool) {
+    /// crowd: 내려받은 모델로 참석자를 더 정확하게 나눈다. 안 되면 앱에 든 모델로 한다.
+    static func write(_ url: URL, lang: String, words: [String], people: Bool, keen: Bool = false, crowd: Bool = false, step: @escaping Step) async throws -> (segs: [Segment], keen: Bool) {
         let sound = try await soundOnly(url)
         defer { if sound != url { try? FileManager.default.removeItem(at: sound) } }
         let part: Step = { await step(people ? $0 * 0.6 : $0, $1) }
         var said: [Word] = [], keen = keen
         if keen {
-            do { said = try await KeenEar.hear(sound, model: Keen.home, lang: lang, step: part) } catch {
+            do { said = try await KeenEar.hear(sound, model: await Keen.shared.home, lang: lang, step: part) } catch {
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 keen = false
             }
@@ -39,7 +40,14 @@ enum Hearing {
         if !keen { said = try await hear(sound, lang: lang, words: words, step: part) }
         if people, !said.isEmpty {
             do {
-                let turns = try await Voices.turns(sound, Voices.models()) { await step(0.6 + $0 * 0.39, "참석자를 나누는 중..") }
+                let tell: @Sendable (Double) async -> Void = { await step(0.6 + $0 * 0.39, "참석자를 나누는 중..") }
+                var turns: [Voices.Turn] = []
+                if crowd {
+                    // 앱을 새로 깐 뒤 첫 번에는 모델을 기기에 맞게 다시 준비하느라 1분쯤 걸린다
+                    await step(0.6, "참석자 구분을 준비하는 중..")
+                    do { let home = await Keen.crowd.home; turns = try await KeenEar.away { try await Voices.turns(sound, Crowd(home), Voices.load("Voice"), step: tell) } } catch { if error is CancellationError || Task.isCancelled { throw CancellationError() } }
+                }
+                if turns.isEmpty { turns = try await Voices.turns(sound, Voices.models(), step: tell) }
                 if !turns.isEmpty { return (Voices.lines(said, turns), keen) }
             } catch is CancellationError { throw CancellationError() } catch {}
         }

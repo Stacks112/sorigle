@@ -375,7 +375,7 @@ struct Privacy: View {
             Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아써요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
                 if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n단어장을 켜면 낱말도 함께 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
             }) }
-            if Keen.able { KeenCard() }
+            if Keen.able { KeenCard(crowd: false); KeenCard(crowd: true) }
             Group20(title: "소리글이 지키는 것") {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(["녹음과 받아쓴 글은 이 기기에만 저장해요. 위 설정을 켜지 않으면 녹음은 밖으로 나가지 않아요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요."] + (Ours.ready ? ["소리글 서버는 글과 답을 저장하지 않고 구글 AI에 전하기만 해요."] : []) + ["구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
@@ -387,28 +387,31 @@ struct Privacy: View {
     }
 }
 
-/// 더 정확한 받아쓰기: 켜고 끄기, 내려받는 모습
+/// 더 정확한 받아쓰기와 참석자 구분: 켜고 끄기, 내려받는 모습
 private struct KeenCard: View {
+    let crowd: Bool
     @Environment(Prefs.self) private var prefs
     @Environment(Stage.self) private var stage
-    private var keen: Keen { .shared }
+    private var keen: Keen { crowd ? .crowd : .shared }
+    private var on: Bool { crowd ? prefs.crowd : prefs.keen }
+    private func turn(_ on: Bool) { if crowd { prefs.crowd = on } else { prefs.keen = on } }
     private var detail: String {
         switch keen.state {
-        case .none: "\(Keen.size)를 한 번 내려받아 이 기기 안에서 받아써요. 녹음은 밖으로 나가지 않아요."
+        case .none: "\(keen.size)를 한 번 내려받아 이 기기 안에서 \(crowd ? "참석자를 나눠요" : "받아써요"). 녹음은 밖으로 나가지 않아요."
         case .getting: "내려받는 중이에요. 앱을 열어 두세요."
         case .fitting: "이 기기에 맞게 준비하는 중이에요. 몇 분 걸려요."
-        case .ready: "이 기기 안에서 받아써요. 녹음은 밖으로 나가지 않아요."
+        case .ready: "이 기기 안에서 \(crowd ? "참석자를 나눠요" : "받아써요"). 녹음은 밖으로 나가지 않아요."
         case .halted(let why): why.isEmpty ? "다 받지 못했어요. 받은 데부터 이어 받을 수 있어요." : why
         }
     }
     var body: some View {
         Group20 {
-            CardSwitch(title: "더 정확한 받아쓰기", detail: detail, last: !prefs.keen || keen.state == .ready, on: Binding { prefs.keen } set: { on in
-                if !on { prefs.keen = false } else if keen.state == .ready { prefs.keen = true } else {
-                    stage.dialog { AskBox(title: "받아쓰기 모델을 내려받을까요?", message: "\(Keen.size)를 와이파이로 한 번 내려받아요.\n빈 공간이 \(Keen.room) 넘게 있어야 해요.\n다 받을 때까지 앱을 열어 두세요.", yes: "내려받기") { prefs.keen = true; keen.get() } }
+            CardSwitch(title: crowd ? "더 정확한 참석자 구분" : "더 정확한 받아쓰기", detail: detail, last: !on || keen.state == .ready, on: Binding { on } set: { on in
+                if !on || keen.state == .ready { turn(on) } else {
+                    stage.dialog { AskBox(title: "\(crowd ? "참석자 구분" : "받아쓰기") 모델을 내려받을까요?", message: "\(keen.size)를 와이파이로 한 번 내려받아요.\n빈 공간이 \(keen.room) 넘게 있어야 해요.\n다 받을 때까지 앱을 열어 두세요.", yes: "내려받기") { turn(true); keen.get() } }
                 }
             })
-            if prefs.keen {
+            if on {
                 switch keen.state {
                 case .getting: HStack(spacing: 12) { ProgressView(value: keen.part).tint(Look.blue); Text("\(Int(keen.part * 100))%").face(13, .regular, Look.sub).monospacedDigit() }.padding(.horizontal, 16).frame(height: 48)
                 case .fitting: ProgressView().tint(Look.sub).frame(maxWidth: .infinity).frame(height: 48)
@@ -437,12 +440,14 @@ struct Storage: View {
         Settings(title: "저장 공간") {
             Group20(title: "저장된 데이터") {
                 LinkRow(title: "기기에 저장된 녹음", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), arrow: false) {}.disabled(true)
-                LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: Keen.shared.got == 0) {}.disabled(true)
-                if Keen.shared.got > 0 { LinkRow(title: "받아쓰기 모델", value: ByteCountFormatter.string(fromByteCount: Int64(Keen.shared.got), countStyle: .file), arrow: false, last: true) {}.disabled(true) }
+                LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: Keen.shared.got + Keen.crowd.got == 0) {}.disabled(true)
+                if Keen.shared.got > 0 { LinkRow(title: "받아쓰기 모델", value: ByteCountFormatter.string(fromByteCount: Int64(Keen.shared.got), countStyle: .file), arrow: false, last: Keen.crowd.got == 0) {}.disabled(true) }
+                if Keen.crowd.got > 0 { LinkRow(title: "참석자 구분 모델", value: ByteCountFormatter.string(fromByteCount: Int64(Keen.crowd.got), countStyle: .file), arrow: false, last: true) {}.disabled(true) }
             }
             Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요.", "휴지통으로 옮긴 보드는 30일 뒤에 완전히 지워져요."], gap: 4.4, pad: 16).padding(.top, -16)
             PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
             if Keen.shared.got > 0 { PillButton(title: "받아쓰기 모델 삭제", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "받아쓰기 모델을 삭제할까요?", message: "‘더 정확한 받아쓰기’가 꺼져요.\n다시 켜면 또 내려받아야 해요.\n빈 공간은 조금 늦게 늘어날 수 있어요.", yes: "삭제", tone: .red) { prefs.keen = false; Task { await Keen.shared.drop(); stage.say("모델을 지웠어요") } } } } }
+            if Keen.crowd.got > 0 { PillButton(title: "참석자 구분 모델 삭제", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "참석자 구분 모델을 삭제할까요?", message: "‘더 정확한 참석자 구분’이 꺼져요.\n다시 켜면 또 내려받아야 해요.\n빈 공간은 조금 늦게 늘어날 수 있어요.", yes: "삭제", tone: .red) { prefs.crowd = false; Task { await Keen.crowd.drop(); stage.say("모델을 지웠어요") } } } } }
         }
         .onAppear { bytes = library.soundBytes }
     }
@@ -535,12 +540,13 @@ struct Terms: View { var body: some View { Reading(title: "개인정보 안내",
     ("녹음할 때", "함께 이야기하는 사람에게 녹음한다고 먼저 알려 주세요."),
 ]) } }
 
-/// 앱에 함께 넣은 모델의 출처. 두 모델 모두 이 표시가 있어야 쓸 수 있으니 빼지 않는다.
+/// 앱에 함께 넣은 모델의 출처. 모델 모두 이 표시가 있어야 쓸 수 있으니 빼지 않는다.
 struct Credits: View { var body: some View { Reading(title: "오픈소스 라이선스", rows: [
     ("글꼴", "Pretendard\nhttps://github.com/orioncactus/pretendard"),
     ("말소리 나누기 모델", "pyannote segmentation 3.0\nhttps://huggingface.co/pyannote/segmentation-3.0\n애플 기기에서 돌게 형식을 바꿔 넣었어요."),
     ("목소리 구별 모델", "WeSpeaker ResNet34-LM\nhttps://github.com/wenet-e2e/wespeaker\nCreative Commons Attribution 4.0 International (CC BY 4.0)\nhttps://creativecommons.org/licenses/by/4.0/\n애플 기기에서 돌게 형식을 바꾸고 크기를 줄여 넣었어요."),
     ("더 정확한 받아쓰기 모델", "Cohere Transcribe 2 nano (Cohere, Cohere Labs)\nhttps://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano\n애플 기기에서 도는 형식과 돌리는 코드: Whisper Notes\nhttps://huggingface.co/whispernotes/cohere-transcribe-2-nano-coreml\nApache License 2.0\n켠 사람의 기기에만 내려받아요."),
+    ("더 정확한 참석자 구분 모델", "Nemotron 3 Diarization (NVIDIA)\nhttps://huggingface.co/nvidia/Nemotron-3-Diarization\n애플 기기에서 도는 형식: FluidInference\nhttps://huggingface.co/FluidInference/nemotron-3-diarization-coreml\nOpenMDW License Agreement 1.1\n돌리는 차례는 NVIDIA NeMo 와 FluidAudio(둘 다 Apache License 2.0)를 따라 새로 썼어요."),
     ("MIT License (pyannote segmentation 3.0)", """
     Copyright (c) 2022 CNRS
 
@@ -552,6 +558,7 @@ struct Credits: View { var body: some View { Reading(title: "오픈소스 라이
     """),
     ("Cohere Transcribe 2 nano · Whisper Notes 의 표시", ["NOTICE", "NOTICE-model", "CHANGES-sorigul"].map(NanoShelf.legal).joined(separator: "\n")),
     ("Apache License 2.0 (Cohere Transcribe 2 nano, Whisper Notes)", NanoShelf.legal("LICENSE")),
+    ("OpenMDW License Agreement 1.1 (Nemotron 3 Diarization)", Bundle.main.url(forResource: "OpenMDW-1.1", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""),
     ("SIL Open Font License 1.1 (Pretendard)", Bundle.main.url(forResource: "Pretendard-LICENSE", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""),
 ]) } }
 

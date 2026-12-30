@@ -209,8 +209,7 @@ enum Voices {
     }
 
     /// 0.3초보다 짧은 조각은 버리고, 같은 사람의 0.5초 안쪽 틈은 잇는다. 번호는 처음 말한 차례대로 1부터.
-    static func smooth(_ line: [Int], _ total: Double) -> [Turn] {
-        let sec = Double(hop) / Double(rate), off = Double(field - hop) / 2 / Double(rate)
+    static func smooth(_ line: [Int], _ total: Double, sec: Double = Double(hop) / Double(rate), off: Double = Double(field - hop) / 2 / Double(rate)) -> [Turn] {
         var out: [Turn] = [], g = 0, order: [Int: Int] = [:]
         while g < line.count {
             let c = line[g], s = g
@@ -222,6 +221,80 @@ enum Voices {
             order[c] = who
             if let last = out.last, last.who == who, a - last.end <= 0.5 { out[out.count - 1].end = b } else { out.append(Turn(start: a, end: b, who: who)) }
         }
+        return out
+    }
+}
+
+// MARK: 여덟 사람까지 듣는 모델로 나누기
+extension Voices {
+    /// 10분 안팎으로 고르게 나누어 듣고(한 번에 여덟 사람까지), 대목이 바뀌면 자리도 바뀌므로 목소리의 지문으로 같은 사람을 잇는다.
+    static func turns(_ url: URL, _ crowd: Crowd, _ voice: MLModel, step tell: @escaping @Sendable (Double) async -> Void) async throws -> [Turn] {
+        struct Seat { let part, seat: Int, talk: Double, print: [Float]? }
+        let sound = try Sound16(url), all = sound.seconds, n = max(1, Int((all / 600).rounded())), each = Int((all / Double(n) * 100).rounded(.up))   // 10ms 칸
+        var odds: [[Float]] = [], seats: [Seat] = []
+        for part in 0..<n {
+            let x = try sound.read(at: Double(part * each) / 100, each * 160)
+            if x.isEmpty { break }
+            var p = try await crowd.hear(x) { await tell((Double(part) + $0 * 0.9) / Double(n)) }
+            if part < n - 1 { p = Array(p.prefix(each * Crowd.seats)) }
+            odds.append(p)
+            if n > 1 {
+                for (seat, spans) in alone(p).enumerated() {
+                    let talk = Double(stride(from: seat, to: p.count, by: Crowd.seats).count { p[$0] > sure }) / 100, off = Double(part * each) / 100
+                    if talk >= 1 { seats.append(Seat(part: part, seat: seat, talk: talk, print: try tone(url, spans.map { ($0.0 + off, $0.1 + off) }, voice, least: 0.6))) }
+                }
+            }
+            await tell(Double(part + 1) / Double(n))
+        }
+        var who = [[Int]](repeating: Array(0..<Crowd.seats), count: odds.count)
+        if n > 1 {
+            who = who.map { $0.map { _ in -1 } }
+            let marked = seats.filter { $0.print != nil }, labels = link(marked.map { $0.print! }, marked.map { min(120, $0.talk) }, marked.map(\.part))
+            var talk: [Int: Double] = [:]
+            for (s, l) in zip(marked, labels) { talk[l, default: 0] += s.talk }
+            for (s, l) in zip(marked, labels) where talk[l]! >= 4 { who[s.part][s.seat] = l }     // 모두 합쳐 4초도 말하지 않은 목소리는 잘못 들은 것으로 본다
+        }
+        var line = [Int](repeating: -1, count: each * n + 8)
+        for (part, p) in odds.enumerated() {
+            for f in 0..<(p.count / Crowd.seats) {
+                var most = sure
+                for k in 0..<Crowd.seats where who[part][k] >= 0 && p[f * Crowd.seats + k] > most { most = p[f * Crowd.seats + k]; line[part * each + f] = who[part][k] }
+            }
+        }
+        return smooth(line, all, sec: 0.01, off: 0)
+    }
+    /// 이만큼은 넘어야 말한 것으로 친다
+    private static let sure: Float = 0.6
+
+    /// 자리마다 혼자 말한 때(초)
+    private static func alone(_ p: [Float]) -> [[(Double, Double)]] {
+        let s = Crowd.seats
+        var out = [[(Double, Double)]](repeating: [], count: s), now = -1, from = 0
+        for f in 0...(p.count / s) {
+            let on = f < p.count / s ? (0..<s).filter { p[f * s + $0] > 0.35 } : [], k = on.count == 1 && p[f * s + on[0]] > sure ? on[0] : -1
+            if k == now { continue }
+            if now >= 0, f - from >= 60 { out[now].append((Double(from) / 100, Double(f) / 100)) }
+            now = k; from = f
+        }
+        return out
+    }
+
+    /// 가까운 지문부터 합친다(평균 연결). 한 대목 안에서 다른 자리였던 둘은 합치지 않는다.
+    static func link(_ prints: [[Float]], _ talk: [Double], _ parts: [Int], limit: Float = 0.55) -> [Int] {
+        var sets = prints.indices.map { [$0] }
+        func far(_ a: [Int], _ b: [Int]) -> Float {
+            var sum = 0.0, w = 0.0
+            for i in a { for j in b { if parts[i] == parts[j] { return .infinity }; let x = talk[i] * talk[j]; sum += x * Double(1 - vDSP.dot(prints[i], prints[j])); w += x } }
+            return Float(sum / w)
+        }
+        while true {
+            var best: (Int, Int, Float)?
+            for i in sets.indices { for j in sets.indices where j > i { let d = far(sets[i], sets[j]); if d <= limit, d < best?.2 ?? .infinity { best = (i, j, d) } } }
+            guard let best else { break }
+            sets[best.0] += sets[best.1]; sets.remove(at: best.1)
+        }
+        var out = [Int](repeating: 0, count: prints.count)
+        for (k, s) in sets.enumerated() { for i in s { out[i] = k } }
         return out
     }
 }
