@@ -56,6 +56,7 @@ async function open(srv, keep) {
         const url = new URL(u, srv.base), opts = { method: o.method || "GET", headers: o.headers };
         if (typeof o.body === "string") opts.body = o.body;
         if (opts.method === "POST") st.posts.push([url.pathname, opts.body]);
+        if (url.pathname === "/api/rec/part" && o.body) opts.body = Buffer.alloc(o.body.size, 7);      // 녹음하는 동안 맡아 두는 조각: 크기만 같게 (바이트는 run_rec_parts.js 가 본다)
         if (url.pathname === "/api/start") {
           st.starts.push(url.searchParams); opts.body = st.body;
           if (st.refuse) return Promise.resolve(new Response(JSON.stringify({ error: st.refuse }), { status: 409 }));

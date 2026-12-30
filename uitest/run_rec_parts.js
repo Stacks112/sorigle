@@ -1,0 +1,185 @@
+// 녹음하는 동안 맡아 두기의 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1): 10초마다, 잠깐 멈추거나 창이 가려질 때 조각을 차례대로 보내는지, 어디까지 저장했는지 보이는지,
+// 저장하지 못하면 알리고 되면 거두는지, 다 끝나거나 그만두면 치우는지, 창이 닫힌 뒤 홈에서 돌려주는지(받아쓰기·파일로 저장·지우기), 마이크가 뽑히면 거기까지로 마치는지.
+// 마이크와 MediaRecorder, 시계(건너뛰기)는 흉내 낸 것이다. 소리는 지어낸 바이트이고, 시험에 쓰는 이름과 글도 모두 지어낸 것이다.
+// 쓰는 법: node uitest/run_rec_parts.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-rec-parts)
+const fs = require("fs");
+const { sleep, until, wav, check, start } = require("./kit.js");
+const GOOD = wav(8), LONG = wav(60);
+
+(async () => {
+  const S = await start("run-rec-parts", {}, false), takes = S.recs.replace(/기록$/, "runtime/takes");
+  const left = async () => (await S.get("/api/rec/left")).recs, dirs = () => fs.existsSync(takes) ? fs.readdirSync(takes) : [];
+  const stored = async id => Buffer.from(await (await fetch(S.base + "/api/rec/sound?id=" + id)).arrayBuffer());
+  // 마지막 조각이 온 지 오래된 것처럼 (서버는 30초가 지나야 끊긴 것으로 본다)
+  const age = id => { const f = takes + "/" + id, x = JSON.parse(fs.readFileSync(f + "/note.json", "utf8")), t = Date.now() / 1000 - 90; fs.writeFileSync(f + "/note.json", JSON.stringify(Object.assign(x, { updated: t }))); fs.readdirSync(f).forEach(n => { if (/part$/.test(n)) fs.utimesSync(f + "/" + n, t, t); }); };
+
+  // 화면 하나. m: 흉내 낸 마이크와 녹음기, log: 조각을 보낸 요청들, gate(요청): 답을 바꾸거나 늦출 때
+  async function open(o) {
+    const P = await S.open(Object.assign({ yes: true }, o)), w = P.w, m = P.m = { skew: 0, asked: 0, sent: [] }, log = P.log = [], real = w.fetch, now = w.Date.now.bind(w.Date);
+    w.Date.now = () => now() + m.skew;
+    P.flying = 0; P.most = 0; P.gate = null; P.calls = []; P.body = null;
+    w.fetch = async (u, p) => {
+      const url = new URL(u, S.base);
+      if (/^\/api\/(rec|start)/.test(url.pathname)) P.calls.push((p && p.method || "GET") + " " + url.pathname);
+      if (url.pathname === "/api/start") { P.body = Buffer.from(await bytes(w, p.body)); P.st.sound = () => P.play || P.body; }
+      if (url.pathname !== "/api/rec/part") return real(u, p);
+      log.push({ seq: Number(url.searchParams.get("seq")), q: url.searchParams, size: p.body ? p.body.size : 0, body: p.body ? Buffer.from(await bytes(w, p.body)).toString() : "", keep: !!p.keepalive });
+      P.most = Math.max(P.most, ++P.flying);
+      try { return (P.gate && await P.gate(log[log.length - 1])) || await real(u, p); } finally { P.flying--; }
+    };
+    const track = () => { const ls = {}; return { stop() {}, addEventListener(t, f) { (ls[t] = ls[t] || []).push(f); }, fire(t) { (ls[t] || []).forEach(f => f({ type: t })); } }; };
+    Object.defineProperty(w.navigator, "mediaDevices", { configurable: true, value: { enumerateDevices: async () => [], addEventListener() {},
+      getUserMedia: async () => { const t = m.track = track(); return { getTracks: () => [t], getAudioTracks: () => [t], getVideoTracks: () => [] }; } } });
+    w.MediaRecorder = class {
+      constructor() { this.state = "inactive"; this.hand = ""; m.mr = this; }
+      static isTypeSupported() { return true; }
+      start() { this.state = "recording"; } pause() { this.state = "paused"; } resume() { this.state = "recording"; }
+      give(text) { m.sent.push(text); this.ondataavailable({ data: new w.Blob([text]) }); }
+      requestData() { m.asked++; if (this.hand) { const x = this.hand; this.hand = ""; setTimeout(() => this.give(x), 5); } }
+      stop() { this.state = "inactive"; setTimeout(() => { if (m.tail !== "") this.give(m.tail || "끝;"); this.onstop(); }, 10); }
+    };
+    P.record = async () => { m.sent = []; m.tail = undefined; w.sorigul.home(); P.$("card-rec").click(); await until(() => !P.$("btn-rec-stop").disabled, 3000); };
+    P.wait = (sec, text) => { m.skew += sec * 1000; if (text) m.mr.give(text); };      // 시계를 건너뛰고 소리 한 조각이 나온다
+    P.quiet = () => until(() => P.flying === 0, 4000).then(() => sleep(30));
+    P.hide = on => { Object.defineProperty(P.d, "visibilityState", { configurable: true, value: on ? "hidden" : "visible" }); P.d.dispatchEvent(new w.Event("visibilitychange")); };
+    P.buttons = id => Array.from(P.$(id).querySelectorAll(".js-left-list button")).map(b => b.textContent);
+    P.press = (id, cls) => P.$(id).querySelector(".js-left-list ." + cls).click();
+    return P;
+  }
+  const bytes = (w, b) => b instanceof w.Blob ? new Promise(r => { const f = new w.FileReader(); f.onload = () => r(f.result); f.readAsArrayBuffer(b); }) : b.arrayBuffer();
+  const seqs = P => P.log.map(x => x.seq).join(), bodies = P => P.log.map(x => x.body).join("|");
+
+  // ================================================================ 10초마다, 차례대로, 한 번에 하나씩
+  let P = await open();
+  check("nothing is offered at first", !P.vis("left-rec") && P.calls.join() === "", P.calls);
+  await P.record();
+  check("while recording: nothing is claimed before anything is saved", P.vis("rec-saved") && P.text("rec-saved") === "" && P.$("rec-saved").getAttribute("aria-live") === "off" && P.$("rec-saved").parentNode.contains(P.$("rec-timer")));
+  P.wait(1, "하나;"); P.wait(1, "둘;"); await sleep(60);
+  check("the first seconds are not sent one by one", P.log.length === 0);
+  P.wait(8.2, "셋;"); await until(() => P.text("rec-saved") !== "", 3000); await P.quiet();
+  check("after ten seconds: everything so far as one part", seqs(P) === "1" && bodies(P) === "하나;둘;셋;", P.log);
+  check("the line next to the timer says how far", P.text("rec-saved") === "10초까지 저장됨", P.text("rec-saved"));
+  let answer, slow = new Promise(r => { answer = r; }); P.gate = () => slow.then(() => null);
+  P.wait(11, "넷;"); await sleep(30); P.wait(11, "다섯;"); P.wait(11, "여섯;"); await sleep(60);
+  check("one request at a time, however long it takes", P.log.length === 2 && P.most === 1, P.log);
+  P.gate = null; answer(); await P.quiet();
+  P.wait(11, "일곱;"); await P.quiet();
+  check("then the rest, in order, nothing twice", seqs(P) === "1,2,3" && bodies(P) === "하나;둘;셋;|넷;|다섯;여섯;일곱;" && P.most === 1, bodies(P));
+  check("the line follows", P.text("rec-saved") === "54초까지 저장됨", P.text("rec-saved"));
+  const id = dirs()[0];
+  check("the server holds exactly what was recorded", dirs().length === 1 && (await stored(id)).toString() === P.m.sent.join(""), (await stored(id)).toString());
+
+  // ================================================================ 제목·메모·책갈피, 잠깐 멈춤, 가려질 때
+  P.type("recorder-title", "봄 화분 고르기"); P.type("recorder-memo", "흙은 두 봉지"); P.$("btn-rec-mark").click();
+  P.wait(706, "여덟;"); await P.quiet();
+  check("minutes and seconds", P.text("rec-saved") === "12분 40초까지 저장됨", P.text("rec-saved"));
+  let x = (await left())[0];
+  check("title, memo and bookmarks go with the sound", x.title === "봄 화분 고르기" && x.memo === "흙은 두 봉지" && x.marks.length === 1 && x.sec === 760 && x.source === "mic" && /^audio\/webm/.test(x.mime) && Math.abs(x.started - Date.now() / 1000) < 60 && x.busy === true && x.parts === 4, x);
+  let n = P.log.length; P.m.mr.hand = "아홉;"; P.wait(2); P.$("btn-rec-pause").click(); await until(() => P.log.length === n + 1, 2000); await P.quiet();
+  check("pausing saves at once, with the second the recorder still held", P.m.asked === 1 && P.log.length === n + 1 && P.log[n].body === "아홉;" && P.m.mr.state === "paused", P.log.slice(n));
+  P.type("recorder-memo", "흙은 세 봉지"); P.wait(11); await until(() => P.log.length === n + 2, 3000); await P.quiet();
+  check("while paused: a sign of life with the new memo, no sound", P.log[n + 1].size === 0 && P.log[n + 1].seq === P.log[n].seq && (await left())[0].memo === "흙은 세 봉지" && (await left())[0].parts === 5, P.log.slice(n));
+  P.$("btn-rec-pause").click(); P.wait(1, "열;"); n = P.log.length; await sleep(50);
+  check("going on: back to every ten seconds", P.log.length === n);
+  P.hide(true); await until(() => P.log.length > n, 2000); await P.quiet(); P.hide(false);
+  check("when the page is hidden: at once", P.log[n].body === "열;" && (await stored(id)).toString() === P.m.sent.join(""), P.log.slice(n));
+  n = P.log.length; P.wait(1, "열하나;"); P.w.dispatchEvent(new P.w.Event("pagehide")); await until(() => P.log.length > n, 2000); await P.quiet();
+  check("when the page goes away: at once, and the request may outlive it", P.log[n].body === "열하나;" && P.log[n].keep, P.log.slice(n));
+
+  // ================================================================ 저장하지 못할 때
+  const no = (code, j) => new Response(JSON.stringify(j), { status: code });
+  n = P.log.length; P.gate = async () => { throw new TypeError("Failed to fetch"); };
+  P.wait(11, "가;"); await P.quiet(); P.wait(4, "나;"); await P.quiet();
+  check("two failures: not yet a word", P.log.length === n + 2 && !P.vis("rec-msg"), P.text("rec-msg"));
+  P.wait(4, "다;"); await P.quiet();
+  check("three: the notice says what it means", P.vis("rec-msg") && P.text("rec-msg") === "녹음을 저장해 두지 못하고 있어요. 녹음은 계속되지만, 창이 닫히면 사라질 수 있어요." && !P.$("btn-rec-stop").disabled, P.text("rec-msg"));
+  check("the same part is sent again unchanged, in case only the answer was lost", P.log.slice(n).every(y => y.seq === P.log[n].seq && y.body === "가;"), P.log.slice(n));
+  P.gate = async () => no(507, { error: "저장 공간이 모자라요.", full: true }); P.wait(4, "라;"); await P.quiet();
+  check("no room: says so", /^저장 공간이 모자라서 녹음을 저장해 두지 못하고 있어요\./.test(P.text("rec-msg")), P.text("rec-msg"));
+  P.gate = async y => { if (y.seq === P.log[n].seq) { const r = await fetch(S.base + "/api/rec/part?" + y.q, { method: "POST", body: y.body }); if (!P.once) { P.once = r; throw new TypeError("the answer was lost"); } } return null; };
+  P.wait(4, "마;"); await P.quiet(); P.wait(4, "바;"); await P.quiet(); P.gate = null; P.wait(11, "사;"); await P.quiet();
+  check("saved again: the notice goes", !P.vis("rec-msg") && P.text("rec-msg") === "");
+  check("nothing lost and nothing twice, even though an answer was lost", (await stored(id)).toString() === P.m.sent.join(""), [(await stored(id)).toString(), P.m.sent.join("")]);
+  await S.post("/api/rec/drop?id=" + id);      // 다른 창에서 지웠다
+  P.wait(11, "아;"); await until(async () => (await stored(id)).toString() === P.m.sent.join(""), 4000);
+  check("removed elsewhere while recording: sent again from the start", (await stored(id)).toString() === P.m.sent.join("") && (await left())[0].parts === 1, await left());
+
+  // ================================================================ 끝내기: 받아쓰기가 시작되면 치운다
+  P.play = GOOD; P.calls.length = 0; P.$("btn-rec-stop").click();
+  check("stop: transcribed as always", await until(() => P.vis("view-rec"), 20000) && P.$("rec-title").value === "봄 화분 고르기", P.$("rec-title").value);
+  check("stop: the upload is the whole recording from memory", P.body.toString() === P.m.sent.join("") && /아;끝;$/.test(P.body.toString()));
+  check("stop: what was put by is removed, after the upload was taken", await until(() => dirs().length === 0, 3000) && P.calls.indexOf("POST /api/rec/drop") > P.calls.indexOf("POST /api/start") && P.calls.filter(y => /drop/.test(y)).length === 1, P.calls);
+  check("stop: the last seconds were put by too", P.log[P.log.length - 1].body === "끝;", P.log.slice(-1));
+  P.w.sorigul.home(); await sleep(300);
+  check("stop: nothing is offered", !P.vis("left-rec") && (await left()).length === 0);
+
+  // ================================================================ 받아쓰기가 거절되면 그대로 두고, 되면 치운다. 새로 녹음하면 앞의 것은 치운다
+  await P.record(); P.wait(11, "하나;"); await P.quiet();
+  const start_ = P.w.fetch; P.w.fetch = (u, p) => /^\/api\/start/.test(u) ? Promise.resolve(no(409, { error: "지금 다른 파일을 받아쓰는 중이에요." })) : start_(u, p);
+  P.$("btn-rec-stop").click(); await until(() => P.vis("rec-save"), 4000); await P.quiet();
+  check("refused: still put by, all of it", dirs().length === 1 && (await stored(dirs()[0])).toString() === "하나;끝;" && !P.vis("rec-saved"), dirs());
+  P.w.sorigul.home(); await sleep(200);
+  check("refused: not offered as cut off by the page that has it", !P.vis("left-rec"));
+  const old = dirs()[0]; P.w.sorigul.openRecorder(); P.$("btn-rec-start").click(); await until(() => !P.$("btn-rec-stop").disabled, 3000);
+  check("a new recording: the one it replaces is removed", await until(() => dirs().length === 0, 3000), dirs());
+  P.wait(11, "하나;"); await P.quiet(); check("and the new one is put by", dirs().length === 1 && dirs()[0] !== old);
+  P.$("btn-rec-stop").click(); await until(() => P.vis("rec-save"), 4000); P.w.fetch = start_; P.$("btn-rec-retry").click();
+  check("retry: removed once it is taken", await until(() => P.vis("view-rec"), 20000) && await until(() => dirs().length === 0, 3000));
+
+  // ================================================================ 그만두기
+  await P.record(); P.wait(11, "하나;"); await P.quiet(); check("discard: put by until then", dirs().length === 1);
+  P.w.sorigul.home(); check("discard: removed", await until(() => dirs().length === 0, 3000) && P.vis("view-home")); await sleep(300); check("discard: nothing is offered", !P.vis("left-rec"));
+
+  // ================================================================ 마이크가 뽑히거나 녹음기가 멈추면
+  for (const [name, stop, say] of [["microphone gone", () => P.m.track.fire("ended"), "마이크 연결이 끊겨서 녹음을 마쳤어요. 녹음한 데까지 받아쓸게요."],
+    ["recorder error", () => { P.m.mr.state = "inactive"; P.m.mr.onerror({ error: { name: "UnknownError" } }); setTimeout(() => { P.m.mr.give("마지막;"); P.m.mr.onstop(); }, 60); }, "녹음이 갑자기 멈춰서 여기까지로 마쳤어요. 녹음한 데까지 받아쓸게요."],
+    ["recorder error without a word after it", () => { P.m.mr.state = "inactive"; P.m.mr.onerror({}); }, "녹음이 갑자기 멈춰서 여기까지로 마쳤어요. 녹음한 데까지 받아쓸게요."]]) {
+    await P.record(); P.wait(3, "하나;"); const said = []; const seen = new P.w.MutationObserver(() => said.push(P.text("toast"))); seen.observe(P.$("toast"), { childList: true, subtree: true, characterData: true });
+    stop(); check(name + ": says so and transcribes what there is", await until(() => said.some(t => t.includes(say)), 3000) && await until(() => P.vis("view-rec"), 20000) && P.body.toString() === P.m.sent.join(""), [said, P.body.toString()]);
+    seen.disconnect(); check(name + ": nothing is left behind", await until(() => dirs().length === 0, 3000), dirs());
+  }
+
+  // ================================================================ 창이 닫히고 프로그램도 꺼졌다: 다시 열면 홈에서 돌려준다
+  const cut = async (title, memo, sound) => {      // 녹음하다가 창이 그냥 사라진다
+    const Q = await open(); await Q.record(); if (title) Q.type("recorder-title", title); Q.type("recorder-memo", memo); Q.wait(4); Q.$("btn-rec-mark").click(); Q.wait(126, sound); await Q.quiet(); Q.close(); return dirs().find(y => !cut.had.includes(y) && cut.had.push(y));
+  };
+  cut.had = []; P.close();
+  const one = await cut("봄 화분 고르기", "흙은 두 봉지", "앞;뒤;"); await S.down(); await S.up();
+  P = await open();
+  check("just now: another window may still be recording it", !P.vis("left-rec") && (await left())[0].busy);
+  const tick = P.w.setTimeout; P.w.setTimeout = (f, ms, ...a) => tick(f, ms === 10000 ? 60 : ms, ...a); P.w.sorigul.home(); await sleep(200); check("still busy: still not offered", !P.vis("left-rec"));
+  age(one); check("offered by itself once it is quiet", await until(() => P.vis("left-rec"), 3000)); P.w.setTimeout = tick;
+  const card = P.$("left-rec"), day = new Date(), when = (day.getMonth() + 1) + "월 " + day.getDate() + "일";
+  check("the card: title, what each one is", P.text("left-title") === "끝내지 못한 녹음이 있어요." && card.querySelector(".unf-row b").textContent === "봄 화분 고르기" && card.querySelector(".unf-row .note").textContent.startsWith("2분 10초 · " + when + " ") && P.buttons("left-rec").join() === "받아쓰기,파일로 저장,지우기", card.textContent);
+  check("the card is above the other two", card.compareDocumentPosition(P.$("unfinished")) === 4 && card.className === "card queue" && P.$("unfinished").className === "card queue hidden");
+  P.w.sorigul.openRecorder(); check("the recorder shows the same list", P.vis("rec-left") && P.buttons("rec-left").length === 3);
+  P.$("btn-rec-start").click(); await until(() => !P.$("btn-rec-stop").disabled, 3000); check("but not while recording", !P.vis("rec-left")); P.w.sorigul.home(); await until(() => P.vis("view-home") && P.vis("left-rec"), 3000);
+  P.press("left-rec", "js-left-save");
+  check("save: the sound as a file, byte for byte, and it stays", await until(() => P.st.saved.length === 1, 3000) && P.st.saved[0].name === "봄 화분 고르기.webm" && Buffer.from(await P.st.saved[0].blob.arrayBuffer()).toString() === "앞;뒤;" && P.vis("left-rec") && dirs().includes(one) && /다운로드 폴더에 저장했어요/.test(P.text("toast")), P.st.saved.map(y => y.name));
+  const pass_ = P.w.fetch; P.w.fetch = (u, p) => /^\/api\/start/.test(u) ? Promise.resolve(no(409, { error: "AI가 글을 만드는 중이에요." })) : pass_(u, p); P.press("left-rec", "js-left-go");
+  check("refused: said in the card, nothing is lost", await until(() => P.vis(card.querySelector(".js-left-error")), 3000) && card.querySelector(".js-left-error").textContent === "AI가 글을 만드는 중이에요. 녹음한 내용은 사라지지 않았어요." && P.vis("view-home") && dirs().includes(one) && !card.querySelector("button").disabled, card.textContent);
+  P.w.fetch = pass_; P.play = LONG; P.calls.length = 0; P.press("left-rec", "js-left-go"); await until(() => P.st.starts.length === 1, 3000); const q = P.st.starts[0];
+  check("transcribe: the sound, title, memo and bookmark, as a recording", P.body.toString() === "앞;뒤;" && q.get("name") === "봄 화분 고르기.webm" && q.get("titled") === "1" && q.get("memo") === "흙은 두 봉지" && q.get("marks") === "4" && q.get("live") === "1", [P.body.toString(), q.toString()]);
+  check("transcribe: removed once it has started", await until(() => !dirs().includes(one), 3000) && P.calls.indexOf("POST /api/start") < P.calls.indexOf("POST /api/rec/drop"), P.calls);
+  check("transcribe: becomes a record", await until(() => P.vis("view-rec"), 20000) && P.$("rec-title").value === "봄 화분 고르기" && (await S.get("/api/records")).records[0].title === "봄 화분 고르기");
+  P.w.sorigul.home(); await sleep(300); check("transcribe: the card is gone", !P.vis("left-rec")); P.close();
+
+  // ---- 여럿일 때, 제목을 비웠을 때, 지우기, 다른 창이 아직 쥐고 있을 때
+  const two = await cut("", "", "둘;"), three = await cut("가을 화분", "", "셋;"); [two, three].forEach(age);
+  P = await open(); await until(() => P.vis("left-rec"), 3000);
+  const names = () => Array.from(P.$("left-rec").querySelectorAll(".unf-row b")).map(b => b.textContent), iso = day.getFullYear() + "-" + String(day.getMonth() + 1).padStart(2, "0") + "-" + String(day.getDate()).padStart(2, "0");
+  check("two: newest first, the untouched title is the day", names().join() === "가을 화분," + iso + " 녹음", names());
+  P.st.yes = false; P.press("left-rec", "js-left-drop"); await until(() => P.st.confirms.length === 1, 2000);
+  check("delete: asks in the app's own window, no means no", /^녹음을 지울까요\? ‘가을 화분’의 소리를 지워요\. 파일로 저장해 두지 않았으면 다시 찾을 수 없어요\.$/.test(P.st.confirms[0]) && names().length === 2 && dirs().includes(three), P.st.confirms);
+  P.st.yes = true; P.press("left-rec", "js-left-drop");
+  check("delete: gone after a yes, the other stays", await until(() => names().length === 1, 3000) && dirs().join() === two && P.text("toast").includes("녹음을 지웠어요."), [dirs(), P.text("toast")]);
+  P.press("left-rec", "js-left-go"); await until(() => P.st.starts.length === 1, 3000);
+  check("the day's title is not one typed by hand", P.st.starts[0].get("name") === iso + " 녹음.webm" && !P.st.starts[0].has("titled") && P.st.starts[0].get("marks") === "4" && !P.st.starts[0].has("memo"), P.st.starts[0].toString());
+  await until(() => P.vis("view-rec") || P.vis("view-recorder"), 20000); P.close();
+  const four = await cut("쉬는 녹음", "", "넷;"); age(four); P = await open(); await until(() => P.vis("left-rec"), 3000);
+  Object.defineProperty(P.w.navigator, "locks", { configurable: true, value: { query: async () => ({ held: [{ name: "sorigul-take-" + four }] }) } }); P.w.sorigul.home();
+  check("another window still holds it (paused for long): not offered", await until(() => !P.vis("left-rec"), 3000) && dirs().join() === four);
+  delete P.w.navigator.locks; P.w.sorigul.home(); await until(() => P.vis("left-rec"), 3000); fs.rmSync(takes + "/" + four, { recursive: true }); P.press("left-rec", "js-left-save");
+  check("gone meanwhile: said in the card", await until(() => /녹음을 꺼내지 못했어요/.test(P.$("left-rec").textContent) || !P.vis("left-rec"), 3000)); P.close();
+  S.end();
+})().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); process.exit(1); });

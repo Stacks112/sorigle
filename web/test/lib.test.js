@@ -26,6 +26,18 @@ function covers(ws, total) {
   return ws.every(w => w.end > w.start);
 }
 
+// ---------------------------------------------------------------- 녹음하는 동안 맡아 두기: 번호, 적어 둘 것, 화면에 줄 것
+{
+  check("take ids", ["mabc1230one", "a".repeat(40)].every(L.takeOk) && ["", null, "short", "A".repeat(12), "a".repeat(41), "../../../../x", "mabc1230one\n", "mabc1230 one"].every(x => !L.takeOk(x)));
+  check("take numbers", L.takeSeq("1") === 1 && L.takeSeq("999999") === 999999 && ["", null, "0", "01", "-1", "1.5", "1e3", "1000000"].every(x => L.takeSeq(x) === 0));
+  const q = o => k => (k in o ? o[k] : null), one = L.takeNote("mabc1230one", q({ title: "봄\n화분", memo: "가\n나", marks: "1,2.5", sec: "12", started: "100" }), null, 500);
+  check("take note: the first", one.title === "봄 화분" && one.memo === "가\n나" && one.marks.join() === "1,2.5" && one.sec === 12 && one.started === 100 && one.updated === 500 && one.parts === 0 && one.bytes === 0 && one.event === "", one);
+  const odd = L.takeNote("mabc1230one", q({ title: "가".repeat(300), marks: "1,x", sec: "nan" }), Object.assign(one, { parts: 3, bytes: 9 }), 600);
+  check("take note: odd values never stop it, the count stays", odd.title.length === 200 && odd.marks.length === 0 && odd.sec === 0 && odd.started === 100 && odd.parts === 3 && odd.bytes === 9, odd);
+  const v = L.takesView([Object.assign({}, one, { updated: 971, started: 1 }), Object.assign({}, one, { id: "b", updated: 969, started: 5 }), Object.assign({}, one, { id: "c", parts: 0 })], 1000);
+  check("take list: newest first, busy for half a minute, empty ones left out", v.map(x => x.id + x.busy).join() === "bfalse,mabc1230onetrue", v);
+}
+
 // ---------------------------------------------------------------- 클라우드 AI: 보내는 곳은 구글로 정해져 있음
 {
   const G = "https://generativelanguage.googleapis.com", T = "http://127.0.0.1:5000", page = (u) => new URL(u);

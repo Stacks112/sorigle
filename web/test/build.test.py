@@ -58,6 +58,8 @@ with tempfile.TemporaryDirectory() as d:
     check("#level-field, #unfinished, #set-done-sec { display: none !important; }" in html and all(html.count('id="%s"' % k) == 1 for k in ("level-field", "unfinished", "set-done-sec")),
           "작은 소리 키우기 선택지, 끝내지 못한 받아쓰기 카드, 끝나면 알림 설정은 웹에서 감춤 (웹은 제 방식이 있음)")
     check(html.count('id="kept-rec"') == html.count('id="rec-kept"') == 1 and "#kept-rec" not in html and "#rec-kept" not in html and '"&live=1"' in html, "받아쓰지 못한 녹음: 설치판과 같은 화면이 웹에서도 보임")
+    check(html.count('id="left-rec"') == html.count('id="rec-left"') == 1 and "#left-rec" not in html and "#rec-left" not in html and '"/api/rec/part?id="' in html and '"sorigul-web-takes"' in (out / "backend.js").read_text(encoding="utf-8"),
+          "녹음하는 동안 맡아 두기: 설치판과 같은 화면이 웹에서도 보이고, 웹은 브라우저 저장소에 둠")
     check('"sorigul-web-audio2"' in (out / "backend.js").read_text(encoding="utf-8") and 'W.stored(name)' in html, "녹음은 새 데이터베이스에, ‘저장됨’은 저장소에 들어간 뒤에")
     check("if (window.SORIGUL_WEB) return;" in html[html.index("function doneTick("):][:120], "끝났다는 알림은 웹에서 두 번 가지 않음")
     check(html.count('id="unfinished-docs"') == html.count('id="doc-offer"') == 1 and "#unfinished-docs" not in html and "이 기기 안의 AI로 만들어요." in html,
@@ -107,7 +109,7 @@ with tempfile.TemporaryDirectory() as d:
           and "button.ask-fab { position: fixed; right: 24px; bottom: 54px;" in html, "안내 막대가 기록 화면의 둥근 묻기 단추와 겹치지 않게 좁히고, 그 단추도 노치를 비켜 놓음")
 
     # 클라우드 AI
-    check(v == "20261230e" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
+    check(v == "20261230f" and all("?v=" + v in (out / n).read_text(encoding="utf-8") for n in ("worker.js", "spk-worker.js")), "빌드 번호가 모든 파일에서 같음")
     check(html.count('id="set-cloud"') == 1 and "키는 이 브라우저에만 저장돼요." in html and "녹음은 브라우저 안의 AI로만 만드세요." in html and 'id="set-cloud-tasks"' in html and "키는 이 PC에만" not in html, "클라우드 AI: 설정과 알림의 말투")
     check('href="https://aistudio.google.com/apikey" target="_blank" rel="noopener"' in html and 'type="password" id="cloud-key"' in html, "클라우드 AI: 키 만들기 주소와 가려진 입력 칸")
     check("generativelanguage" not in html and backend.count("cloud_base") == 1 and "generativelanguage.googleapis.com" in (out / "lib.js").read_text(encoding="utf-8"), "클라우드 AI: 보내는 곳은 lib.js 한 곳에서 정함")

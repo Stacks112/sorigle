@@ -108,6 +108,7 @@
 - (1.7.0 뒤, 버전은 그대로) **워드 파일로 저장**: 내보내기의 `문서로 받기`에서 요약·회의록·할 일·스크립트를 `.docx` 로 저장합니다(`/api/record/export.docx`, 표준 라이브러리만). 제목·목록·번호·표가 워드의 것으로 들어가고 할 일은 표가 됩니다. 시험: `t/test_docx.py`. **진짜 워드로 열어 보지는 못했습니다**(다른 문서 프로그램 하나로만 열어 봄).
 - (1.7.0 뒤, 버전은 그대로) **퀴즈 난이도와 여러 기록으로 만들기**: 퀴즈는 5·10·20문제와 쉬움·보통·어려움을 고르고, 퀴즈와 슬라이드 초안은 `새 작업`이나 내 기록에서 고른 기록들의 `만들기`에서 기록을 10개까지 골라 하나로 만듭니다. 만든 것은 가장 먼저 만든 기록에 남고 읽은 기록들로 가는 길이 붙습니다(`sources`). 슬라이드마다 발표할 때 말할 내용이 생기고 `.pptx` 의 발표자 노트로 들어갑니다. 시험: `t/test_multi_made.py`, `uitest/run_multi_made.js`. **진짜 AI가 난이도를 얼마나 잘 맞추는지, 노트가 파워포인트에서 어떻게 보이는지는 확인하지 못했습니다.**
 - (1.7.0 뒤, 버전은 그대로) **받아쓰지 못한 녹음 지키기**: 마이크로 녹음한 것(`/api/start` 의 `live=1`)은 받아쓰기가 안 되거나 멈춰도 소리를 지우지 않습니다. 녹음 화면과 홈의 카드에서 `다시 받아쓰기`(같은 설정), `녹음 파일 저장`, `녹음 버리기`를 고릅니다. 가장 새것 하나만 두고, 껐다 켜도 남으며, 잘 받아쓰면 치웁니다(설치판 `keep_failed`, 웹판 `web/backend.js` 의 `keepRec`). 파일로 넣은 것은 예전 그대로입니다. API 는 `docs/BACKEND_CONTRACT.md` "Recordings that could not be transcribed". 시험: `t/test_kept_recording.py`, `uitest/run_kept.js`, `web/test/backend.test.mjs`. **진짜 마이크와 진짜 모델의 실패로는 확인하지 못했습니다.**
+- (2026-12-30, 버전은 그대로) **녹음하는 동안 저장해 두기**: 녹음하는 동안 10초마다 그때까지의 소리를 조각으로 적어 두고(설치판 `runtime/takes/`, 웹판 IndexedDB `sorigul-web-takes`), 창이 닫히거나 꺼지면 다음에 열 때 홈의 `끝내지 못한 녹음이 있어요.`에서 돌려줍니다. 녹음하다가 마이크가 뽑히거나 녹음기가 멈추면 그때까지 녹음한 것으로 마칩니다. API 는 `docs/BACKEND_CONTRACT.md` "Recordings in progress". 시험: `t/test_rec_parts.py`, `uitest/run_rec_parts.js`, `web/test/backend.test.mjs`. **진짜 브라우저에서 녹음하다가 창을 닫거나 PC 를 끄거나 마이크를 뽑아 보지는 못했습니다**(마이크·녹음기·브라우저 저장소는 흉내).
 - (1.7.0 뒤, 버전은 그대로) **기록 파일에서 다른 기록의 것 빼기**: `기록 파일 (.sorigul.json)`에 들어 있던, 퀴즈·슬라이드를 함께 만든 다른 기록의 id·제목·글의 표시를 뺍니다(`file_made`). 몇 개였는지만 남아서 가져온 쪽에는 ‘다른 기록 2개와 함께 만듦’으로 보입니다. 공유용 파일과 마크다운에는 원래 없었습니다. 다시 받아쓰기 전의 글(`prev`)과 참고 자료의 글(`refs`)은 예전부터 넣지 않고, 이 기록에 물은 질문과 자료의 이름은 넣습니다. 퀴즈와 슬라이드를 글(.txt)로 저장하거나 인쇄하면 화면에 보이는 대로 읽은 기록의 제목이 나옵니다. 시험: `t/test_export_leaks.py`.
 
 아직 없는 것: 유튜브 링크 받아쓰기. 브라우저 안의 화면은 다른 사이트의 영상 소리를 가져올 수 없고, 영상을 내려받는 일은 그 사이트의 약관에 걸리며, 대신 내려받아 줄 서버를 두면 무료로 유지할 수 없어서 넣지 않았습니다. 지금은 영상을 다른 탭에서 틀어 놓고 녹음 화면에서 `화면 소리`를 골라 그 탭의 소리를 녹음해 받아쓸 수 있습니다.
@@ -156,7 +157,9 @@ venv/bin/python -I t/test_templates.py                # 만든 요약 틀: 만�
 venv/bin/python -I t/test_refs.py                     # 참고 자료: 파일에서 글 꺼내기와 한도, 보일 대목 고르기, 자료가 없을 때 예전과 같은 부탁, 긴 녹음은 마지막에만, 클라우드, API (25개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_docx.py                     # 워드 파일: 꾸러미와 XML, 글과 차례가 그대로인지, 목록·표·머리말, 번역본과 글꼴, 주소 (13개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_kept_recording.py           # 받아쓰지 못한 녹음: 남는지, 다시 받아쓰기, 저장, 버리기, 하나만, 껐다 켠 뒤, 디스크가 가득 찼을 때 (9개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_rec_parts.py                # 녹음하는 동안 맡아 두기: 조각의 차례, 또 보낸 것과 건너뛴 것, 이상한 번호, 껐다 켠 뒤, 디스크가 가득 찼을 때, 잘 끝나면 남지 않는지 (11개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_export_leaks.py             # 기록 하나를 내보낸 파일에 다른 기록의 것이 없는지 (5개, api_test2.sh 안에서도 돎)
+node uitest/run_rec_parts.js                          # 녹음하는 동안 맡아 두기의 화면: 10초마다·멈출 때·가려질 때, 저장하지 못할 때의 알림, 홈에서 돌려주기, 마이크가 뽑혔을 때(마이크와 시계는 흉내): 62개
 node uitest/run_kept.js                               # 받아쓰지 못한 녹음의 화면, 클라우드로 나가는 것의 글귀, 정말 저장된 뒤에만 ‘저장됨’(마이크와 웹판 저장소는 흉내): 32개
 node uitest/run_notices.js                            # 웹판이 띄우는 알림: 저장하지 못했을 때, 예전 페이지가 열려 있었을 때(진짜 backend.js, 저장소와 파이썬은 흉내): 15개
 venv/bin/python -I t/test_multi_made.py               # 퀴즈 난이도와 문제 수, 여러 기록으로 만드는 퀴즈·슬라이드, 말할 내용과 .pptx 노트, 예전과 같은 부탁 (16개, api_test2.sh 안에서도 돎)
@@ -176,7 +179,7 @@ node uitest/run_export.js                             # 마크다운 파일, 다
 venv/bin/python -I t/test_export_md.py                # 마크다운 파일, 고친 스크립트 → 조각 → 스크립트가 같은지, 낱말 바로잡기와 되돌리기, API (31개, api_test2.sh 안에서도 돎)
 node uitest/run_multi.js                              # 여러 파일 차례로 받아쓰기(대기 목록, 실패, 멈춤과 이어 하기, 가짜 AI): 45개
 node uitest/run_title.js                              # 메모 안내, AI가 지은 제목과 되돌리기, 'AI로 제목 짓기'(가짜 AI): 29개
-node uitest/run_capture.js                            # 기록 달력과 화면 소리 녹음(demo 를 새로 만들어 날짜를 2026-12-12 로 고정, 마이크·화면 공유는 흉내): 58개
+node uitest/run_capture.js                            # 기록 달력과 화면 소리 녹음(demo 를 새로 만들어 날짜를 2026-12-12 로 고정, 마이크·화면 공유는 흉내): 59개
 node uitest/run_events.js                             # 일정 파일 가져오기, 일정으로 녹음·받아쓰기, 할 일을 캘린더 파일로(화면 날짜를 2026-12-12 로 고정, 마이크는 흉내): 42개
 node uitest/run_people.js                             # 사람 목록, 참석자 고르기(답이 오기 전에 다음 이름 넣기), 휴지통, 자주 나온 낱말(기록 파일을 직접 만들어 엶, 마이크는 흉내): 61개
 venv/bin/python -I t/test_people_trash.py             # 사람 목록과 참석자 글, 휴지통, API (16개, api_test2.sh 안에서도 돎)

@@ -399,6 +399,29 @@ On the web `KEEP_UNFINISHED` is false: no file is written and the list is always
 `/api/start` query and sends the same one again).
 - 1.7.0: `GET /api/unfinished` also returns `"docs"`, and later `"recs"`; see the next sections.
 
+## Recordings in progress (녹음하는 동안 맡아 두기; both builds) — after 1.7.0
+While the page records, it sends what has been recorded since the last time as one part: every 10 s, and at once on pause, on stop and when the page is hidden or closed.
+If the window goes away the parts are offered back on home (`#left-rec`, and `#rec-left` in the recorder). A recording that ends normally still goes to `/api/start` from the page's
+memory; its parts are dropped once that was accepted.
+- `POST /api/rec/part?id=&seq=N&sec=&started=&title=&memo=&marks=&source=&mime=&attend=&people=&event=`, body = the raw bytes -> 200 `{"ok": true, "parts": <stored>, "bytes": <total>}`,
+  after the part is on disk (fsync) / in IndexedDB (transaction complete). `id`: `[a-z0-9]{10,40}`, made by the page at the start. `seq` counts from 1.
+  - `seq` = stored + 1: stored. `seq` <= stored: already there, not stored again. `seq` = stored also updates what goes with the sound (all fields after `seq`), so the page sends the last `seq`
+    without a body every 10 s while paused: a sign of life, with the title and memo typed meanwhile.
+  - 409 `{"error", "parts": <stored>}`: a gap, or an empty new part. The page goes on from `parts` + 1. A part that got no answer is sent again unchanged, never longer.
+  - 400: bad `id` or `seq`. 507 `{"error", "full": true|false}`: could not be written (`full`: no room). After three failures in a row `#rec-msg` says so until a part is saved again.
+  - `sec`: seconds recorded up to the end of this part; `started`: epoch seconds; `marks`, `attend`: comma separated as in `/api/start`; `source`: `mic|screen|both`.
+    Fields are cut to `TAKE_TEXTS`; odd numbers or marks become 0 / `[]` and never refuse the sound.
+- `GET /api/rec/left` -> `{"recs": [{"id", "title", "memo", "marks": [s, ...], "attend", "people", "event", "source", "mime", "started", "sec", "parts", "bytes", "updated", "busy"}]}`, newest first.
+  `busy`: the last part or sign of life is younger than 30 s, so some window is still recording it; the page does not show those and looks again after 10 s. The page also holds the Web Lock
+  `sorigul-take-<id>` while it records and leaves out what another window of the same browser holds.
+- `GET /api/rec/sound?id=` -> `audio/webm`, the parts one after another: the same bytes as the file would have had. 404 unknown id.
+- `POST /api/rec/drop?id=` -> 200 `{"ok": true, "recs": [...]}`, also for an unknown id; 400 bad id; 500 not removed. `&used=1`: its sound was just taken by `/api/start`. The web version then
+  waits until that copy is stored; with no room for the copy the parts stay until the transcription is over.
+- Installed: `runtime/takes/<id>/000001.part`, …, `note.json` (`take_parts`, `save_take`, `note_take`). Nothing there is removed by itself; a start only clears half-written files (`clean_takes`).
+  While parts arrive the program does not quit when another window closes (`monitor`).
+- Web: IndexedDB `sorigul-web-takes` (`note`, `part`), in `backend.js` (`takeRoute`) without Python; same rules in `lib.js` (`takeNote`, `takesView`).
+- The page: `holdStart`/`holdSend`/`holdEnd` (sending), `loadLeft`/`leftRow` (offering back), `endRecording` (microphone unplugged, share ended, recorder error: finishes with what there is).
+
 ## Recordings that could not be transcribed (받아쓰지 못한 녹음; both builds) — after 1.7.0
 A sound made with the page's own recorder exists nowhere else, so it survives a failed or cancelled job. The page starts such a job with
 `/api/start?...&live=1` (also kept in `START_KEYS`). `job` in `/api/state` has `"kept": true` when it ended in `error`/`cancelled` and the sound was kept
