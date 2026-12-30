@@ -16,6 +16,8 @@
 
 ## 올릴 때
 
+소리글은 다른 서비스와 계정을 나눠 쓰지 않습니다. Cloudflare 계정, 구글 프로젝트와 결제, 키를 모두 소리글만의 것으로 만듭니다. 올리기 전에 `wrangler whoami` 로 소리글 계정인지 보고, `CLOUDFLARE_ACCOUNT_ID` 에 소리글 계정 번호를 넣어 올립니다(로그인된 다른 계정에 잘못 올라가지 않게).
+
 비밀 값 `GEMINI_KEY`(결제가 켜진 구글 키), `SIGN_KEY`(아무 긴 글자), 그리고 `APP_ID`(팀 번호.번들 이름)를 `wrangler secret put` 으로 넣고 `wrangler deploy` 합니다. 저장소에는 적지 않습니다.
 
 ## 아직 하지 않은 것
