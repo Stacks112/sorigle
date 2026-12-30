@@ -1,0 +1,87 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "storagePrecision" : "Mixed (Float16, Int8)",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 438)",
+        "shortDescription" : "",
+        "shape" : "[4, 8, 128, 438]",
+        "name" : "cross_keys",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 8 × 438 × 128)",
+        "shortDescription" : "",
+        "shape" : "[4, 8, 438, 128]",
+        "name" : "cross_values",
+        "type" : "MultiArray"
+      }
+    ],
+    "modelParameters" : [
+
+    ],
+    "author" : "Whisper Notes research",
+    "specificationVersion" : 8,
+    "license" : "Apache-2.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Ios17.mul" : 6,
+      "Ios17.linear" : 3,
+      "Ios17.inverse" : 1,
+      "Ios17.rsqrt" : 1,
+      "Ios16.constexprAffineDequantize" : 3,
+      "Ios17.transpose" : 2,
+      "Ios17.add" : 1,
+      "Ios17.realDiv" : 1,
+      "Ios16.reduceMean" : 1,
+      "Ios17.abs" : 1,
+      "Ios17.maximum" : 1,
+      "Ios16.reduceMax" : 1,
+      "Ios17.reshape" : 2
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "14.0",
+      "tvOS" : "17.0",
+      "visionOS" : "1.0",
+      "watchOS" : "10.0",
+      "iOS" : "17.0",
+      "macCatalyst" : "17.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 438 × 768)",
+        "shortDescription" : "",
+        "shape" : "[1, 438, 768]",
+        "name" : "encoder_hidden",
+        "type" : "MultiArray"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.source_dialect" : "TorchScript",
+      "checkpoint_sha256" : "4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14",
+      "com.github.apple.coremltools.conversion_date" : "2026-12-12",
+      "com.github.apple.coremltools.source" : "torch==2.7.0",
+      "com.github.apple.coremltools.version" : "9.0",
+      "upstream_revision" : "bb5db01cc62986c11ea68c7e141ca95a262cc35b"
+    },
+    "generatedClassName" : "NanoCrossKV",
+    "method" : "predict"
+  }
+]

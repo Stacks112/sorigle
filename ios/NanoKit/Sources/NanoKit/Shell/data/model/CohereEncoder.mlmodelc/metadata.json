@@ -1,0 +1,122 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "storagePrecision" : "Mixed (Float16, Int8)",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16)",
+        "shortDescription" : "",
+        "shape" : "[]",
+        "name" : "encoder_hidden",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16)",
+        "shortDescription" : "",
+        "shape" : "[]",
+        "name" : "timestamp_hidden",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16)",
+        "shortDescription" : "",
+        "shape" : "[]",
+        "name" : "boundary_hidden",
+        "type" : "MultiArray"
+      }
+    ],
+    "modelParameters" : [
+
+    ],
+    "author" : "Whisper Notes research",
+    "specificationVersion" : 9,
+    "license" : "Apache-2.0",
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.conv" : 222,
+      "Ios18.matmul" : 48,
+      "Ios18.concat" : 24,
+      "Ios18.sigmoid" : 24,
+      "Shape" : 1,
+      "Ios18.add" : 145,
+      "Ios18.rsqrt" : 121,
+      "Ios16.reduceMean" : 121,
+      "Ios18.silu" : 75,
+      "Ios18.sliceByIndex" : 5,
+      "Ios18.transpose" : 4,
+      "Ios18.cast" : 2,
+      "Ios18.softmax" : 24,
+      "Ios18.reshape" : 82,
+      "Split" : 144,
+      "Ios18.constexprBlockwiseShiftScale" : 172,
+      "Ios18.mul" : 591
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "shortDescription" : "",
+        "dataType" : "Float32",
+        "hasShapeFlexibility" : "1",
+        "isOptional" : "0",
+        "shapeFlexibility" : "1 × 501 × 128 | 1 × 1501 × 128 | 1 × 3501 × 128",
+        "formattedType" : "MultiArray (Float32 1 × 501 × 128)",
+        "type" : "MultiArray",
+        "shape" : "[1, 501, 128]",
+        "name" : "features",
+        "enumeratedShapes" : "[[1, 501, 128], [1, 1501, 128], [1, 3501, 128]]"
+      },
+      {
+        "shortDescription" : "",
+        "dataType" : "Float32",
+        "hasShapeFlexibility" : "1",
+        "isOptional" : "0",
+        "shapeFlexibility" : "1 × 501 | 1 × 1501 | 1 × 3501",
+        "formattedType" : "MultiArray (Float32 1 × 501)",
+        "type" : "MultiArray",
+        "shape" : "[1, 501]",
+        "name" : "feature_mask",
+        "enumeratedShapes" : "[[1, 501], [1, 1501], [1, 3501]]"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "checkpoint" : "4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14",
+      "com.github.apple.coremltools.version" : "9.0",
+      "encoder_tensors" : "805",
+      "revision" : "bb5db01cc62986c11ea68c7e141ca95a262cc35b",
+      "default_seconds" : "5",
+      "source" : "CohereLabs\/cohere-transcribe-2.0-nano",
+      "com.github.apple.coremltools.conversion_date" : "2026-12-12",
+      "weight_quantization" : "symmetric per-output-channel int8",
+      "hf_reference" : "220a344c940f7adc8ee9195f7728d3c310fb084f7f24d41b88b8000e09193865",
+      "mel_frames" : "[501, 1501, 3501]",
+      "config" : "257e3681520efc671c34dc065cb04efdb93cb0688ace7654ea2662e5ee506d95",
+      "encoder_parameters" : "357849088",
+      "com.github.apple.coremltools.source" : "milinternal"
+    },
+    "generatedClassName" : "CohereEncoder",
+    "method" : "predict"
+  }
+]

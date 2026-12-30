@@ -321,7 +321,7 @@ extension Voices {
 }
 
 /// 소리 파일을 16kHz 한 줄로 조금씩 읽는다. 긴 녹음도 한꺼번에 올리지 않는다.
-private final class Sound16 {
+final class Sound16 {
     private let file: AVAudioFile, conv: AVAudioConverter, out: AVAudioFormat
     private var done = false
     var seconds: Double { Double(file.length) / file.processingFormat.sampleRate }

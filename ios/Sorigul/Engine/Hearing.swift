@@ -24,17 +24,26 @@ enum Hearing {
     }
 
     /// people: 말한 사람도 나눈다. 나누지 못하면 글만 돌려준다.
-    static func write(_ url: URL, lang: String, words: [String], people: Bool, step: @escaping Step) async throws -> [Segment] {
+    /// keen: 내려받은 모델로 더 정확하게 받아쓴다. 안 되면 기기의 받아쓰기로 한다. 돌려주는 keen 은 정말로 그 모델이 썼는지
+    static func write(_ url: URL, lang: String, words: [String], people: Bool, keen: Bool = false, step: @escaping Step) async throws -> (segs: [Segment], keen: Bool) {
         let sound = try await soundOnly(url)
         defer { if sound != url { try? FileManager.default.removeItem(at: sound) } }
-        let said = try await hear(sound, lang: lang, words: words) { await step(people ? $0 * 0.6 : $0, $1) }
+        let part: Step = { await step(people ? $0 * 0.6 : $0, $1) }
+        var said: [Word] = [], keen = keen
+        if keen {
+            do { said = try await KeenEar.hear(sound, model: Keen.home, lang: lang, step: part) } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                keen = false
+            }
+        }
+        if !keen { said = try await hear(sound, lang: lang, words: words, step: part) }
         if people, !said.isEmpty {
             do {
                 let turns = try await Voices.turns(sound, Voices.models()) { await step(0.6 + $0 * 0.39, "참석자를 나누는 중..") }
-                if !turns.isEmpty { return Voices.lines(said, turns) }
+                if !turns.isEmpty { return (Voices.lines(said, turns), keen) }
             } catch is CancellationError { throw CancellationError() } catch {}
         }
-        return lines(said)
+        return (lines(said), keen)
     }
 
     /// 받아쓴 글에서 who 번호의 사람이 말한 대목으로 목소리의 지문을 얻는다.

@@ -1,3 +1,4 @@
+import NanoKit
 import SwiftUI
 import UserNotifications
 
@@ -372,6 +373,7 @@ struct Privacy: View {
             Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아써요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
                 if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
             }) }
+            if Keen.able { KeenCard() }
             Group20(title: "소리글이 지키는 것") {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(["녹음과 받아쓴 글은 이 기기에만 저장해요. 위 설정을 켜지 않으면 녹음은 밖으로 나가지 않아요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요.", "구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
@@ -379,6 +381,39 @@ struct Privacy: View {
                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             }
             Group20 { LinkRow(title: "개인정보 안내", last: true) { nav.go(.terms) } }
+        }
+    }
+}
+
+/// 더 정확한 받아쓰기: 켜고 끄기, 내려받는 모습
+private struct KeenCard: View {
+    @Environment(Prefs.self) private var prefs
+    @Environment(Stage.self) private var stage
+    private var keen: Keen { .shared }
+    private var detail: String {
+        switch keen.state {
+        case .none: "\(Keen.size)를 한 번 내려받아 이 기기 안에서 받아써요. 녹음은 밖으로 나가지 않아요."
+        case .getting: "내려받는 중이에요. 앱을 열어 두세요."
+        case .fitting: "이 기기에 맞게 준비하는 중이에요. 몇 분 걸려요."
+        case .ready: "이 기기 안에서 받아써요. 녹음은 밖으로 나가지 않아요."
+        case .halted(let why): why.isEmpty ? "다 받지 못했어요. 받은 데부터 이어 받을 수 있어요." : why
+        }
+    }
+    var body: some View {
+        Group20 {
+            CardSwitch(title: "더 정확한 받아쓰기", detail: detail, last: !prefs.keen || keen.state == .ready, on: Binding { prefs.keen } set: { on in
+                if !on { prefs.keen = false } else if keen.state == .ready { prefs.keen = true } else {
+                    stage.dialog { AskBox(title: "받아쓰기 모델을 내려받을까요?", message: "\(Keen.size)를 와이파이로 한 번 내려받아요. 빈 공간이 \(Keen.room) 넘게 있어야 해요.\n다 받을 때까지 앱을 열어 두세요.", yes: "내려받기") { prefs.keen = true; keen.get() } }
+                }
+            })
+            if prefs.keen {
+                switch keen.state {
+                case .getting: HStack(spacing: 12) { ProgressView(value: keen.part).tint(Look.blue); Text("\(Int(keen.part * 100))%").face(13, .regular, Look.sub).monospacedDigit() }.padding(.horizontal, 16).frame(height: 48)
+                case .fitting: ProgressView().tint(Look.sub).frame(maxWidth: .infinity).frame(height: 48)
+                case .none, .halted: LinkRow(title: keen.got > 0 ? "이어 받기" : "내려받기", tint: Look.blue, arrow: false, last: true) { keen.get() }
+                case .ready: EmptyView()
+                }
+            }
         }
     }
 }
@@ -393,16 +428,19 @@ struct Network: View {
 
 struct Storage: View {
     @Environment(Library.self) private var library
+    @Environment(Prefs.self) private var prefs
     @Environment(Stage.self) private var stage
     @State private var bytes = 0
     var body: some View {
         Settings(title: "저장 공간") {
             Group20(title: "저장된 데이터") {
                 LinkRow(title: "기기에 저장된 녹음", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file), arrow: false) {}.disabled(true)
-                LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: true) {}.disabled(true)
+                LinkRow(title: "받아쓴 보드", value: "\(library.boards.count)개", arrow: false, last: Keen.shared.got == 0) {}.disabled(true)
+                if Keen.shared.got > 0 { LinkRow(title: "받아쓰기 모델", value: ByteCountFormatter.string(fromByteCount: Int64(Keen.shared.got), countStyle: .file), arrow: false, last: true) {}.disabled(true) }
             }
             Notes(lines: ["녹음을 지워도 받아쓴 글과 요약, 메모는 남아요.", "지운 녹음은 되돌릴 수 없고 다시 들을 수도 없어요.", "휴지통으로 옮긴 보드는 30일 뒤에 완전히 지워져요."], gap: 4.4, pad: 16).padding(.top, -16)
             PillButton(title: "녹음 모두 삭제", tone: .redLine, height: 44, on: bytes > 0) { stage.dialog { AskBox(title: "녹음을 모두 삭제할까요?", message: "받아쓴 글은 남지만\n녹음은 되돌릴 수 없어요.", yes: "삭제", tone: .red) { library.dropSounds(); bytes = library.soundBytes; stage.say("녹음을 모두 지웠어요") } } }
+            if Keen.shared.got > 0 { PillButton(title: "받아쓰기 모델 삭제", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "받아쓰기 모델을 삭제할까요?", message: "‘더 정확한 받아쓰기’가 꺼져요.\n다시 켜면 또 내려받아야 해요.", yes: "삭제", tone: .red) { prefs.keen = false; Task { await Keen.shared.drop(); stage.say("모델을 지웠어요") } } } } }
         }
         .onAppear { bytes = library.soundBytes }
     }
@@ -486,7 +524,7 @@ struct Terms: View { var body: some View { Reading(title: "개인정보 안내",
     ("모으지 않아요", "소리글은 서버가 없고, 만든 사람에게 아무것도 보내지 않아요. 계정도, 광고도, 사용 기록 모으기도 없어요."),
     ("이 기기에 두는 것", "녹음, 받아쓴 글, 요약, 메모, 단어장, 참석자 이름, 시간표, 채팅은 모두 이 기기의 소리글 폴더에 있어요. 앱을 지우면 함께 지워져요."),
     ("참석자의 목소리", "참석자마다 ‘목소리 기억’을 켠 때에만 목소리의 특징을 숫자로 바꾸어 이 기기의 앱 안쪽에 두고, 이름을 저절로 붙이는 데에만 써요. 끄거나 참석자를 지우면 바로 지워져요."),
-    ("밖으로 나가는 때", "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가요. YouTube 화면은 유튜브에서 바로 불러와요."),
+    ("밖으로 나가는 때", "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가요. YouTube 화면은 유튜브에서 바로 불러와요. ‘더 정확한 받아쓰기’를 켜면 모델 파일을 허깅페이스(huggingface.co)에서 내려받는데, 이때 녹음이나 글은 보내지 않아요."),
     ("구글 키", "키는 이 기기의 키체인에만 두어요. 언제든 ‘AI 키와 모델’에서 지울 수 있어요."),
     ("녹음할 때", "함께 이야기하는 사람에게 녹음한다고 먼저 알려 주세요."),
 ]) } }
@@ -496,6 +534,7 @@ struct Credits: View { var body: some View { Reading(title: "오픈소스 라이
     ("글꼴", "Pretendard\nhttps://github.com/orioncactus/pretendard"),
     ("말소리 나누기 모델", "pyannote segmentation 3.0\nhttps://huggingface.co/pyannote/segmentation-3.0\n애플 기기에서 돌게 형식을 바꿔 넣었어요."),
     ("목소리 구별 모델", "WeSpeaker ResNet34-LM\nhttps://github.com/wenet-e2e/wespeaker\nCreative Commons Attribution 4.0 International (CC BY 4.0)\nhttps://creativecommons.org/licenses/by/4.0/\n애플 기기에서 돌게 형식을 바꾸고 크기를 줄여 넣었어요."),
+    ("더 정확한 받아쓰기 모델", "Cohere Transcribe 2 nano (Cohere, Cohere Labs)\nhttps://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano\n애플 기기에서 도는 형식과 돌리는 코드: Whisper Notes\nhttps://huggingface.co/whispernotes/cohere-transcribe-2-nano-coreml\nApache License 2.0\n켠 사람의 기기에만 내려받아요."),
     ("MIT License (pyannote segmentation 3.0)", """
     Copyright (c) 2022 CNRS
 
@@ -505,6 +544,8 @@ struct Credits: View { var body: some View { Reading(title: "오픈소스 라이
 
     THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     """),
+    ("Cohere Transcribe 2 nano · Whisper Notes 의 표시", ["NOTICE", "NOTICE-model"].map(NanoShelf.legal).joined(separator: "\n")),
+    ("Apache License 2.0 (Cohere Transcribe 2 nano, Whisper Notes)", NanoShelf.legal("LICENSE")),
     ("SIL Open Font License 1.1 (Pretendard)", Bundle.main.url(forResource: "Pretendard-LICENSE", withExtension: "txt").flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""),
 ]) } }
 

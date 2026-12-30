@@ -11,6 +11,10 @@
 		50A000000000000000000006 /* SorigulUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SorigulUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
+/* Begin PBXBuildFile section */
+		50A0000000000000000000A3 /* NanoKit in Frameworks */ = {isa = PBXBuildFile; productRef = 50A0000000000000000000A2 /* NanoKit */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
 		50A000000000000000000050 /* Exceptions for "Sorigul" folder in "Sorigul" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
@@ -42,6 +46,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				50A0000000000000000000A3 /* NanoKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -93,6 +98,7 @@
 			);
 			name = Sorigul;
 			packageProductDependencies = (
+				50A0000000000000000000A2 /* NanoKit */,
 			);
 			productName = Sorigul;
 			productReference = 50A000000000000000000005 /* Sorigul.app */;
@@ -132,6 +138,9 @@
 			};
 			buildConfigurationList = 50A000000000000000000004 /* Build configuration list for PBXProject "Sorigul" */;
 			developmentRegion = ko;
+			packageReferences = (
+				50A0000000000000000000A1 /* XCLocalSwiftPackageReference "NanoKit" */,
+			);
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				ko,
@@ -309,6 +318,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		50A0000000000000000000A1 /* XCLocalSwiftPackageReference "NanoKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = NanoKit;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		50A0000000000000000000A2 /* NanoKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = NanoKit;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 50A000000000000000000001 /* Project object */;
 }

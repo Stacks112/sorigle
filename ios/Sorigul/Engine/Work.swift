@@ -68,7 +68,10 @@ import UserNotifications
                     guard let url = library.audio(r) else { throw Trouble("녹음 파일을 찾지 못했어요.") }
                     r.duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
                     if prefs.cloudHear, prefs.hasKey { segs = try await AI.shared.hear(url, lang: setup.lang, step: step); r.engine = "cloud"; r.quality = "cloud" }
-                    else { segs = try await Hearing.write(url, lang: setup.lang, words: words, people: setup.people, step: step); r.engine = ""; r.quality = "" }
+                    else {
+                        let out = try await Hearing.write(url, lang: setup.lang, words: words, people: setup.people, keen: prefs.keen && Keen.shared.hears(setup.lang), step: step)
+                        segs = out.segs; r.engine = out.keen ? "cohere" : ""; r.quality = r.engine
+                    }
                     if segs.isEmpty { throw Trouble("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.") }
                 }
                 segs = await Fixes.tidy(segs, words)

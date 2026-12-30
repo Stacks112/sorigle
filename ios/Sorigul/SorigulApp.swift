@@ -19,7 +19,7 @@ struct SorigulApp: App {
         WindowGroup {
             Root().environment(stage).environment(nav).environment(library).environment(prefs).environment(work)
                 .onOpenURL { url in open(url) }
-                .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people) }
+                .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); if prefs.keen, Keen.able { Keen.shared.get() } }
         }
     }
 
