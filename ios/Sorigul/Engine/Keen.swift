@@ -66,7 +66,9 @@ import UIKit
             let app = UIApplication.shared; app.isIdleTimerDisabled = true
             var hold = UIBackgroundTaskIdentifier.invalid
             hold = app.beginBackgroundTask { app.endBackgroundTask(hold); hold = .invalid }
-            defer { app.isIdleTimerDisabled = false; if hold != .invalid { app.endBackgroundTask(hold) }; job = nil }
+            let id = "model-" + home.lastPathComponent
+            Shift.shared.begin(id, self === Keen.shared ? "더 정확한 받아쓰기" : "더 정확한 참석자 구분") { (self.part * 0.8, self.state == .fitting ? "이 기기에 맞게 준비하는 중" : "모델을 받는 중") }
+            defer { Shift.shared.end(id); app.isIdleTimerDisabled = false; if hold != .invalid { app.endBackgroundTask(hold) }; job = nil }
             do {
                 try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
                 var home = home, keep = URLResourceValues(); keep.isExcludedFromBackup = true; try home.setResourceValues(keep)

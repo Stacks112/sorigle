@@ -34,20 +34,17 @@ actor AI {
     struct Turn { var q: String, a: String }
 
     /// prompt 에 답한다. live 는 답이 자라는 대로 지금까지의 글을 받는다.
-    func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, video: String? = nil, image: Data? = nil, model: String? = nil, job: Ours.Job = .ask, seconds: Double = 0, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
-        switch video != nil && Key.read() != nil ? .google : AI.spot(model, job) {
+    func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, image: Data? = nil, model: String? = nil, job: Ours.Job = .ask, seconds: Double = 0, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
+        switch AI.spot(model, job) {
         case .google:
             var talk: [[String: Any]] = turns.flatMap { [["role": "user", "parts": [["text": $0.q]]], ["role": "model", "parts": [["text": $0.a]]]] }
             var parts: [[String: Any]] = [["text": prompt]]
-            if let video { parts.insert(["file_data": ["file_uri": video]], at: 0) }
             if let image { parts.insert(["inline_data": ["mime_type": "image/jpeg", "data": image.base64EncodedString()]], at: 0) }
             talk.append(["role": "user", "parts": parts])
-            return try await google(talk, system: system, web: web, pick: model, live: live)
+            return try await google(talk, system: system, web: web, pick: model, live: live).text
         case .ours:
-            if video != nil { throw Trouble("YouTube 영상을 받아쓰려면 구글의 무료 키가 필요해요. 더보기의 ‘AI 키와 모델’에서 넣어 주세요.") }
             return try await Ours.shared.write(job, prompt, system: system, turns: turns, image: image, seconds: seconds, live: live)
         case .device:
-            if video != nil { throw Trouble("YouTube 영상을 받아쓰려면 구글의 무료 키가 필요해요. 더보기의 ‘AI 키와 모델’에서 넣어 주세요.") }
             let before = turns.suffix(3).map { "[앞 질문]\n\($0.q)\n[앞 답]\n\($0.a)\n\n" }.joined()
             let chat = LanguageModelSession(instructions: system)
             do {
@@ -94,7 +91,9 @@ actor AI {
         return first + ids.filter { !first.contains($0) }
     }
 
-    private func google(_ talk: [[String: Any]], system: String, web: Bool, pick: String? = nil, live: (@Sendable (String) async -> Void)?) async throws -> String {
+    /// spare: 구글이 앞의 모양을 받아 주지 않을 때 대신 보낼 말. 돌려주는 cut 은 글이 길어 도중에 끊겼는지
+    private func google(_ talk: [[String: Any]], spare: [[String: Any]]? = nil, system: String, web: Bool = false, pick: String? = nil, wait: Double = 300, live: (@Sendable (String) async -> Void)?) async throws -> (text: String, cut: Bool) {
+        var talk = talk, spare = spare
         if models == nil, let (code, d) = try? await call("GET", "/v1beta/models?pageSize=1000"), code == 200 { models = AI.rank(d.list("models")) }
         let fixed = pick ?? UserDefaults.standard.string(forKey: "model") ?? "auto"
         var list = (["auto", "fast", "device"].contains(fixed) ? [] : [fixed]) + (models ?? [AI.fallback])
@@ -106,18 +105,22 @@ actor AI {
 
         var why = "구글의 AI로 글을 만들지 못했어요. 잠시 뒤에 다시 해 주세요."
         for model in list {
-            for go in 0..<2 {
+            for go in 0..<3 {
                 try Task.checkCancellation()
                 var gen: [String: Any] = ["maxOutputTokens": 32768]
-                if !plain.contains(model) { gen["thinkingConfig"] = ["thinkingLevel": "low"] }
+                if !plain.contains(model) { gen["thinkingConfig"] = ["thinkingLevel": "LOW"] }
                 var body: [String: Any] = ["system_instruction": ["parts": [["text": system]]], "contents": talk, "generationConfig": gen]
                 if web { body["tools"] = [["google_search": [String: Any]()]] }
-                let (code, text, error) = try await stream(model, body, live)
+                let (code, text, error, end) = try await stream(model, body, wait, live)
                 if code == 200 {
-                    if !text.isEmpty { return text }
+                    // 끝났다는 표시 없이 그치면 도중에 끊긴 것이라 한 번 더 시킨다
+                    if end.isEmpty, go == 0 { why = "구글에서 답을 받다가 끊겼어요. 다시 해 주세요."; continue }
+                    if !text.isEmpty { return (text, end == "MAX_TOKENS") }
+                    if ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"].contains(end) { throw Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.") }
                     why = "구글의 AI가 빈 답을 돌려줬어요. 다시 해 주세요."; break
                 }
                 if code == 401 || code == 403 && error.contains("API key") || code == 400 && error.contains("API key") { throw Trouble("구글이 이 키를 받아 주지 않았어요. 더보기의 ‘AI 키와 모델’에서 키를 다시 넣어 주세요.") }
+                if code == 400, let other = spare { talk = other; spare = nil; continue }
                 if code == 400, !plain.contains(model) { plain.insert(model); continue }
                 if code == 429 { rest[model] = .now + 600; why = "구글의 무료 한도를 다 쓴 것 같아요. 잠시 뒤나 내일 다시 해 주세요."; break }
                 if code >= 500, go == 0 { why = "지금 구글의 AI가 붐벼요. 잠시 뒤에 다시 해 주세요."; try await Task.sleep(for: .seconds(4)); continue }
@@ -128,9 +131,9 @@ actor AI {
         throw Trouble(why)
     }
 
-    private func request(_ method: String, _ path: String, _ body: [String: Any]?, key: String?) throws -> URLRequest {
+    private func request(_ method: String, _ path: String, _ body: [String: Any]?, key: String?, wait: Double = 300) throws -> URLRequest {
         guard let key = key ?? Key.read(), let url = URL(string: AI.host + path) else { throw Trouble(AI.needKey) }
-        var r = URLRequest(url: url, timeoutInterval: 300)
+        var r = URLRequest(url: url, timeoutInterval: wait)
         r.httpMethod = method
         r.setValue(key, forHTTPHeaderField: "x-goog-api-key")
         r.allowsCellularAccess = true
@@ -147,53 +150,88 @@ actor AI {
     }
     static let offline = Trouble("구글 서버에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.")
 
-    private func stream(_ model: String, _ body: [String: Any], _ live: (@Sendable (String) async -> Void)?) async throws -> (Int, String, String) {
-        let r = try request("POST", "/v1beta/models/\(model):streamGenerateContent?alt=sse", body, key: nil)
+    private func stream(_ model: String, _ body: [String: Any], _ wait: Double, _ live: (@Sendable (String) async -> Void)?) async throws -> (Int, String, String, String) {
+        let r = try request("POST", "/v1beta/models/\(model):streamGenerateContent?alt=sse", body, key: nil, wait: wait)
         do {
             let (bytes, resp) = try await URLSession.shared.bytes(for: r)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            var text = "", bad = ""
+            var text = "", bad = "", end = ""
             for try await line in bytes.lines {
                 guard code == 200 else { bad += line; continue }
                 guard line.hasPrefix("data:"), let d = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8)) as? [String: Any] else { continue }
-                if let e = d["error"] as? [String: Any] { return (Int(e.num("code")), "", e.str("message")) }
+                if let e = d["error"] as? [String: Any] { return (Int(e.num("code")), "", e.str("message"), "") }
                 if !d.dict("promptFeedback").str("blockReason").isEmpty { throw Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.") }
-                let more = (d.list("candidates").first ?? [:]).dict("content").list("parts").filter { $0["thought"] as? Bool != true }.map { $0.str("text") }.joined()
+                let one = d.list("candidates").first ?? [:]
+                if !one.str("finishReason").isEmpty { end = one.str("finishReason") }
+                let more = one.dict("content").list("parts").filter { $0["thought"] as? Bool != true }.map { $0.str("text") }.joined()
                 if !more.isEmpty { text += more; await live?(text) }
             }
-            return (code, text.trimmingCharacters(in: .whitespacesAndNewlines), bad)
+            return (code, text.trimmingCharacters(in: .whitespacesAndNewlines), bad, end)
         } catch let e as URLError { throw e.code == .cancelled ? CancellationError() : AI.offline }
     }
 
-    // MARK: 구글로 받아쓰기 (설정에서 켠 때에만): 말한 사람까지 나눈다
-    /// 긴 소리는 답이 도중에 끊기므로 10분씩 보낸다. 앞 조각과 20초를 겹쳐 보내, 겹친 곳의 말한 사람으로 번호를 잇는다.
-    func hear(_ url: URL, lang: String, words: [String], step: @escaping Hearing.Step) async throws -> [Segment] {
-        let asset = AVURLAsset(url: url)
-        let total = try await asset.load(.duration).seconds
-        guard total > 0.3 else { throw Trouble("녹음이 너무 짧아서 받아쓸 수 없어요.") }
-        var out: [Segment] = [], from = 0.0, next = 1
-        while from < total {
-            try Task.checkCancellation()
-            let start = max(0, from - 20), end = min(total, from + 600)
-            await step(from / total, "구글의 AI가 받아쓰는 중")
-            let part = try await piece(asset, start, end, lang, words)
-            var who: [String: Int] = [:]
-            for label in Set(part.map(\.1)).sorted() where !label.isEmpty {
-                var votes: [Int: Double] = [:]
-                for (s, l) in part where l == label {
-                    for o in out { if let k = o.spk { votes[k, default: 0] += max(0, min(o.end, s.end) - max(o.start, s.start)) } }
-                }
-                if let best = votes.max(by: { $0.value < $1.value }), best.value > 0.5, !who.values.contains(best.key) { who[label] = best.key }
-                else if next <= 99 { who[label] = next; next += 1 }
+    // MARK: YouTube
+    /// 공개된 YouTube 영상의 말을 받아쓴다. 그림은 빼고 소리만 읽힌다. 글이 길어 도중에 끊기면 끊긴 곳부터 이어서 시킨다.
+    /// 끝까지 받아쓰지 못했으면 whole 이 false
+    func watch(_ link: String, lang: String, step: @escaping Hearing.Step) async throws -> (segs: [Segment], whole: Bool) {
+        guard Key.read() != nil else { throw Trouble("YouTube 영상을 받아쓰려면 구글의 무료 키가 필요해요. 더보기의 ‘AI 키와 모델’에서 넣어 주세요.") }
+        var out: [Segment] = []
+        for _ in 0..<40 {
+            let from = out.popLast()?.start.rounded(.down) ?? 0, before = out
+            func talk(_ how: [String: Any]?) -> [[String: Any]] {
+                var film: [String: Any] = ["file_data": ["file_uri": link]]
+                if let how { film["video_metadata"] = how; film["media_processing"] = "STATIC" }
+                return [["role": "user", "parts": [film, ["text": Prompts.video(lang, after: before)]]]]
             }
-            for (s, l) in part where (s.start + s.end) / 2 >= from { var s = s; s.spk = who[l]; out.append(s) }
-            from = end
+            let start: [String: Any] = from > 0 ? ["start_offset": "\(Int(from))s"] : [:]
+            let more: [Segment], cut: Bool
+            do {
+                let got = try await google(talk(start.merging(["content_layers": ["AUDIO"]]) { a, _ in a }), spare: talk(from > 0 ? start : nil), system: "당신은 영상의 말을 그대로 받아쓰는 사람입니다.", wait: 900) { text in
+                    if let last = AI.moved(Prompts.readVideo(text), from).last { await step(0, "영상을 받아쓰는 중 \(clock(last.start))") }
+                }
+                more = AI.moved(Prompts.readVideo(got.text), from); cut = got.cut
+            } catch where !(error is CancellationError) && !before.isEmpty { return (before, false) }
+            out = before + more
+            if !cut { return (out, true) }
+            guard let last = more.last, last.start > from + 30 else { break }
         }
-        guard !out.isEmpty else { throw Trouble("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.") }
-        return out
+        return (out, false)
+    }
+    /// 중간부터 읽힌 영상의 시각이 읽힌 곳부터 센 것이면 처음부터 센 것으로 옮긴다.
+    static func moved(_ s: [Segment], _ from: Double) -> [Segment] {
+        guard let first = s.first, first.start < from - 5 else { return s }
+        return s.map { var x = $0; x.start += from; x.end += from; return x }
     }
 
-    private func piece(_ asset: AVURLAsset, _ a: Double, _ b: Double, _ lang: String, _ words: [String]) async throws -> [(Segment, String)] {
+    // MARK: 구글로 받아쓰기 (설정에서 켠 때에만)
+    /// 글과 낱말의 시각만 받는다. 말한 사람은 이 기기에서 녹음 전체를 듣고 나눈다(구글은 15분까지만 나눠서, 긴 녹음에서는 사람 번호가 이어지지 않는다).
+    /// 긴 소리는 20분씩 보낸다. 앞뒤로 10초를 더 보내고, 경계 가까이의 가장 긴 쉼에서 이어 붙인다.
+    func hear(_ url: URL, lang: String, words: [String], step: @escaping Hearing.Step) async throws -> [Word] {
+        let asset = AVURLAsset(url: url), total = try await asset.load(.duration).seconds
+        guard total > 0.3 else { throw Trouble("녹음이 너무 짧아서 받아쓸 수 없어요.") }
+        var out: [Word] = [], from = 0.0
+        while from < total {
+            try Task.checkCancellation()
+            let to = total - from < 1260 ? total : from + 1200
+            await step(from / total, "구글의 AI가 받아쓰는 중")
+            let got = try await piece(asset, max(0, from - 10), min(total, to + 10), lang, words), cut = to == total ? .infinity : AI.seam(got, to)
+            var part = got.filter { let m = ($0.start + $0.end) / 2; return m >= from && m < cut }
+            if !out.isEmpty, !Lang.solid(lang), let f = part.first, f.text.first?.isWhitespace != true { part[0].text = " " + f.text }
+            out += part; from = cut
+        }
+        return lang == "ko" ? KeenEar.calm(out) : out
+    }
+    /// at 앞뒤 8초 안에서 말이 가장 오래 쉬는 곳
+    static func seam(_ w: [Word], _ at: Double) -> Double {
+        var best = 0.0, cut = at
+        for (a, b) in zip(w, w.dropFirst()) {
+            let x = max(a.end, at - 8), y = min(b.start, at + 8)
+            if y - x > best { best = y - x; cut = (x + y) / 2 }
+        }
+        return cut
+    }
+
+    private func piece(_ asset: AVURLAsset, _ a: Double, _ b: Double, _ lang: String, _ words: [String]) async throws -> [Word] {
         guard let job = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { throw Trouble("이 파일의 소리를 읽지 못했어요.") }
         job.timeRange = CMTimeRange(start: CMTime(seconds: a, preferredTimescale: 1000), end: CMTime(seconds: b, preferredTimescale: 1000))
         let cut = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
@@ -203,7 +241,7 @@ actor AI {
 
         let noUp = Trouble("구글로 소리를 올리지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.")
         var r = try request("POST", "/upload/v1beta/files", ["file": ["display_name": "sound"]], key: nil)
-        for (k, v) in ["Protocol": "resumable", "Command": "start", "Header-Content-Length": String(data.count), "Header-Content-Type": "audio/mp4"] { r.setValue(v, forHTTPHeaderField: "X-Goog-Upload-" + k) }
+        for (k, v) in ["Protocol": "resumable", "Command": "start", "Header-Content-Length": String(data.count), "Header-Content-Type": "audio/m4a"] { r.setValue(v, forHTTPHeaderField: "X-Goog-Upload-" + k) }
         let mobile = UserDefaults.standard.bool(forKey: "cellular")
         r.allowsCellularAccess = mobile
         let opened: URLResponse
@@ -224,43 +262,40 @@ actor AI {
 
         var state = file.str("state")
         for _ in 0..<60 where state == "PROCESSING" { try await Task.sleep(for: .seconds(1)); state = try await call("GET", "/v1beta/" + name).1.str("state") }
-        var setup: [String: Any] = ["mode": ["type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]], "language_codes": [Lang.locale(lang).identifier]]
+        var setup: [String: Any] = ["mode": ["type": "verbatim", "timestamp_granularities": ["word"]], "language_codes": [Lang.google(lang)]]
         if !words.isEmpty { setup["custom_vocabulary"] = Array(words.prefix(1000)) }
-        let ask: [String: Any] = ["model": AI.hearModel, "input": [["type": "audio", "uri": file.str("uri"), "mime_type": "audio/mp4"]], "generation_config": ["transcription_config": setup], "store": false]
+        let ask: [String: Any] = ["model": AI.hearModel, "input": [["type": "audio", "uri": file.str("uri"), "mime_type": "audio/m4a"]], "generation_config": ["transcription_config": setup], "store": false]
         var (code, d) = try await call("POST", "/v1beta/interactions", ask)
-        for _ in 0..<200 where code == 200 && ["in_progress", "queued"].contains(d.str("status")) && !d.str("id").isEmpty {
+        for _ in 0..<200 where code == 200 && ["in_progress"].contains(d.str("status")) && !d.str("id").isEmpty {
             try await Task.sleep(for: .seconds(3))
             (code, d) = try await call("GET", "/v1beta/interactions/" + d.str("id").replacingOccurrences(of: "interactions/", with: ""))
         }
         guard code == 200, ["", "completed"].contains(d.str("status")) else {
             throw Trouble((code == 429 ? "구글의 무료 한도를 다 쓴 것 같아요. " : "구글의 AI로 받아쓰지 못했어요. ") + "잠시 뒤에 다시 하거나, 받아쓰는 방식을 ‘이 기기 안에서’로 바꿔 주세요.")
         }
-        return AI.words(d).map { s, l in var s = s; s.start += a; s.end = min(b, s.end + a); return (s, l) }
+        return AI.words(d, b - a, solid: Lang.solid(lang)).map { Word(start: $0.start + a, end: min(b, $0.end + a), text: $0.text) }
     }
 
-    /// 답의 낱말 시각으로 문장 크기의 조각을 만든다: (조각, 말한 사람 표시)
-    static func words(_ d: [String: Any]) -> [(Segment, String)] {
-        func sec(_ v: Any?) -> Double? {
-            if let n = v as? NSNumber { return n.doubleValue }
-            if let s = v as? String { return Double(s.replacingOccurrences(of: "s", with: "").trimmingCharacters(in: .whitespaces)) }
-            if let o = v as? [String: Any] { return o.num("seconds") + o.num("nanos") / 1e9 }
-            return nil
-        }
-        var blocks = d.list("steps").filter { ["", "model_output"].contains($0.str("type")) }.flatMap { $0.list("content") }
-        if blocks.isEmpty { blocks = d.list("outputs") }
-        var out: [(Segment, String)] = []
-        for block in blocks {
-            var cur: (Segment, String)?
-            for w in block.list("annotations") {
-                let word = w.str("text").trimmingCharacters(in: .whitespaces)
-                guard !word.isEmpty, let t0 = sec(w["start_offset"]) ?? sec(w["end_offset"]) else { continue }
-                let t1 = max(t0, sec(w["end_offset"]) ?? t0), who = w.str("speaker")
-                if let c = cur, (!who.isEmpty && who != c.1) || t0 - c.0.end >= 0.8 || (c.0.text.last.map { ".?!。？！".contains($0) } ?? false) && c.0.text.count >= 50 || c.0.text.count > 200 {
-                    out.append(c); cur = nil
-                }
-                if cur == nil { cur = (Segment(start: t0, end: t1, text: word), who) } else { cur!.0.text += " " + word; cur!.0.end = t1 }
+    /// 답에서 낱말과 시각을 꺼낸다. 띄어쓰기와 부호는 답의 글에 있는 그대로 낱말에 붙인다. solid: 띄어 쓰지 않는 언어
+    static func words(_ d: [String: Any], _ length: Double, solid: Bool) -> [Word] {
+        func sec(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap { Double($0.replacingOccurrences(of: "s", with: "").trimmingCharacters(in: .whitespaces)) } }
+        var out: [Word] = []
+        for block in d.list("steps").filter({ $0.str("type") == "model_output" }).flatMap({ $0.list("content") }) {
+            let text = Array(block.str("text").utf8), list = block.list("annotations").filter { sec($0["end_offset"]) != nil }
+            if list.isEmpty {   // 시각이 없는 글은 그 소리 안에 고르게 놓는다
+                let w = block.str("text").split(whereSeparator: \.isWhitespace), one = length / Double(max(1, w.count))
+                out += w.enumerated().map { Word(start: Double($0) * one, end: Double($0 + 1) * one, text: (solid ? "" : " ") + $1) }
             }
-            if let cur { out.append(cur) }
+            var at = 0
+            for (i, w) in list.enumerated() {
+                let t1 = sec(w["end_offset"])!, t0 = min(t1, sec(w["start_offset"]) ?? out.last?.end ?? 0)
+                // 글에서의 자리는 글자 수가 아니라 바이트 수다
+                if let b = w["end_index"] as? Int, b > at, b <= text.count {
+                    let stop = min(text.count, max(b, i + 1 < list.count ? list[i + 1]["start_index"] as? Int ?? b : text.count))
+                    let e = text[b..<stop].firstIndex { $0 <= 32 } ?? stop
+                    out.append(Word(start: t0, end: t1, text: String(decoding: text[at..<e], as: UTF8.self))); at = e
+                } else if !w.str("text").isEmpty { out.append(Word(start: t0, end: t1, text: (solid || out.isEmpty ? "" : " ") + w.str("text").trimmingCharacters(in: .whitespaces))) }
+            }
         }
         return out
     }

@@ -100,7 +100,10 @@ enum Lang {
     static let hear: [(String, String)] = [("ko", "한국어"), ("en", "영어"), ("ja", "일본어"), ("zh", "중국어(간체)"), ("yue", "중국어(광둥어)"), ("es", "스페인어"), ("fr", "프랑스어"), ("de", "독일어"), ("it", "이탈리아어"), ("pt", "포르투갈어"), ("ru", "러시아어"), ("vi", "베트남어"), ("th", "태국어"), ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어")]
     static let trans: [(String, String)] = [("ko", "한국어"), ("en", "영어"), ("zh", "중국어(간체)"), ("ja", "일본어"), ("es", "스페인어"), ("de", "독일어"), ("fr", "프랑스어"), ("it", "이탈리아어"), ("ru", "러시아어"), ("vi", "베트남어"), ("nl", "네덜란드어"), ("hi", "힌디어(인도)"), ("th", "태국어"), ("id", "인도네시아어"), ("sv", "스웨덴어")]
     static func name(_ code: String) -> String { (hear + trans).first { $0.0 == code }?.1 ?? code }
-    static func locale(_ code: String) -> Locale {
-        Locale(identifier: ["ko": "ko-KR", "en": "en-US", "ja": "ja-JP", "zh": "zh-CN", "yue": "yue-CN", "es": "es-ES", "fr": "fr-FR", "de": "de-DE", "it": "it-IT", "pt": "pt-BR", "ru": "ru-RU", "vi": "vi-VN", "th": "th-TH", "id": "id-ID", "ar": "ar-SA", "hi": "hi-IN"][code] ?? code)
-    }
+    private static let tags = ["ko": "ko-KR", "en": "en-US", "ja": "ja-JP", "zh": "zh-CN", "yue": "yue-CN", "es": "es-ES", "fr": "fr-FR", "de": "de-DE", "it": "it-IT", "pt": "pt-BR", "ru": "ru-RU", "vi": "vi-VN", "th": "th-TH", "id": "id-ID", "ar": "ar-SA", "hi": "hi-IN"]
+    static func locale(_ code: String) -> Locale { Locale(identifier: tags[code] ?? code) }
+    /// 구글의 받아쓰기가 받는 언어 이름 (ai.google.dev/gemini-api/docs/transcribe 의 표)
+    static func google(_ code: String) -> String { ["zh": "cmn-Hans-CN", "yue": "yue-Hant-HK", "es": "es-419", "ar": "ar-EG"][code] ?? tags[code] ?? code }
+    /// 낱말 사이를 띄어 쓰지 않는 언어
+    static func solid(_ code: String) -> Bool { ["ja", "zh", "yue", "th"].contains(code) }
 }

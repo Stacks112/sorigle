@@ -18,21 +18,59 @@ import UserNotifications
     init(library: Library, prefs: Prefs) {
         self.library = library; self.prefs = prefs
         for r in library.alive where !r.segments.isEmpty && r.isBoard { r.failure = nil }
-        // 받아쓰다가 앱이 꺼진 기록은 다시 할 수 있게 알린다
-        for r in library.alive where r.segments.isEmpty && r.isBoard && r.failure == nil { r.failure = "받아쓰기가 끝나기 전에 앱이 꺼졌어요. 다시 받아쓰기를 눌러 주세요." }
+        // 받아쓰다가 앱이 꺼진 기록은 다시 할 수 있게 알린다. 기기 안에서 하던 것은 mend 에서 저절로 한 번 더 한다
+        for r in library.alive where r.segments.isEmpty && r.isBoard && r.failure == nil {
+            r.failure = "받아쓰기가 끝나기 전에 앱이 꺼졌어요. 다시 받아쓰기를 눌러 주세요."
+            if r.kind != .youtube, !again.contains(r.id) { cut.append(r) }
+        }
+    }
+
+    // MARK: 끊긴 일
+    @ObservationIgnored private var cut: [Record] = []
+    /// 저절로 다시 받아쓰기 시작한 기록. 거기서 또 꺼지면 다시 하지 않고 사용자가 누르게 둔다.
+    private var again: [String] { get { UserDefaults.standard.stringArray(forKey: "again") ?? [] } set { UserDefaults.standard.set(newValue, forKey: "again") } }
+    /// 묻지 않고 받아써도 되는가. 녹음이 구글로 나가는 설정이면 사용자가 누를 때만 한다.
+    private var inside: Bool { !(prefs.cloudHear && prefs.hasKey) }
+
+    /// 앱이 꺼져서 끊긴 일을 잇는다: 끝내지 못한 녹음을 보드로 남기고, 받아쓰던 것을 다시 받아쓴다. 남긴 녹음의 수를 돌려준다.
+    func mend() async -> Int {
+        let list = cut; cut = []
+        if inside { for r in list where library.audio(r) != nil { again.append(r.id); hear(r, Setup(lang: r.lang, folder: r.folder, people: prefs.showPeople, words: prefs.useWords)) } }
+        var n = 0
+        for take in Take.left(but: Recorder.live) {
+            var note = take.note
+            let tries = (note["tries"] as? Int ?? 0) + 1
+            note["tries"] = tries; take.note = note
+            // 살리다가 앱이 또 꺼졌던 녹음이면, 다듬지도 받아쓰지도 않고 소리만 남긴다
+            guard let url = try? await take.seal(plain: tries > 2) else { if take.hollow { take.drop() }; continue }
+            if (try? keep(take, url, late: true, quiet: !inside || tries > 2)) != nil { take.drop(); n += 1 }
+        }
+        return n
+    }
+
+    /// 녹음을 보드로 만들고 받아쓴다. late 는 나중에 살려 낸 녹음(만든 때를 녹음한 때로 적는다), quiet 면 받아쓰지 않고 둔다.
+    func keep(_ take: Take, _ url: URL, late: Bool = false, quiet: Bool = false) throws {
+        let n = take.note, name = n.str("title").trimmingCharacters(in: .whitespaces)
+        let setup = Setup(lang: n.str("lang").isEmpty ? prefs.lang : n.str("lang"), form: n.str("form"), folder: n.str("folder"), people: n["people"] as? Bool ?? true, words: n["words"] as? Bool ?? false)
+        let r = try add(sound: url, title: name.isEmpty ? "녹음" : name, kind: .record, memo: n.str("memo"), marks: n["marks"] as? [Double] ?? [], setup: setup, move: true, quiet: quiet, made: late ? n["began"] as? Double : nil)
+        if !name.isEmpty, !name.hasSuffix(" 녹음") { r.raw["title_by"] = "user" }
+        if !n.list("refs").isEmpty { r.raw["refs"] = n.list("refs") }
+        library.save(r, touch: false)
     }
 
     // MARK: 소리와 영상
     /// 소리 파일을 기록 폴더로 옮기고 받아쓴다. move: 우리가 녹음한 임시 파일이면 옮긴다.
-    func add(sound url: URL, title: String, kind: Record.Kind, memo: String = "", marks: [Double] = [], setup: Setup, move: Bool) throws -> Record {
+    func add(sound url: URL, title: String, kind: Record.Kind, memo: String = "", marks: [Double] = [], setup: Setup, move: Bool, quiet: Bool = false, made: Double? = nil) throws -> Record {
         let r = Record(title: title, kind: kind)
         r.audio = r.id + "." + url.pathExtension.lowercased()
         let to = library.home.appending(path: r.audio)
         if move { try FileManager.default.moveItem(at: url, to: to) } else { try FileManager.default.copyItem(at: url, to: to) }
         if kind == .file { r.filename = url.lastPathComponent }
         r.memo = memo; r.marks = marks; r.folder = setup.folder; r.lang = setup.lang
+        if let made { r.created = made }
+        if quiet { r.failure = "녹음하다가 앱이 꺼졌어요. 그때까지의 소리는 있으니 다시 받아쓰기를 눌러 주세요." }
         library.add(r)
-        hear(r, setup)
+        if !quiet { hear(r, setup) }
         return r
     }
 
@@ -48,7 +86,9 @@ import UserNotifications
         r.failure = nil; r.progress = 0; r.stage = "차례를 기다리는 중"; r.lang = setup.lang
         let before = line
         let words = setup.words ? library.words : []
+        Shift.shared.begin(r.id, r.title) { (r.progress ?? 0, r.stage) }
         let task = Task {
+            defer { Shift.shared.end(r.id); again.removeAll { $0 == r.id } }
             await before?.value
             guard !Task.isCancelled, r.trashed == nil else { r.progress = nil; return }
             let app = UIApplication.shared
@@ -59,19 +99,17 @@ import UserNotifications
                 var segs: [Segment]
                 if r.kind == .youtube {
                     r.stage = "영상을 받아쓰는 중"
-                    segs = Prompts.readVideo(try await AI.shared.ask(Prompts.video(setup.lang), system: "당신은 영상의 말을 그대로 받아쓰는 사람입니다.", video: r.link) { text in
-                        if let last = Prompts.readVideo(text).last { await step(0, "영상을 받아쓰는 중 \(clock(last.start))") }
-                    })
+                    let got = try await AI.shared.watch(r.link, lang: setup.lang, step: step)
+                    segs = got.segs
                     if segs.isEmpty { throw Trouble("영상에서 말소리를 찾지 못했어요. 공개된 영상인지 확인해 주세요.") }
                     r.duration = segs.last!.end; r.engine = "cloud"
+                    if !got.whole { trouble = "영상이 길어서 \(clock(r.duration))까지만 받아썼어요." }
                 } else {
                     guard let url = library.audio(r) else { throw Trouble("녹음 파일을 찾지 못했어요.") }
                     r.duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
-                    if prefs.cloudHear, prefs.hasKey { segs = try await AI.shared.hear(url, lang: setup.lang, words: words, step: step); r.engine = "cloud"; r.quality = "cloud" }
-                    else {
-                        let out = try await Hearing.write(url, lang: setup.lang, words: words, people: setup.people, keen: prefs.keen && Keen.shared.hears(setup.lang), crowd: prefs.crowd && Keen.crowd.fits, step: step)
-                        segs = out.segs; r.engine = out.keen ? "cohere" : ""; r.quality = r.engine
-                    }
+                    let cloud = prefs.cloudHear && prefs.hasKey
+                    let out = try await Hearing.write(url, lang: setup.lang, words: words, people: setup.people, cloud: cloud, keen: prefs.keen && Keen.shared.hears(setup.lang), crowd: prefs.crowd && Keen.crowd.fits, step: step)
+                    segs = out.segs; r.engine = cloud ? "cloud" : out.keen ? "cohere" : ""; r.quality = r.engine
                     if segs.isEmpty { throw Trouble("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 파일일 수 있어요.") }
                 }
                 segs = await Fixes.tidy(segs, words)
@@ -137,8 +175,9 @@ import UserNotifications
         guard !busy.contains(r.id) else { return }
         busy.insert(r.id); writing[r.id] = ""
         let t = RecordText(r), new = r.docs["summary"] == nil && r.kind != .pdf
+        Shift.shared.begin("sum" + r.id, r.title) { (0, "요약하는 중") }
         tasks["sum" + r.id] = Task {
-            defer { busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
+            defer { Shift.shared.end("sum" + r.id); busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
             do {
                 let source = try await Work.fit(t.text, .sum), by = AI.name(.sum)
                 let id = r.id
@@ -230,10 +269,14 @@ import UserNotifications
             while i < rows.count {
                 var j = i, size = 0
                 while j < rows.count, size < 1500 { size += rows[j].count; j += 1 }
-                let part = Array(rows[i..<j])
-                let got = Prompts.readRows(try await AI.shared.ask(Prompts.trans(part, from: from, to: lang), system: "당신은 번역가입니다. 요청한 형식만 씁니다."), part.count)
-                if got.isEmpty { throw Trouble("번역하지 못했어요. 잠시 뒤에 다시 해 주세요.") }
-                for (k, v) in got { out[i + k] = v }
+                // 답에서 빠진 줄은 그 줄만 한 번 더 시킨다
+                var left = Array(i..<j)
+                for go in 0..<2 where !left.isEmpty {
+                    let got = Prompts.readRows(try await AI.shared.ask(Prompts.trans(left.map { rows[$0] }, from: from, to: lang), system: "당신은 번역가입니다. 요청한 형식만 씁니다."), left.count)
+                    if got.isEmpty, go == 0 { throw Trouble("번역하지 못했어요. 잠시 뒤에 다시 해 주세요.") }
+                    for (k, v) in got { out[left[k]] = v }
+                    left = left.enumerated().filter { got[$0.offset] == nil }.map(\.element)
+                }
                 i = j
                 r.progress = Double(i) / Double(rows.count)
             }
@@ -245,8 +288,9 @@ import UserNotifications
     private func make(_ r: Record, _ stage: String, _ run: @escaping @MainActor () async throws -> Void) -> Record {
         r.progress = 0; r.stage = stage
         if library.find(r.id) == nil { library.add(r) } else { library.save(r) }
+        Shift.shared.begin(r.id, r.title) { (r.progress ?? 0, r.stage) }
         tasks[r.id] = Task {
-            defer { r.progress = nil; tasks[r.id] = nil }
+            defer { Shift.shared.end(r.id); r.progress = nil; tasks[r.id] = nil }
             do { try await run(); done(r) } catch is CancellationError { r.failure = "만들기를 멈췄어요." } catch { r.failure = (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요." }
             library.save(r)
         }

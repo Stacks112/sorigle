@@ -91,7 +91,7 @@ enum Prompts {
     static func readRows(_ text: String, _ count: Int) -> [Int: String] {
         var out: [Int: String] = [:]
         for line in text.split(separator: "\n") {
-            guard let m = line.firstMatch(of: /^\s*(\d+)\)\s*(.+)$/), let n = Int(m.1), (1...count).contains(n), out[n - 1] == nil else { continue }
+            guard let m = line.firstMatch(of: /^\s*(\d+)\s*[).]\s*(.+)$/), let n = Int(m.1), (1...count).contains(n), out[n - 1] == nil else { continue }
             out[n - 1] = String(m.2)
         }
         return out
@@ -103,6 +103,8 @@ enum Prompts {
         return "아래 글만 읽고 답할 수 있는 \(short ? "단답형" : "객관식") 문제를 \(count)개 만드세요.\n규칙:\n\(lang == "ko" ? "" : "- 질문, 보기, 정답, 해설은 \(Lang.name(lang))로 쓰세요. 줄 앞의 '문제:', '정답:', '해설:' 같은 말은 한국어 그대로 두세요.\n")- 글에 실제로 나온 내용만 묻고, 정답은 글에서 분명히 확인할 수 있어야 합니다. 서로 다른 내용을 물으세요.\n\(short ? "- 문제 안에 정답을 적지 마세요.\n" : "- 보기는 4개이고 서로 달라야 하며, 맞는 보기는 하나뿐이어야 합니다. 맞는 보기의 자리는 고루 섞으세요.\n")\(hard)- 한국어로, 문제마다 아래 모양 그대로 쓰고 문제 사이는 빈 줄로 나누세요. 다른 말은 쓰지 마세요.\n\(shape)\n\n[글]\n\(part)\n[글 끝]"
     }
 
+    /// AI 가 꾸미려고 넣은 표시(굵게, 제목)를 뗀 한 줄
+    private static func plain(_ raw: Substring) -> String { raw.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: CharacterSet(charactersIn: "# \t")) }
     static func readQuiz(_ text: String) -> [QuizItem] {
         var out: [QuizItem] = [], q = "", choices: [String] = [], ans = "", accept = "", why = ""
         func flush() {
@@ -112,11 +114,11 @@ enum Prompts {
             else if choices.isEmpty, ans.count <= 40 { out.append(.init(q: q, word: ans, accept: accept.hasPrefix("없음") ? [] : accept.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }, why: why)) }
         }
         for raw in text.split(separator: "\n") {
-            let line = raw.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+            let line = plain(raw)
             let cut = { (h: String) in line.dropFirst(h.count).trimmingCharacters(in: .whitespaces) }
             if let m = line.firstMatch(of: /^문제\s*\d*\s*[:.]\s*(.+)$/) { flush(); q = String(m.1) }
-            else if let m = line.firstMatch(of: /^[1-4]\)\s*(.+)$/), ans.isEmpty { choices.append(String(m.1)) }
-            else if line.hasPrefix("정답:") { ans = cut("정답:") }
+            else if let m = line.firstMatch(of: /^(?:[1-4]\s*[).]|[①②③④])\s*(.+)$/), ans.isEmpty { choices.append(String(m.1)) }
+            else if line.hasPrefix("정답:") { ans = cut("정답:"); if let c = ans.first, let n = "①②③④".firstIndex(of: c) { ans = String("①②③④".distance(from: "①②③④".startIndex, to: n) + 1) } }
             else if line.hasPrefix("다른 표현:") { accept = cut("다른 표현:") }
             else if line.hasPrefix("해설:") { why = cut("해설:") }
         }
@@ -132,16 +134,18 @@ enum Prompts {
     static func readSlides(_ text: String) -> [Slide] {
         var out: [Slide] = []
         for raw in text.split(separator: "\n") {
-            let line = raw.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
+            let line = plain(raw)
             if let m = line.firstMatch(of: /^(?:제목|Title|タイトル|标题)\s*\d*\s*[:：]\s*(.+)$/) { out.append(Slide(title: String(m.1.prefix(120)), bullets: [])) }
             else if let m = line.firstMatch(of: /^(?:말할 내용|Notes?|話す内容|讲稿)\s*[:：]\s*(.+)$/), !out.isEmpty { out[out.count - 1].notes = String(m.1) }
-            else if line.hasPrefix("-") || line.hasPrefix("•"), !out.isEmpty { out[out.count - 1].bullets.append(line.dropFirst().trimmingCharacters(in: .whitespaces)) }
+            else if line.hasPrefix("-") || line.hasPrefix("•") || line.hasPrefix("* "), !out.isEmpty { out[out.count - 1].bullets.append(line.dropFirst().trimmingCharacters(in: .whitespaces)) }
         }
         return out.filter { !$0.title.isEmpty }
     }
 
-    static func video(_ lang: String) -> String {
+    /// after: 앞에서 이미 받아쓴 글. 이어서 쓸 때 사람번호를 맞추라고 마지막 몇 줄을 보여 준다.
+    static func video(_ lang: String, after: [Segment] = []) -> String {
         "이 영상에서 사람들이 하는 말을 처음부터 끝까지 빠짐없이 그대로 받아쓰세요. 요약하거나 줄이지 마세요.\n- 언어: \(Lang.name(lang))\n- 문장 두세 개마다, 또는 말하는 사람이 바뀔 때마다 줄을 바꾸세요.\n- 줄마다 '[분:초] 사람번호: 말' 모양으로 쓰세요. 예: [03:12] 2: 안녕하세요.\n- 말한 사람이 하나뿐이면 번호는 1로 쓰세요. 다른 말은 쓰지 마세요."
+            + (after.isEmpty ? "" : "\n- 영상의 앞부분은 이미 받아썼습니다. 아래는 그 마지막 줄들입니다. 사람번호를 이어서 쓰고, 아래의 말은 다시 쓰지 마세요.\n" + after.suffix(12).map { "[\(clock($0.start))] \($0.spk ?? 1): \($0.text)" }.joined(separator: "\n"))
     }
     static func readVideo(_ text: String) -> [Segment] {
         var out: [Segment] = []

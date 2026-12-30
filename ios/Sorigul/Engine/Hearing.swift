@@ -24,20 +24,21 @@ enum Hearing {
     }
 
     /// people: 말한 사람도 나눈다. 나누지 못하면 글만 돌려준다.
+    /// cloud: 이용자의 키로 구글에 보내 받아쓴다. 안 되면 기기의 받아쓰기로 넘어가지 않고 까닭을 알린다. 참석자는 이때에도 기기 안에서 나눈다.
     /// keen: 내려받은 모델로 더 정확하게 받아쓴다. 안 되면 기기의 받아쓰기로 한다. 돌려주는 keen 은 정말로 그 모델이 썼는지
     /// crowd: 내려받은 모델로 참석자를 더 정확하게 나눈다. 안 되면 앱에 든 모델로 한다.
-    static func write(_ url: URL, lang: String, words: [String], people: Bool, keen: Bool = false, crowd: Bool = false, step: @escaping Step) async throws -> (segs: [Segment], keen: Bool) {
+    static func write(_ url: URL, lang: String, words: [String], people: Bool, cloud: Bool = false, keen: Bool = false, crowd: Bool = false, step: @escaping Step) async throws -> (segs: [Segment], keen: Bool) {
         let sound = try await soundOnly(url)
         defer { if sound != url { try? FileManager.default.removeItem(at: sound) } }
         let part: Step = { await step(people ? $0 * 0.6 : $0, $1) }
-        var said: [Word] = [], keen = keen
-        if keen {
+        var said: [Word] = [], keen = keen && !cloud
+        if cloud { said = try await AI.shared.hear(sound, lang: lang, words: words, step: part) } else if keen {
             do { said = try await KeenEar.hear(sound, model: await Keen.shared.home, lang: lang, step: part); await Keen.shared.settle() } catch {
                 if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 keen = false
             }
         }
-        if !keen { said = try await hear(sound, lang: lang, words: words, step: part) }
+        if !cloud, !keen { said = try await hear(sound, lang: lang, words: words, step: part) }
         if people, !said.isEmpty {
             do {
                 let tell: @Sendable (Double) async -> Void = { await step(0.6 + $0 * 0.39, "참석자를 나누는 중..") }

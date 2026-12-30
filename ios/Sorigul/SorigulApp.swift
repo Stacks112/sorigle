@@ -13,6 +13,7 @@ struct SorigulApp: App {
         let l = Library(), p = Prefs()
         _library = State(initialValue: l); _prefs = State(initialValue: p); _work = State(initialValue: Work(library: l, prefs: p))
         UNUserNotificationCenter.current().delegate = Tap.shared
+        SorigulApp.sweep()
     }
 
     var body: some Scene {
@@ -20,6 +21,7 @@ struct SorigulApp: App {
             Root().environment(stage).environment(nav).environment(library).environment(prefs).environment(work)
                 .onOpenURL { url in open(url) }
                 .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); Shop.shared.open(); if Keen.able { if prefs.keen { Keen.shared.get() }; if prefs.crowd { Keen.crowd.get() } } }
+                .task { let n = await work.mend(); if n > 0 { stage.say(n == 1 ? "앱이 꺼지기 전까지의 녹음을 보드로 남겼어요" : "앱이 꺼지기 전까지의 녹음 \(n)개를 보드로 남겼어요") } }
         }
     }
 
@@ -29,15 +31,38 @@ struct SorigulApp: App {
         else if let r = library.alive.first(where: { id.hasSuffix($0.id) }) { nav.go(r.route) }
     }
 
-    /// 다른 앱에서 연 파일: 소리글 기록이면 가져오고, 소리나 영상이면 받아쓴다.
+    /// 다른 앱에서 보낸 파일: 소리글 기록이면 가져오고, PDF 면 열고, 소리나 영상이면 파일 받아쓰기에서 고른 것처럼 한다.
     private func open(_ url: URL) {
-        let held = url.startAccessingSecurityScopedResource()
-        defer { if held { url.stopAccessingSecurityScopedResource() } }
-        if url.pathExtension.lowercased() == "json" {
-            if let data = try? Data(contentsOf: url), let r = library.importFile(data) { nav.go(.record(r)); stage.say("기록을 가져왔어요") } else { stage.say("소리글 기록 파일이 아니에요") }
-        } else if url.pathExtension.lowercased() == "pdf" {
-            if let r = try? work.add(pdf: url) { nav.go(.record(r)) } else { stage.say("이 PDF 파일을 열지 못했어요") }
-        } else if (try? work.add(sound: url, title: url.lastPathComponent, kind: .file, setup: .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords), move: false)) != nil { stage.say(Work.begun) } else { stage.say("이 파일을 가져오지 못했어요") }
+        Task {
+            guard let file = await SorigulApp.fetch(url) else { stage.say("이 파일을 가져오지 못했어요"); return }
+            switch file.pathExtension.lowercased() {
+            case "json":
+                if let data = try? Data(contentsOf: file), let r = library.importFile(data) { nav.go(.record(r)); stage.say("기록을 가져왔어요") } else { stage.say("소리글 기록 파일이 아니에요") }
+            case "pdf":
+                if let r = try? work.add(pdf: file) { nav.go(.record(r)) } else { stage.say("이 PDF 파일을 열지 못했어요") }
+            default:
+                if case .upload(let u) = nav.path.last { if !u.add([file]) { stage.say("한 번에 \(Upload.most)개까지 넣을 수 있어요") } } else { nav.go(.upload(Upload([file]))) }
+            }
+        }
+    }
+
+    /// 내보내거나 받아쓰면서 임시 자리에 만들어 둔 것 가운데 하루가 지난 것을 치운다.
+    private static func sweep() {
+        let fm = FileManager.default, old = Date().addingTimeInterval(-86400)
+        for u in (try? fm.contentsOfDirectory(at: .temporaryDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] {
+            if let t = try? u.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, t < old { try? fm.removeItem(at: u) }
+        }
+    }
+
+    /// 보낸 파일을 앱 안에 복사한다. 아이클라우드에만 있던 파일이면 다 받아질 때까지 기다린다.
+    nonisolated private static func fetch(_ url: URL) async -> URL? {
+        let held = url.startAccessingSecurityScopedResource(), fm = FileManager.default
+        defer { if held { url.stopAccessingSecurityScopedResource() }; if url.path.contains("/Documents/Inbox/") { try? fm.removeItem(at: url) } }
+        let to = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory).appending(path: url.lastPathComponent)
+        try? fm.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        var got = false
+        NSFileCoordinator().coordinate(readingItemAt: url, options: .withoutChanges, error: nil) { got = (try? fm.copyItem(at: $0, to: to)) != nil }
+        return got ? to : nil
     }
 }
 

@@ -6,7 +6,6 @@ struct RecordScreen: View {
     var folder: String?
     @Environment(Stage.self) private var stage
     @Environment(Nav.self) private var nav
-    @Environment(Library.self) private var library
     @Environment(Prefs.self) private var prefs
     @Environment(Work.self) private var work
     @State private var rec = Recorder()
@@ -14,6 +13,8 @@ struct RecordScreen: View {
     @State private var memo = ""
     @State private var setup = Work.Setup()
     @State private var refs = RefBox()
+    @State private var saving = false
+    @State private var began = Date().timeIntervalSince1970
     @FocusState private var naming: Bool
 
     var body: some View {
@@ -50,6 +51,7 @@ struct RecordScreen: View {
                 return
             }
             if prefs.first("rec") { prefs.done("rec"); stage.sheet { RecordTip() } }
+            while !Task.isCancelled, rec.state != .idle { rec.take?.note = slip; try? await Task.sleep(for: .seconds(3)) }
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
@@ -65,7 +67,7 @@ struct RecordScreen: View {
             } else {
                 Button { rec.pause() } label: { Pic("pause.fill").face(17).frame(width: 48, height: 48).background(Look.note, in: .circle) }.buttonStyle(Pressed()).accessibilityLabel("녹음 일시정지").disabled(rec.state != .on)
             }
-            Button { finish() } label: { Text("종료").face(15, .medium, Look.mainInk).frame(width: 66, height: 48).background(Look.main, in: .capsule) }.buttonStyle(Pressed()).accessibilityLabel("녹음 종료").padding(.leading, 8).disabled(rec.state == .idle)
+            Button { finish() } label: { Text("종료").face(15, .medium, Look.mainInk).frame(width: 66, height: 48).background(Look.main, in: .capsule) }.buttonStyle(Pressed()).accessibilityLabel("녹음 종료").padding(.leading, 8).disabled(rec.state == .idle || saving)
         }
         .frame(height: 48).padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10).overlay(alignment: .top) { Rectangle().fill(Look.line).frame(height: 0.7) }
     }
@@ -75,17 +77,25 @@ struct RecordScreen: View {
         stage.dialog { AskBox(title: "녹음을 취소할까요?", message: "녹음 파일과 적은 메모가 남지 않아요", no: "이어서 녹음", yes: "녹음 취소", tone: .red) { rec.cancel(); stage.close() } }
     }
 
+    /// 앱이 꺼져도 남길 것: 제목, 메모, 북마크, 자료, 받아쓰기 설정
+    private var slip: [String: Any] {
+        ["title": title, "memo": memo, "marks": rec.marks, "refs": refs.list, "began": began, "folder": setup.folder, "lang": setup.lang, "form": setup.form, "people": setup.people, "words": setup.words]
+    }
+
     private func finish() {
-        let marks = rec.marks
         guard rec.seconds >= 1 else { rec.cancel(); stage.close { stage.say("녹음이 너무 짧아서 저장하지 않았어요") }; return }
-        guard let url = rec.stop() else { return }
-        do {
-            let name = title.trimmingCharacters(in: .whitespaces)
-            let r = try work.add(sound: url, title: name.isEmpty ? "녹음" : name, kind: .record, memo: memo, marks: marks, setup: setup, move: true)
-            if !name.hasSuffix(" 녹음") { r.raw["title_by"] = "user" }
-            if !refs.list.isEmpty { r.raw["refs"] = refs.list; library.save(r) }
-            stage.close { stage.say(Work.begun) }
-        } catch { stage.dialog { AskBox(title: "저장하지 못했어요", message: "기기의 저장 공간을 확인해 주세요.\n녹음 파일을 다른 곳에 보내 둘 수 있어요.", no: "닫기", yes: "파일 보내기") { FilePicker.share([url]) } } }
+        rec.stop(); saving = true
+        guard let take = rec.take else { return }
+        take.note = slip
+        Task {
+            do {
+                try work.keep(take, try await take.seal())
+                rec.drop(); stage.close { stage.say(Work.begun) }
+            } catch {
+                saving = false
+                stage.dialog { AskBox(title: "저장하지 못했어요", message: "기기의 저장 공간을 확인해 주세요.\n녹음은 지워지지 않았고, 앱을 껐다 켜면 다시 저장해요.", no: "닫기", yes: "파일 보내기") { FilePicker.share(take.parts) } }
+            }
+        }
     }
 }
 
