@@ -257,7 +257,7 @@ struct AskSheet: View {
 
     private var hello: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(record == nil ? "내 받아쓰기 내용에서\n궁금한 내용을 물어보세요" : "이 기록에서\n궁금한 내용을 물어보세요").face(20, .bold).lineSpacing(5).fixedSize(horizontal: false, vertical: true).padding(.bottom, 1.5).padding(.bottom, 16)
+            Text(record == nil ? "내 받아쓰기 내용에서\n궁금한 내용을 물어보세요" : "이 기록에서\n궁금한 내용을 물어보세요").face(20, .bold).lineSpacing(5).fixedSize(horizontal: false, vertical: true).padding(.bottom, 17.5)
             ForEach(Array(tips.enumerated()), id: \.offset) { i, t in
                 if ready {
                     Button { send(t) } label: { HStack(spacing: 6) { Pic(icons[i]).font(.system(size: 13)).frame(width: 16); Text(t) }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
