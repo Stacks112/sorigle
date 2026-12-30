@@ -31,9 +31,11 @@ enum KeenEar {
                 buf.removeFirst(a); base += a
                 await step(min(0.99, Double(base) / 16000 / total), "받아쓰기 중..")
             }
-            return out
+            return lang == "ko" ? calm(out) : out
         }
     }
+    /// 뜻 없이 끄는 소리(어, 음)를 뺀다. 그 말만으로 대답한 문장("음.")은 그대로 둔다.
+    static func calm(_ w: [Word]) -> [Word] { w.filter { !["어", "음", "으음", "어어"].contains($0.text.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ",…"))) } }
     /// 묶어서 듣는다. 같은 말만 되풀이하다 글자 한도에 걸린 소리는 반으로 나누어 다시 듣는다. 한 대목도 말없이 빠뜨리지 않는다.
     private static func listen(_ engine: NanoRuntime, _ parts: [[Float]]) throws -> [Said] {
         let all = try autoreleasepool { try engine.transcribe(parts) }

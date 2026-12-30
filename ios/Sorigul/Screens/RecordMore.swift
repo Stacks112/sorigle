@@ -149,15 +149,17 @@ enum Docx {
     /// XML 안에 넣을 수 있게 다듬는다.
     static func clean(_ s: String) -> String { s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").filter { $0 == "\t" || $0.unicodeScalars.first!.value >= 32 } }
     static func write(_ rows: [(String, Style)]) -> Data {
+        let font = "<w:rFonts w:ascii=\"Arial\" w:hAnsi=\"Arial\" w:eastAsia=\"Malgun Gothic\" w:cs=\"Arial\"/>"
+        let page = "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"1440\" w:right=\"1300\" w:bottom=\"1440\" w:left=\"1300\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/></w:sectPr>"   // A4
         let body = rows.flatMap { r in r.0.components(separatedBy: "\n").map { ($0, r.1) } }.map { t, s in
             let size = s == .title ? 36 : s == .head ? 28 : 21
-            return "<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr>\(s == .plain ? "" : "<w:b/>")<w:sz w:val=\"\(size)\"/></w:rPr><w:t xml:space=\"preserve\">\(clean(t))</w:t></w:r></w:p>"
+            return "<w:p><w:pPr><w:spacing w:after=\"\(s == .plain ? 120 : 200)\" w:line=\"312\" w:lineRule=\"auto\"/></w:pPr><w:r><w:rPr>\(font)\(s == .plain ? "" : "<w:b/>")<w:sz w:val=\"\(size)\"/></w:rPr><w:t xml:space=\"preserve\">\(clean(t))</w:t></w:r></w:p>"
         }.joined()
         let head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
         return zip([
             ("[Content_Types].xml", head + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"),
             ("_rels/.rels", head + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"),
-            ("word/document.xml", head + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>\(body)</w:body></w:document>"),
+            ("word/document.xml", head + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>\(body)\(page)</w:body></w:document>"),
         ])
     }
     private static let table: [UInt32] = (0..<256).map { i in (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1 } }

@@ -204,7 +204,9 @@ private struct RecentRow: View {
 /// 6초마다 한 칸씩 넘어가는 알림 카드. 소리글 쓰는 법을 알려 준다.
 private struct Banners: View {
     private struct Item { let tag: String, title: String, icon: String, from: UInt32, to: UInt32, dark: Bool, go: Route? }
-    private let items = [
+    private var items: [Item] { (Keen.able && !prefs.keen ? [Self.keen] : []) + Self.usual }
+    private static let keen = Item(tag: "추천", title: "받아쓰기 모델을 내려받으면\n더 정확하게 받아써요", icon: "waveform", from: 0xDFF3F6, to: 0xBFE3EA, dark: false, go: .privacy)
+    private static let usual = [
         Item(tag: "안심", title: "녹음은 이 기기 안에만\n두고 받아써요", icon: "lock.shield.fill", from: 0xE4F4EA, to: 0xC9E9D6, dark: false, go: .privacy),
         Ours.ready ? Item(tag: "시작", title: "한 달에 1시간까지\nAI 요약을 무료로 써 보세요", icon: "sparkles", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .plans)
             : Item(tag: "시작", title: "구글의 무료 키를 넣고\n요약과 질문을 써 보세요", icon: "key.fill", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .ai),
@@ -213,7 +215,8 @@ private struct Banners: View {
         Item(tag: "도움", title: "윈도우와 안드로이드의\n소리글 기록도 열려요", icon: "arrow.left.arrow.right.circle.fill", from: 0xEFE8FF, to: 0xD9CBFF, dark: false, go: .guide),
     ]
     @Environment(Nav.self) private var nav
-    @State private var at: Int? = 500
+    @Environment(Prefs.self) private var prefs
+    @State private var at: Int? = 510   // 카드가 다섯이든 여섯이든 첫 카드에서 시작한다
     @State private var dragging = false
     private let clock = Timer.publish(every: 6, on: .main, in: .common).autoconnect()
 
@@ -222,6 +225,7 @@ private struct Banners: View {
             let wide = min(328, g.size.width - 48)
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 8) {
+                    let items = items
                     ForEach(0..<1000, id: \.self) { i in card(items[i % items.count], i % items.count + 1, now: i == at).frame(width: wide, height: 78) }
                 }
                 .scrollTargetLayout()
@@ -233,7 +237,7 @@ private struct Banners: View {
         .frame(height: 78)
         .onReceive(clock) { _ in
             guard !dragging, nav.tab == .home, nav.path.isEmpty, !UIAccessibility.isReduceMotionEnabled, let i = at else { return }
-            if i > 900 { at = 500 + i % items.count } else { withAnimation(Move.banner) { at = i + 1 } }
+            if i > 900 { at = 510 + i % items.count } else { withAnimation(Move.banner) { at = i + 1 } }
         }
     }
 

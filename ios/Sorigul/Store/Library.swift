@@ -35,7 +35,7 @@ struct GoneFolder: Codable, Identifiable {
 @MainActor @Observable final class Library {
     /// 폴더를 고르지 않은 보드가 있는 곳의 이름. 바꿀 수 있다.
     nonisolated static var base: String { UserDefaults.standard.string(forKey: "base-folder") ?? "기본 폴더" }
-    static let maxFolders = 30, maxWords = 50, trashDays = 30.0
+    static let maxFolders = 30, maxWords = 1000, trashDays = 30.0
 
     private(set) var all: [Record] = []
     var folders: [String] = [] { didSet {

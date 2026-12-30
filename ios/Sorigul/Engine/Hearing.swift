@@ -93,7 +93,7 @@ enum Hearing {
         let analyzer = SpeechAnalyzer(modules: [module])
         if !words.isEmpty {
             let context = AnalysisContext()
-            context.contextualStrings[.general] = words
+            context.contextualStrings[.general] = Array(words.prefix(100))
             try await analyzer.setContext(context)
         }
         let reader = Task {

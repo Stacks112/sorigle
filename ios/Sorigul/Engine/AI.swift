@@ -11,7 +11,7 @@ actor AI {
     static let needKey = "이 기능에는 AI가 필요해요. 더보기의 ‘AI 키와 모델’에서 구글의 무료 키를 넣어 주세요."
     static let host = "https://generativelanguage.googleapis.com"
     static let fallback = "gemini-3.8-flash"
-    static let hearModel = "gemini-3.5-transcribe"
+    static let hearModel = "gemini-transcribe-1"
 
     enum Place { case google, ours, device, none }
     static var place: Place { spot() }
@@ -167,7 +167,7 @@ actor AI {
 
     // MARK: 구글로 받아쓰기 (설정에서 켠 때에만): 말한 사람까지 나눈다
     /// 긴 소리는 답이 도중에 끊기므로 10분씩 보낸다. 앞 조각과 20초를 겹쳐 보내, 겹친 곳의 말한 사람으로 번호를 잇는다.
-    func hear(_ url: URL, lang: String, step: @escaping Hearing.Step) async throws -> [Segment] {
+    func hear(_ url: URL, lang: String, words: [String], step: @escaping Hearing.Step) async throws -> [Segment] {
         let asset = AVURLAsset(url: url)
         let total = try await asset.load(.duration).seconds
         guard total > 0.3 else { throw Trouble("녹음이 너무 짧아서 받아쓸 수 없어요.") }
@@ -176,7 +176,7 @@ actor AI {
             try Task.checkCancellation()
             let start = max(0, from - 20), end = min(total, from + 600)
             await step(from / total, "구글의 AI가 받아쓰는 중")
-            let part = try await piece(asset, start, end, lang)
+            let part = try await piece(asset, start, end, lang, words)
             var who: [String: Int] = [:]
             for label in Set(part.map(\.1)).sorted() where !label.isEmpty {
                 var votes: [Int: Double] = [:]
@@ -193,7 +193,7 @@ actor AI {
         return out
     }
 
-    private func piece(_ asset: AVURLAsset, _ a: Double, _ b: Double, _ lang: String) async throws -> [(Segment, String)] {
+    private func piece(_ asset: AVURLAsset, _ a: Double, _ b: Double, _ lang: String, _ words: [String]) async throws -> [(Segment, String)] {
         guard let job = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A) else { throw Trouble("이 파일의 소리를 읽지 못했어요.") }
         job.timeRange = CMTimeRange(start: CMTime(seconds: a, preferredTimescale: 1000), end: CMTime(seconds: b, preferredTimescale: 1000))
         let cut = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
@@ -224,7 +224,8 @@ actor AI {
 
         var state = file.str("state")
         for _ in 0..<60 where state == "PROCESSING" { try await Task.sleep(for: .seconds(1)); state = try await call("GET", "/v1beta/" + name).1.str("state") }
-        let setup: [String: Any] = ["mode": ["type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]], "language_codes": [Lang.locale(lang).identifier]]
+        var setup: [String: Any] = ["mode": ["type": "verbatim", "diarization_mode": "speaker", "timestamp_granularities": ["word"]], "language_codes": [Lang.locale(lang).identifier]]
+        if !words.isEmpty { setup["custom_vocabulary"] = Array(words.prefix(1000)) }
         let ask: [String: Any] = ["model": AI.hearModel, "input": [["type": "audio", "uri": file.str("uri"), "mime_type": "audio/mp4"]], "generation_config": ["transcription_config": setup], "store": false]
         var (code, d) = try await call("POST", "/v1beta/interactions", ask)
         for _ in 0..<200 where code == 200 && ["in_progress", "queued"].contains(d.str("status")) && !d.str("id").isEmpty {

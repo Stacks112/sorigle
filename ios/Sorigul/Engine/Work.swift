@@ -67,7 +67,7 @@ import UserNotifications
                 } else {
                     guard let url = library.audio(r) else { throw Trouble("녹음 파일을 찾지 못했어요.") }
                     r.duration = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
-                    if prefs.cloudHear, prefs.hasKey { segs = try await AI.shared.hear(url, lang: setup.lang, step: step); r.engine = "cloud"; r.quality = "cloud" }
+                    if prefs.cloudHear, prefs.hasKey { segs = try await AI.shared.hear(url, lang: setup.lang, words: words, step: step); r.engine = "cloud"; r.quality = "cloud" }
                     else {
                         let out = try await Hearing.write(url, lang: setup.lang, words: words, people: setup.people, keen: prefs.keen && Keen.shared.hears(setup.lang), step: step)
                         segs = out.segs; r.engine = out.keen ? "cohere" : ""; r.quality = r.engine

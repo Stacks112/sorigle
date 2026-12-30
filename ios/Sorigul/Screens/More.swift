@@ -226,29 +226,30 @@ struct Words: View {
                     Text("사람 이름, 회사 이름, 전문 용어를 넣으면 더 정확하게 알아들어요").face(12, .regular, Look.faint).frame(height: 18).padding(.top, 4)
                     HStack(alignment: .top, spacing: 16) {
                         TextField("", text: $text, prompt: Text("단어를 입력해 주세요").foregroundStyle(Look.faint)).face(17).focused($typing).submitLabel(.done).onSubmit { add(clean) }.frame(height: 36).overlay(alignment: .bottom) { Rectangle().fill(typing ? Look.blue : Look.faint).frame(height: 1) }
-                            .onChange(of: text) { if text.count > 30 { text = String(text.prefix(30)) } }
+                            .onChange(of: text) { let t = text.split(separator: ",", omittingEmptySubsequences: false).map { $0.prefix(30) }.joined(separator: ","); if t != text { text = t } }
                         PillButton(title: "등록", height: 44, wide: false, on: !clean.isEmpty) { add(clean) }
                     }
                     .padding(.top, 16)
-                    Notes(lines: ["한 단어는 30자까지, 모두 50개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], size: 12, fill: Look.well, pad: 12, round: 12, near: true).padding(.top, 16)
+                    Notes(lines: ["한 단어는 30자까지, 모두 1,000개까지 넣을 수 있어요.", "쉼표로 나눠 여러 개를 한 번에 넣을 수 있어요.", "받아쓰기 설정에서 ‘단어장’을 켜야 쓰여요.", "이미 받아쓴 글은 바뀌지 않아요."], size: 12, fill: Look.well, pad: 12, round: 12, near: true).padding(.top, 16)
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                 Rectangle().fill(Look.ground).frame(height: 10)
-                HStack { (Text("등록된 단어 (") + Text("\(library.words.count)").foregroundStyle(Look.blueText) + Text("/50)")).face(15, .medium); Spacer() }.frame(height: 22).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 16)
+                HStack { (Text("등록된 단어 (") + Text(library.words.count.formatted()).foregroundStyle(Look.blueText) + Text("/1,000)")).face(15, .medium); Spacer() }.frame(height: 22).padding(.horizontal, 16).padding(.top, 24).padding(.bottom, 16)
                 if library.words.isEmpty { VStack(spacing: 4) { Text("등록된 단어가 없어요").face(16, .medium).frame(height: 24); Text("자주 쓰는 낱말을 넣어 두고\n더 정확하게 받아써 보세요").face(14, .regular, Look.sub).multilineTextAlignment(.center).rows(14, 20) }.padding(.top, 122) }
-                ForEach(library.words, id: \.self) { w in HStack { Text(w).face(15); Spacer(); IconButton("xmark", "\(w) 지우기", size: 13, color: Look.sub) { library.words.removeAll { $0 == w } } }.padding(.leading, 16).frame(height: 48) }
+                LazyVStack(spacing: 0) { ForEach(library.words, id: \.self) { w in HStack { Text(w).face(15); Spacer(); IconButton("xmark", "\(w) 지우기", size: 13, color: Look.sub) { library.words.removeAll { $0 == w } } }.padding(.leading, 16).frame(height: 48) } }
             } }
             .scrollDismissesKeyboard(.interactively)
         }
         .background(Look.page.ignoresSafeArea())
     }
     private func add(_ raw: String) {
-        var n = 0
-        for w in raw.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !w.isEmpty && !library.words.contains(w) {
-            guard library.words.count < Library.maxWords else { stage.say("단어는 50개까지 넣을 수 있어요"); break }
-            library.words.insert(w, at: 0); n += 1
+        var all = library.words, known = Set(all), full = false
+        for w in raw.split(separator: ",").map({ $0.trimmingCharacters(in: .whitespaces) }) where !w.isEmpty && !known.contains(w) {
+            guard all.count < Library.maxWords else { full = true; break }
+            all.insert(w, at: 0); known.insert(w)
         }
-        if n == 0, !raw.isEmpty, library.words.count < Library.maxWords { stage.say("이미 등록된 단어예요") }
+        if full { stage.say("단어는 1,000개까지 넣을 수 있어요") } else if all.count == library.words.count, !raw.isEmpty { stage.say("이미 등록된 단어예요") }
+        if all.count != library.words.count { library.words = all }
         text = ""
     }
 }
@@ -372,7 +373,7 @@ struct Privacy: View {
     var body: some View {
         Settings(title: "개인 정보 보호") {
             Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아써요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
-                if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
+                if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n단어장을 켜면 낱말도 함께 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
             }) }
             if Keen.able { KeenCard() }
             Group20(title: "소리글이 지키는 것") {
@@ -529,7 +530,7 @@ struct Terms: View { var body: some View { Reading(title: "개인정보 안내",
     ("모으지 않아요", Ours.ready ? "계정도, 광고도, 사용 기록 모으기도 없어요. 소리글 서버에는 남은 시간을 세는 숫자와, 진짜 소리글 앱인지 확인하는 열쇠만 남아요. 이름이나 메일 주소는 받지 않아요." : "소리글은 서버가 없고, 만든 사람에게 아무것도 보내지 않아요. 계정도, 광고도, 사용 기록 모으기도 없어요."),
     ("이 기기에 두는 것", "녹음, 받아쓴 글, 요약, 메모, 단어장, 참석자 이름, 시간표, 채팅은 모두 이 기기의 소리글 폴더에 있어요. 앱을 지우면 함께 지워져요."),
     ("참석자의 목소리", "참석자마다 ‘목소리 기억’을 켠 때에만 목소리의 특징을 숫자로 바꾸어 이 기기의 앱 안쪽에 두고, 이름을 저절로 붙이는 데에만 써요. 끄거나 참석자를 지우면 바로 지워져요."),
-    ("밖으로 나가는 때", (Ours.ready ? "요약 같은 AI 기능을 쓸 때 필요한 글이 소리글 서버를 거쳐 구글 AI로 가요. 서버는 글과 답을 저장하지 않아요. 내 구글 키를 넣으면 서버를 거치지 않고 바로 구글로 나가요. " : "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ") + "‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가요. YouTube 화면은 유튜브에서 바로 불러와요. ‘더 정확한 받아쓰기’를 켜면 모델 파일을 허깅페이스(huggingface.co)에서 내려받는데, 이때 녹음이나 글은 보내지 않아요."),
+    ("밖으로 나가는 때", (Ours.ready ? "요약 같은 AI 기능을 쓸 때 필요한 글이 소리글 서버를 거쳐 구글 AI로 가요. 서버는 글과 답을 저장하지 않아요. 내 구글 키를 넣으면 서버를 거치지 않고 바로 구글로 나가요. " : "내가 구글 키를 넣고 AI 기능을 쓸 때 필요한 글이 구글로 나가요. ") + "‘클라우드 AI로 받아쓰기’를 켜면 녹음도 나가고, 단어장을 켜 두었으면 그 낱말도 함께 나가요. YouTube 화면은 유튜브에서 바로 불러와요. ‘더 정확한 받아쓰기’를 켜면 모델 파일을 허깅페이스(huggingface.co)에서 내려받는데, 이때 녹음이나 글은 보내지 않아요."),
     ("구글 키", "키는 이 기기의 키체인에만 두어요. 언제든 ‘AI 키와 모델’에서 지울 수 있어요."),
     ("녹음할 때", "함께 이야기하는 사람에게 녹음한다고 먼저 알려 주세요."),
 ]) } }
