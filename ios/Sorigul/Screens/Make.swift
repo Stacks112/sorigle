@@ -346,11 +346,16 @@ struct NewTrans: View {
         .background(Look.page.ignoresSafeArea())
         // 언어 자료가 없으면 애플의 내려받기 창이 뜬다. 다 받으면 바로 번역한다.
         .translationTask(fetch) { session in
-            try? await session.prepareTranslation()
+            var shut = false
+            do { try await session.prepareTranslation() } catch { shut = true }
             guard waiting, !Task.isCancelled else { return }
-            settle(await OnDevice.state(from, to) == .installed)
+            // 이미 받는 중이면 창도 오류도 없이 바로 돌아온다. 그때는 아래에서 다 받을 때까지 기다린다.
+            let ready = await OnDevice.state(from, to) == .installed
+            if ready || shut { settle(ready); return }
+            // 받기가 멈춘 채 굳을 수 있으므로(저장 공간이 찼을 때 봄) 끝없이 기다리지 않는다.
+            try? await Task.sleep(for: .seconds(300))
+            if waiting, !Task.isCancelled { settle(false, "받기가 오래 걸려요. 번역 앱에서 언어를 확인해 주세요") }
         }
-        // 창이 뜨지 않은 채 끝나지 않는 때가 있어(아이패드에서 봄), 다 받았는지 따로 살핀다.
         .task(id: waiting) {
             while waiting, !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
@@ -360,10 +365,10 @@ struct NewTrans: View {
         .onChange(of: from + ">" + to) { waiting = false; fetch = nil }
         .onAppear { if prefs.first("trans") { stage.sheet { TransIntro { prefs.done("trans") } } } }
     }
-    private func settle(_ ready: Bool) {
+    private func settle(_ ready: Bool, _ why: String = "언어 자료를 다 받은 뒤에 번역할 수 있어요") {
         guard waiting else { return }
         waiting = false; fetch = nil
-        if ready { start(inside: true) } else { stage.say("언어 자료를 다 받은 뒤에 번역할 수 있어요") }
+        if ready { start(inside: true) } else { stage.say(why) }
     }
     private func start(inside: Bool) {
         guard let file else { return }
