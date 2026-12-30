@@ -121,7 +121,7 @@ struct PickRow: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 4) { Text(title).face(16); Spacer(); Text(value).face(14, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect)
+            HStack(spacing: 4) { Text(title).face(16); Spacer(); Text(value).face(14, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect)
         }
         .buttonStyle(RowPressed(inset: 4)).accessibilityElement(children: .ignore).accessibilityLabel(title).accessibilityValue(value).accessibilityAddTraits(.isButton)
     }

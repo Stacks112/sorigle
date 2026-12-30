@@ -660,7 +660,7 @@ struct Room: View {
             }
             .padding(.horizontal, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
             if now.turns.isEmpty, asking == nil {
-                VStack(spacing: 0) { BrainMark(brain: brain, size: 48); Text(brain.name).face(16, .semibold).frame(height: 24).padding(.top, 16); Text(brain.about).face(14, .regular, Look.sub).multilineTextAlignment(.center).frame(minHeight: 20).padding(.top, 4) }.padding(.bottom, 60).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).onTapGesture { typing = false }
+                VStack(spacing: 0) { BrainMark(brain: brain, size: 48); Text(brain.name).face(16, .semibold).frame(height: 24).padding(.top, 16); Text(brain.about).face(14, .regular, Look.sub).multilineTextAlignment(.center).frame(minHeight: 20).padding(.top, 4) }.padding(.bottom, 56).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect).onTapGesture { typing = false }
             } else {
                 ScrollViewReader { scroll in
                     ScrollView {

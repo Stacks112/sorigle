@@ -145,11 +145,10 @@ struct Boards: View {
                 }
             }
             if bare {
-                if !nav.picking, list != .trash { SortButton(sort: $sort, up: $up).padding(.trailing, 16) }
                 switch list {
-                case .star: Empty(icon: "star.fill", title: "중요 보드가 비어있어요")
+                case .star: Empty(icon: "star.fill", title: "중요 보드가 비어있어요", low: 81)
                 case .trash: Empty(icon: "trash", title: "휴지통이 비어있어요")
-                default: Empty(icon: "rectangle.stack", title: "보드가 비어있어요", detail: "녹음하거나 파일을 올리면\n여기에 보드가 생겨요", button: "녹음 받아쓰기", plus: true) { stage.cover { RecordScreen() } }
+                default: Empty(icon: "rectangle.stack", title: "보드가 비어있어요", detail: "녹음하거나 파일을 올리면\n여기에 보드가 생겨요", button: "녹음 받아쓰기", plus: true, low: 81) { stage.cover { RecordScreen() } }
                 }
             } else {
                 ScrollView {
@@ -272,7 +271,7 @@ struct BoardMenu: View {
                 Text(record.title).face(16, .semibold).lineLimit(2).frame(minHeight: 24)
                 Text(dayText(record.created)).face(14, .regular, Look.faint).frame(height: 20)
             }
-            .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 16)
+            .padding(.horizontal, 24).padding(.top, 12).padding(.bottom, 16)
             Divide()
             VStack(spacing: 0) {
                 SheetRow(icon: "pencil", title: "이름 변경") { stage.close { stage.dialog { RenameBox(record: record) } } }

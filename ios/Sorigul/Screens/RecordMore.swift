@@ -94,7 +94,7 @@ struct SetupRows: View {
         }
     }
     private func row(_ t: String, _ v: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 4) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, side).frame(height: height).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 4) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub).lineLimit(1); Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24) }.padding(.horizontal, side).frame(height: height).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 
@@ -570,7 +570,7 @@ struct FormPicker: View {
         stage.sheet(tall: true) { FormEditor(form: f) { new in if let i = prefs.forms.firstIndex(where: { $0.id == new.id }) { prefs.forms[i] = new } else { prefs.forms.append(new) }; picked = new } }
     }
     private func row(_ t: String, _ v: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { HStack(spacing: 4) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub); Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
+        Button(action: go) { HStack(spacing: 4) { Text(t).face(16); Spacer(); Text(v).face(14, .regular, Look.sub); Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24) }.padding(.horizontal, 16).frame(height: 56).contentShape(.rect) }.buttonStyle(RowPressed())
     }
 }
 

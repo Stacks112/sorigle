@@ -283,18 +283,32 @@ struct Empty: View {
     var detail: String?
     var button: String?
     var plus = false
-    var tint: Color = Look.faint
+    var tint: Color?
     var low: CGFloat = 113          // 아래에 남기는 자리. 탭 막대가 없는 화면은 56
     var action: () -> Void = {}
 
     var body: some View {
         VStack(spacing: 0) {
-            Pic(icon).font(.system(size: detail == nil ? 24 : 27)).foregroundStyle(tint).frame(height: detail == nil ? 28 : 32)
+            if icon == "calendar.page" { Page().frame(height: 32) }
+            else { Pic(icon).font(.system(size: detail == nil ? 24 : 27)).foregroundStyle(tint ?? (detail == nil ? Look.pale : Look.faint)).frame(height: detail == nil ? 28 : 32) }
             Text(title).face(detail == nil ? 14 : 16, detail == nil ? .regular : .medium, detail == nil ? Look.sub : Look.ink).frame(minHeight: detail == nil ? 20 : 24).padding(.top, 16)
             if let detail { Text(detail).face(14, .regular, Look.sub).multilineTextAlignment(.center).rows(14, 20).padding(.top, 4) }
             if let button { PillButton(title: button, icon: plus ? "plus" : nil, tone: .main, height: 44, wide: false, action: action).padding(.top, 24) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).padding(.bottom, low)
+    }
+}
+
+/// 달력 한 장. 빈 캘린더 화면에 쓴다
+private struct Page: View {
+    var body: some View {
+        VStack(spacing: 0) {
+            Color(hex: 0xE5554C).frame(height: 7)
+            VStack(spacing: 2) { ForEach(0..<2, id: \.self) { r in HStack(spacing: 2.5) { ForEach(0..<3, id: \.self) { c in RoundedRectangle(cornerRadius: 1).fill(r == 1 && c == 1 ? Color(hex: 0xE5554C) : Color(hex: 0xB9BCC2)).frame(width: 3.5, height: 3.5) } } } }
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(.white)
+        }
+        .frame(width: 24, height: 22).clipShape(.rect(cornerRadius: 4)).hairline(.rect(cornerRadius: 4))
+        .accessibilityHidden(true)
     }
 }
 

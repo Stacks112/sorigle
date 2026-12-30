@@ -84,7 +84,7 @@ private struct CardSwitch: View {
     var last = true
     @Binding var on: Bool
     var body: some View {
-        SwitchRow(icon: icon, title: title, detail: detail, height: detail == nil ? 56 : 76, side: 16, size: 16, on: $on).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
+        SwitchRow(icon: icon, title: title, detail: detail, height: detail == nil ? 56 : 74, side: 16, size: 16, on: $on).padding(.bottom, last ? 0 : 1).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
     }
 }
 
@@ -150,7 +150,7 @@ struct Notices: View {
                                 Pic("bell.slash").face(15).frame(width: 36, height: 36).background(Look.note, in: .circle)
                                 Text("기기 알림이 꺼져 있어요.\n켜 두면 일이 끝났을 때 알려 드려요.").face(14).multilineTextAlignment(.leading).rows(14, 20)
                                 Spacer()
-                                Pic("chevron.right").face(14, .regular, Look.sub).frame(width: 24)
+                                Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24)
                             }
                             .padding(.horizontal, 16).frame(height: 64).background(Look.well, in: .rect(cornerRadius: 12)).contentShape(.rect)
                         }
@@ -303,10 +303,10 @@ struct Persons: View {
                             Text("참석자 \(library.people.count)명").face(14, .regular, Look.sub); Spacer()
                             Pic("waveform").face(12, .regular, Look.sub); Text("목소리 기억 \(Text("\(library.people.count { $0.match })").foregroundStyle(Look.blueText))명").face(14, .regular, Look.sub)
                         }
-                        .padding(.horizontal, 16).accessibilityElement(children: .combine)
+                        .frame(height: 20).padding(.horizontal, 16).accessibilityElement(children: .combine)
                         ForEach(list) { p in
                             Button { nav.go(.person(p)) } label: {
-                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, p.match ? Look.blueText : Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16); if p.me { Text("나").face(10, .regular, Look.sub).frame(width: 25, height: 22).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(13, .medium, Look.sub) }
+                                HStack(spacing: 12) { Pic("waveform").face(12, .regular, p.match ? Look.blueText : Look.sub).frame(width: 24, height: 24).background(Look.ground, in: .circle); Text(p.name).face(16); if p.me { Text("나").face(10, .regular, Look.sub).frame(width: 25, height: 22).background(Look.ground, in: .capsule) }; if !p.org.isEmpty { Text(p.org).face(13, .regular, Look.sub).lineLimit(1) }; Spacer(); Pic("chevron.right").face(14, .regular, Look.faint).frame(width: 24) }
                                     .padding(.horizontal, 16).frame(height: 72).background(Look.card, in: .rect(cornerRadius: 20)).contentShape(.rect)
                             }
                             .buttonStyle(Pressed())
@@ -316,7 +316,7 @@ struct Persons: View {
                 }
             }
         }
-        .overlay(alignment: .bottomTrailing) { if !library.people.isEmpty, !find { Button { find = true; typing = true } label: { Pic("magnifyingglass").face(20).frame(width: 56, height: 56).background(Look.card, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).padding(.trailing, 16).padding(.bottom, 18).accessibilityLabel("찾기") } }
+        .overlay(alignment: .bottomTrailing) { if !library.people.isEmpty, !find { Button { find = true; typing = true } label: { Pic("magnifyingglass").face(20).frame(width: 56, height: 56).background(Look.card, in: .circle).hairline(.circle) }.buttonStyle(Pressed()).padding(.trailing, 16).padding(.bottom, 16).accessibilityLabel("찾기") } }
         .background(Look.ground.ignoresSafeArea())
     }
 }
@@ -381,7 +381,7 @@ struct Links: View {
         .onAppear { calendar = Agenda.allowed }
     }
     private func row(_ icon: String, _ t: String, _ on: Bool, _ last: Bool, _ go: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) { Pic(icon).face(18).frame(width: 24); Text(t).face(16); Spacer(); PillButton(title: on ? "연결됨" : "연결", tone: on ? .line : .main, height: 32, wide: false, action: go) }.padding(.horizontal, 16).frame(height: 64).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
+        HStack(spacing: 8) { Pic(icon).face(18).frame(width: 24); Text(t).face(16); Spacer(); PillButton(title: on ? "연결됨" : "연결", tone: on ? .line : .main, height: 32, wide: false, action: go) }.padding(.horizontal, 16).frame(height: 64).padding(.bottom, last ? 0 : 1).overlay(alignment: .bottom) { if !last { Divide(side: 16) } }
     }
 }
 

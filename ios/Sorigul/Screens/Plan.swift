@@ -41,9 +41,9 @@ struct Lessons: View {
                     Button { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) } label: {
                         HStack(spacing: 12) {
                             Pic("bell.slash").face(17).frame(width: 36, height: 36).background(Look.note, in: .circle)
-                            Text("기기 알림이 꺼져있어요.\n기기에서 알림을 설정해 주세요.").face(13).lineSpacing(4).multilineTextAlignment(.leading)
+                            Text("기기 알림이 꺼져 있어요.\n켜 두면 수업 전에 알려 드려요.").face(13).lineSpacing(4).multilineTextAlignment(.leading)
                             Spacer()
-                            Pic("chevron.right").face(13, .medium, Look.sub)
+                            Pic("chevron.right").face(13, .medium, Look.faint)
                         }
                         .padding(.leading, 16).padding(.trailing, 22).frame(height: 64).background(Look.well, in: .rect(cornerRadius: 14)).contentShape(.rect)
                     }
@@ -368,7 +368,7 @@ struct CalendarView: View {
     var body: some View {
         VStack(spacing: 0) {
             Header(title: "캘린더") { IconButton("gearshape", "알림 설정") { nav.go(.noticeSetup) } }
-            if !on { Empty(icon: "calendar", title: "캘린더 연결", detail: "이 기기의 일정을 보고\n일정 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 56) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events(); prefs.notifyAgenda = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true; Bell.agenda(on: prefs.notifyAgenda) } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
+            if !on { Empty(icon: "calendar.page", title: "캘린더 연결", detail: "일정이 시작되기 전에 알려 드리고\n그 이름으로 바로 녹음해요", button: "캘린더 연결하기", low: 56) { Task { if (try? await Agenda.store.requestFullAccessToEvents()) == true { on = true; events = Agenda.events(); prefs.notifyAgenda = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) == true; Bell.agenda(on: prefs.notifyAgenda) } else { stage.dialog { AskBox(title: "캘린더를 볼 수 없어요", message: "기기 설정에서 소리글의 캘린더를 허용해 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } } } } }
             else if events.isEmpty { Empty(icon: "calendar", title: "앞으로 두 주 동안 일정이 없어요", low: 56) }
             else {
                 ScrollView {

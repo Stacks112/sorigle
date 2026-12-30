@@ -19,6 +19,7 @@ enum Look {
     static let sub = pair(0x96989D, 0x575B63)
     static let dim = pair(0x82848A, 0x73777F)        // 홈 목록의 날짜
     static let faint = pair(0x64666B, 0x999DA3)
+    static let pale = pair(0x3F4044, 0xC9CCD1)       // 빈 목록 한가운데의 그림
     static let off = pair(0x3A3B3F, 0xE4E5EA)        // 꺼진 단추
     static let main = pair(0xFFFFFF, 0x1C1D1F)       // 주 단추 (글자는 mainInk)
     static let mainInk = pair(0x17181A, 0xFFFFFF)

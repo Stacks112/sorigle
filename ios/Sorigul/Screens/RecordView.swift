@@ -136,7 +136,7 @@ struct RecordView: View {
                 if video { MarksButton(count: record.marks.count, action: marks).frame(width: 54, height: 54).background(Look.page, in: .circle).hairline(.circle) }
                 AskButton(small: video && !two) { stage.sheet(tall: true) { AskSheet(record: record) } }
             }
-            .padding(.trailing, 20).padding(.bottom, (two ? right : one) == .script && barred ? PlayBar.height + 23 : 23)
+            .padding(.trailing, 20).padding(.bottom, (two ? right : one) == .script && barred ? PlayBar.height + 23 : 20)
         }
     }
 }

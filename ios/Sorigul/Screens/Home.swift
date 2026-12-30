@@ -299,15 +299,14 @@ private struct HomeSetup: View {
     @Environment(Prefs.self) private var prefs
     var body: some View {
         VStack(spacing: 0) {
-            Text("홈 사용자 지정").face(20, .bold).padding(.top, 16).padding(.bottom, 16)
+            Text("홈 사용자 지정").face(18, .bold).frame(height: 24).padding(.top, 15).padding(.bottom, 13)
             ForEach(Maker.allCases) { m in
                 HStack(spacing: 10) {
-                    ToolMark(tool: m.rawValue, size: 20).frame(width: 24)
-                    Text(m.short).face(15)
+                    Text(m.short).face(16)
                     Spacer()
                     Switch(m.short, on: Binding { !prefs.hidden.contains(m.rawValue) } set: { on in if on { prefs.hidden.removeAll { $0 == m.rawValue } } else { prefs.hidden.append(m.rawValue) } })
                 }
-                .padding(.leading, 24).padding(.trailing, 18).frame(height: 48)
+                .padding(.leading, 24).padding(.trailing, 23).frame(height: 48)
             }
         }
         .padding(.bottom, 24)
