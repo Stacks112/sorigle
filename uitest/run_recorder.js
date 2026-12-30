@@ -281,6 +281,7 @@ const sent = q => { const o = {}; Array.from(q.entries()).sort().forEach(([k, v]
   const saved = { lang: "ko", quality: "cohere", auto: "summary", autoForm: "custom", folder: "회사", vocab: false, level: false, speakers: "2" };
   swap(await open(bare, { "sorigul.recOptions": JSON.stringify({ own: saved }) }));
   $("card-rec").click(); await until(P.on, 3000);
+  await until(() => $("rec-set-note").textContent.includes("회의 틀로 만들어요."), 5000);      // 화면이 켜지며 묻는 것(틀, 폴더 …)의 답이 다 온 뒤에 본다
   const why = $("rec-set-note").textContent;
   check("cannot be used: each reason in plain words, before the recording ends", vis("rec-set-note") && ["Cohere 엔진이 설치돼 있지 않아서 ‘정확하게’로 받아써요.", "‘회사’ 폴더가 없어서", "말한 사람 나누기가 준비되지 않아서", "회의 틀로 만들어요."].every(x => why.includes(x)), why);
   check("cannot be used: the line shows what will really be used", $("rec-set-text").textContent === "마이크 · 한국어 · 정확하게 · 요약 만들기 · 폴더 없음", $("rec-set-text").textContent);

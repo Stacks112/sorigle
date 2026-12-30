@@ -39,7 +39,8 @@ const GOOD = wav(8), LONG = wav(60);
       stop() { this.state = "inactive"; setTimeout(() => { if (m.tail !== "") this.give(m.tail || "끝;"); this.onstop(); }, 10); }
     };
     P.record = async () => { m.sent = []; m.tail = undefined; w.sorigul.home(); P.$("card-rec").click(); await until(() => !P.$("btn-rec-stop").disabled, 3000); };
-    P.wait = (sec, text) => { m.skew += sec * 1000; if (text) m.mr.give(text); };      // 시계를 건너뛰고 소리 한 조각이 나온다
+    // 시계를 건너뛰고 소리 한 조각이 나온다. 진짜 녹음기는 그사이에도 1초마다 무언가 내놓으므로(그러지 않으면 창이 잠든 것이다, run_steady.js) 빈 것이라도 내놓는다
+    P.wait = (sec, text) => { for (; sec > 1; sec--) { m.skew += 1000; if (m.mr.state === "recording") m.mr.ondataavailable({ data: new w.Blob([]) }); } m.skew += sec * 1000; if (text) m.mr.give(text); };
     P.quiet = () => until(() => P.flying === 0, 4000).then(() => sleep(30));
     P.hide = on => { Object.defineProperty(P.d, "visibilityState", { configurable: true, value: on ? "hidden" : "visible" }); P.d.dispatchEvent(new w.Event("visibilitychange")); };
     P.buttons = id => Array.from(P.$(id).querySelectorAll(".js-left-list button")).map(b => b.textContent);
@@ -171,8 +172,12 @@ const GOOD = wav(8), LONG = wav(60);
   check("two: newest first, the untouched title is the day", names().join() === "가을 화분," + iso + " 녹음", names());
   P.st.yes = false; P.press("left-rec", "js-left-drop"); await until(() => P.st.confirms.length === 1, 2000);
   check("delete: asks in the app's own window, no means no", /^녹음을 지울까요\? ‘가을 화분’의 소리를 지워요\. 파일로 저장해 두지 않았으면 다시 찾을 수 없어요\.$/.test(P.st.confirms[0]) && names().length === 2 && dirs().includes(three), P.st.confirms);
+  let free, wait_ = new Promise(r => { free = r; }), asked = 0; const quick = P.w.fetch;      // 지우기 전에 물은 목록의 답이 지운 뒤에 온다
+  P.w.fetch = async (u, p) => { const r = await quick(u, p); if (/^\/api\/rec\/left/.test(u)) { asked++; await wait_; } return r; };
+  P.w.sorigul.home(); await until(() => asked === 1, 2000); await sleep(50); P.w.fetch = quick;
   P.st.yes = true; P.press("left-rec", "js-left-drop");
   check("delete: gone after a yes, the other stays", await until(() => names().length === 1, 3000) && dirs().join() === two && P.text("toast").includes("녹음을 지웠어요."), [dirs(), P.text("toast")]);
+  free(); await sleep(100); check("delete: a list asked for before it does not bring it back", names().length === 1 && names()[0] !== "가을 화분", names());
   P.press("left-rec", "js-left-go"); await until(() => P.st.starts.length === 1, 3000);
   check("the day's title is not one typed by hand", P.st.starts[0].get("name") === iso + " 녹음.webm" && !P.st.starts[0].has("titled") && P.st.starts[0].get("marks") === "4" && !P.st.starts[0].has("memo"), P.st.starts[0].toString());
   await until(() => P.vis("view-rec") || P.vis("view-recorder"), 20000); P.close();
@@ -181,5 +186,12 @@ const GOOD = wav(8), LONG = wav(60);
   check("another window still holds it (paused for long): not offered", await until(() => !P.vis("left-rec"), 3000) && dirs().join() === four);
   delete P.w.navigator.locks; P.w.sorigul.home(); await until(() => P.vis("left-rec"), 3000); fs.rmSync(takes + "/" + four, { recursive: true }); P.press("left-rec", "js-left-save");
   check("gone meanwhile: said in the card", await until(() => /녹음을 꺼내지 못했어요/.test(P.$("left-rec").textContent) || !P.vis("left-rec"), 3000)); P.close();
+  // 먼저 물은 답이 나중에 온다: 그사이 다른 창이 치운 것을 도로 보이지 않는다
+  const five = await cut("늦은 답", "", "다섯;"); age(five); P = await open(); await until(() => P.vis("left-rec"), 3000);
+  wait_ = new Promise(r => { free = r; }); asked = 0; const fast = P.w.fetch;
+  P.w.fetch = async (u, p) => { const r = await fast(u, p); if (/^\/api\/rec\/left/.test(u)) { asked++; await wait_; } return r; };
+  P.w.sorigul.home(); await until(() => asked === 1, 2000); P.w.fetch = fast; await S.post("/api/rec/drop?id=" + five); P.w.sorigul.home();
+  check("removed in another window: the next list is without it", await until(() => !P.vis("left-rec"), 3000));
+  free(); await sleep(100); check("and an older answer that comes late does not bring it back", !P.vis("left-rec")); P.close();
   S.end();
 })().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); process.exit(1); });

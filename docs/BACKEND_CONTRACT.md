@@ -408,8 +408,8 @@ memory; its parts are dropped once that was accepted.
   - `seq` = stored + 1: stored. `seq` <= stored: already there, not stored again. `seq` = stored also updates what goes with the sound (all fields after `seq`), so the page sends the last `seq`
     without a body every 10 s while paused: a sign of life, with the title and memo typed meanwhile.
   - 409 `{"error", "parts": <stored>}`: a gap, or an empty new part. The page goes on from `parts` + 1. A part that got no answer is sent again unchanged, never longer.
-  - 400: bad `id` or `seq`. 507 `{"error", "full": true|false}`: could not be written (`full`: no room). After three failures in a row `#rec-msg` says so until a part is saved again.
-  - `sec`: seconds recorded up to the end of this part; `started`: epoch seconds; `marks`, `attend`: comma separated as in `/api/start`; `source`: `mic|screen|both`.
+  - 400: bad `id` or `seq`. 507 `{"error", "full": true|false}`: could not be written (`full`: no room). After three failures in a row `#rec-msg` says so until a part is saved again (behind the notice that the microphone went quiet, `recWarn`).
+  - `sec`: seconds recorded up to the end of this part, without the stretches in which no sound came (the page was asleep; `recLost`); `started`: epoch seconds; `marks`, `attend`: comma separated as in `/api/start`; `source`: `mic|screen|both`.
     Fields are cut to `TAKE_TEXTS`; odd numbers or marks become 0 / `[]` and never refuse the sound.
 - `GET /api/rec/left` -> `{"recs": [{"id", "title", "memo", "marks": [s, ...], "attend", "people", "event", "source", "mime", "started", "sec", "parts", "bytes", "updated", "busy"}]}`, newest first.
   `busy`: the last part or sign of life is younger than 30 s, so some window is still recording it; the page does not show those and looks again after 10 s. The page also holds the Web Lock

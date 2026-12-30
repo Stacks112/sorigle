@@ -2180,6 +2180,15 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       ok(J(await part(b, ONE, 4, PARTS[3], { title: "봄 화분" })) === J([200, { ok: true, parts: 4, bytes: size }]) && J(await part(b, ONE, 2, tone(99))) === J([200, { ok: true, parts: 4, bytes: size }]) && (await sound(b, ONE)).equals(await whole(PARTS)), "parts: sent twice, stored once");
       let gap = [await part(b, ONE, 6, PARTS[0]), await part(b, TWO, 2, PARTS[0]), await part(b, ONE, 5)];
       ok(gap.every((r) => r[0] === 409 && r[1].error) && gap.map((r) => r[1].parts).join() === "4,0,4" && shelf("note").join() === ONE, "parts: a gap or an empty one is sent back with what is there: " + J(gap));
+      // 소리는 Blob 이 아니어도 된다: ArrayBuffer, 그 일부만 보는 배열, DataView. 빈 것은 빈 것이다
+      {
+        const buf = new Uint8Array(await raw(tone(9, 300))), wide = new Uint8Array(buf.length + 20); wide.set(buf, 10);
+        const kinds = [buf.buffer, wide.subarray(10, 10 + buf.length), new DataView(wide.buffer, 10, 100), tone(2)], took = [], bytes = Buffer.concat([buf, buf, buf.subarray(0, 100), await raw(tone(2))]);
+        for (let i = 0; i < kinds.length; i++) took.push(await part(b, TWO, i + 1, kinds[i]));
+        const none = [await part(b, TWO, 5, new ArrayBuffer(0)), await part(b, TWO, 5, new Uint8Array(0))];
+        ok(took.every((r, i) => r[0] === 200 && r[1].parts === i + 1) && took[3][1].bytes === bytes.length && (await sound(b, TWO)).equals(bytes), "parts: any binary body is stored as it is: " + J(took));
+        ok(none.every((r) => r[0] === 409 && r[1].parts === 4), "parts: an empty one of any kind is still empty: " + J(none)); await drop(b, TWO);
+      }
       for (const id of ["", "short", "../../기록", "a".repeat(41), "MABC1230ONE", "mabc1230one\n", "mabc1230one:1"]) ok((await part(b, id, 1, PARTS[0]))[0] === 400 && await sound(b, id) === 404 && (await drop(b, id)).code === 400, "parts: refused id " + J(id));
       for (const seq of ["", "0", "-1", "1.5", "x", "+1", "1e3"]) ok((await part(b, TWO, seq, PARTS[0]))[0] === 400, "parts: refused number " + J(seq));
       ok((await b.send("GET", "/api/rec/part")).code === 404 && shelf("note").join() === ONE, "parts: nothing came of those");
