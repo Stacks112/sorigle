@@ -32,7 +32,7 @@ struct SorigulApp: App {
 
     /// 애플워치에서 온 녹음은 앱이 앞에 있을 때 보드로 만든다
     private func wrist() {
-        guard phase == .active else { Wrist.shared.came = nil; return }
+        guard phase != .background else { Wrist.shared.came = nil; return }
         Wrist.shared.came = wrist
         Task { let n = await work.wrist(); if n > 0 { stage.say(n == 1 ? "워치에서 녹음한 소리를 받아쓰고 있어요" : "워치에서 녹음한 소리 \(n)개를 받아쓰고 있어요") } }
     }
