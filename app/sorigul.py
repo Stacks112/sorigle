@@ -16542,6 +16542,7 @@ class Server(ThreadingHTTPServer):
     # 윈도우에서는 주소 재사용을 켜면 같은 포트에 두 번 열려 버리므로 끈다
     allow_reuse_address = os.name != "nt"
     daemon_threads = True
+    request_queue_size = 64      # 화면이 켜질 때 한꺼번에 여는 연결이 기본값(5)을 넘어 밀리지 않게
 
 
 def find_edge():
