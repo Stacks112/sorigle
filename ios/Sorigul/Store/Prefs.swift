@@ -29,7 +29,7 @@ import Security
     var read: [String] { didSet { keep("read", read) } }
     let since: Double
     var looked: Double { didSet { keep("looked", looked) } }
-    func fresh(_ r: Record) -> Bool { r.updated > since && !read.contains(r.id) }
+    func fresh(_ r: Record) -> Bool { r.ended > since && !read.contains(r.id) }
     var searches: [String] { didSet { keep("searches", searches) } }
     /// 사용자가 직접 만든 요약 틀
     var forms: [Form] { didSet { keep("forms", (try? JSONEncoder().encode(forms)) ?? Data()) } }

@@ -159,7 +159,7 @@ struct Home: View {
             }
             .buttonStyle(.plain).accessibilityLabel("스페이스 선택")
             IconButton("bell", "알림") { nav.go(.notices) }
-                .overlay(alignment: .topLeading) { if library.notices.contains(where: { $0.updated > prefs.looked }) { Circle().fill(Look.dot).frame(width: 5, height: 5).offset(x: 33, y: 12).allowsHitTesting(false).accessibilityHidden(true) } }
+                .overlay(alignment: .topLeading) { if library.notices.contains(where: { $0.ended > prefs.looked }) { Circle().fill(Look.dot).frame(width: 5, height: 5).offset(x: 33, y: 12).allowsHitTesting(false).accessibilityHidden(true) } }
             IconButton("calendar", "캘린더") { stage.sheet { ScheduleSheet() } }
         }
         .padding(.leading, 16).padding(.trailing, 4).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)

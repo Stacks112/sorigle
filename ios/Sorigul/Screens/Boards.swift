@@ -8,7 +8,7 @@ struct WorkTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-        Text("내 작업").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
+        Text("내 작업").face(24, .bold).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 row("pdf", "PDF 분석") { nav.go(.pdfs) }

@@ -244,6 +244,14 @@ extension [String: Any] {
     /// 받아쓴 기록(보드)인가. 퀴즈·슬라이드·번역은 저마다의 목록에만 나온다.
     var isBoard: Bool { [.record, .file, .youtube].contains(kind) }
 
+    /// 받아쓰기나 만들기가 끝난 때. 이름이나 폴더만 고쳐도 바뀌는 updated 와 다르다. 적어 둔 것이 없으면 만든 때로 본다.
+    var ended: Double {
+        get { let t = raw.num("app_ended"); return t == 0 ? created : t }
+        set { raw["app_ended"] = newValue }
+    }
+    /// 볼 것이 들어 있는가
+    var made: Bool { !segments.isEmpty || !slides.isEmpty || quizzes.contains { !$0.items.isEmpty } }
+
     /// 기억해 둔 목소리로 이름이 저절로 붙은 사람들. 사용자가 이름을 고르면 빠진다.
     var guessed: [Int] {
         get { (raw["spk_guess"] as? [NSNumber] ?? []).map(\.intValue) }
@@ -289,7 +297,7 @@ extension [String: Any] {
 
     /// 다른 기기로 옮기는 파일의 모양. 이 기기에만 뜻이 있는 칸은 뺀다.
     var exported: [String: Any] {
-        let drop: Set<String> = ["id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "fix_undo", "spk_undo", "trashed", "file", "failure", "made_from"]
+        let drop: Set<String> = ["id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "fix_undo", "spk_undo", "trashed", "file", "failure", "made_from", "app_ended"]
         return json.filter { !drop.contains($0.key) && !$0.key.contains("voice") && !$0.key.hasPrefix("todo_") }
     }
 }

@@ -47,7 +47,7 @@ struct MoreTab: View {
             }
             .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 150)
         }
-        .topBar(.leading) { Text("더보기").face(24, .bold).padding(.horizontal, 16).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56) }
+        .topBar(.leading) { Text("더보기").face(24, .bold).padding(.horizontal, 16).frame(maxWidth: .infinity, alignment: .leading).containerCornerOffset(.leading, sizeToFit: true).frame(height: 56) }
         .scrollEdgeEffectStyle(.soft, for: .top)
         .background(Look.ground.ignoresSafeArea())
     }
@@ -156,7 +156,7 @@ struct Notices: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(t).face(15, .medium).frame(height: 22)
                     Text("‘\(r.title)’의 내용을 볼 수 있어요.").face(12).lineLimit(1).frame(height: 18).padding(.top, 1)
-                    Text(dayText(r.updated)).face(11, .regular, Look.faint).frame(height: 16).padding(.top, 8)
+                    Text(dayText(r.ended)).face(11, .regular, Look.faint).frame(height: 16).padding(.top, 8)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

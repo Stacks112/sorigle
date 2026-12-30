@@ -17,6 +17,7 @@ import UserNotifications
 
     init(library: Library, prefs: Prefs) {
         self.library = library; self.prefs = prefs
+        for r in library.alive where !r.segments.isEmpty && r.isBoard { r.failure = nil }
         // 받아쓰다가 앱이 꺼진 기록은 다시 할 수 있게 알린다
         for r in library.alive where r.segments.isEmpty && r.isBoard && r.failure == nil { r.failure = "받아쓰기가 끝나기 전에 앱이 꺼졌어요. 다시 받아쓰기를 눌러 주세요." }
     }
@@ -79,17 +80,19 @@ import UserNotifications
                     r.stage = "아는 목소리를 찾는 중"
                     for (who, name) in (try? await Hearing.names(url, segs, known)) ?? [:] where r.names[String(who)] == nil { r.names[String(who)] = name; r.guessed.append(who) }
                 }
-                library.save(r)
+                done(r); library.save(r)
                 tell(r.title, "받아쓰기가 끝났어요", r.id)
                 if AI.place != .none {
                     if prefs.autoTitle, r.raw["title_by"] == nil || r.raw.str("title_by") == "auto" { await name(r) }
                     if prefs.autoSummary { summarize(r, form: prefs.form(setup.form), refs: RefSheet.text(r)) }
                 }
             } catch is CancellationError {
-                r.failure = "받아쓰기를 멈췄어요. 녹음은 그대로 있어요."
+                r.failure = r.segments.isEmpty ? "받아쓰기를 멈췄어요. 녹음은 그대로 있어요." : nil
                 library.save(r, touch: false)
             } catch {
-                r.failure = (error as? Trouble)?.text ?? "받아쓰지 못했어요. 녹음은 그대로 있으니 다시 해 주세요."
+                // 다시 받아쓰다 안 되면 먼저 받아쓴 글이 그대로 있으므로, 기록에 표시를 남기지 않고 까닭만 알린다
+                let why = (error as? Trouble)?.text ?? "받아쓰지 못했어요. 녹음은 그대로 있으니 다시 해 주세요."
+                if r.segments.isEmpty { r.failure = why } else { trouble = why }
                 library.save(r, touch: false)
                 tell(r.title, "받아쓰지 못했어요", r.id)
             }
@@ -235,13 +238,16 @@ import UserNotifications
         if library.find(r.id) == nil { library.add(r) } else { library.save(r) }
         tasks[r.id] = Task {
             defer { r.progress = nil; tasks[r.id] = nil }
-            do { try await run() } catch is CancellationError { r.failure = "만들기를 멈췄어요." } catch { r.failure = (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요." }
+            do { try await run(); done(r) } catch is CancellationError { r.failure = "만들기를 멈췄어요." } catch { r.failure = (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요." }
             library.save(r)
         }
         return r
     }
 
     // MARK: 알림
+    /// 끝난 때를 적어 알림 목록 맨 위에 읽지 않은 것으로 올린다.
+    private func done(_ r: Record) { r.ended = Date().timeIntervalSince1970; prefs.read.removeAll { $0 == r.id } }
+
     private func tell(_ title: String, _ body: String, _ id: String = "") {
         guard prefs.notify, UIApplication.shared.applicationState != .active else { return }
         let c = UNMutableNotificationContent()
