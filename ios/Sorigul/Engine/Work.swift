@@ -36,6 +36,7 @@ import UserNotifications
     func mend() async -> Int {
         let list = cut; cut = []
         if inside { for r in list where library.audio(r) != nil { again.append(r.id); hear(r, Setup(lang: r.lang, folder: r.folder, people: prefs.showPeople, words: prefs.useWords)) } }
+        for r in library.all where r.isDoc && r.progress == nil { if let n = r.raw["reading"] as? Int { if n < 2 { reread(r) } else { r.raw["reading"] = nil; library.save(r, touch: false) } } }
         var n = 0
         for take in Take.left(but: Recorder.live) {
             var note = take.note
@@ -53,7 +54,8 @@ import UserNotifications
         let n = take.note, name = n.str("title").trimmingCharacters(in: .whitespaces)
         let setup = Setup(lang: n.str("lang").isEmpty ? prefs.lang : n.str("lang"), form: n.str("form"), folder: n.str("folder"), people: n["people"] as? Bool ?? true, words: n["words"] as? Bool ?? false)
         let r = try add(sound: url, title: name.isEmpty ? "녹음" : name, kind: .record, memo: n.str("memo"), marks: n["marks"] as? [Double] ?? [], setup: setup, move: true, quiet: quiet, made: late ? n["began"] as? Double : nil)
-        if !name.isEmpty, !name.hasSuffix(" 녹음") { r.raw["title_by"] = "user" }
+        // 시간표와 일정의 녹음은 받아쓴 뒤에 [수업 이름] 뒤로 이름을 지어 붙인다. 직접 바꾼 이름은 그대로 둔다
+        if !n.str("plan").isEmpty { r.raw["title_head"] = n.str("plan") } else if !name.isEmpty, !name.hasSuffix(" 녹음") { r.raw["title_by"] = "user" }
         if !n.list("refs").isEmpty { r.raw["refs"] = n.list("refs") }
         library.save(r, touch: false)
     }
@@ -148,24 +150,48 @@ import UserNotifications
         let t = RecordText(r)
         guard let s = try? await AI.shared.ask(Prompts.title(t, t.text), job: .name) else { return }
         let clean = s.split(separator: "\n").first.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”#*.")) } ?? ""
-        if !clean.isEmpty, clean.count <= 60 { r.title = clean; r.raw["title_by"] = "ai"; library.save(r) }
+        if !clean.isEmpty, clean.count <= 60 { let head = r.raw.str("title_head"); r.title = head.isEmpty ? clean : "[\(head)] \(clean)"; r.raw["title_by"] = "ai"; library.save(r) }
     }
 
     // MARK: 문서
     func add(pdf url: URL, folder: String = "") throws -> Record {
-        guard let doc = PDFDocument(url: url) else { throw Trouble("이 PDF 파일을 열지 못했어요. 암호가 걸려 있는지 확인해 주세요.") }
+        guard let data = try? Data(contentsOf: url), let doc = PDFDocument(data: data), !doc.isLocked else { throw Trouble("이 PDF 파일을 열지 못했어요. 암호가 걸려 있는지 확인해 주세요.") }
         let r = Record(title: url.deletingPathExtension().lastPathComponent, kind: .pdf)
         r.file = r.id + ".pdf"; r.filename = url.lastPathComponent; r.folder = folder
         try FileManager.default.copyItem(at: url, to: library.home.appending(path: r.file))
         r.raw["pages"] = doc.pageCount
-        r.segments = (0..<doc.pageCount).compactMap { i in
-            let t = doc.page(at: i)?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return t.isEmpty ? nil : Segment(text: t, page: i + 1)
-        }
-        if r.segments.isEmpty { r.failure = "이 PDF에서 글자를 찾지 못했어요. 그림으로만 된 문서일 수 있어요." }
-        library.add(r)
-        if !r.segments.isEmpty, free, prefs.autoSummary { summarize(r, form: nil, refs: RefSheet.text(r)) }
+        read(r, data, doc)
         return r
+    }
+    /// 문서의 글을 다시 읽는다.
+    func reread(_ r: Record) {
+        guard r.progress == nil, let data = try? Data(contentsOf: library.home.appending(path: r.file)), let doc = PDFDocument(data: data) else { return }
+        r.failure = nil; read(r, data, doc)
+    }
+    private func read(_ r: Record, _ data: Data, _ doc: PDFDocument) {
+        let pages = Paper.pages(doc), blank = Scan.blank(doc)
+        func fill(_ p: [String]) { r.segments = p.enumerated().compactMap { $1.isEmpty ? nil : Segment(text: $1, page: $0 + 1) } }
+        func next() { if free, prefs.autoSummary { summarize(r, form: nil, refs: RefSheet.text(r)) } }
+        fill(pages)
+        guard !blank.isEmpty else { if library.find(r.id) == nil { library.add(r) } else { library.save(r) }; next(); return }
+        // 글자가 그림으로 든 쪽은 기기 안에서 읽는다. 읽다가 앱이 꺼지면 다음에 켤 때 한 번 더 읽는다(mend)
+        r.raw["reading"] = (r.raw["reading"] as? Int ?? 0) + 1
+        _ = make(r, "글자를 읽는 중") {
+            defer { r.raw["reading"] = nil }
+            var all = pages
+            do { for (n, t) in try await Scan.read(data, blank, { r.progress = $0 }) where t.count > all[n].count { all[n] = t } }
+            catch { guard Task.isCancelled else { throw error }; if r.segments.isEmpty { throw Trouble("글자 읽기를 멈췄어요") }; return }
+            fill(all)
+            if r.segments.isEmpty { throw Trouble("이 PDF에서 글자를 찾지 못했어요.") }
+            next()
+        }
+    }
+    /// 만들기에 쓸 자료 가운데 아직 글자를 읽고 있는 PDF 를 기다린다.
+    private func settle(_ list: [Record]) async throws -> String {
+        while list.contains(where: { $0.kind == .pdf && $0.progress != nil }) { try await Task.sleep(for: .seconds(0.3)) }
+        let text = list.map(\.script).filter { !$0.isEmpty }.joined(separator: "\n\n")
+        if !list.isEmpty, text.isEmpty { throw Trouble("고른 자료에 글이 없어요") }
+        return text
     }
 
     // MARK: 요약
@@ -233,9 +259,10 @@ import UserNotifications
     }
     func quiz(_ r: Record, again id: String) {
         guard let q = r.quizzes.first(where: { $0.id == id }) else { return }
-        let source = r.from.compactMap(library.find).map(\.script).joined(separator: "\n\n")
+        let list = r.from.compactMap(library.find)
         r.failure = nil
         _ = make(r, "퀴즈 만드는 중...") { [weak self] in
+            let source = try await self?.settle(list) ?? ""
             if source.isEmpty { throw Trouble("퀴즈에 쓴 자료가 지워졌어요.") }
             let got = Prompts.readQuiz(try await AI.shared.ask(Prompts.quiz(try await Work.fit(source), count: AI.place == .device ? 10 : 20, short: q.short, level: q.level, lang: q.lang)))
             if got.isEmpty { throw Trouble("문제를 만들지 못했어요. 자료의 글이 너무 짧지 않은지 확인해 주세요.") }
@@ -247,8 +274,8 @@ import UserNotifications
         let first = topic.split(separator: "\n").first.map(String.init) ?? list.first?.title ?? "새 슬라이드"
         let r = Record(title: String(first.prefix(60)), kind: .slides)
         r.from = list.map(\.id)
-        let source = list.map(\.script).joined(separator: "\n\n")
         return make(r, "슬라이드를 만드는 중") { [weak self] in
+            let source = try await self?.settle(list) ?? ""
             r.slides = Prompts.readSlides(try await AI.shared.ask(Prompts.slides(topic, source.isEmpty ? "" : try await Work.fit(source), count: AI.place == .device ? 6 : 12, lang: lang), system: "당신은 발표 자료를 만드는 사람입니다. 요청한 형식만 씁니다.", web: web && AI.place == .google))
             if r.slides.isEmpty { throw Trouble("슬라이드를 만들지 못했어요. 주제를 조금 더 자세히 적고 다시 해 주세요.") }
             self?.tell(r.title, "슬라이드가 준비됐어요", r.id)
@@ -257,38 +284,78 @@ import UserNotifications
     /// inside 면 기기 안의 애플 번역으로, 아니면 AI로 옮긴다.
     func translate(_ url: URL, from: String, to lang: String, inside: Bool) throws -> Record {
         guard (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 <= 20_000_000 else { throw Trouble("20MB 이하인 파일만 번역할 수 있어요") }
-        let text = try Reader.text(url), subs = url.pathExtension.lowercased() == "srt"
-        guard text.count <= 300_000 else { throw Trouble("30만 자까지만 번역할 수 있어요") }
-        // 자막은 사이의 빈 줄이 있어야 자막 파일로 다시 쓸 수 있다
-        let lines = text.components(separatedBy: .newlines).map { $0.contains("\t") ? $0 : $0.trimmingCharacters(in: .whitespaces) }.filter { subs || !$0.isEmpty }
-        // 표의 줄은 칸마다 따로 옮긴다. 숫자와 기호뿐인 칸은 그대로 둔다
-        let table = lines.map { $0.components(separatedBy: "\t") }, all = table.flatMap { $0 }, words = all.indices.filter { all[$0].contains(where: \.isLetter) }, rows = words.map { all[$0] }
-        guard !rows.isEmpty else { throw Trouble("이 파일에서 글자를 찾지 못했어요.") }
+        let subs = url.pathExtension.lowercased() == "srt"
+        func cut(_ text: String) throws -> (table: [[String]], all: [String], words: [Int]) {
+            guard text.count <= 300_000 else { throw Trouble("30만 자까지만 번역할 수 있어요") }
+            // 자막은 사이의 빈 줄이 있어야 자막 파일로 다시 쓸 수 있다
+            let lines = text.components(separatedBy: .newlines).map { $0.contains("\t") ? $0 : $0.trimmingCharacters(in: .whitespaces) }.filter { subs || !$0.isEmpty }
+            // 표의 줄은 칸마다 따로 옮긴다. 숫자와 기호뿐인 칸은 그대로 둔다
+            let table = lines.map { $0.components(separatedBy: "\t") }, all = table.flatMap { $0 }, words = all.indices.filter { all[$0].contains(where: \.isLetter) }
+            guard !words.isEmpty else { throw Trouble("이 파일에서 글자를 찾지 못했어요.") }
+            return (table, all, words)
+        }
         let r = Record(title: url.deletingPathExtension().lastPathComponent, kind: .trans)
         r.filename = url.lastPathComponent; r.lang = lang
-        return make(r, "번역하는 중") { [weak self] in
-            var out = rows, i = 0
-            if inside { out = try await OnDevice.translate(rows, from: from, to: lang) { r.progress = $0 }; i = rows.count }
-            while i < rows.count {
-                var j = i, size = 0
-                while j < rows.count, size < 1500 { size += rows[j].count; j += 1 }
-                // 답에서 빠진 줄은 그 줄만 한 번 더 시킨다
-                var left = Array(i..<j)
-                for go in 0..<2 where !left.isEmpty {
-                    let got = Prompts.readRows(try await AI.shared.ask(Prompts.trans(left.map { rows[$0] }, from: from, to: lang), system: "당신은 번역가입니다. 요청한 형식만 씁니다."), left.count)
-                    if got.isEmpty, go == 0 { throw Trouble("번역하지 못했어요. 잠시 뒤에 다시 해 주세요.") }
-                    for (k, v) in got { out[left[k]] = v }
-                    left = left.enumerated().filter { got[$0.offset] == nil }.map(\.element)
-                }
-                i = j
-                r.progress = Double(i) / Double(rows.count)
+        // 워드·파워포인트·엑셀·한글은 글자 자리만 바꾼 같은 모양의 파일을 만들고, 화면에는 그 파일의 글을 보여 준다
+        let kind = url.pathExtension.lowercased()
+        if let form = (try? Data(contentsOf: url)).flatMap({ Reform($0, kind) }) {
+            guard form.rows.reduce(0, { $0 + $1.count }) <= 300_000 else { throw Trouble("30만 자까지만 번역할 수 있어요") }
+            return make(r, "번역하는 중") { [weak self] in
+                guard let self else { return }
+                let out = try await turn(form.rows, from, lang, inside, r)
+                r.file = r.id + "." + kind
+                let to = library.home.appending(path: r.file)
+                try form.write(Dictionary(zip(form.rows, out)) { a, _ in a }).write(to: to, options: .atomic)
+                r.segments = [Segment(text: try Reader.text(to), page: 1)]
+                tell(r.title, "번역이 끝났어요", r.id)
             }
+        }
+        // PDF 는 쪽을 그대로 깔고 문단 자리에 옮긴 글을 놓는다
+        if kind == "pdf", let data = try? Data(contentsOf: url) {
+            guard PDFDocument(data: data)?.isLocked == false else { throw Trouble("이 PDF 파일을 열지 못했어요. 암호가 걸려 있는지 확인해 주세요.") }
+            return make(r, "글자를 읽는 중") { [weak self] in
+                guard let form = try await Repaint.open(data, step: { r.progress = $0 }) else { throw Trouble("이 파일에서 글자를 찾지 못했어요.") }
+                guard form.rows.reduce(0, { $0 + $1.count }) <= 300_000 else { throw Trouble("30만 자까지만 번역할 수 있어요") }
+                guard let self else { return }
+                r.stage = "번역하는 중"; r.progress = 0
+                let got = Dictionary(zip(form.rows, try await turn(form.rows, from, lang, inside, r))) { a, _ in a }
+                r.stage = "문서를 만드는 중"; r.progress = 0
+                let name = r.id + ".pdf"
+                do { try await form.write(got, to: library.home.appending(path: name)) { r.progress = $0 }; r.file = name } catch { try Task.checkCancellation() }   // 못 만들면 글만 보여 준다
+                r.segments = [Segment(text: form.text(got), page: 1)]
+                tell(r.title, "번역이 끝났어요", r.id)
+            }
+        }
+        let (table, all, words) = try cut(Reader.text(url))
+        return make(r, "번역하는 중") { [weak self] in
+            guard let self else { return }
+            let out = try await turn(words.map { all[$0] }, from, lang, inside, r)
             var whole = all, at = 0
             for (k, v) in zip(words, out) { whole[k] = v.components(separatedBy: .newlines).joined(separator: " ") }
             let done = table.map { row in defer { at += row.count }; return whole[at..<at + row.count].joined(separator: "\t") }
             r.segments = [Segment(text: done.joined(separator: "\n"), page: 1)]
-            self?.tell(r.title, "번역이 끝났어요", r.id)
+            tell(r.title, "번역이 끝났어요", r.id)
         }
+    }
+    /// 줄마다 옮긴다. inside: 이 기기의 번역으로
+    private func turn(_ rows: [String], _ from: String, _ lang: String, _ inside: Bool, _ r: Record) async throws -> [String] {
+        if inside { return try await OnDevice.translate(rows, from: from, to: lang) { r.progress = $0 } }
+        var out = rows, i = 0
+        while i < rows.count {
+            var j = i, size = 0
+            while j < rows.count, size < 1500 { size += rows[j].count; j += 1 }
+            // 답에서 빠진 줄은 그 줄만 한 번 더 시킨다
+            var left = Array(i..<j)
+            for go in 0..<2 where !left.isEmpty {
+                let got = Prompts.readRows(try await AI.shared.ask(Prompts.trans(left.map { rows[$0] }, from: from, to: lang), system: "당신은 번역가입니다. 요청한 형식만 씁니다."), left.count)
+                if got.isEmpty, go == 0 { throw Trouble("번역하지 못했어요. 잠시 뒤에 다시 해 주세요.") }
+                for (k, v) in got { out[left[k]] = v }
+                left = left.enumerated().filter { got[$0.offset] == nil }.map(\.element)
+            }
+            i = j
+            r.progress = Double(i) / Double(rows.count)
+        }
+        return out
     }
 
     private func make(_ r: Record, _ stage: String, _ run: @escaping @MainActor () async throws -> Void) -> Record {

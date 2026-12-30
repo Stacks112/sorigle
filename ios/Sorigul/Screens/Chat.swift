@@ -713,7 +713,7 @@ struct Room: View {
     }
 
     private func swap(_ b: Brain) { guard b.id != brain.id else { return }; task?.cancel(); brain = b; now = Chat(model: b.id); prefs.model = b.id }
-    private func attach(_ u: URL) { do { refs = (u.lastPathComponent, String(try Reader.text(u).prefix(60000))) } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") } }
+    private func attach(_ u: URL) { stage.read(u) { refs = (u.lastPathComponent, String($0.prefix(60000))) } }
 
     private func send() {
         let q = text.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,4 +1,5 @@
 import PDFKit
+import QuickLook
 import SwiftUI
 import Translation
 
@@ -266,7 +267,7 @@ struct NewTrans: View {
             Header("문서 번역")
             ScrollView { VStack(spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Notes(lines: ["30만 자, 20MB 까지 번역해요. (pdf, docx, pptx, xlsx, hwpx, csv, srt, txt)", "글이 길수록 시간이 더 걸려요.", "그림이나 표 안의 글자는 읽지 못할 수 있어요."], fill: Look.well, gap: 2, round: 16, near: true)
+                    Notes(lines: ["30만 자, 20MB 까지 번역해요. (pdf, docx, pptx, xlsx, hwpx, csv, srt, txt)", "글이 길수록 시간이 더 걸려요.", "문서의 모양은 그대로 두고 글만 바꿔요.", "문서에 넣은 그림 속의 글자는 옮기지 않아요."], fill: Look.well, gap: 2, round: 16, near: true)
                     if let file {
                         HStack(spacing: 12) { ToolMark(tool: file.pathExtension.lowercased() == "pdf" ? "pdf" : "file", size: 22); Text(file.lastPathComponent).face(15).lineLimit(1); Spacer(); IconButton("xmark", "빼기", size: 13, color: Look.sub) { self.file = nil } }.padding(.leading, 16).frame(height: 56).hairline(.rect(cornerRadius: 16)).padding(.top, 10)
                     } else { PillButton(title: "파일 추가", height: 44) { FilePicker.shared.open(Reader.types) { file = $0 } }.padding(.top, 10) }
@@ -343,7 +344,7 @@ private struct TransIntro: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("AI 문서 번역").face(20, .semibold).frame(height: 28)
-            Text("파일만 올리면 돼요.\n글을 한 번에 번역해 드려요.").face(16).lineSpacing(4.9).frame(minHeight: 48).padding(.top, 8)
+            Text("파일만 올리면 돼요.\n문서의 모양은 그대로 두고 글만 바꿔 드려요.").face(16).lineSpacing(4.9).frame(minHeight: 48).padding(.top, 8)
             Drawing(kind: .papers).frame(maxWidth: .infinity).padding(.vertical, 24)
             PillButton(title: "AI 문서 번역하기") { stage.close() }
         }
@@ -353,6 +354,7 @@ private struct TransIntro: View {
 
 struct TransView: View {
     let record: Record
+    @State private var plain = false
     @Environment(Stage.self) private var stage
     @Environment(Nav.self) private var nav
     var body: some View {
@@ -363,9 +365,28 @@ struct TransView: View {
                 IconButton("more", "더보기") { stage.sheet { ItemMenu(record: record) { nav.back() } } }
             }
             if text.isEmpty { Group { if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "번역한 글이 없어요") } }.frame(maxHeight: .infinity) }
-            else { ScrollView { LazyVStack(alignment: .leading, spacing: 12) { ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { line($0.element, wide: wide[$0.offset]) } }.padding(16).padding(.bottom, 40).frame(maxWidth: .infinity, alignment: .leading) } }
+            else if let made, !plain { tabs; MadeDoc(url: made).id(record.updated) }
+            else { if made != nil { tabs }; ScrollView { LazyVStack(alignment: .leading, spacing: 12) { ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { line($0.element, wide: wide[$0.offset]) } }.padding(16).padding(.bottom, 40).frame(maxWidth: .infinity, alignment: .leading) } }
         }
         .background(Look.page.ignoresSafeArea())
+    }
+    /// 원본의 모양을 살려 만든 파일. 한글 문서는 이 기기에서 그려 볼 수 없어 글만 보여 준다
+    private var made: URL? {
+        guard let u = library.attached(record), FileManager.default.fileExists(atPath: u.path), u.pathExtension == "pdf" || QLPreviewController.canPreview(u as NSURL) else { return nil }
+        return u
+    }
+    private var tabs: some View {
+        HStack(spacing: 6) {
+            ForEach([false, true], id: \.self) { p in
+                Button { plain = p } label: {
+                    Text(p ? "글" : "문서").face(15, plain == p ? .semibold : .regular, plain == p ? Look.ink : Look.faint).padding(.horizontal, 6).frame(height: 48)
+                        .overlay(alignment: .bottom) { if plain == p { Rectangle().fill(Look.tick).frame(height: 2) } }.contentShape(.rect)
+                }
+                .buttonStyle(.plain).accessibilityAddTraits(plain == p ? .isSelected : [])
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16).background(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
     }
     /// 줄마다 그 줄이 든 표의 칸 수. 표가 아닌 줄은 1
     private static func widths(_ text: String) -> [Int] {
@@ -385,11 +406,42 @@ struct TransView: View {
                 .padding(.bottom, 12).overlay(alignment: .bottom) { Rectangle().fill(Look.line).frame(height: 1) }
         } else { Text(cells.filter { !$0.isEmpty }.joined(separator: " · ")).face(15).lineSpacing(5).textSelection(.enabled) }
     }
-    /// 자막은 자막 파일로, 표는 쉼표로 나눈 표로, 나머지는 워드 문서로 내보낸다.
+    @Environment(Library.self) private var library
+    /// 원본의 모양을 살려 만든 파일이 있으면 그것을, 자막은 자막 파일로, 표는 쉼표로 나눈 표로, 나머지는 워드 문서로 내보낸다.
     private func share(_ text: String) {
-        let from = (record.filename as NSString).pathExtension.lowercased(), type = from == "srt" ? "srt" : ["csv", "xlsx"].contains(from) ? "csv" : "docx"
+        let from = (record.filename as NSString).pathExtension.lowercased()
+        if let made = library.attached(record), FileManager.default.fileExists(atPath: made.path) {
+            let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + "." + made.pathExtension)
+            do { try? FileManager.default.removeItem(at: u); try FileManager.default.copyItem(at: made, to: u); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
+            return
+        }
+        let type = from == "srt" ? "srt" : ["csv", "xlsx"].contains(from) ? "csv" : "docx"
         let u = URL.temporaryDirectory.appending(path: Library.safe(record.title) + "." + type)
         do { try (type == "srt" ? Data((text + "\n").utf8) : type == "csv" ? Reader.csv(text) : Docx.write([(record.title, .title), (text, .plain)])).write(to: u, options: .atomic); FilePicker.share([u]) } catch { stage.say("파일을 만들지 못했어요") }
+    }
+}
+
+/// 만든 문서를 쪽 모양 그대로 보여 준다.
+private struct MadeDoc: View {
+    let url: URL
+    @State private var pdf: PDFDocument?
+    var body: some View {
+        Group {
+            if url.pathExtension != "pdf" { Glance(url: url) } else if let pdf { Pages(document: pdf, moved: { _ in }, tapped: { _ in }) } else { Color.clear }
+        }
+        .ignoresSafeArea(edges: .bottom).task { if url.pathExtension == "pdf" { pdf = PDFDocument(url: url) } }
+    }
+}
+private struct Glance: UIViewControllerRepresentable {
+    let url: URL
+    func makeCoordinator() -> One { One(url) }
+    func makeUIViewController(context: Context) -> QLPreviewController { let v = QLPreviewController(); v.dataSource = context.coordinator; return v }
+    func updateUIViewController(_ v: QLPreviewController, context: Context) {}
+    final class One: NSObject, QLPreviewControllerDataSource {
+        let url: URL
+        init(_ u: URL) { url = u }
+        func numberOfPreviewItems(in c: QLPreviewController) -> Int { 1 }
+        func previewController(_ c: QLPreviewController, previewItemAt i: Int) -> any QLPreviewItem { url as NSURL }
     }
 }
 

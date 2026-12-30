@@ -10,6 +10,7 @@ struct RecordScreen: View {
     @Environment(Work.self) private var work
     @State private var rec = Recorder()
     @State private var title = ""
+    @State private var first = ""   // 처음에 저절로 붙은 이름. 그대로면 받아쓴 뒤에 이름을 지어도 된다
     @State private var memo = ""
     @State private var setup = Work.Setup()
     @State private var refs = RefBox()
@@ -44,7 +45,7 @@ struct RecordScreen: View {
         .background(Look.page.ignoresSafeArea())
         .task {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
-            title = name.map { $0 + " " + f.string(from: .now) } ?? f.string(from: .now) + " 녹음"
+            title = name.map { $0 + " " + f.string(from: .now) } ?? f.string(from: .now) + " 녹음"; first = title
             setup = .init(lang: prefs.lang, people: prefs.showPeople, words: prefs.useWords); setup.folder = folder ?? ""
             do { try await rec.start(); UIApplication.shared.isIdleTimerDisabled = true } catch {
                 stage.close { stage.dialog { AskBox(title: "녹음을 시작하지 못했어요", message: (error as? Trouble)?.text ?? "잠시 뒤에 다시 해 주세요.", no: "닫기", yes: "설정 열기") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
@@ -79,7 +80,7 @@ struct RecordScreen: View {
 
     /// 앱이 꺼져도 남길 것: 제목, 메모, 북마크, 자료, 받아쓰기 설정
     private var slip: [String: Any] {
-        ["title": title, "memo": memo, "marks": rec.marks, "refs": refs.list, "began": began, "folder": setup.folder, "lang": setup.lang, "form": setup.form, "people": setup.people, "words": setup.words]
+        ["title": title, "plan": title == first ? name ?? "" : "", "memo": memo, "marks": rec.marks, "refs": refs.list, "began": began, "folder": setup.folder, "lang": setup.lang, "form": setup.form, "people": setup.people, "words": setup.words]
     }
 
     private func finish() {

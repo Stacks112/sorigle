@@ -259,7 +259,7 @@ struct AutoName: View {
     var body: some View {
         @Bindable var prefs = prefs
         Settings(title: "보드 이름 자동 생성") {
-            Notes(lines: ["받아쓰기가 끝나면 내용에 맞는 이름을 지어 줘요.", "직접 지은 이름은 바꾸지 않아요.", "켜기 전에 만든 보드에는 쓰이지 않아요.", "AI 키를 넣었거나 이 기기의 AI를 쓸 수 있을 때 돼요."]).padding(.bottom, -12)
+            Notes(lines: ["받아쓰기가 끝나면 내용에 맞는 이름을 지어 줘요.", "시간표와 일정에서 시작한 녹음은 [수업 이름] 뒤에 붙여 줘요.", "직접 지은 이름은 바꾸지 않아요.", "켜기 전에 만든 보드에는 쓰이지 않아요.", "AI 키를 넣었거나 이 기기의 AI를 쓸 수 있을 때 돼요."]).padding(.bottom, -12)
             Group20 { CardSwitch(icon: "naming", title: "보드 이름 자동 생성", last: false, on: $prefs.autoTitle); CardSwitch(icon: "sparkles", title: "받아쓴 뒤 자동으로 요약", on: $prefs.autoSummary) }
         }
     }

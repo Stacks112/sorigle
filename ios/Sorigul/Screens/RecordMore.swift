@@ -176,11 +176,12 @@ enum Docx {
         ])
     }
     private static let table: [UInt32] = (0..<256).map { i in (0..<8).reduce(UInt32(i)) { c, _ in c & 1 == 1 ? 0xEDB88320 ^ (c >> 1) : c >> 1 } }
+    static func crc(_ d: Data) -> Int { Int(~d.reduce(UInt32.max) { table[Int(($0 ^ UInt32($1)) & 255)] ^ ($0 >> 8) }) }
     static func zip(_ files: [(String, String)]) -> Data {
         var out = Data(), index = Data()
         func n(_ v: Int, _ size: Int) -> Data { Data((0..<size).map { UInt8(truncatingIfNeeded: v >> ($0 * 8)) }) }
         for (name, text) in files {
-            let d = Data(text.utf8), crc = Int(~d.reduce(UInt32.max) { table[Int(($0 ^ UInt32($1)) & 255)] ^ ($0 >> 8) }), at = out.count
+            let d = Data(text.utf8), crc = Docx.crc(d), at = out.count
             let info = n(20, 2) + n(0x800, 2) + n(0, 2) + n(0, 2) + n(0x21, 2) + n(crc, 4) + n(d.count, 4) + n(d.count, 4) + n(name.utf8.count, 2) + n(0, 2)
             out += n(0x04034b50, 4) + info + Data(name.utf8) + d
             index += n(0x02014b50, 4) + n(20, 2) + info + n(0, 2) + n(0, 2) + n(0, 2) + n(0, 4) + n(at, 4) + Data(name.utf8)
@@ -642,7 +643,7 @@ struct RefSheet: View {
         .padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 24).onAppear { refs = record?.raw.list("refs") ?? box?.list ?? [] }
     }
     private func add(_ u: URL) {
-        do { refs.append(["name": u.lastPathComponent, "text": String(try Reader.text(u).prefix(50000))]); keep() } catch { stage.say((error as? Trouble)?.text ?? "이 파일을 열지 못했어요") }
+        stage.read(u) { refs.append(["name": u.lastPathComponent, "text": String($0.prefix(50000))]); keep() }
     }
     private func keep() { box?.list = refs; if let record { record.raw["refs"] = refs; library.save(record) } }
 }

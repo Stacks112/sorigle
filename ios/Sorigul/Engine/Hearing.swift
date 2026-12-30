@@ -10,6 +10,7 @@ struct Trouble: LocalizedError {
 /// 받아쓴 낱말 하나와 그 시각
 struct Word: Equatable, Sendable {
     var start, end: Double, text: String
+    var sure = 1.0   // 받아쓰기가 얼마나 확신했는지. 두 언어로 받아쓸 때만 잰다
     var ends: Bool { text.trimmingCharacters(in: .whitespaces).last.map { ".?!。？！".contains($0) } ?? false }
 }
 
@@ -18,6 +19,7 @@ enum Hearing {
     typealias Step = @Sendable (_ done: Double, _ note: String) async -> Void
 
     static func canHear(_ lang: String) async -> Bool {
+        if lang == "auto" { let ko = await canHear("ko"), en = await canHear("en"); return ko && en }
         let l = Lang.locale(lang)
         if SpeechTranscriber.isAvailable, await SpeechTranscriber.supportedLocale(equivalentTo: l) != nil { return true }
         return await DictationTranscriber.supportedLocale(equivalentTo: l) != nil
@@ -72,7 +74,8 @@ enum Hearing {
     }
     private static func spans(_ segs: [Segment], _ who: Set<Int>) -> [(Double, Double)] { segs.filter { $0.spk.map(who.contains) ?? false }.map { ($0.start, $0.end) } }
 
-    static func hear(_ sound: URL, lang: String, words: [String], step: @escaping Step) async throws -> [Word] {
+    static func hear(_ sound: URL, lang: String, words: [String], sure: Bool = false, step: @escaping Step) async throws -> [Word] {
+        if lang == "auto" { return try await Mix.hear(sound, words: words, step: step) }
         let file: AVAudioFile
         do { file = try AVAudioFile(forReading: sound) } catch { throw Trouble("이 파일의 소리를 읽지 못했어요. 다른 형식(m4a, mp3, wav)으로 다시 해 주세요.") }
         let total = Double(file.length) / file.fileFormat.sampleRate
@@ -80,11 +83,11 @@ enum Hearing {
 
         let want = Lang.locale(lang)
         if SpeechTranscriber.isAvailable, let l = await SpeechTranscriber.supportedLocale(equivalentTo: want) {
-            let m = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            let m = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [], attributeOptions: sure ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
             return try await run(m, m.results, { $0.text }, { $0.range }, file, total, words, step)
         }
         if let l = await DictationTranscriber.supportedLocale(equivalentTo: want) {
-            let m = DictationTranscriber(locale: l, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [], attributeOptions: [.audioTimeRange])
+            let m = DictationTranscriber(locale: l, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [], attributeOptions: sure ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
             return try await run(m, m.results, { $0.text }, { $0.range }, file, total, words, step)
         }
         throw Trouble("이 기기에서는 \(Lang.name(lang)) 받아쓰기를 할 수 없어요. 다른 언어를 골라 주세요.")
@@ -130,7 +133,7 @@ enum Hearing {
         var out: [Word] = []
         for piece in text.runs {
             let word = String(text[piece.range].characters)
-            if let at = piece.audioTimeRange { out.append(Word(start: at.start.seconds, end: at.end.seconds, text: word)) }
+            if let at = piece.audioTimeRange { out.append(Word(start: at.start.seconds, end: at.end.seconds, text: word, sure: piece.transcriptionConfidence ?? 1)) }
             else if out.isEmpty { out.append(Word(start: range.start.seconds, end: range.start.seconds, text: word)) }
             else { out[out.count - 1].text += word }
         }

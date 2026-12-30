@@ -97,7 +97,8 @@ enum Key {
 }
 
 enum Lang {
-    static let hear: [(String, String)] = [("ko", "한국어"), ("en", "영어"), ("ja", "일본어"), ("zh", "중국어(간체)"), ("yue", "중국어(광둥어)"), ("es", "스페인어"), ("fr", "프랑스어"), ("de", "독일어"), ("it", "이탈리아어"), ("pt", "포르투갈어"), ("ru", "러시아어"), ("vi", "베트남어"), ("th", "태국어"), ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어")]
+    /// auto 는 설치판에서 "여러 언어"를 뜻하는 부호다. 기록을 옮겨도 그대로 읽힌다
+    static let hear: [(String, String)] = [("ko", "한국어"), ("en", "영어"), ("auto", "한국어 + 영어"), ("ja", "일본어"), ("zh", "중국어(간체)"), ("yue", "중국어(광둥어)"), ("es", "스페인어"), ("fr", "프랑스어"), ("de", "독일어"), ("it", "이탈리아어"), ("pt", "포르투갈어"), ("ru", "러시아어"), ("vi", "베트남어"), ("th", "태국어"), ("id", "인도네시아어"), ("ar", "아랍어"), ("hi", "힌디어")]
     static let trans: [(String, String)] = [("ko", "한국어"), ("en", "영어"), ("zh", "중국어(간체)"), ("ja", "일본어"), ("es", "스페인어"), ("de", "독일어"), ("fr", "프랑스어"), ("it", "이탈리아어"), ("ru", "러시아어"), ("vi", "베트남어"), ("nl", "네덜란드어"), ("hi", "힌디어(인도)"), ("th", "태국어"), ("id", "인도네시아어"), ("sv", "스웨덴어")]
     static func name(_ code: String) -> String { (hear + trans).first { $0.0 == code }?.1 ?? code }
     private static let tags = ["ko": "ko-KR", "en": "en-US", "ja": "ja-JP", "zh": "zh-CN", "yue": "yue-CN", "es": "es-ES", "fr": "fr-FR", "de": "de-DE", "it": "it-IT", "pt": "pt-BR", "ru": "ru-RU", "vi": "vi-VN", "th": "th-TH", "id": "id-ID", "ar": "ar-SA", "hi": "hi-IN"]

@@ -219,7 +219,7 @@ actor AI {
             if !out.isEmpty, !Lang.solid(lang), let f = part.first, f.text.first?.isWhitespace != true { part[0].text = " " + f.text }
             out += part; from = cut
         }
-        return lang == "ko" ? KeenEar.calm(out) : out
+        return ["ko", "auto"].contains(lang) ? KeenEar.calm(out) : out
     }
     /// at 앞뒤 8초 안에서 말이 가장 오래 쉬는 곳
     static func seam(_ w: [Word], _ at: Double) -> Double {
@@ -262,7 +262,7 @@ actor AI {
 
         var state = file.str("state")
         for _ in 0..<60 where state == "PROCESSING" { try await Task.sleep(for: .seconds(1)); state = try await call("GET", "/v1beta/" + name).1.str("state") }
-        var setup: [String: Any] = ["mode": ["type": "verbatim", "timestamp_granularities": ["word"]], "language_codes": [Lang.google(lang)]]
+        var setup: [String: Any] = ["mode": ["type": "verbatim", "timestamp_granularities": ["word"]], "language_codes": (lang == "auto" ? ["ko", "en"] : [lang]).map(Lang.google)]
         if !words.isEmpty { setup["custom_vocabulary"] = Array(words.prefix(1000)) }
         let ask: [String: Any] = ["model": AI.hearModel, "input": [["type": "audio", "uri": file.str("uri"), "mime_type": "audio/m4a"]], "generation_config": ["transcription_config": setup], "store": false]
         var (code, d) = try await call("POST", "/v1beta/interactions", ask)

@@ -244,6 +244,8 @@ extension [String: Any] {
     }
 
     var isDoc: Bool { kind == .pdf }
+    /// 화면에서 이 기록의 글을 부르는 말
+    var said: String { isDoc ? "문서의 글" : "받아쓴 글" }
     /// 받아쓴 기록(보드)인가. 퀴즈·슬라이드·번역은 저마다의 목록에만 나온다.
     var isBoard: Bool { [.record, .file, .youtube].contains(kind) }
 

@@ -12,6 +12,17 @@ enum Reader {
         }
     }
 
+    /// 스캔한 PDF 면 그림에서 글자를 읽고(쪽마다 1초 안팎, 처음에는 준비가 더 걸림), 나머지는 text 와 같다.
+    static func scanned(_ u: URL) -> Bool { u.pathExtension.lowercased() == "pdf" && PDFDocument(url: u).map { !$0.isLocked && !Scan.blank($0).isEmpty } == true }
+    static func read(_ u: URL, _ step: @escaping @MainActor (Double) -> Void = { _ in }) async throws -> String {
+        guard scanned(u), let data = try? Data(contentsOf: u), data.count <= 30_000_000, let doc = PDFDocument(data: data) else { return try text(u) }
+        var pages = Paper.pages(doc)
+        for (n, t) in try await Scan.read(data, Scan.blank(doc), step) where t.count > pages[n].count { pages[n] = t }
+        let t = pages.filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !t.isEmpty else { throw Trouble("이 파일에서 글자를 찾지 못했어요") }
+        return t
+    }
+
     static func text(_ u: URL) throws -> String {
         let size = (try? u.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0, kind = u.pathExtension.lowercased()
         guard size <= 30_000_000 else { throw Trouble("30MB 이하인 파일만 넣을 수 있어요") }
@@ -231,7 +242,7 @@ private final class Walk: NSObject, XMLParserDelegate {
 
 /// zip 파일에서 하나씩 꺼내 읽는다. 저장(0)과 deflate(8)만 있으면 된다.
 struct Zip {
-    private struct Item { let way: Int, small: Int, full: Int, at: Int }
+    private struct Item { let way: Int, crc: Int, small: Int, full: Int, at: Int }
     private let d: Data
     private var items: [String: Item] = [:]
     private(set) var names: [String] = []
@@ -242,9 +253,9 @@ struct Zip {
         guard d.count > 22, let tail = d.range(of: Data([0x50, 0x4B, 5, 6]), options: .backwards, in: d.startIndex + max(0, d.count - 65_557)..<d.endIndex)?.lowerBound,
               let count = n(tail - d.startIndex + 10, 2), var at = n(tail - d.startIndex + 16, 4) else { return nil }
         for _ in 0..<count {
-            guard n(at, 4) == 0x02014B50, let flag = n(at + 8, 2), let way = n(at + 10, 2), let small = n(at + 20, 4), let full = n(at + 24, 4), let a = n(at + 28, 2), let b = n(at + 30, 2), let c = n(at + 32, 2), let from = n(at + 42, 4),
+            guard n(at, 4) == 0x02014B50, let flag = n(at + 8, 2), let way = n(at + 10, 2), let crc = n(at + 16, 4), let small = n(at + 20, 4), let full = n(at + 24, 4), let a = n(at + 28, 2), let b = n(at + 30, 2), let c = n(at + 32, 2), let from = n(at + 42, 4),
                   let name = part(at + 46, a) else { return nil }
-            if flag & 1 == 0 { let s = String(decoding: name, as: UTF8.self); items[s] = Item(way: way, small: small, full: full, at: from); names.append(s) }
+            if flag & 1 == 0 { let s = String(decoding: name, as: UTF8.self); items[s] = Item(way: way, crc: crc, small: small, full: full, at: from); names.append(s) }
             at += 46 + a + b + c
         }
         if names.isEmpty { return nil }
@@ -259,6 +270,29 @@ struct Zip {
             compression_decode_buffer(o.bindMemory(to: UInt8.self).baseAddress!, i.full, r.bindMemory(to: UInt8.self).baseAddress!, raw.count, nil, COMPRESSION_ZLIB)
         } }
         return got == i.full ? out : nil
+    }
+    /// 몇 개만 새것으로 바꾼 묶음. 나머지는 눌러 놓은 그대로 옮긴다.
+    func write(_ new: [String: Data]) -> Data {
+        var out = Data(), index = Data(), count = 0
+        func b(_ v: Int, _ size: Int) -> Data { Data((0..<size).map { UInt8(truncatingIfNeeded: v >> ($0 * 8)) }) }
+        for name in names {
+            guard let i = items[name] else { continue }
+            var way = i.way, crc = i.crc, full = i.full, body = Data()
+            if let d = new[name] { full = d.count; crc = Docx.crc(d); (way, body) = Self.press(d) }
+            else if i.small > 0 { guard let a = n(i.at + 26, 2), let c = n(i.at + 28, 2), let raw = part(i.at + 30 + a + c, i.small) else { continue }; body = raw }
+            let at = out.count, info = b(20, 2) + b(0x800, 2) + b(way, 2) + b(0, 2) + b(0x21, 2) + b(crc, 4) + b(body.count, 4) + b(full, 4) + b(name.utf8.count, 2) + b(0, 2)
+            out += b(0x04034b50, 4) + info + Data(name.utf8) + body
+            index += b(0x02014b50, 4) + b(20, 2) + info + b(0, 2) + b(0, 2) + b(0, 2) + b(0, 4) + b(at, 4) + Data(name.utf8); count += 1
+        }
+        let at = out.count
+        return out + index + b(0x06054b50, 4) + b(0, 4) + b(count, 2) + b(count, 2) + b(index.count, 4) + b(at, 4) + b(0, 2)
+    }
+    private static func press(_ d: Data) -> (Int, Data) {
+        var out = Data(count: d.count + 64)
+        let room = out.count, got = out.withUnsafeMutableBytes { o in d.withUnsafeBytes { r in
+            compression_encode_buffer(o.bindMemory(to: UInt8.self).baseAddress!, room, r.bindMemory(to: UInt8.self).baseAddress!, d.count, nil, COMPRESSION_ZLIB)
+        } }
+        return got > 0 && got < d.count ? (8, out.prefix(got)) : (0, d)
     }
     private func part(_ at: Int, _ size: Int) -> Data? { at >= 0 && size > 0 && at + size <= d.count ? Data(d[(d.startIndex + at)..<(d.startIndex + at + size)]) : nil }
     private func n(_ at: Int, _ size: Int) -> Int? {

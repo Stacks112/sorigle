@@ -78,6 +78,16 @@ enum Maker: String, CaseIterable, Identifiable {
     }
 }
 
+extension Stage {
+    /// 고른 파일의 글을 넘긴다. 스캔한 PDF 는 기기 안에서 글자를 읽느라 걸려서 그렇게 알린다.
+    func read(_ u: URL, _ got: @escaping (String) -> Void) {
+        func fail(_ e: any Error) { say((e as? Trouble)?.text ?? "이 파일을 열지 못했어요") }
+        guard Reader.scanned(u) else { do { got(try Reader.text(u)) } catch { fail(error) }; return }
+        say("스캔한 문서라 글자를 읽고 있어요")
+        Task { do { got(try await Reader.read(u)) } catch { fail(error) } }
+    }
+}
+
 private struct FileTip: View {
     let go: () -> Void
     @Environment(Stage.self) private var stage

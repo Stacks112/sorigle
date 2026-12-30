@@ -206,7 +206,7 @@ private struct SummaryPane: View {
 
     private func again(_ form: Form?) {
         guard AI.place != .none else { nav.go(.ai); return }
-        guard !record.segments.isEmpty else { stage.say("받아쓴 글이 있어야 요약할 수 있어요"); return }
+        guard !record.segments.isEmpty else { stage.say("\(record.said)이 있어야 요약할 수 있어요"); return }
         if record.docs["summary"] == nil { askSummary(stage, prefs) { work.summarize(record, form: form) }; return }
         stage.dialog { AskBox(title: "다시 요약할까요?", message: "지금 요약은 새 요약으로 바뀌어요.", yes: "요약하기") { askSummary(stage, prefs) { work.summarize(record, form: form) } } }
     }
@@ -215,9 +215,10 @@ private struct SummaryPane: View {
         VStack(spacing: 0) {
             if record.progress != nil { Progress(record: record) }
             else if let f = record.failure { Failed(record: record, text: f) }
+            else if record.isDoc, record.segments.isEmpty { Failed(record: record, text: "문서의 글이 없어요") }
             else if AI.place == .none {
-                Empty(icon: "sparkles", title: "요약에는 AI가 필요해요", detail: "구글의 무료 키를 넣으면 받아쓴 글을 요약해요.\n요약할 때 받아쓴 글이 구글로 나가요.", button: "AI 키 넣기") { nav.go(.ai) }
-            } else { Empty(icon: "sparkles", title: "아직 요약이 없어요", detail: "받아쓴 글을 한눈에 보기 좋게 정리해요", button: "요약하기") { again(nil) } }
+                Empty(icon: "sparkles", title: "요약에는 AI가 필요해요", detail: "구글의 무료 키를 넣으면 \(record.said)을 요약해요.\n요약할 때 \(record.said)이 구글로 나가요.", button: "AI 키 넣기") { nav.go(.ai) }
+            } else { Empty(icon: "sparkles", title: "아직 요약이 없어요", detail: "\(record.said)을 한눈에 보기 좋게 정리해요", button: "요약하기") { again(nil) } }
         }
         .frame(maxWidth: .infinity).padding(.top, 80)
     }
@@ -269,11 +270,13 @@ struct Failed: View {
     let record: Record
     let text: String
     @Environment(Stage.self) private var stage
+    @Environment(Work.self) private var work
     var body: some View {
         VStack(spacing: 14) {
             Pic("exclamationmark.circle").font(.system(size: 30)).foregroundStyle(Look.red)
             Text(text).face(15).multilineTextAlignment(.center).lineSpacing(4).padding(.horizontal, 24)
             if record.isBoard { PillButton(title: "다시 받아쓰기", tone: .main, height: 44, wide: false) { stage.sheet { AgainSheet(record: record) } } }
+            else if record.isDoc, !record.file.isEmpty, record.segments.isEmpty { PillButton(title: "다시 읽기", tone: .main, height: 44, wide: false) { work.reread(record) } }
         }
         .frame(maxWidth: .infinity)
     }
@@ -388,7 +391,7 @@ private struct ScriptPane: View {
             if record.kind == .youtube { VideoView(video: video, link: record.link).frame(maxWidth: .infinity).frame(height: videoHeight).background(.black) }
             if record.segments.isEmpty {
                 Group {
-                    if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "받아쓴 글이 없어요") }
+                    if record.progress != nil { Progress(record: record) } else { Failed(record: record, text: record.failure ?? "\(record.said)이 없어요") }
                 }
                 .frame(maxHeight: .infinity)
             } else {
