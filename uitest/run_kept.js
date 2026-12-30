@@ -76,7 +76,7 @@ function mic(w) {
 
   // ================================================================ 클라우드 AI: 나가는 것에 참고 자료도
   P.w.sorigul.openSettings();
-  check("cloud: the settings say that reference files go too", /받아쓴 글이 구글 서버로 나가요\. 기록에 넣어 둔 참고 자료가 있으면 자료의 글도 함께 나가요\./.test(P.d.querySelector(".cloud-care").textContent), P.d.querySelector(".cloud-care").textContent.slice(0, 200));
+  check("cloud: the settings say that reference files go too", /클라우드 AI를 고른 때에만 나가요\. 기록에 넣어 둔 참고 자료가 있으면 자료의 글도 함께 나가요\./.test(P.d.querySelector(".cloud-care").textContent), P.d.querySelector(".cloud-care").textContent.slice(0, 200));
   P.close(); body = GOOD;
   const [one, two] = [await S.make("자료 있는 회의", GOOD), await S.make("자료 없는 회의", GOOD)];
   await S.post("/api/record/refs/add?id=" + one, { name: "안건.txt", text: "화분 받침 색 고르기" });

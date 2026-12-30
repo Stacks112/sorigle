@@ -106,13 +106,16 @@ async function open(name, ollama, keep) {
   check("list: shown with a key, not chosen", await until(() => t.tags().includes("cloud"), 6000) && $("ai-model").value === "gemma3:4b" && !vis("cloud-remind"), t.tags());
   check("privacy line changes with a key", /할 일을 만들 때와 클라우드 AI를 골라 쓸 때에는 받아쓴 글이 구글 서버로/.test(privacy()), privacy());
   // 할 일만은 키가 있으면 클라우드 AI가 만든다. 설정에서 끌 수 있다
-  t.openSettings && t.openSettings();
   check("settings: tasks switch is on with a key", $("set-cloud-tasks").checked && !$("set-cloud-tasks").disabled);
   $("set-cloud-tasks").click();
   check("settings: tasks switch can be turned off", await until(async () => (await t.server("/api/settings")).cloud.tasks_on === false, 3000));
   check("privacy line without the tasks switch", await until(() => /클라우드 AI로 받아쓰거나 글을 만들 때에만 구글 서버로/.test(privacy()), 4000), privacy());
   $("set-cloud-tasks").click();
   check("settings: tasks switch back on", await until(async () => (await t.server("/api/settings")).cloud.tasks_on === true, 3000));
+  $("tab-tasks").click();
+  check("tasks tab: says the cloud AI makes the to-dos", await until(() => vis("cloud-remind") && /^할 일은 클라우드 AI가 만들어요\. 이 기록의 받아쓴 글이 구글 서버로 나가요\.$/.test($("cloud-remind").textContent), 4000), $("cloud-remind").textContent);
+  $("tab-summary").click();
+  check("summary tab: no reminder with the device AI", await until(() => !vis("cloud-remind"), 4000));
   await t.knobs();
   $("btn-make").click();
   check("device AI writes the summary", await until(async () => !!((await t.server("/api/record?id=" + RID)).docs.summary), 15000) && (await t.writes()).length === 0);

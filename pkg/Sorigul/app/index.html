@@ -2968,6 +2968,8 @@
   // 클라우드 AI(구글 Gemini): 키를 넣어 둔 때에만 고를 수 있고, '기본으로 쓰기'를 켜지 않았으면 문서를 만들 때 직접 고른 때에만 쓴다
   function cloudKey() { return !!(ai && ai.cloud && ai.cloud.has_key); }
   function cloudOn() { return cloudKey() && !!ai.cloud.default_on; }
+  // 키를 넣어 둔 사람: 할 일만은 기기 안의 AI를 골라 두어도 클라우드 AI가 만든다 (설정의 '할 일은 클라우드 AI로 만들기'). 할 일 탭에서 알린다
+  function tasksByCloud() { return cloudKey() && !!ai.cloud.tasks_on && docTab === "tasks" && !isDocRec() && $("ai-model").value !== "cloud"; }
   function aiReady() { return !!(ai && ai.known && (ai.running || cloudOn())); }
   function docsReady() { return aiReady() || !!(ai && ai.known && cloudKey()); }      // 요약·회의록·할 일은 기기 안의 AI가 없어도 클라우드를 골라 만들 수 있다
 
@@ -7175,7 +7177,7 @@
   function renderHint() {
     if (!ai) return;
     var tag = chosenModel(), c = null, parts = [], state = false;      // state: 접어 둘 설명이 아니라 알려야 할 말(밖으로 나간다, 느리다, 내려받는다)이 있나
-    $("cloud-remind").firstChild.textContent = "이 기록의 " + sentWords() + " 구글 서버로 나가요.";
+    $("cloud-remind").firstChild.textContent = (tasksByCloud() ? "할 일은 클라우드 AI가 만들어요. " : "") + "이 기록의 " + sentWords() + " 구글 서버로 나가요.";
     if (pickNeeded()) { say("ai-hint", "이 기기 안의 AI는 아직 준비되지 않았어요(홈 화면에서 준비할 수 있어요). 클라우드 AI로 만들려면 위에서 골라 주세요.", true); return; }
     (ai.choices || []).forEach(function (x) { if (x.tag === tag) c = x; });
     if (c && c.note) parts.push(c.note + ".");
@@ -7245,7 +7247,7 @@
     }
     $("btn-remake").classList.toggle("hidden", !showing.ready || ownMake || !docText(docTab));
     // 클라우드 AI를 고른 동안에는 설정을 접어 두어도, 어느 탭에서도 밖으로 나간다고 늘 알린다
-    $("cloud-remind").classList.toggle("hidden", !showing.ready || $("ai-model").value !== "cloud");
+    $("cloud-remind").classList.toggle("hidden", !showing.ready || !($("ai-model").value === "cloud" || tasksByCloud()));
     var optsOn = showing.ready || docTab === "summary";
     $("btn-doc-opts").classList.toggle("hidden", !optsOn); if (!optsOn) setDocOpts(false);
     if (here) {
