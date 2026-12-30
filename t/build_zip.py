@@ -72,6 +72,8 @@ def main(argv):
         names = z.namelist()
         # 영문만 있는 이름은 표시가 필요 없고, 한글 이름에는 꼭 있어야 한다
         flags_ok = all(i.flag_bits & UTF8_FLAG for i in z.infolist() if not i.filename.isascii())
+        # 윈도우에서 여는 안내문과 실행 파일은 줄 끝이 CRLF 여야 한다 (LF 만 있으면 옛 메모장에서 한 줄로 붙고, bat 는 잘못 읽힌다)
+        loose = [n for n in names if n.endswith((".bat", "읽어주세요.txt")) and b"\n" in z.read(n).replace(b"\r\n", b"")]
     print("zip:", out)
     print("files:", len(names))
     for n in names:
@@ -80,7 +82,8 @@ def main(argv):
     print("sha256:", hashlib.sha256(data).hexdigest())
     print("utf-8 name flag on non-ASCII names:", "ok" if flags_ok else "MISSING")
     print("testzip:", "OK" if bad is None else "BAD " + bad)
-    return 0 if bad is None and flags_ok else 1
+    print("windows line ends:", "ok" if not loose else "LF ONLY in " + ", ".join(loose))
+    return 0 if bad is None and flags_ok and not loose else 1
 
 
 if __name__ == "__main__":
