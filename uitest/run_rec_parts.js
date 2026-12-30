@@ -1,5 +1,5 @@
 // 녹음하는 동안 맡아 두기의 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1): 10초마다, 잠깐 멈추거나 창이 가려질 때 조각을 차례대로 보내는지, 어디까지 저장했는지 보이는지,
-// 저장하지 못하면 알리고 되면 거두는지, 다 끝나거나 그만두면 치우는지, 창이 닫힌 뒤 홈에서 돌려주는지(받아쓰기·파일로 저장·지우기), 마이크가 뽑히면 거기까지로 마치는지.
+// 저장하지 못하면 알리고 되면 거두는지, 다 끝나거나 그만두면 치우는지, 창이 닫힌 뒤 홈과 내 기록의 ‘받아쓰지 못한 것’에서 돌려주는지(받아쓰기·파일로 저장·지우기), 마이크가 뽑히면 거기까지로 마치는지.
 // 마이크와 MediaRecorder, 시계(건너뛰기)는 흉내 낸 것이다. 소리는 지어낸 바이트이고, 시험에 쓰는 이름과 글도 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_rec_parts.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-rec-parts)
 const fs = require("fs");
@@ -193,5 +193,25 @@ const GOOD = wav(8), LONG = wav(60);
   P.w.sorigul.home(); await until(() => asked === 1, 2000); P.w.fetch = fast; await S.post("/api/rec/drop?id=" + five); P.w.sorigul.home();
   check("removed in another window: the next list is without it", await until(() => !P.vis("left-rec"), 3000));
   free(); await sleep(100); check("and an older answer that comes late does not bring it back", !P.vis("left-rec")); P.close();
+
+  // ================================================================ 내 기록의 ‘받아쓰지 못한 것’에서도 같은 줄
+  for (const r of (await S.get("/api/unfinished")).recs) await S.post("/api/unfinished/drop?id=" + r.id);      // 위에서 받아쓰지 못한 것은 치워 둔다
+  const six = await cut("여름 화분", "", "여섯;"), seven = await cut("겨울 화분", "물은 조금", "일곱;"); [six, seven].forEach(age); P = await open();
+  const side = () => Array.from(P.d.querySelectorAll("#fixed-filters .pick")), item = () => side().find(b => b.querySelector(".nm").textContent === "받아쓰지 못한 것"), count = () => item() ? item().querySelector(".n").textContent : "";
+  const rowsOf = id => Array.from(P.$(id).querySelectorAll(".js-left-list .unf-row")).map(r => r.textContent), inBox = () => Array.from(P.$("unf-box").querySelectorAll(".unf-row b")).map(b => b.textContent).join();
+  P.$("nav-records").click();
+  check("records: the filter is there with nothing but left-over recordings, and counts them", await until(() => count() === "2", 4000) && (await S.get("/api/unfinished")).jobs.length === 0 && (await S.get("/api/unfinished")).recs.length === 0, count());
+  item().click(); check("records: the same rows as on the home card, with the same three buttons", P.vis("unf-box") && !P.vis("rec-table") && P.text("list-title") === "받아쓰지 못한 것" && inBox() === "겨울 화분,여름 화분" && rowsOf("unf-box").join("|") === rowsOf("left-rec").join("|") && P.buttons("unf-box").join() === "받아쓰기,파일로 저장,지우기,받아쓰기,파일로 저장,지우기", [inBox(), P.buttons("unf-box")]);
+  P.press("unf-box", "js-left-save"); check("records, 파일로 저장: the sound as a file, and it stays", await until(() => P.st.saved.length === 1, 3000) && P.st.saved[0].name === "겨울 화분.webm" && Buffer.from(await P.st.saved[0].blob.arrayBuffer()).toString() === "일곱;" && count() === "2" && P.vis("unf-box"), P.st.saved.map(y => y.name));
+  const real_ = P.w.fetch; P.w.fetch = (u, p) => /^\/api\/rec\/drop/.test(u) ? Promise.resolve(no(500, { error: "x" })) : real_(u, p); P.press("unf-box", "js-left-drop");
+  check("records, 지우기 that fails: said there, nothing is gone", await until(() => P.vis(P.$("unf-box").querySelector(".js-left-error")), 3000) && P.$("unf-box").querySelector(".js-left-error").textContent === "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요." && count() === "2" && dirs().includes(seven), P.$("unf-box").textContent); P.w.fetch = real_;
+  P.st.confirms.length = 0; P.st.yes = false; P.press("unf-box", "js-left-drop"); await until(() => P.st.confirms.length === 1, 2000); check("records, 지우기: asks first, no means no", /^녹음을 지울까요\? ‘겨울 화분’의 소리를 지워요\./.test(P.st.confirms[0]) && count() === "2" && dirs().includes(seven), P.st.confirms);
+  P.play = LONG; P.st.starts.length = 0; P.press("unf-box", "js-left-go"); await until(() => P.st.starts.length === 1, 3000);
+  check("records, 받아쓰기: starts with its own sound and notes", P.body.toString() === "일곱;" && P.st.starts[0].get("name") === "겨울 화분.webm" && P.st.starts[0].get("memo") === "물은 조금" && P.st.starts[0].get("live") === "1", P.st.starts[0].toString());
+  check("records, 받아쓰기: put away once it has started, becomes a record", await until(() => !dirs().includes(seven), 3000) && await until(() => P.vis("view-rec"), 20000) && P.$("rec-title").value === "겨울 화분");
+  P.w.sorigul.records(); check("records: one is left, still under the filter", await until(() => count() === "1" && P.vis("unf-box") && inBox() === "여름 화분", 3000), [count(), inBox()]);
+  P.st.yes = true; P.press("unf-box", "js-left-drop"); check("records, 지우기: gone after a yes, the filter with it, the whole list is back", await until(() => !item() && !P.vis("unf-box") && P.vis("rec-table") && P.text("list-title") === "전체 기록", 3000) && dirs().length === 0 && P.text("toast").includes("녹음을 지웠어요."), [count(), dirs()]);
+  const eight = await cut("봄비 소리", "", "여덟;"); P.w.sorigul.records(); await sleep(300); check("records: one that may still be recorded in another window is not counted", !item(), count());
+  age(eight); P.w.sorigul.records(); check("records: comes by itself once it is quiet", await until(() => count() === "1", 3000), count()); P.close();
   S.end();
 })().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); process.exit(1); });

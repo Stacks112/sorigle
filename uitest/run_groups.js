@@ -63,7 +63,14 @@ const A = "20261226-100000-aaaaaa", B = "20261225-110000-bbbbbb", C = "20261224-
   two_({ jobs: [JOB], docs: [], recs: [REC] }); await sleep(80); check("in order: the newer one too", vis("unfinished") && vis("kept-rec") && $("unfinished-list").children.length === 1);
   one = await ask(); $("kept-rec").querySelector(".js-kept-drop").click(); await until(() => !vis("kept-rec"), 3000); one({ jobs: [JOB], docs: [], recs: [REC] }); await sleep(80);
   check("녹음 버리기: a list asked for before it does not bring the recording back, the rest of it is used", !vis("kept-rec") && vis("unfinished"));
-  one = await ask(); one({ jobs: [], docs: [], recs: [] }); await sleep(80); check("the next list is shown as always", !vis("unfinished") && !vis("kept-rec")); w.fetch = quick;
+  one = await ask(); one({ jobs: [], docs: [], recs: [] }); await sleep(80); check("the next list is shown as always", !vis("unfinished") && !vis("kept-rec"));
+  // 끝내지 못한 녹음(/api/rec/left)도 함께: 셋을 모두 세고, 홈의 카드와 같은 차례로 보인다
+  const LEFT = { id: "abcdefghij00", title: "덜 끝난 녹음", memo: "", started: now, sec: 65, marks: [], attend: "", people: "", event: "", busy: false }, mixed = w.fetch; let takes = [LEFT];
+  w.fetch = (u, p) => u === "/api/rec/left" ? Promise.resolve(tell({ recs: takes })) : u === "/api/unfinished" ? Promise.resolve(tell({ jobs: [JOB], docs: [], recs: [REC] })) : mixed(u, p);
+  w.sorigul.records(); check("all three kinds are counted together", await until(() => item("받아쓰지 못한 것") && count("받아쓰지 못한 것") === "3", 3000), names());
+  item("받아쓰지 못한 것").click(); const rowNames = Array.from(box().querySelectorAll(".unf-row b")).map(b => b.textContent).join();
+  check("and shown in the order of the home cards", rowNames === "덜 끝난 녹음,늦은 줄.wav,버릴 녹음.webm" && btns() === "받아쓰기,파일로 저장,지우기,이어서 받아쓰기,그만두기,다시 받아쓰기,녹음 파일 저장,녹음 버리기", [rowNames, btns()]);
+  takes = []; w.sorigul.records(); check("a left-over that is gone elsewhere: counted out while the list is open", await until(() => count("받아쓰지 못한 것") === "2", 3000) && vis("unf-box") && !box().querySelector(".js-left-list .unf-row")); w.fetch = quick;
 
   // ================================================================ 4. 문서 올리기: 두 칸
   const src = fs.readFileSync(__dirname + "/../pkg/Sorigul/app/index.html", "utf-8"), sheet = src.slice(src.indexOf("<style>"), src.indexOf("</style>"));
