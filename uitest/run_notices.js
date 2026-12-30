@@ -8,7 +8,7 @@ const { sleep, until, ROOT } = require("./kit.js");
 let pass = 0, fail = 0;
 const check = (name, ok, extra) => { if (ok) pass++; else fail++; console.log((ok ? "PASS " : "FAIL ") + name + (ok || extra === undefined ? "" : " -> " + JSON.stringify(extra).slice(0, 400))); };
 const { Storage } = require(path.join(ROOT, "web/test/fake-idb.js"));
-const read = f => fs.readFileSync(path.join(ROOT, "web", f), "utf8"), PULL = 'return import(PYODIDE_URL + "pyodide.mjs");';
+const read = f => fs.readFileSync(path.join(ROOT, "web", f), "utf8"), PULL = 'return import(PYODIDE_URL + "pyodide.mjs" + (again ? "?again=" + again : ""));';
 const OLD = "/sorigul/기록", bytes = t => new TextEncoder().encode(t), errors = [];
 
 // 파이썬 파일 자리의 흉내: 이름 → { ino, t, data }
@@ -36,7 +36,7 @@ async function open(idb, ls) {
   Object.keys(ls).forEach(k => w.localStorage.setItem(k, ls[k]));
   Object.assign(w, { TextEncoder, TextDecoder, Response, indexedDB: idb.factory({}), pyodideModule: { loadPyodide: async () => fakePython() }, fetch: async () => new Response(""),
     alert: () => errors.push("alert"), confirm: () => errors.push("confirm") });
-  w.eval(read("lib.js")); w.eval(read("backend.js").replace(PULL, "return window.pyodideModule;"));
+  w.eval(read("lib.js")); const back = read("backend.js"); if (back.split(PULL).length !== 2) throw new Error("the place where Pyodide is loaded has moved"); w.eval(back.replace(PULL, "return window.pyodideModule;"));
   await w.SORIGUL_WEB.ready; await sleep(60);
   const box = k => w.document.getElementById("web-notice-" + k);
   return { w, box, text: k => box(k) ? box(k).querySelector("p").textContent : "", shut: k => box(k).querySelector("button").click(),

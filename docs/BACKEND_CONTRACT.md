@@ -1515,6 +1515,10 @@ spaces. Words that would read as a mark (`[12:40]`, `[p.3]`, `이름: `) at the 
 The user's own free Google Gemini key. The on-device AI stays the default. A job uses the cloud only when the request says
 `model=cloud` (or `"model": "cloud"` in the ask bodies), or when `cloud_default` is on and the request names no model.
 Speech-to-text uses it only for `quality=cloud` (see the end of this section); `cloud_default` has no say in that.
+One exception (2026-12-30): while a key is saved and `cloud_tasks` is not `false`, a device job whose kinds include `tasks`
+(recordings only, script up to `CLOUD_DIRECT_MAX`) first asks the cloud for the tasks document in one request, saves it at once
+(`docs.tasks.model` = `cloud:<id>`, `tasks` enters `done_kinds` first) and lets the device write the other kinds with those rows.
+Any cloud failure or an answer without rows falls back to the device silently. A tasks-only job that the cloud finished never starts the device AI and skips `auto_title`.
 
 ### POST /api/cloud/key   (JSON body `{"key": "..."}`, `""` removes it)
 `{"ok": true, "cloud": <cloud>}`; 400 `"키의 모양이 올바르지 않아요. …"`. Removing the key also clears `cloud_default`, the fixed model and the
@@ -1525,8 +1529,8 @@ Lists the models with the stored key; no text is sent. `{"ok": true, "model": "<
 In the web version `backend.js` routes it to `sorigul_web.cloud_test()` because it has to wait for the network.
 
 ### `cloud` (in GET/POST /api/settings and in the `ai` status of /api/state?ai=1)
-`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "models": [ids, ranked by `cloud_rank`; the order of trying is `cloud_order` of it]}`.
-POST /api/settings takes `cloud_default` (bool; true without a key -> 400) and `cloud_model` (`"auto"` or an id).
+`{"has_key": bool, "model": "auto"|"gemini-…", "default_on": bool, "tasks_on": bool (key saved and `cloud_tasks` not false), "models": [ids, ranked by `cloud_rank`; the order of trying is `cloud_order` of it]}`.
+POST /api/settings takes `cloud_default` and `cloud_tasks` (bool; true without a key -> 400; removing the key forgets both) and `cloud_model` (`"auto"` or an id).
 
 ### Changes in the `ai` status and the `ai_job`
 - `ai.choices` has one more entry while a key is stored: `{"tag": "cloud", "name": "클라우드 AI (구글 Gemini)", "cloud": true, "ready": true, …}`.
