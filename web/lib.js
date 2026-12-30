@@ -1237,6 +1237,25 @@
       return typeof x.mark.failed === "string" || (!!state && x.id !== mine);
     }).sort(function (a, b) { return (Number(b.mark.t) || 0) - (Number(a.mark.t) || 0); });
   }
+
+  // 녹음하는 동안 맡아 두는 소리 (/api/rec/*): 번호의 모양, 적어 둘 것, 화면에 줄 것. 설치판의 take_dir·note_take·takes_view 와 같은 규칙입니다.
+  var TAKE_BUSY = 30, TAKE_TEXTS = { title: 200, memo: 5000, attend: 2000, people: 500, event: 64, source: 10, mime: 100 };
+  function takeOk(id) { return /^[a-z0-9]{10,40}$/.test(String(id || "")); }
+  function takeSeq(s) { return /^[1-9][0-9]{0,5}$/.test(String(s || "")) ? Number(s) : 0; }
+  function takeNum(v, top) { v = v === "" || v == null ? 0 : Number(v); return v >= 0 && v <= top ? v : 0; }
+  // q: 물음의 칸 하나를 주는 함수, was: 지금까지 적어 둔 것(없으면 처음), now: 초
+  function takeNote(id, q, was, now) {
+    var marks = String(q("marks") || "").split(",").filter(function (x) { return x.trim(); }).map(Number), out = { id: id };
+    Object.keys(TAKE_TEXTS).forEach(function (k) { out[k] = (k === "memo" ? String(q(k) || "") : String(q(k) || "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")).slice(0, TAKE_TEXTS[k]); });
+    out.marks = marks.length <= 500 && marks.every(function (t) { return t >= 0 && t <= 360000; }) ? marks : [];
+    out.sec = takeNum(q("sec"), 1e7); out.started = takeNum(q("started"), 1e11) || (was && was.started) || now; out.updated = now;
+    out.parts = was ? was.parts : 0; out.bytes = was ? was.bytes : 0;
+    return out;
+  }
+  function takesView(notes, now) {
+    return notes.filter(function (x) { return x && x.parts > 0; }).map(function (x) { return Object.assign({}, x, { busy: Math.abs(now - x.updated) < TAKE_BUSY }); })
+      .sort(function (a, b) { return b.started - a.started; });
+  }
   /**
    * 녹음 소리(id 는 기록의 id)를 지워도 되는지. files: 이름 → { gone } (이 탭이 저장소와 맞춘 것), now: 지금(ms).
    * 그 기록의 자리표시 파일이 남아 있으면 둔다. 지웠다는 표시가 있으면 지운다. 아무 표시도 없으면 다른 탭이 막 만드는 기록일 수 있으므로
@@ -1657,6 +1676,7 @@
     SLOT_LOCK: SLOT_LOCK, lockHeld: lockHeld, slotOf: slotOf, slotOver: slotOver, isRecordFile: isRecordFile, sameMark: sameMark, fileStep: fileStep, filePlan: filePlan, filesDirty: filesDirty,
     legacyStep: legacyStep, soundOver: soundOver, unitOf: unitOf, dirtyUnits: dirtyUnits, quickHash: quickHash, oldMark: oldMark, roomFor: roomFor, SOUND_SPARE: SOUND_SPARE,
     saveWhy: saveWhy, troubleText: troubleText, OLD_PAGE: OLD_PAGE, liveOf: liveOf, keptList: keptList,
+    takeOk: takeOk, takeSeq: takeSeq, takeNote: takeNote, takesView: takesView,
     WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };
 });

@@ -2153,6 +2153,75 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     };
     for (const k of Object.keys(run_old)) { try { await run_old[k](); } catch (e) { ok(false, "old build (" + k + "): " + (e && e.stack || e)); } }
 
+    // 녹음하는 동안 맡아 두기 (/api/rec/*): 답이 왔으면 저장소에 있다. 탭이 죽고 새로 열어도, 파이썬이 다시 시작해도 그대로다. 설치판과 같은 답
+    try {
+      const br = browser(), ONE = "mabc1230one", TWO = "mabc1230two", PARTS = [tone(3), tone(5, 1), tone(7, 90000), tone(11, 333)];
+      const raw = async (b) => Buffer.from(await b.arrayBuffer()), whole = async (list) => Buffer.concat(await Promise.all(list.map(raw)));
+      const part = async (t, id, seq, body, q) => { const r = await t.fetch("/api/rec/part?" + new URLSearchParams(Object.assign({ id, seq }, q)), { method: "POST", body }); return [r.status, await r.json()]; };
+      const left = async (t) => { const r = await t.send("GET", "/api/rec/left"); return r.json.recs; }, drop = (t, id, more = "") => t.send("POST", "/api/rec/drop?id=" + encodeURIComponent(id) + more);
+      const sound = async (t, id) => { const r = await t.fetch("/api/rec/sound?id=" + encodeURIComponent(id)); return r.status === 200 ? raw(await r.blob()) : r.status; };
+      const shelf = (n) => { const db = br.idb.dbs.get("sorigul-web-takes"); return db ? [...db.stores.get(n).data.keys()].sort() : []; };
+      let a = await open(br), size = 0;
+      ok((await left(a)).length === 0 && await sound(a, ONE) === 404, "parts: nothing at first");
+      for (let i = 0; i < PARTS.length; i++) {
+        size += PARTS[i].size;
+        const r = await part(a, ONE, i + 1, PARTS[i], { title: "봄 화분" });
+        ok(J(r) === J([200, { ok: true, parts: i + 1, bytes: size }]) && shelf("part").length === i + 1 && shelf("note").join() === ONE, "parts: part " + (i + 1) + " is in the storage when the answer comes: " + J(r));
+      }
+      ok(br.idb.writes.filter((x) => x[1] === "part").length === PARTS.length && !br.disk.names().some((n) => /part|take/.test(n)), "parts: each one is written once, on its own");
+      a.kill();                                  // 탭이 그 자리에서 죽었다
+      let b = await open(br, { session: new Map() });
+      let x = (await left(b))[0];
+      ok(x && x.id === ONE && x.parts === 4 && x.bytes === size && x.title === "봄 화분" && x.busy === true, "parts: still there after the tab died and everything started again: " + J(x));
+      ok((await sound(b, ONE)).equals(await whole(PARTS)), "parts: and in order they are the recording, byte for byte");
+      b.skew = 31000; ok((await left(b))[0].busy === false, "parts: left over once it has been quiet for half a minute"); b.skew = 0;
+
+      // 또 보낸 것, 건너뛴 것, 이상한 번호
+      ok(J(await part(b, ONE, 4, PARTS[3], { title: "봄 화분" })) === J([200, { ok: true, parts: 4, bytes: size }]) && J(await part(b, ONE, 2, tone(99))) === J([200, { ok: true, parts: 4, bytes: size }]) && (await sound(b, ONE)).equals(await whole(PARTS)), "parts: sent twice, stored once");
+      let gap = [await part(b, ONE, 6, PARTS[0]), await part(b, TWO, 2, PARTS[0]), await part(b, ONE, 5)];
+      ok(gap.every((r) => r[0] === 409 && r[1].error) && gap.map((r) => r[1].parts).join() === "4,0,4" && shelf("note").join() === ONE, "parts: a gap or an empty one is sent back with what is there: " + J(gap));
+      for (const id of ["", "short", "../../기록", "a".repeat(41), "MABC1230ONE", "mabc1230one\n", "mabc1230one:1"]) ok((await part(b, id, 1, PARTS[0]))[0] === 400 && await sound(b, id) === 404 && (await drop(b, id)).code === 400, "parts: refused id " + J(id));
+      for (const seq of ["", "0", "-1", "1.5", "x", "+1", "1e3"]) ok((await part(b, TWO, seq, PARTS[0]))[0] === 400, "parts: refused number " + J(seq));
+      ok((await b.send("GET", "/api/rec/part")).code === 404 && shelf("note").join() === ONE, "parts: nothing came of those");
+
+      // 설치판의 파이썬과 같은 답: 같은 것을 보내고 견준다
+      const q = { title: "화분\t고르기", memo: "첫 줄\n둘째 줄", marks: "1.5,62", started: "1798600000.5", sec: "760", source: "both", mime: "audio/webm;codecs=opus", attend: "p1,p2", people: "정노을, 최바람", event: "ev1" };
+      const steps = [[TWO, 1, PARTS[0], q], [TWO, 2, PARTS[1], Object.assign({}, q, { sec: "770" })], [TWO, 2, undefined, Object.assign({}, q, { sec: "775", title: "가".repeat(300) })], [TWO, 1, PARTS[0], { title: "늦게 온 것" }], [TWO, 4, PARTS[0], q], [TWO, 3, PARTS[3], { marks: "x", sec: "nan", started: "1798600000.5" }]];
+      const same = [];
+      for (const [id, seq, body, more] of steps) {
+        const url = "/api/rec/part?" + new URLSearchParams(Object.assign({ id, seq }, more)), py_ = req("POST", url, body ? new Uint8Array(await raw(body)) : undefined);
+        const w = await part(b, id, seq, body, more), l = (await left(b)).find((y) => y.id === id), p = req("GET", "/api/rec/left").json.recs.find((y) => y.id === id);
+        const bare = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => k !== "updated"));
+        same.push(w[0] === py_.code && isDeepStrictEqual(w[1], py_.json) && isDeepStrictEqual(bare(l), bare(p)) && Math.abs(l.updated - p.updated) < 20 ? "" : J([w, py_.code, py_.json, l, p]));
+      }
+      ok(same.every((y) => y === ""), "parts: the same answers as the installed build: " + same.filter(Boolean).join("\n"));
+      ok(isDeepStrictEqual((await drop(b, TWO)).json.recs.map((y) => y.id), [ONE]) && isDeepStrictEqual(req("POST", "/api/rec/drop?id=" + TWO).json, { ok: true, recs: [] }) && shelf("part").every((k) => k.startsWith(ONE)), "parts: dropping one leaves the other");
+
+      // 자리가 모자랄 때: 까닭을 알리고, 있던 것은 그대로. 자리가 나면 같은 조각부터
+      br.idb.refuse = (store) => store === "part"; let r1 = await part(b, ONE, 5, PARTS[0], { title: "x" }); br.idb.refuse = null;
+      br.idb.full = (tx) => tx.db.name === "sorigul-web-takes"; let r2 = await part(b, ONE, 5, PARTS[0], { title: "x" }); br.idb.full = null;
+      ok([r1, r2].every((r) => r[0] === 507 && r[1].full === true && /저장 공간/.test(r[1].error)) && (await left(b))[0].title === "봄 화분" && (await left(b))[0].parts === 4, "parts: no room, refused at once or at the end: " + J([r1, r2]));
+      ok((await part(b, ONE, 5, PARTS[0]))[1].parts === 5 && (await sound(b, ONE)).equals(await whole([...PARTS, PARTS[0]])), "parts: goes on when there is room");
+      // 적는 도중에 탭이 죽으면 그 조각만 없다
+      const c = await open(br, { session: new Map() }); c.fetch("/api/rec/part?id=" + ONE + "&seq=6", { method: "POST", body: PARTS[2] }).catch(() => {}); await sleep(0); c.kill(); await calm();
+      const n = (await left(b))[0].parts, now = await sound(b, ONE);
+      ok(now.equals(await whole([...PARTS, PARTS[0]].concat(n === 6 ? [PARTS[2]] : []))) && [5, 6].includes(n), "parts: a tab that dies while writing leaves whole parts only: " + n);
+
+      // 받아쓰기로 넘긴 것: 넘겨받은 칸에 소리가 들어간 뒤에 치운다. 그 뒤에 탭이 죽으면 '받아쓰지 못한 녹음'으로 나온다
+      const go = (t, body) => t.fetch("/api/start?name=" + enc("봄 화분.webm") + "&lang=de&quality=fast&vocab=0&auto=none&live=1", { method: "POST", body }), stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__")).length;
+      b.mute = true; ok((await go(b, new Blob([now]))).status === 200, "parts: handed over"); const gone = await drop(b, ONE, "&used=1");
+      ok(gone.code === 200 && gone.json.recs.length === 0 && shelf("part").length === 0 && shelf("note").length === 0 && stash() === 1, "parts: removed, and by then the other place has it"); b.kill();
+      b = await open(br, { session: new Map() }); x = (await b.send("GET", "/api/unfinished")).json.recs;
+      ok((await left(b)).length === 0 && x.length === 1 && x[0].name === "봄 화분.webm", "parts: offered once, as a recording that was not transcribed: " + J(x)); await b.send("POST", "/api/unfinished/drop?id=" + x[0].id);
+      // 거기 넣을 자리가 없으면 받아쓰기가 끝날 때까지 조각을 둔다
+      await part(b, TWO, 1, PARTS[2]); br.sounds.refuse = (_store, k) => k.startsWith("__inflight__"); b.mute = false; b.noModel = false;
+      b.mute = true; await go(b, PARTS[2]); ok((await drop(b, TWO, "&used=1")).json.recs.length === 0 && shelf("part").length === 1 && (await left(b)).length === 0, "parts: no room there: kept, but not offered by the tab that is transcribing it");
+      b.kill(); b = await open(br, { session: new Map() }); ok((await sound(b, TWO)).equals(await raw(PARTS[2])), "parts: so that tab may die too");
+      await go(b, PARTS[2]); await drop(b, TWO, "&used=1");
+      for (let i = 0; i < 400; i++) { const j = (await b.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) { ok(j.status === "done", "parts: transcribed: " + J(j)); break; } await sleep(20); }
+      await until(() => shelf("part").length === 0 && shelf("note").length === 0, "parts: removed when the transcription is over"); br.sounds.refuse = null; b.kill();
+    } catch (e) { ok(false, "parts: " + (e && e.stack || e)); }
+
     // 처음 쓰는 브라우저: 새 저장소도 예전 저장소도 없다
     {
       const br = browser(); br.idb.dbs.clear();

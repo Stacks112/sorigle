@@ -386,6 +386,11 @@ TKR=$($PY -I -B "$ROOT/t/test_kept_recording.py" 2>&1)
 echo "$TKR" | grep '^RESULT:'
 check "test_kept_recording.py all passed" "$(echo "$TKR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== recordings saved in parts while they are made (t/test_rec_parts.py, server killed and started again)"
+TRP=$($PY -I -B "$ROOT/t/test_rec_parts.py" 2>&1)
+echo "$TRP" | grep '^RESULT:'
+check "test_rec_parts.py all passed" "$(echo "$TRP" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== nothing of other records in the file of one (t/test_export_leaks.py)"
 TEL=$($PY -I -B "$ROOT/t/test_export_leaks.py" 2>&1)
 echo "$TEL" | grep '^RESULT:'

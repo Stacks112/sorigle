@@ -11,6 +11,7 @@ import array
 import collections
 import datetime
 import difflib
+import errno
 import hashlib
 import html
 import importlib.util
@@ -1409,6 +1410,126 @@ def failed_view():
     """받아쓰지 못한 녹음 (keep_failed). 화면이 다시 받아쓰기, 저장, 버리기를 보인다."""
     return [dict({"id": x["id"], "name": x["name"], "created": x["created"], "why": str(x["why"])}, **unfinished_cloud(x))
             for x in load_unfinished() if "why" in x][:1]
+
+
+# ----------------------------------------------------------------------------
+# 녹음하는 동안 맡아 두는 소리: 화면이 10초마다(그리고 멈추거나 끝내거나 가려질 때) 그때까지의 소리를 조각 하나로 보낸다 (/api/rec/*).
+# 녹음마다 runtime/takes/<id>/ 에 조각을 파일 하나씩(000001.part, 000002.part, …), 제목·메모·책갈피는 note.json 에 둔다. 조각을 차례로 이은 것이 녹음 파일이다.
+# 잘 끝난 녹음은 받아쓰기가 시작될 때 화면이 치운다. 창이 닫히거나 꺼져서 남은 것은 홈에서 돌려준다. 저절로 지우지 않는다. 웹판은 web/backend.js 가 같은 주소로 한다.
+# ----------------------------------------------------------------------------
+TAKES_DIR = RUNTIME_DIR / "takes"
+TAKE_BUSY = 30                  # 마지막 조각이 이보다 새것이면 아직 녹음하는 중이다 (초)
+TAKE_TEXTS = {"title": 200, "memo": 5000, "attend": 2000, "people": 500, "event": 64, "source": 10, "mime": 100}      # note.json 에 적는 글과 길이
+_TAKE_ID_RE = re.compile(r"^[a-z0-9]{10,40}\Z")
+_TAKE_SEQ_RE = re.compile(r"^[1-9][0-9]{0,5}\Z")
+_TAKE_PART_RE = re.compile(r"^([0-9]{6})\.part\Z")
+_take_lock = threading.RLock()
+_take_at = 0.0                  # 마지막으로 조각을 받은 때: 녹음하는 동안에는 프로그램을 끄지 않는다 (monitor)
+
+
+def take_dir(tid):
+    if not _TAKE_ID_RE.match(tid or ""):
+        raise KeyError(tid)
+    return TAKES_DIR / tid
+
+
+def take_parts(d):
+    """맡아 둔 조각들 [(경로, 크기, 적은 때)], 1번부터 빠짐없이 이어진 데까지만."""
+    have = {}
+    try:
+        with os.scandir(d) as files:
+            for x in files:
+                m = _TAKE_PART_RE.match(x.name)
+                if m:
+                    st = x.stat()
+                    have[int(m.group(1))] = (d / x.name, st.st_size, st.st_mtime)
+    except OSError:
+        return []
+    out = []
+    while len(out) + 1 in have:
+        out.append(have[len(out) + 1])
+    return out
+
+
+def take_num(v, top):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return 0.0
+    return v if 0 <= v <= top else 0.0      # nan 도 0
+
+
+def note_take(d, q):
+    """제목·메모·책갈피와 어디까지 녹음했는지. 적지 못해도 소리는 받은 것이다."""
+    try:
+        x = {k: CTRL_RE.sub(" ", q.get(k) or "")[:n] if k != "memo" else (q.get(k) or "")[:n] for k, n in TAKE_TEXTS.items()}
+        x.update(marks=parse_marks(q.get("marks")) or [], sec=take_num(q.get("sec"), 1e7), started=take_num(q.get("started"), 1e11), updated=time.time())
+        write_json(d / "note.json", x)
+    except OSError:
+        log("take note failed:", traceback.format_exc())
+
+
+def save_take(d, seq, tmp):
+    """다 받은 조각(tmp)을 seq 번째로 넣는다. 그사이 같은 조각이 들어왔으면 버린다."""
+    with _take_lock:
+        if len(take_parts(d)) + 1 == seq:
+            for p in d.glob("*.part"):      # 앞의 것이 사라진 뒤에 남은 조각이 새것 뒤에 이어지지 않게
+                if p.name > "%06d.part" % seq:
+                    p.unlink()
+            file_retry(os.replace, tmp, d / ("%06d.part" % seq))
+        else:
+            tmp.unlink()
+
+
+def takes_view():
+    """끝내지 못한 녹음, 새것부터. busy 는 지금 녹음하는 중인 것."""
+    out = []
+    try:
+        dirs = [p for p in TAKES_DIR.iterdir() if _TAKE_ID_RE.match(p.name)]
+    except OSError:
+        return out
+    for d in dirs:
+        parts = take_parts(d)
+        if not parts:
+            continue
+        try:
+            with open(d / "note.json", "r", encoding="utf-8") as f:
+                x = _in_dict(json.load(f))
+        except (OSError, ValueError):
+            x = {}
+        at = max(take_num(x.get("updated"), 1e11), parts[-1][2])
+        item = {k: x[k] if isinstance(x.get(k), str) else "" for k in TAKE_TEXTS}
+        item.update(id=d.name, marks=x["marks"] if isinstance(x.get("marks"), list) else [], sec=take_num(x.get("sec"), 1e7),
+                    started=take_num(x.get("started"), 1e11) or parts[0][2], updated=at, parts=len(parts), bytes=sum(p[1] for p in parts),
+                    busy=abs(time.time() - at) < TAKE_BUSY)
+        out.append(item)
+    return sorted(out, key=lambda x: x["started"], reverse=True)
+
+
+def drop_take(tid):
+    """맡아 둔 녹음 하나를 지운다. 지우다 멈춰도 반쪽이 다시 나오지 않게 이름부터 바꾼다. 없으면 아무 일도 하지 않는다."""
+    d = take_dir(tid)
+    gone = d.with_name(tid + ".gone")
+    with _take_lock:
+        shutil.rmtree(gone, ignore_errors=True)
+        try:
+            file_retry(os.replace, d, gone)
+        except FileNotFoundError:
+            return
+        shutil.rmtree(gone, ignore_errors=True)
+
+
+def clean_takes():
+    """켤 때: 지우다 만 것, 조각이 하나도 없는 것, 받다 만 조각을 치운다."""
+    try:
+        for d in TAKES_DIR.iterdir():
+            if not _TAKE_ID_RE.match(d.name) or not take_parts(d):
+                shutil.rmtree(d, ignore_errors=True)
+            else:
+                for p in d.glob("*.tmp"):
+                    p.unlink()
+    except OSError:
+        pass
 
 
 # 끝내지 못한 글 만들기 (요약·회의록·할 일): 위와 같은 방법으로 기록/_unfinished_docs.json 에 적어 둔다. 웹판도 함께 쓴다.
@@ -12762,6 +12883,8 @@ def monitor():
         if (_spk_install is not None and _spk_install.active) or (_spk_job is not None and _spk_job.active):
             continue
         now = time.time()
+        if abs(now - _take_at) < TAKE_BUSY:     # 다른 창을 닫았어도 이 창은 녹음하는 중이다
+            continue
         if _bye_at is not None and now - _bye_at > 6:
             log("window closed -> exit")
             os._exit(0)
@@ -14570,9 +14693,9 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         return u.path, q
 
-    def _drain(self):
+    def _drain(self, n=None):
         try:
-            n = int(self.headers.get("Content-Length") or 0)
+            n = int(self.headers.get("Content-Length") or 0) if n is None else n
         except ValueError:
             n = 0
         while n > 0:
@@ -14643,6 +14766,12 @@ class Handler(BaseHTTPRequestHandler):
                 touch()
                 x = next((x for x in load_unfinished() if x["id"] == q.get("id")), None)
                 return self._sound(unfinished_sound(x) if x else None, "맡아 둔 녹음을 찾지 못했어요.")
+            if path == "/api/rec/left":             # 녹음하다가 창이 닫히거나 꺼져서 남은 것
+                touch()
+                return self._send(200, {"recs": takes_view()})
+            if path == "/api/rec/sound":
+                touch()
+                return self._take_sound(q)
             if path == "/api/folders":
                 touch()
                 return self._send(200, {"folders": load_folders()})
@@ -14738,6 +14867,8 @@ class Handler(BaseHTTPRequestHandler):
             touch()
             if path == "/api/start":
                 return self._start(q)
+            if path == "/api/rec/part":
+                return self._take_part(q)
             if path == "/api/record/save":
                 return self._save_record(q)
             if path in ("/api/folders", "/api/folders/rename", "/api/vocab", "/api/settings"):
@@ -14785,6 +14916,15 @@ class Handler(BaseHTTPRequestHandler):
             self._drain()
             if path in ("/api/unfinished/resume", "/api/unfinished/drop"):
                 return self._unfinished_post(path, q)
+            if path == "/api/rec/drop":
+                try:
+                    drop_take(q.get("id", ""))
+                except KeyError:
+                    return self._send(400, {"error": "녹음의 번호가 올바르지 않아요."})
+                except OSError:
+                    log("take not removed:", traceback.format_exc())
+                    return self._send(500, {"error": "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."})
+                return self._send(200, {"ok": True, "recs": takes_view()})
             if path == "/api/unfinished/docs/drop":
                 ai = _ai_job
                 if ai is not None and ai.active and ai.id == q.get("id"):
@@ -16165,6 +16305,79 @@ class Handler(BaseHTTPRequestHandler):
         log("again", path.rsplit("/", 1)[1] + ":", rid)
         return self._send(200, record_view(rec))
 
+    def _take_part(self, q):
+        """녹음하는 동안 화면이 보내는 소리 한 조각: /api/rec/part?id=&seq=N&sec=&started=&title=&memo=&marks=…, 몸통은 소리 그대로.
+        이미 있는 번호는 다시 적지 않는다(답을 받지 못해 또 보낸 것). 마지막 번호면 제목·메모와 때만 새로 적는다: 잠깐 멈춘 동안 화면이 이렇게 알린다."""
+        global _take_at
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        try:
+            d = take_dir(q.get("id", ""))
+            if not _TAKE_SEQ_RE.match(q.get("seq", "")):
+                raise KeyError("seq")
+        except KeyError:
+            self._drain()
+            return self._send(400, {"error": "녹음의 번호가 올바르지 않아요."})
+        seq, have, tmp = int(q["seq"]), len(take_parts(d)), None
+        if seq > have + 1 or (seq == have + 1 and length <= 0):
+            self._drain()
+            return self._send(409, {"error": "앞의 조각이 없어요.", "parts": have})       # 화면이 have 다음부터 다시 보낸다
+        if seq <= have:
+            self._drain()
+        else:
+            left = length
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+                tmp = d / (uuid.uuid4().hex + ".tmp")
+                with open(tmp, "wb") as f:
+                    while left > 0:
+                        chunk = self.rfile.read(min(left, 1 << 20))
+                        if not chunk:
+                            raise ConnectionError("part interrupted")
+                        left -= len(chunk)
+                        f.write(chunk)
+                    f.flush()
+                    os.fsync(f.fileno())
+                save_take(d, seq, tmp)
+            except OSError as e:
+                try:
+                    tmp.unlink()            # 받다 만 것은 남기지 않는다
+                except (OSError, AttributeError):
+                    pass
+                if isinstance(e, ConnectionError):
+                    raise
+                log("take part failed:", traceback.format_exc())
+                self._drain(left)
+                full = e.errno in (errno.ENOSPC, errno.EDQUOT)
+                return self._send(507, {"error": "저장 공간이 모자라요." if full else "녹음을 적어 두지 못했어요.", "full": full})
+        if seq >= have:
+            note_take(d, q)
+        _take_at = time.time()
+        parts = take_parts(d)
+        return self._send(200, {"ok": True, "parts": len(parts), "bytes": sum(p[1] for p in parts)})
+
+    def _take_sound(self, q):
+        """맡아 둔 조각을 차례로 이어 보낸다: 끝까지 녹음했을 때의 파일과 같은 바이트."""
+        try:
+            parts = take_parts(take_dir(q.get("id", "")))
+        except KeyError:
+            parts = []
+        if not parts:
+            return self._send(404, {"error": "맡아 둔 녹음을 찾지 못했어요."})
+        self.send_response(200)
+        self.send_header("Content-Type", "audio/webm")
+        self.send_header("Content-Length", str(sum(p[1] for p in parts)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if self.command != "HEAD":
+            for p, _size, _at in parts:
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile, 256 * 1024)
+        return None
+
     def _unfinished_post(self, path, q):
         """끝내지 못한 받아쓰기를 같은 선택지로 처음부터 다시 시작하거나(resume), 적어 둔 것과 녹음을 치운다(drop)."""
         jid, cur = q.get("id", ""), _current
@@ -16445,6 +16658,7 @@ def main(argv):
     _ram_gb = total_ram_gb()
     log("start", VERSION, "port", port, "fake" if FAKE else "", "ram", _ram_gb)
     clean_work_dir()
+    clean_takes()
     threading.Thread(target=monitor, daemon=True).start()
     threading.Thread(target=ai_status_loop, daemon=True).start()
 

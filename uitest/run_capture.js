@@ -236,6 +236,11 @@ const until = async (fn, ms) => { const t = Date.now(); while (Date.now() - t < 
   d.getElementById("btn-rec-pause").click();
   d.getElementById("btn-rec-stop").click();
   check("both: stop -> mic, shared and mixed tracks stopped, context closed", await until(() => mr.state === "inactive" && w.__log.mic.getTracks().every(t => t.stopped) && disp.getTracks().every(t => t.stopped) && ctx.dest.stream.getTracks().every(t => t.stopped) && ctx.closed, 3000));
+  // 화면 소리는 아직 오고 있어도, 마이크가 뽑히면 그때까지 녹음한 것으로 마친다
+  await until(() => vis("rec-save"), 3000);
+  d.getElementById("btn-rec-start").click(); await until(() => w.__log.mr.length === nMr + 2, 2000);
+  mr = w.__log.mr[nMr + 1]; disp = w.__log.disp; w.__log.mic.getAudioTracks()[0].fire("ended");
+  check("both: the mic unplugged -> recording ends cleanly, keeps what was recorded", await until(() => mr.state === "inactive" && vis("rec-save"), 3000) && disp.getTracks().every(t => t.stopped) && d.getElementById("toast").textContent.includes("마이크 연결이 끊겨서"), d.getElementById("toast").textContent);
   // 마이크를 못 쓰면 공유도 닫는다
   w.__mic = "deny";
   const nMr2 = w.__log.mr.length;
