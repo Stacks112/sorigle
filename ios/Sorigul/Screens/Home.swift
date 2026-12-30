@@ -221,7 +221,7 @@ private struct Banners: View {
             let wide = min(328, g.size.width - 48)
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 8) {
-                    ForEach(0..<1000, id: \.self) { i in card(items[i % items.count], i % items.count + 1).frame(width: wide, height: 78) }
+                    ForEach(0..<1000, id: \.self) { i in card(items[i % items.count], i % items.count + 1, now: i == at).frame(width: wide, height: 78) }
                 }
                 .scrollTargetLayout()
             }
@@ -236,7 +236,7 @@ private struct Banners: View {
         }
     }
 
-    private func card(_ b: Item, _ n: Int) -> some View {
+    private func card(_ b: Item, _ n: Int, now: Bool) -> some View {
         Button { if let r = b.go { nav.go(r) } } label: {
             HStack {
                 Text(b.title).font(Look.font(15, .semibold)).lineSpacing(4).multilineTextAlignment(.leading).foregroundStyle(b.dark ? .white : Color(hex: 0x17181A))
@@ -249,7 +249,7 @@ private struct Banners: View {
                 Text(b.tag).font(Look.font(11, .medium)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 2.5)
                     .background(b.dark ? Color(hex: 0x4C8BFF) : Color(hex: 0x17181A), in: UnevenRoundedRectangle(bottomLeadingRadius: 5, bottomTrailingRadius: 5)).padding(.leading, 20)
             }
-            .overlay(alignment: .bottomTrailing) { Text("\(n)/\(items.count)").font(Look.font(11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: .capsule).padding(8) }
+            .overlay(alignment: .bottomTrailing) { Text("\(n)/\(items.count)").font(Look.font(11)).foregroundStyle(.white).padding(.horizontal, 8).padding(.vertical, 3).background(.black.opacity(0.45), in: .capsule).padding(8).opacity(now ? 1 : 0) }
             .clipShape(.rect(cornerRadius: 14))
         }
         .buttonStyle(Pressed())

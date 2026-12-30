@@ -305,6 +305,7 @@ struct NewTrans: View {
     @State private var from = ""
     @State private var to = ""
     @State private var fetch: TranslationSession.Configuration?
+    @State private var waiting = false
     var body: some View {
         VStack(spacing: 0) {
             Header("문서 번역")
@@ -327,13 +328,15 @@ struct NewTrans: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 24)
             } }
-            PillButton(title: "번역하기", on: file != nil && !from.isEmpty && !to.isEmpty) {
+            PillButton(title: waiting ? "언어 자료를 받는 중" : "번역하기", on: file != nil && !from.isEmpty && !to.isEmpty && !waiting) {
                 guard from != to else { stage.say("원본과 다른 언어를 골라 주세요"); return }
                 if AI.place == .google { consent(stage, prefs) { start(inside: false) }; return }
                 Task {
                     switch await OnDevice.state(from, to) {
                     case .installed: start(inside: true)
-                    case .supported: fetch = .init(source: OnDevice.lang(from), target: OnDevice.lang(to))
+                    case .supported:
+                        guard OnDevice.roomy else { stage.say("기기의 저장 공간이 모자라 언어 자료를 받을 수 없어요"); return }
+                        fetch = .init(source: OnDevice.lang(from), target: OnDevice.lang(to)); waiting = true
                     default: if AI.place == .none { nav.go(.ai) } else { start(inside: false) }
                     }
                 }
@@ -344,11 +347,23 @@ struct NewTrans: View {
         // 언어 자료가 없으면 애플의 내려받기 창이 뜬다. 다 받으면 바로 번역한다.
         .translationTask(fetch) { session in
             try? await session.prepareTranslation()
-            guard fetch != nil else { return }
-            fetch = nil
-            if await OnDevice.state(from, to) == .installed { start(inside: true) } else { stage.say("언어 자료를 받아야 번역할 수 있어요") }
+            guard waiting, !Task.isCancelled else { return }
+            settle(await OnDevice.state(from, to) == .installed)
         }
+        // 창이 뜨지 않은 채 끝나지 않는 때가 있어(아이패드에서 봄), 다 받았는지 따로 살핀다.
+        .task(id: waiting) {
+            while waiting, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                if waiting, !Task.isCancelled, await OnDevice.state(from, to) == .installed { settle(true) }
+            }
+        }
+        .onChange(of: from + ">" + to) { waiting = false; fetch = nil }
         .onAppear { if prefs.first("trans") { stage.sheet { TransIntro { prefs.done("trans") } } } }
+    }
+    private func settle(_ ready: Bool) {
+        guard waiting else { return }
+        waiting = false; fetch = nil
+        if ready { start(inside: true) } else { stage.say("언어 자료를 다 받은 뒤에 번역할 수 있어요") }
     }
     private func start(inside: Bool) {
         guard let file else { return }

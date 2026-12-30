@@ -7,6 +7,12 @@ import Translation
 
     static func state(_ from: String, _ to: String) async -> LanguageAvailability.Status { await LanguageAvailability().status(from: lang(from), to: lang(to)) }
 
+    /// 언어 자료를 받을 자리가 있는지. 재지 못하면 있는 것으로 본다.
+    static var roomy: Bool {
+        guard let n = try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage else { return true }
+        return n > 500_000_000
+    }
+
     /// 줄마다 옮긴다. 숫자나 기호만 있는 줄은 그대로 둔다. step 은 끝난 만큼(0~1)을 받는다.
     static func translate(_ rows: [String], from: String, to: String, step: (Double) -> Void) async throws -> [String] {
         let session = TranslationSession(installedSource: lang(from), target: lang(to))
