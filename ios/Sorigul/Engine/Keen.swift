@@ -13,7 +13,7 @@ import UIKit
     /// 다 받고 이 기기에 맞게 준비까지 끝났다는 표시
     private nonisolated static var seal: URL { home.appending(path: "ready") }
     /// 받는 것 말고도 비어 있어야 하는 자리: 기기에 맞게 바꾼 사본이 따로 생긴다
-    private nonisolated static let spare = 1_500_000_000
+    private nonisolated static let spare = 2_500_000_000
     nonisolated static var bytes: Int { NanoShelf.bytes }
     /// 처음 받을 때 비어 있어야 하는 자리
     nonisolated static var room: String { ByteCountFormatter.string(fromByteCount: Int64(bytes + spare), countStyle: .file) }
