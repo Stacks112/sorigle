@@ -93,6 +93,7 @@ test("구글이 끝났다는 표시 없이 조용히 그치면 다 된 답이라
   const on = office(), env = base({ fetch: gemini(["앞부분만", "나머지"], { end: "" }) }), { phone } = await joined(env, on), one = sum(600, "조용히 끊긴 글");
   const got = await call(env, on, phone, one); assert.deepEqual([got.error, got.done, got.left.sum], ["cut", undefined, 3000]);
   assert.equal((await call(base(), on, phone, one)).left.sum, 3000);      // 다시 하면 더 세지 않는다
+  assert.equal((await call(base({ fetch: gemini(["쓰다가", "멈춘 글"], { end: "SAFETY" }) }), on, phone, sum(600, "막힌 글"))).error, "blocked");
 });
 test("앱이 받다가 그만두면 구글에서도 그만 받고, 보낸 만큼 센다", async () => {
   const on = office(), env = base({ fetch: gemini(["첫 글", ...Array(200).fill("이어지는 글")]) }), { phone } = await joined(env, on), body = JSON.stringify({ challenge: challenge(env), ...sum(600) });

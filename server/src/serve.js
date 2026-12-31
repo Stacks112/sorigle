@@ -106,7 +106,9 @@ async function write(request, env, on) {
       let e; try { e = JSON.parse(l.slice(5)); } catch { continue; }
       if (e.usageMetadata) used = e.usageMetadata;
       if (e.promptFeedback?.blockReason) why = "blocked"; else if (e.error) why = "busy";
-      if (e.candidates?.[0]?.finishReason) ended = true;
+      const end = e.candidates?.[0]?.finishReason;
+      if (end) ended = true;
+      if (["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"].includes(end)) why = "blocked";      // 쓰다가 안전 기준에 걸려 멈춘 것도 다 된 답이 아니다
       for (const p of e.candidates?.[0]?.content?.parts ?? []) if (p.text && !p.thought) out += p.text;
     }
     return out;

@@ -121,8 +121,12 @@ actor AI {
                         if torn > 2 { throw Trouble(why) }
                         continue
                     }
+                    // 쓰다가 안전 기준에 걸려 멈춘 것도 반쪽이다
+                    if ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"].contains(end) {
+                        if part, !text.isEmpty { return (text, true) }
+                        throw Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.")
+                    }
                     if !text.isEmpty { return (text, end == "MAX_TOKENS") }
-                    if ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"].contains(end) { throw Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.") }
                     why = "구글의 AI가 빈 답을 돌려줬어요. 다시 해 주세요."; break
                 }
                 if code == 401 || code == 403 && error.contains("API key") || code == 400 && error.contains("API key") { throw Trouble("구글이 이 키를 받아 주지 않았어요. 더보기의 ‘AI 키와 모델’에서 키를 다시 넣어 주세요.") }
