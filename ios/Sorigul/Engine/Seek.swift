@@ -242,11 +242,8 @@ extension Digest {
     /// 받아쓴 말을 옮긴 "제가 알아볼게요"는 누구의 말인지 알 수 없으니, 그 자리에서 말한 사람의 이름으로 바꾼다
     static func named(_ one: String, _ text: String, _ mark: String) -> String {
         guard one.range(of: "(^|[ ,])(제가|내가|저는|나는)(?= )", options: .regularExpression) != nil, let at = text.range(of: mark + " "),
-              let who = text[at.upperBound...].prefix(24).firstMatch(of: #/^([^:\n\[\]]{1,20}): /#).map({ String($0.1) }), let end = who.last else { return one }
-        // 받침이 있으면 이·은, 없으면 가·는. 숫자는 읽는 소리로 가린다(영 일 삼 육 칠 팔)
-        let shut = "가"..."힣" ~= end ? (Int(end.unicodeScalars.first!.value) - 0xAC00) % 28 > 0 : "013678".contains(end)
-        return one.replacingOccurrences(of: "(^|[ ,])(제가|내가)(?= )", with: "$1\(who)\(shut ? "이" : "가")", options: .regularExpression)
-            .replacingOccurrences(of: "(^|[ ,])(저는|나는)(?= )", with: "$1\(who)\(shut ? "은" : "는")", options: .regularExpression)
+              let who = text[at.upperBound...].prefix(24).firstMatch(of: #/^([^:\n\[\]]{1,20}): /#).map({ String($0.1) }) else { return one }
+        return Digest.named(one, who)
     }
     /// 앞 문장들에 나온 낱말만으로 된 문장, 곧 같은 말을 되풀이한 문장을 뺀다
     static func lean(_ text: String) -> String {

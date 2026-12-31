@@ -270,17 +270,19 @@ enum Digest {
     /// 잡담과 묻는 말, 글에 없는 말을 빼고, 말끝을 다듬고, 나온 시각을 붙인다.
     static func sift(_ p: Piece, _ part: String, _ n: Int, little: Bool = false, foreign: Bool = false) -> Piece {
         let find = Finder(part), own = pairs(part)
+        // 스스로를 말한 사람이 한 명뿐이면 요약에 옮겨 적힌 "내가"는 그 사람이다
+        let me = Set(voices(part).filter { $0.text.range(of: "(^|[ ,.])(제가|내가|저는|나는)(?= )", options: .regularExpression) != nil }.map(\.who)), mine = me.count == 1 ? me.first! : ""
         var out = Piece(topic: clip(p.topic, 30), lines: [], jobs: [])
         for l in p.lines where l.kind != "잡담" {
             let t = short(l.text), hit = foreign ? find.nth(l.from) : find.find(t)
             guard !t.hasSuffix("?"), !badDate(t), t.count > 5, let hit, hit.share > 0.12 else { continue }
-            out.lines.append(Line(text: t, kind: l.kind, mark: " " + hit.mark, part: n))
+            out.lines.append(Line(text: named(t, by: mine), kind: l.kind, mark: " " + hit.mark, part: n))
         }
         for j in p.jobs {
             var t = short(j.task).replacingOccurrences(of: "([가-힣]{2})(할 것|[을를] 함)$", with: "$1", options: .regularExpression); let due = pairs(j.due)
             if t.hasSuffix(" 필요") || t.hasSuffix(" 완료") { t = String(t.dropLast(3)) } else if t.hasSuffix("함"), (t.split(separator: " ").last?.count ?? 0) > 2 { t = String(t.dropLast()) }      // "검토함" → "검토", "정함"은 그대로
             // 글에 없는 기한은 지어낸 것이다. ‘21일부터’나 ‘2일부터 5일까지’는 기한이 아니다
-            let when = hasDate(j.due) && !j.due.contains("부터") && (foreign || due.isSubset(of: own)) ? short(j.due).replacingOccurrences(of: "까지", with: "").trimmingCharacters(in: .whitespaces) : ""
+            let when = hasDate(j.due) && !j.due.contains("부터") && !passing(j.due, part) && (foreign || due.isSubset(of: own)) ? short(j.due).replacingOccurrences(of: "까지", with: "").trimmingCharacters(in: .whitespaces) : ""
             if !when.isEmpty { t = t.replacingOccurrences(of: when + "까지 ", with: "") }
             // ‘~있음’, ‘~됨’으로 끝나는 것은 할 일이 아니라 설명이다
             // 날짜를 빼면 남는 것이 없는 줄("24일부터 진행")은 무엇을 할지 알 수 없다
@@ -306,6 +308,8 @@ enum Digest {
             let noun = last.count > 1 ? last.replacingOccurrences(of: "(을|를|도|은|는|이|가)$", with: "", options: .regularExpression) : last
             let verb = v == "해" ? "" : v == "사" ? "구매" : v.hasSuffix("해") && v.count > 2 ? String(v.dropLast()) : stem(v)
             guard let verb, !noun.isEmpty, !vagueThing.contains(noun) else { continue }
+            // "가스 끊는 것도 전화해야"의 ‘것’으로는 이미 적었는지 알 수 없으니 앞의 낱말과 하는 일로 본다
+            if ["것", "거", "건"].contains(noun), let head = words.first.map({ $0.count > 1 ? $0.replacingOccurrences(of: "(을|를|도|은|는|이|가)$", with: "", options: .regularExpression) : $0 }), known.contains(where: { $0.contains(head) && $0.contains(verb) }) { continue }
             let task = (words + [noun, verb]).filter { !$0.isEmpty }.joined(separator: " ")
             add(task, noun, "")
         }
@@ -346,14 +350,26 @@ enum Digest {
     }
     /// 핵심 요약에 늘어놓을 때의 할 일: "숙소를 예약해야 함" → "숙소를 예약"
     static func bareJob(_ s: String) -> String { s.replacingOccurrences(of: "(해야 함|하기|할 예정임|해야 됨)$", with: "", options: .regularExpression) }
+    /// 문단마다 말한 사람과 말
+    static func voices(_ part: String) -> [(who: String, text: String)] {
+        bare(part).components(separatedBy: "\n\n").map { p in
+            guard let c = p.range(of: ": "), p.distance(from: p.startIndex, to: c.lowerBound) <= 24 else { return ("", p) }
+            return (String(p[..<c.lowerBound]), String(p[c.upperBound...]))
+        }
+    }
+    static func named(_ s: String, by who: String) -> String { who.isEmpty ? s : named(s, who) }
+    /// "제가", "나는"을 말한 사람의 이름으로 바꾼다. 받침이 있으면 이·은, 없으면 가·는. 숫자는 읽는 소리로 가린다(영 일 삼 육 칠 팔)
+    static func named(_ s: String, _ who: String) -> String {
+        guard let end = who.last else { return s }
+        let shut = "가"..."힣" ~= end ? (Int(end.unicodeScalars.first!.value) - 0xAC00) % 28 > 0 : "013678".contains(end)
+        return s.replacingOccurrences(of: "(^|[ ,])(제가|내가)(?= )", with: "$1\(who)\(shut ? "이" : "가")", options: .regularExpression)
+            .replacingOccurrences(of: "(^|[ ,])(저는|나는)(?= )", with: "$1\(who)\(shut ? "은" : "는")", options: .regularExpression)
+    }
     /// 맡은 쪽의 이름을 둘까지. 작은 AI는 그 문단에서 말한 사람을 그냥 적기도 하므로 글로 확인되는 것만 남긴다:
     /// 말 속에 온전한 낱말로 나온 이름이거나, 그 일을 이야기한 문단에서 스스로 하겠다고 한 참석자.
     static func person(_ s: String, _ task: String, _ part: String) -> String {
         let vague: Set<String> = ["미정", "없음", "우리", "제가", "저희", "모두", "전체", "누군가", "담당자", "사람", "참석자", "본인", "사용자", "작성자", "상대", "상대방"]
-        let paras = bare(part).components(separatedBy: "\n\n").map { p -> (who: String, text: String) in
-            guard let c = p.range(of: ": "), p.distance(from: p.startIndex, to: c.lowerBound) <= 24 else { return ("", p) }
-            return (String(p[..<c.lowerBound]), String(p[c.upperBound...]))
-        }
+        let paras = voices(part)
         // 사람이나 팀으로 불린 적이 있어야 한다. 이야깃거리의 이름("천막")도 온전한 낱말로 나오기 때문이다
         let team = "(팀|실|부서?|파트|본부|센터|위원회|회사|학교|반)$", called = " ?(님|씨|선생|교수|대표|이사|부장|차장|과장|대리|팀장|실장|매니저|한테|에게|께|이가|이는|이랑)"
         let want = pairs(task), after = "(팀|측|쪽|파트)?(장|님|씨)*(이|가|은|는|을|를|의|에|도|만|과|와|랑|께|한테|에게|에서|하고|으로|로|부터|이랑|께서|이나|나)?(?![가-힣A-Za-z0-9])"
@@ -370,6 +386,12 @@ enum Digest {
     static func isOpen(_ l: Line) -> Bool { l.kind == "미정" || l.text.range(of: "미정|정하지 못|정해지지|결정되지|(확인|논의|검토|정리|고민)(이|가)? ?(더 )?필요", options: .regularExpression) != nil }
     /// 13월이나 98일처럼 없는 날짜는 잘못 들은 것이다. "10일 동안", "100일"처럼 날수를 센 말과도 가른다
     static func badDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(3[2-9]|[4-9][0-9]) ?일 ?(날|까지|부터|에)", options: .regularExpression) != nil }
+    /// "3월 1일 됐으니까", "이사가 7일이니까"처럼 까닭으로 말한 날짜는 기한이 아니다
+    static func passing(_ due: String, _ part: String) -> Bool {
+        guard let d = due.firstMatch(of: /(?:[0-9]{1,2}월 ?)?[0-9]{1,2}일/).map({ String($0.0) }) else { return false }
+        let day = "(?<![0-9])" + NSRegularExpression.escapedPattern(for: d)
+        return part.range(of: day + " ?(이|도)? ?(됐|되었|이니까|이라서|인데|이잖아)", options: .regularExpression) != nil && part.range(of: day + " ?(까지|전에|안에)", options: .regularExpression) == nil
+    }
     static func hasDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(0?[1-9]|1[0-2]) ?월|(?<![0-9])(0?[1-9]|[12][0-9]|3[01]) ?일(?! ?(동안|간|째))|요일|(이번|다음|지난) ?(주|달)|내일|모레|연말|월말", options: .regularExpression) != nil }
 
     /// 같은 말을 되풀이한 줄은 하나만 남긴다.
@@ -506,7 +528,16 @@ enum Digest {
     static func short(_ s: String) -> String {
         // 말하다가 되풀이한 것("다음 주, 다음 주")은 한 번만 남긴다
         let all = s.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "([^,]{3,}?)(, ?\\1)+(?![가-힣0-9])", with: "$1", options: .regularExpression).replacingOccurrences(of: "([다요])\\. +(?=\\S)", with: "$1.\n", options: .regularExpression).components(separatedBy: "\n").filter { !$0.isEmpty }
-        return all.map(ending).joined(separator: ". ")
+        return all.map { spell(ending($0)) }.joined(separator: ". ")
+    }
+    /// 작은 AI가 자주 틀리는 토씨와 말끝: "교실으로" → "교실로", "자연스럽음" → "자연스러움", "줄어듬" → "줄어듦"
+    static func spell(_ s: String) -> String {
+        func tail(_ c: Character) -> UInt32 { guard let u = c.unicodeScalars.first?.value, (0xAC00...0xD7A3).contains(u) else { return 0 }; return (u - 0xAC00) % 28 }
+        func open(_ c: Character) -> Character { Character(Unicode.Scalar(c.unicodeScalars.first!.value - tail(c))!) }
+        var c = Array(s), i = 1
+        while i + 1 < c.count { if c[i] == "으", c[i + 1] == "로", "가"..."힣" ~= c[i - 1], [0, 8].contains(tail(c[i - 1])) { c.remove(at: i) } else { i += 1 } }
+        if c.count > 2, c.last == "음", tail(c[c.count - 2]) == 17, !"좁입잡뽑씹접집업굽꼽".contains(c[c.count - 2]) { c[c.count - 2] = open(c[c.count - 2]); c[c.count - 1] = "움" }
+        return String(c).replacingOccurrences(of: "(줄어|늘어|만|힘|모여|스며|접어|파고)듬$", with: "$1듦", options: .regularExpression)
     }
     private static func ending(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".-• ")), c = Array(t)

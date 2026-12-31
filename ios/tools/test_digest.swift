@@ -81,6 +81,11 @@ enum Prompts {
         eq(Digest.duties("[00:00] 참석자 2: 제가 마이크 빌려 올게요.", beside: [], 0).first?.who, "참석자 2", "하겠다고 한 사람")
         eq(Digest.sift(.init(topic: "", lines: [], jobs: [.init(task: "펜션 예약", due: "4월 2일부터 5일까지")]), "[00:00] 4월 2일부터 5일까지 펜션 예약", 0, little: true).jobs.map { $0.task + "|" + $0.due }, ["펜션 예약|"], "짧은 할 일과 기간")
         eq(Digest.sift(.init(topic: "", lines: [], jobs: ["강릉 여행을 다녀옴", "기차표를 샀음", "카메라 챙기기"].map { .init(task: $0, due: "") }), "[00:00] 강릉 여행을 다녀왔고 기차표를 샀어요. 카메라를 챙겨요.", 0, little: true).jobs.map(\.task), ["카메라 챙기기"], "지난 일은 할 일이 아니다")
+        for (x, y) in [("교실으로 옮깁니다.", "교실로 옮김"), ("책상을 창가으로 옮겼습니다", "책상을 창가로 옮겼음"), ("집으로 보냄", "집으로 보냄"), ("모양이 자연스럽습니다.", "모양이 자연스러움"), ("길이 좁습니다", "길이 좁음"), ("줄이 줄어듭니다.", "줄이 줄어듦"), ("시간이 없습니다", "시간이 없음")] { eq(Digest.short(x), y, "토씨와 말끝") }
+        let moving = "[00:00] 참석자 1: 3월 2일 됐으니까 화분을 옮겨야 돼. 책장은 5일까지 옮겨야 돼.\n\n[00:09] 참석자 2: 물뿌리개는 내가 살게. 흙 버리는 것도 전화해야 하잖아."
+        eq(Digest.sift(.init(topic: "", lines: [.init(text: "물뿌리개는 내가 사기로 했습니다.", kind: "결정", from: 0)], jobs: [.init(task: "화분 옮기기", due: "3월 2일"), .init(task: "책장 옮기기", due: "5일")]), moving, 0, little: true).jobs.map(\.due), ["", "5일"], "까닭으로 말한 날짜는 기한이 아니다")
+        eq(Digest.sift(.init(topic: "", lines: [.init(text: "물뿌리개는 내가 사기로 했습니다.", kind: "결정", from: 0)], jobs: []), moving, 0, little: true).lines.map(\.text), ["물뿌리개는 참석자 2가 사기로 했음"], "요약의 ‘내가’를 말한 사람으로")
+        eq(Digest.duties(moving, beside: [.init(task: "화분 옮기기", due: ""), .init(task: "책장 옮기기", due: ""), .init(task: "물뿌리개 구매", due: ""), .init(task: "흙 버리기는 전화로 문의하기", due: "")], 0).map(\.task), [], "‘것’으로 말한 일이 이미 있으면 다시 적지 않는다")
         eq(Digest.topics([], []).count, 0, "빈 묶음"); eq(Digest.tongue("[00:01] We agreed to ship the new version next week and test it."), "en", "영어"); eq(Digest.tongue("[00:01] 다음 주에 새 판을 냅니다"), "ko", "한국어")
         print(bad == 0 ? "모두 통과" : "\(bad)개 틀림")
         if CommandLine.arguments.count > 1, let text = try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8) {
