@@ -68,12 +68,13 @@ enum Digest {
 
     /// 조각에서 뽑은 것으로 요약을 쓴다.
     static func write(_ got: [Piece], _ parts: [String], memo: String, form: Form?, out: String) async throws -> String {
-        let all = once(got.flatMap(\.lines))
+        let said = parts.count < 3 ? parts.joined(separator: "\n") : ""
         let jobs = pick(got.flatMap(\.jobs))
+        let all = once(got.flatMap(\.lines).filter { !settled($0, jobs) && !groundless($0, said) }).map { l in var l = l; l.text = ahead(l.text, said); return l }
         let form = form.flatMap { $0.heads.isEmpty ? nil : $0 }, few = form?.id == "simple" ? 5 : 10
         let heads = try await headed(got, parts, all, plain: form != nil)        // 이야기한 주제와 그 요점
         try Task.checkCancellation()
-        let (title, core) = try await gist(heads, all, memo)
+        let (title, points) = try await gist(heads, all, memo), core = points.map { ahead($0, said) }
         var rows: [(String, String)] = [("# ", title)]       // 앞에 붙는 표시와 글
         func add(_ h: String, _ list: [(String, String)]) { rows.append(("## ", h)); rows += list.isEmpty ? [("- ", "없음")] : list }
         func todo() -> [(String, String)] { jobs.enumerated().map { ("\($0.offset + 1). ", "\($0.element.task) (\(tail($0.element)))") } }
@@ -297,6 +298,7 @@ enum Digest {
             // 날짜를 빼면 남는 것이 없는 줄("24일부터 진행")은 무엇을 할지 알 수 없다
             guard t.replacingOccurrences(of: "[0-9]+ ?[월일](부터|까지|에)?|(이번|다음) ?[주달](부터|까지|에)?", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).count > (little ? 3 : 4), t.count > (little ? 3 : 5), !["?", "있음", "없음", "됨", "임", "다녀옴"].contains(where: t.hasSuffix), t.range(of: "[았었였했갔왔됐샀렸졌났]음$", options: .regularExpression) == nil else { continue }      // "표를 샀음"처럼 지난 일도 할 일이 아니다
             t = t.replacingOccurrences(of: "([가-힣]{2})[을를] ([가-힣]{2})$", with: "$1 $2", options: .regularExpression)      // "방식을 검토" → "방식 검토"
+            t = doing(t)
             out.jobs.append(Job(task: t, due: when, who: person(j.who, t, part), part: n))
         }
         return out
@@ -356,6 +358,13 @@ enum Digest {
         for (k, t) in odd where v == k { return t }
         guard let u = v.unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(u) else { return nil }
         return (v.count > 1 && (v.hasSuffix("아") || v.hasSuffix("어")) ? String(v.dropLast()) : v) + "기"
+    }
+    /// 할 일의 끝을 "~기"로: "기차표 끊음" → "기차표 끊기", "자료 보냄" → "자료 보내기"
+    static func doing(_ s: String) -> String {
+        if let r = s.range(of: "(끊|찾|받|걷|씻|닦|읽|적|넣|놓|뽑|접|심|싣|얻|잡|갚|섞)음$", options: .regularExpression) { return s[..<r.lowerBound] + s[r].dropLast() + "기" }
+        let ends = ["알아봄": "알아보기", "물어봄": "물어보기", "보냄": "보내기", "옮김": "옮기기", "고침": "고치기", "빌림": "빌리기", "맡김": "맡기기", "챙김": "챙기기", "올림": "올리기", "가져옴": "가져오기", "만듦": "만들기", "바꿈": "바꾸기", "버림": "버리기", "채움": "채우기", "비움": "비우기", "치움": "치우기", "구함": "구하기"]
+        for (k, t) in ends where s.hasSuffix(" " + k) { return s.dropLast(k.count) + t }
+        return s
     }
     /// 핵심 요약에 늘어놓을 때의 할 일: "숙소를 예약해야 함" → "숙소를 예약"
     static func bareJob(_ s: String) -> String { s.replacingOccurrences(of: "(해야 함|하기|할 예정임|해야 됨)$", with: "", options: .regularExpression) }
@@ -580,7 +589,30 @@ enum Digest {
         var c = Array(s), i = 1
         while i + 1 < c.count { if c[i] == "으", c[i + 1] == "로", "가"..."힣" ~= c[i - 1], [0, 8].contains(tail(c[i - 1])) { c.remove(at: i) } else { i += 1 } }
         if c.count > 2, c.last == "음", tail(c[c.count - 2]) == 17, !"좁입잡뽑씹접집업굽꼽".contains(c[c.count - 2]) { c[c.count - 2] = open(c[c.count - 2]); c[c.count - 1] = "움" }
-        return String(c).replacingOccurrences(of: "(줄어|늘어|만|힘|모여|스며|접어|파고)듬$", with: "$1듦", options: .regularExpression)
+        return String(c).replacingOccurrences(of: "(?<![가-힣])감 하고 ", with: "가고 ", options: .regularExpression).replacingOccurrences(of: "(?<=[가-힣])옴 하고 ", with: "오고 ", options: .regularExpression).replacingOccurrences(of: "(?<=[가-힣])함 하고 ", with: "하고 ", options: .regularExpression).replacingOccurrences(of: "(?<=[가-힣])됨 하고 ", with: "되고 ", options: .regularExpression).replacingOccurrences(of: "(?<=[았었했갔왔됐있없])음 하고 ", with: "고 ", options: .regularExpression)
+            .replacingOccurrences(of: "(줄어|늘어|만|힘|모여|스며|접어|파고)듬$", with: "$1듦", options: .regularExpression)
+            .replacingOccurrences(of: "(?<![가-힣])정(되(?=[지었어])|돼|됐|됨)", with: "정해$1", options: .regularExpression).replacingOccurrences(of: "정해되지", with: "정해지지").replacingOccurrences(of: "정해되었", with: "정해졌").replacingOccurrences(of: "정해되어", with: "정해져").replacingOccurrences(of: "정해돼", with: "정해져").replacingOccurrences(of: "정해됐", with: "정해졌").replacingOccurrences(of: "정해됨", with: "정해짐")
+    }
+    /// "누가 만들지 정하지 못함"인데 할 일에는 맡은 사람이 있으면, 묻고 바로 정한 것이다
+    static func settled(_ l: Line, _ jobs: [Job]) -> Bool {
+        isOpen(l) && l.text.range(of: "누가|누구|담당|맡을|[가-힣]자(가|는|를|이)? ", options: .regularExpression) != nil && jobs.contains { !$0.who.isEmpty && $0.part == l.part && like(pairs(bareJob($0.task)), pairs(l.text)) > 0.6 }
+    }
+    /// 짧은 글에서 망설이거나 물은 말이 하나도 없는데 "진행 여부 미정"이라고 한 것은 지어낸 것이다
+    static func groundless(_ l: Line, _ text: String) -> Bool {
+        !text.isEmpty && l.text.range(of: "미정|정하지 못|정해지지|결정되지", options: .regularExpression) != nil && text.range(of: "[가-힣]지 |모르|아직|고민|나중|글쎄|미정|미뤄|못|안 |생각해|다음에|누가|누구|언제|어디|얼마|어떻게|\\?", options: .regularExpression) == nil
+    }
+    /// 해야 한다고 말했을 뿐인데 다 한 것처럼 끝낸 문장: "숙소를 예약함" → "숙소를 예약해야 함". 이미 했다고 말한 적이 있으면 그대로 둔다
+    static func ahead(_ s: String, _ text: String) -> String {
+        // "펜션 예약에 대한 결정이 필요함": 정하자는 말이 없었으면 그 일이 필요한 것이다
+        if !text.isEmpty, let r = s.range(of: "에 (대한|관한) (결정|계획)(과|및|이나)? ?(결정|계획)?이 필요함$", options: .regularExpression), let end = s[..<r.lowerBound].unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(end), text.range(of: "결정|정하|정해|정할|계획", options: .regularExpression) == nil { return s[..<r.lowerBound] + ((end - 0xAC00) % 28 > 0 ? "이" : "가") + " 필요함" }
+        // "여행을 다녀옴": 갈 것이라고 말했고 갔다 왔다는 말이 없으면 앞으로의 일이다
+        for (end, will, would, did) in [("다녀옴", "다녀올", "다녀오(는|려|기|자)|다녀올", "다녀왔|다녀온"), ("감", "갈", "(?<![가-힣])(가는|갈|가려|가기|가자)", "(?<![가-힣])(갔|간 )"), ("떠남", "떠날", "떠나(는|려|기|자)|떠날", "떠났|떠난")] where s.hasSuffix(" " + end) {
+            if text.range(of: would, options: .regularExpression) != nil, text.range(of: did, options: .regularExpression) == nil { return s.dropLast(end.count) + will + " 예정임" }
+        }
+        guard let r = s.range(of: "(예약|구매|구입|신청|주문|준비|제출|등록|결제|연락|문의|예매|신고|수거|이전)(함|했음)$", options: .regularExpression) else { return s }
+        let deed = s[r].prefix(2), must = deed == "구매" || deed == "구입" ? "(구매|구입)(을|를|도)? ?해야|사야" : "\(deed)(을|를|도)? ?해야", did = deed == "구매" || deed == "구입" ? "(구매|구입)(을|를)? ?했|샀" : "\(deed)(을|를)? ?했"
+        guard text.range(of: must, options: .regularExpression) != nil, text.range(of: did, options: .regularExpression) == nil else { return s }
+        return s[..<r.lowerBound] + deed + "해야 함"
     }
     private static func ending(_ s: String) -> String {
         let t = s.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: ".-• ")), c = Array(t)
@@ -591,6 +623,8 @@ enum Digest {
             return String(c.dropLast(drop + 1)) + String(Character(v))
         }
         for ask in ["해 주세요", "해주세요", "해 달라", "해달라"] where t.hasSuffix(ask) { return swap(ask.count, " 필요") }
+        // "빌려 올 거예요", "제가 할게요" → "빌려 올 예정임", "제가 할 예정임"
+        if let r = t.range(of: " ?(거예요|거에요|겁니다|거야|거다|게요)$", options: .regularExpression), let u = t[..<r.lowerBound].unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(u), (u - 0xAC00) % 28 == 8 { return t[..<r.lowerBound] + " 예정임" }
         if t.hasSuffix("습니다") { return swap(3, "음") }
         if t.hasSuffix("니다") { return close(2, 17) ?? t }
         if t.hasSuffix("이에요") { return swap(3, "임") }
