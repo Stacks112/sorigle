@@ -228,6 +228,23 @@ class Store(unittest.TestCase):
         self.assertNotIn("exists", s.load_askall()[0]["sources"][0])
         self.assertNotIn("_askall", [p.stem for p in s.record_files()])        # 기록 목록에 끼지 않는다
 
+    def test_file_held_for_a_moment(self):
+        """윈도우에서는 백신이나 다른 요청이 파일을 잠깐 쥐고 있으면 열리지 않는다. 그때 빈 것으로 알고 새 답만 적으면 예전 답이 모두 사라진다."""
+        s.add_askall(self.entry(1))
+        left, real = [3], open
+
+        def held(path, *a, **k):
+            if str(path) == str(s.ASKALL_PATH) and left[0]:
+                left[0] -= 1
+                raise PermissionError(13, "held")
+            return real(path, *a, **k)
+        s.open = held
+        try:
+            s.add_askall(self.entry(2))
+        finally:
+            del s.open
+        self.assertEqual(([x["id"] for x in s.load_askall()], left), (["e2", "e1"], [0]))
+
     def test_broken_file(self):
         s.ASKALL_PATH.write_text("{", encoding="utf-8")
         self.assertEqual(s.load_askall(), [])

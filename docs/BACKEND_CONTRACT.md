@@ -400,14 +400,17 @@ On the web `KEEP_UNFINISHED` is false: no file is written and the list is always
 - 1.7.0: `GET /api/unfinished` also returns `"docs"`, and later `"recs"`; see the next sections.
 
 ## Recordings in progress (녹음하는 동안 맡아 두기; both builds) — after 1.7.0
-While the page records, it sends what has been recorded since the last time as one part: every 10 s, and at once on pause, on stop and when the page is hidden or closed.
+While the page records, it sends what has been recorded since the last time as one part: every 3 s (`HOLD_EVERY`; sooner once 30000 bytes are waiting, `HOLD_FULL`), and at once on pause, on stop and when the page is hidden or closed.
+A part is cut at 60000 bytes (`KEEP_MAX`; one slice of the recorder that is larger goes alone) and sent with `keepalive`: a browser takes at most 64 KB of such bodies in total, and only those outlive the page. The web version answers inside the page, so that limit does not apply there.
 If the window goes away the parts are offered back on home (`#left-rec`, and `#rec-left` in the recorder). A recording that ends normally still goes to `/api/start` from the page's
 memory; its parts are dropped once that was accepted (by `/api/start` itself, see `take`, and again by the page).
 - `POST /api/rec/part?id=&seq=N&sec=&started=&title=&memo=&marks=&source=&mime=&attend=&people=&event=&lock=`, body = the raw bytes -> 200 `{"ok": true, "parts": <stored>, "bytes": <total>}`,
   after the part is on disk (fsync) / in IndexedDB (transaction complete). `id`: `[a-z0-9]{10,40}`, made by the page at the start. `seq` counts from 1.
   - `seq` = stored + 1: stored. `seq` <= stored: already there, not stored again. `seq` = stored also updates what goes with the sound (all fields after `seq`), so the page sends the last `seq`
-    without a body every 10 s while paused: a sign of life, with the title and memo typed meanwhile.
+    without a body every 10 s while nothing new comes (paused, or waiting to be transcribed): a sign of life, with the title and memo typed meanwhile.
   - 409 `{"error", "parts": <stored>}`: a gap, or an empty new part. The page goes on from `parts` + 1. A part that got no answer is sent again unchanged, never longer.
+  - `last=1`: sent while the page goes away (`beforeunload`, `pagehide`; `holdLast`), so without waiting for the answer to the part before it. Installed: such a gap waits up to 5 s (`TAKE_LAST`) for the missing part before the 409.
+    Web: written on top of what this tab knows it has stored, without reading first, and committed at once (`takePart`), because a tab that is gone gets no answer from IndexedDB and an unfinished transaction is undone. For the same reason the page sends the part that was on its way once more there. Same numbering rules otherwise.
   - 400: bad `id` or `seq`. 507 `{"error", "full": true|false}`: could not be written (`full`: no room). After three failures in a row `#rec-msg` says so until a part is saved again (behind the notice that the microphone went quiet, `recWarn`).
   - `sec`: seconds recorded up to the end of this part, without the stretches in which no sound came (the page was asleep; `recLost`); `started`: epoch seconds; `marks`, `attend`: comma separated as in `/api/start`; `source`: `mic|screen|both`.
     Fields are cut to `TAKE_TEXTS`; odd numbers or marks become 0 / `[]` and never refuse the sound.
@@ -427,7 +430,9 @@ memory; its parts are dropped once that was accepted (by `/api/start` itself, se
 - Installed: `runtime/takes/<id>/000001.part`, …, `note.json`, `sent` (`take_parts`, `save_take`, `note_take`). Nothing there is removed by itself; a start only clears half-written files (`clean_takes`).
   While parts arrive the program does not quit when another window closes (`monitor`).
 - Web: IndexedDB `sorigul-web-takes` (`note`, `part`), in `backend.js` (`takeRoute`) without Python; same rules in `lib.js` (`takeNote`, `takesView`).
-- The page: `holdStart`/`holdSend`/`holdEnd` (sending), `loadLeft`/`leftRow` (offering back), `endRecording` (microphone unplugged, share ended, recorder error: finishes with what there is),
+- A recording that waits because `/api/start` refused it is not thrown away when a new one starts: it becomes a left-over (`holdLeave`), once an answer newer than that start says its parts are all there (a 409 sends them again).
+  Until then the page lists it from its own memory (`withRest`, `restTakes`), tries again every 3 s, and asks before it closes. If its parts could not be saved already before 시작 is pressed, the page asks to save it as a file first (`startRecording`).
+- The page: `holdStart`/`holdSend`/`holdLast`/`holdEnd` (sending), `loadLeft`/`leftRow` (offering back), `endRecording` (microphone unplugged, share ended, recorder error: finishes with what there is),
   `finishSoon` (a recorder that never says that it stopped), `recRun`/`recBeat` (the AudioContext that mixes microphone and shared sound: woken when it rests, told after 4 s).
 
 ## Recordings that could not be transcribed (받아쓰지 못한 녹음; both builds) — after 1.7.0

@@ -1413,12 +1413,13 @@ def failed_view():
 
 
 # ----------------------------------------------------------------------------
-# 녹음하는 동안 맡아 두는 소리: 화면이 10초마다(그리고 멈추거나 끝내거나 가려질 때) 그때까지의 소리를 조각 하나로 보낸다 (/api/rec/*).
+# 녹음하는 동안 맡아 두는 소리: 화면이 3초마다(그리고 멈추거나 끝내거나 가려지거나 닫힐 때) 그때까지의 소리를 조각 하나로 보낸다 (/api/rec/*).
 # 녹음마다 runtime/takes/<id>/ 에 조각을 파일 하나씩(000001.part, 000002.part, …), 제목·메모·책갈피는 note.json 에 둔다. 조각을 차례로 이은 것이 녹음 파일이다.
 # 잘 끝난 녹음은 받아쓰기가 시작될 때 화면이 치운다. 창이 닫히거나 꺼져서 남은 것은 홈에서 돌려준다. 저절로 지우지 않는다. 웹판은 web/backend.js 가 같은 주소로 한다.
 # ----------------------------------------------------------------------------
 TAKES_DIR = RUNTIME_DIR / "takes"
 TAKE_BUSY = 30                  # 마지막 조각이 이보다 새것이면 아직 녹음하는 중이다 (초)
+TAKE_LAST = 5                   # 창이 닫히며 앞의 조각과 나란히 보낸 조각(last=1)이 앞의 것을 기다리는 시간 (초)
 TAKE_TEXTS = {"title": 200, "memo": 5000, "attend": 2000, "people": 500, "event": 64, "source": 10, "mime": 100, "lock": 64}      # note.json 에 적는 글과 길이
 TAKE_SENT = "sent"              # 받아쓰기를 시작했던 녹음이라는 표시(빈 파일)
 _TAKE_ID_RE = re.compile(r"^[a-z0-9]{10,40}\Z")
@@ -1443,7 +1444,7 @@ def take_parts(d):
                 m = _TAKE_PART_RE.match(x.name)
                 if m:
                     st = x.stat()
-                    have[int(m.group(1))] = (d / x.name, st.st_size, st.st_mtime)
+                    have[int(m.group(1))] = (x.path, st.st_size, st.st_mtime)      # 긴 녹음은 조각이 수천 개다: 하나하나 Path 로 만들지 않는다
     except OSError:
         return []
     out = []
@@ -1474,9 +1475,9 @@ def save_take(d, seq, tmp):
     """다 받은 조각(tmp)을 seq 번째로 넣는다. 그사이 같은 조각이 들어왔으면 버린다."""
     with _take_lock:
         if len(take_parts(d)) + 1 == seq:
-            for p in d.glob("*.part"):      # 앞의 것이 사라진 뒤에 남은 조각이 새것 뒤에 이어지지 않게
-                if p.name > "%06d.part" % seq:
-                    p.unlink()
+            for name in os.listdir(d):      # 앞의 것이 사라진 뒤에 남은 조각이 새것 뒤에 이어지지 않게
+                if _TAKE_PART_RE.match(name) and name > "%06d.part" % seq:
+                    os.unlink(d / name)
             file_retry(os.replace, tmp, d / ("%06d.part" % seq))
         else:
             tmp.unlink()
@@ -9289,9 +9290,9 @@ def askall_source(src):
 
 
 def _askall_file():
-    """_askall.json 의 내용. 없거나 읽지 못하면 {}."""
+    """_askall.json 의 내용. 없거나 읽지 못하면 {}. 윈도우에서 다른 곳이 잠깐 쥐고 있으면 다시 읽어 본다: 빈 것으로 알고 새 답만 적으면 예전 답이 모두 사라진다."""
     try:
-        with open(ASKALL_PATH, "r", encoding="utf-8") as f:
+        with file_retry(open, ASKALL_PATH, "r", -1, "utf-8") as f:
             d = json.load(f)
     except FileNotFoundError:
         return {}
@@ -16326,7 +16327,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _take_part(self, q):
         """녹음하는 동안 화면이 보내는 소리 한 조각: /api/rec/part?id=&seq=N&sec=&started=&title=&memo=&marks=…, 몸통은 소리 그대로.
-        이미 있는 번호는 다시 적지 않는다(답을 받지 못해 또 보낸 것). 마지막 번호면 제목·메모와 때만 새로 적는다: 잠깐 멈춘 동안 화면이 이렇게 알린다."""
+        이미 있는 번호는 다시 적지 않는다(답을 받지 못해 또 보낸 것). 마지막 번호면 제목·메모와 때만 새로 적는다: 잠깐 멈춘 동안 화면이 이렇게 알린다.
+        last=1: 창이 닫히며 답을 기다리지 않고 보낸 것이라 앞의 조각을 아직 적는 중일 수 있다. 다시 보낼 창이 없으므로 앞의 것이 다 적힐 때까지 잠깐 기다린다."""
         global _take_at
         try:
             length = int(self.headers.get("Content-Length") or 0)
@@ -16340,6 +16342,10 @@ class Handler(BaseHTTPRequestHandler):
             self._drain()
             return self._send(400, {"error": "녹음의 번호가 올바르지 않아요."})
         seq, have, tmp = int(q["seq"]), len(take_parts(d)), None
+        until = time.monotonic() + (TAKE_LAST if q.get("last") == "1" else 0)
+        while seq > have + 1 and time.monotonic() < until:
+            time.sleep(0.05)
+            have = len(take_parts(d))
         if seq > have + 1 or (seq == have + 1 and length <= 0):
             self._drain()
             return self._send(409, {"error": "앞의 조각이 없어요.", "parts": have})       # 화면이 have 다음부터 다시 보낸다

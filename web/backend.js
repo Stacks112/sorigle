@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261231b";
+  var V = "20261231c";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1361,10 +1361,12 @@
     });
   }
 
-  // ---- 녹음하는 동안 맡아 두기: 화면이 10초마다(그리고 멈추거나 끝내거나 가려질 때) 그때까지의 소리를 조각 하나로 보냅니다 (/api/rec/*, 설치판과 같은 주소와 답).
+  // ---- 녹음하는 동안 맡아 두기: 화면이 3초마다(그리고 멈추거나 끝내거나 가려지거나 닫힐 때) 그때까지의 소리를 조각 하나로 보냅니다 (/api/rec/*, 설치판과 같은 주소와 답).
   // 조각마다 따로 저장하고(긴 녹음을 매번 통째로 다시 쓰지 않게), 저장소에 정말 들어간 뒤에(oncomplete) 답합니다. 파이썬은 거치지 않습니다. 모든 탭이 함께 봅니다.
   //   note: 녹음의 번호 → 제목·메모·책갈피와 조각의 수 (lib.js 의 takeNote), part: "번호:차례" → 소리(Blob)
-  var TAKES_DB = "sorigul-web-takes", takesDb = null;
+  // 네트워크를 거치지 않으므로 창이 닫힐 때 보낼 수 있는 크기(64KB)에는 걸리지 않습니다. 대신 닫히는 창은 저장소의 답을 받지 못합니다 (takePart 의 last)
+  //   takeHave: 이 탭이 잘 적은 것으로 아는 마지막 note
+  var TAKES_DB = "sorigul-web-takes", takesDb = null, takeHave = {};
   function openTakes() {
     if (takesDb) return takesDb;
     takesDb = new Promise(function (resolve, reject) {
@@ -1383,14 +1385,24 @@
         tx.oncomplete = function () { resolve(out); };
         tx.onerror = function (ev) { why = why || (ev && ev.target && ev.target.error) || null; };
         tx.onabort = function () { reject(tx.error || why || new Error("take transaction failed")); };
-        fn(tx.objectStore("note"), tx.objectStore("part"), out);
+        fn(tx.objectStore("note"), tx.objectStore("part"), out, tx);
       });
     });
   }
   function takePart(asked, blob) {
     var id = asked.get("id") || "", seq = L.takeSeq(asked.get("seq")), size = blob ? blob.size : 0;
     if (!L.takeOk(id) || !seq) return Promise.resolve(jsonResponse(400, { error: "녹음의 번호가 올바르지 않아요." }));
-    return takeTx("readwrite", function (note, part, out) {
+    // 창이 닫히는 중입니다(last): 적어 둔 것을 읽어 보는 사이에 창이 사라지면 쓰기도 없던 일이 됩니다. 이 탭이 바로 앞의 조각까지 잘 적은 것을 알면 읽지 않고 이어 적고, 그 자리에서 끝냅니다(commit)
+    var known = asked.get("last") === "1" && size && takeHave[id];
+    return takeTx("readwrite", function (note, part, out, tx) {
+      if (known && known.parts === seq - 1) {
+        out.note = L.takeNote(id, function (k) { return asked.get(k); }, known, Date.now() / 1000);
+        out.note.parts = seq; out.note.bytes += size;
+        part.put(blob, id + ":" + seq); note.put(out.note, id);
+        out.code = 200; out.json = { ok: true, parts: seq, bytes: out.note.bytes };
+        if (tx.commit) tx.commit();
+        return;
+      }
       var rq = note.get(id);
       rq.onsuccess = function () {
         var was = rq.result, have = was ? was.parts : 0, now;
@@ -1398,9 +1410,9 @@
         now = seq < have ? was : L.takeNote(id, function (k) { return asked.get(k); }, was, Date.now() / 1000);
         if (seq === have + 1) { now.parts = seq; now.bytes += size; part.put(blob, id + ":" + seq); }
         if (seq >= have) note.put(now, id);
-        out.code = 200; out.json = { ok: true, parts: now.parts, bytes: now.bytes };
+        out.note = now; out.code = 200; out.json = { ok: true, parts: now.parts, bytes: now.bytes };
       };
-    }).then(function (out) { return jsonResponse(out.code, out.json); }, function (e) {
+    }).then(function (out) { if (out.note) takeHave[id] = out.note; return jsonResponse(out.code, out.json); }, function (e) {
       var full = L.saveWhy(e) === "room";
       log("recording part not saved:", e && (e.name + " " + e.message) || e);
       if (!full) takesDb = null;      // 브라우저가 연결을 끊은 것일 수 있습니다: 다음에는 새로 엽니다
@@ -1425,6 +1437,7 @@
     });
   }
   function takeDrop(id) {
+    delete takeHave[id];
     return takeTx("readwrite", function (note, part) {
       var rq = note.get(id);
       rq.onsuccess = function () { for (var i = 1; rq.result && i <= rq.result.parts; i++) part.delete(id + ":" + i); note.delete(id); };

@@ -11,7 +11,7 @@ const UNSAVED = "녹음을 저장해 두지 못하고 있어요. 녹음은 계�
 const FLAT = "마이크에서 소리가 전혀 들어오지 않아요. 마이크가 꺼져 있지 않은지, 다른 마이크를 골라야 하는지 확인해 주세요.";
 const REST = "녹음할 소리가 들어오지 않고 있어요. 화면을 한 번 눌러 주세요. 그래도 이 알림이 남아 있으면 끝내고 다시 녹음해 주세요.";
 const DEAD = "녹음이 멈춰서 여기까지로 마쳤어요. 녹음한 데까지 받아쓸게요.", UNPLUGGED = "마이크 연결이 끊겨서 녹음을 마쳤어요. 녹음한 데까지 받아쓸게요.";
-const WAITS = "아직 받아쓰지 않은 녹음이 있어요. ‘다시 받아쓰기’를 누르거나 파일로 저장해 주세요. ‘시작’을 누르면 이 녹음은 지워지고 새로 녹음해요.";
+const WAITS = "아직 받아쓰지 않은 녹음이 있어요. ‘다시 받아쓰기’를 누르거나 파일로 저장해 주세요. ‘시작’을 누르면 이 녹음은 남겨 두고 새로 녹음해요.";
 const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이나 녹음기로 녹음한 뒤 ‘파일 받아쓰기’로 올려 주세요.";
 
 (async () => {
@@ -141,8 +141,8 @@ const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이�
   P.run(10); await sleep(80); await P.ticks();
   check("frozen: then on as always, not said again", P.time() === "00:21" && P.lost().length === 1, [P.time(), P.toasts]);
   P.$("btn-rec-mark").click(); check("frozen: a bookmark counts recorded time", P.text("rec-marks-text") === "책갈피 1개 · 마지막 00:21", P.text("rec-marks-text"));
-  P.run(11); await until(() => P.text("rec-saved") === "31초까지 저장됨", 2000);
-  check("frozen: the saved line and what is sent count recorded time", P.text("rec-saved") === "31초까지 저장됨" && P.time() === "00:32" && P.parts.every((x, i) => x <= 31 && (!i || x >= P.parts[i - 1])), [P.text("rec-saved"), P.parts]);
+  P.run(11); await until(() => P.text("rec-saved") === "32초까지 저장됨", 2000);
+  check("frozen: the saved line and what is sent count recorded time", P.text("rec-saved") === "32초까지 저장됨" && P.time() === "00:32" && P.parts.every((x, i) => x <= 32 && (!i || x >= P.parts[i - 1])), [P.text("rec-saved"), P.parts]);
   P.gone(3700); m.mr.give("."); await P.ticks();
   check("frozen again: said again, long ones in hours", P.time() === "00:33" && P.lost().length === 2 && P.lost()[1] === "화면이 꺼져 있던 1시간 1분 동안은 녹음되지 않았을 수 있어요.", [P.time(), P.toasts]);
   P.hide(true); P.gone(61); m.mr.give("."); P.gone(121); m.mr.give("."); await P.ticks();

@@ -58,6 +58,10 @@ const { sleep, until, wav, check, start, recMenu, openInfo } = require("./kit.js
   check("start: unsaved changes are saved first", P.st.posts.map(x => x[0]).indexOf("/api/record/save") < P.st.posts.map(x => x[0]).indexOf("/api/start") && P.st.posts.some(x => x[0] === "/api/record/save"));
 
   // ================================================================ 진행 화면과 멈추기
+  // 처음 쓰는 방식이면 모델(흉내지만 1.5GB 를 정말로 적는다)을 먼저 받는다. 디스크가 느리면 오래 걸리므로 시간을 정하지 않고 서버가 받아쓰기 시작할 때까지 기다리되, 그동안에도 진행 화면이 무엇을 하는지 보이고 있어야 한다
+  const steps = []; let away = !await until(() => P.vis("view-run"), 2000);
+  await until(async () => { if (!P.vis("view-run")) away = true; const t = P.text("run-status"); if (steps[steps.length - 1] !== t) steps.push(t); return ["transcribing", "done", "error"].includes((await S.get("/api/state")).job.status); }, 180000);
+  check("run: the progress screen is there from the start, and says what it does", !away && steps.length > 0 && steps.every(t => /^(파일을 올리는|준비하는|음성 인식 모델을 (내려받는|불러오는)|녹음을 읽는|받아쓰는) 중…/.test(t)), steps);
   check("run: the usual progress screen, with a word about the record", await until(() => P.vis("view-run") && /받아쓰는 중/.test(P.text("run-status"))) && /화분 고르기/.test(P.text("run-sub")) && P.vis("run-note") && /그만하면 지금 기록이 그대로 남아요/.test(P.text("run-note")), [P.text("run-sub"), P.text("run-note")]);
   const before = fs.readFileSync(S.recs + "/" + rid + ".json", "utf8");
   P.$("btn-cancel").click();

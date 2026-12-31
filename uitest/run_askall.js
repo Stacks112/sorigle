@@ -1,5 +1,6 @@
 // 여러 기록에 묻기의 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama). 내 기록의 표 위에 있던 칸이 하던 일을 이제 묻기 판이 한다:
 // 내 기록에서 고른 폴더를 따라가고, 표시와 출처로 기록에 가고, 앞의 답에 이어 묻고, 답 하나나 전부를 지운다.
+// 요청들의 답이 뒤바뀌어 오거나 오지 않아도, 다른 창이 끝난 것을 먼저 보고 치웠어도 답이 나오는지도 본다.
 // 받아쓰기를 하지 않고 기록 파일을 직접 만들어서 연다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_askall.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-askall)
 const { JSDOM, VirtualConsole } = require("jsdom");
@@ -216,6 +217,28 @@ function makeRecord(rid, title, script, duration, extra) {
   check("clear empties it all", await until(async () => (await server("/api/ask/all")).items.length === 0, 3000) && await until(() => $("askp-more").disabled, 3000) && items().length === 0);
   $("askp-chats").click();
   check("and says that there is no conversation", await until(() => /아직 나눈 대화가 없어요/.test($("askp-list").textContent), 3000));
+
+  // ================================================================ 답들이 뒤바뀌어 온다
+  // hold: 주소 → 그 답을 언제 보일지(Promise). codes: /api/ask/chat 이 돌려준 것들
+  const net_ = w.fetch, hold = {}, codes = [], gate = p => { let open; hold[p] = new Promise(r => { open = r; }); return () => { delete hold[p]; open(); }; }, post = p => fetch(base + p, { method: "POST", body: "" });
+  const jobOver = () => until(async () => { const j = (await server("/api/state?ai=1")).ai_job; return !j || ["done", "error", "cancelled"].includes(j.status); }, 40000), took = q => until(() => last()[1].q === q && $("askp-q").value === "", 5000);
+  w.fetch = async (u, o) => { const p = String(u).split("?")[0], r = await net_(u, o); if (hold[p]) await hold[p]; if (p === "/api/ask/chat") codes.push(r.status); return p === "/api/ask/chat" && w.broken ? new Response("{}", { status: 500 }) : r; };
+  $("askp-close").click(); w.sorigul.records(); await until(() => vis("view-records"), 3000); await idle(); await sleep(300);
+  // 판을 열자마자 묻는다: 열 때 물은 대화 목록이 묻고 난 뒤에 오고, 상태 확인은 그보다도 늦다
+  let list = gate("/api/ask/chats"), state = gate("/api/state"); $("nav-ask").click(); submit("견적서는 어디로 가나요?"); await took("견적서는 어디로 가나요?"); codes.length = 0; list();
+  await until(() => codes.length > 0, 3000); await sleep(100); check("(the new conversation is looked up before there is an answer in it)", codes.join() === "404", codes); state();
+  check("a conversation that waits for its first answer is not taken for a deleted one", await until(running, 8000) && await done(1) && asks()[0] === "견적서는 어디로 가나요?" && await until(() => $("askp-title").textContent === "견적서는 어디로 가나요?", 3000), [asks(), $("askp-title").textContent]);
+  // 대화를 읽지 못했다고 지워진 것으로 치지 않는다
+  await idle(); w.broken = true; codes.length = 0; submit("견적서는 누가 쓰나요?"); check("the conversation cannot be read right after: the answers stay", await done(2) && await until(() => codes.length > 0, 3000) && await sleep(200) === undefined && asks().join("|") === "견적서는 어디로 가나요?|견적서는 누가 쓰나요?", [asks(), codes]); w.broken = false;
+  // 답이 적히기 전에 읽은 대화가 답이 나온 뒤에 온다
+  await idle(); submit("견적서는 몇 쪽인가요?"); await until(running, 8000); const chat = gate("/api/ask/chat"); $("askp-chats").click(); await sleep(400); $("askp-chats").click(); const older = hold["/api/ask/chat"]; delete hold["/api/ask/chat"];
+  check("(answered)", await done(3) && !!older, asks()); await sleep(300); chat(); await sleep(200); check("an older look at the conversation that comes late does not take the answer away", asks().length === 3, asks());
+  // 다른 창이 끝난 것을 먼저 보고 치웠다: 이 창의 상태 확인에는 그 일이 나오지 않는다
+  await idle(); await sleep(300); state = gate("/api/state"); submit("견적서는 언제 쓰나요?"); await took("견적서는 언제 쓰나요?"); await jobOver(); await post("/api/ai/reset"); state();
+  check("finished and cleared away by another window: the answer is shown all the same", await done(4) && asks()[3] === "견적서는 언제 쓰나요?" && !vis("askp-error"), [asks(), $("askp-error").textContent]);
+  await idle(); await sleep(300); state = gate("/api/state"); submit("견적서는 왜 쓰나요?"); await took("견적서는 왜 쓰나요?"); await post("/api/ai/cancel"); await jobOver(); await post("/api/ai/reset"); state();
+  check("stopped there: said, and one can ask again", await until(() => vis("askp-error") && $("askp-error").textContent === "답을 받지 못했어요. 다시 물어봐 주세요.", 5000) && asks().length === 4 && !running() && await idle(), $("askp-error").textContent);
+  w.fetch = net_;
 
   check("no script errors", errors.length === 0, errors.slice(0, 3));
   console.log("RESULT: " + pass + " passed, " + fail + " failed");
