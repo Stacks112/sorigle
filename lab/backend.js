@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20270101b";
+  var V = "20270101c";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -965,7 +965,7 @@
               Array.prototype.push.apply(segments, kept);
               doneSamples = Math.max(doneSamples, m.end || 0);
               if (!started) { started = true; cb("start", duration, 0, ""); }
-              cb("segments", doneSamples / total, 0, JSON.stringify(kept.map(function (s) { return { start: s.start, end: s.end, text: s.text }; })));
+              cb("segments", doneSamples / total, 0, JSON.stringify(kept.map(function (s) { return L.withLp({ start: s.start, end: s.end, text: s.text }, s); })));
               break;
             case "done":
               finish({ ok: true, duration: duration });

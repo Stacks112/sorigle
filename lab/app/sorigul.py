@@ -449,8 +449,8 @@ def cpu_threads():
 
 
 class _FakeSeg:
-    def __init__(self, start, end, text):
-        self.start, self.end, self.text = start, end, text
+    def __init__(self, start, end, text, avg_logprob=None):
+        self.start, self.end, self.text, self.avg_logprob = start, end, text, avg_logprob
 
 
 class _FakeInfo:
@@ -460,13 +460,14 @@ class _FakeInfo:
 class FakeModel:
     def transcribe(self, audio, **kw):
         dur = len(audio) / 16000.0
+        lps = [float(x) for x in os.environ.get("SORIGUL_FAKE_LP", "").split(",") if x.strip()]     # 조각마다 차례로 줄 점수 (확인할 곳)
 
         def gen():
             t, i = 0.0, 0
             while t < dur:
                 time.sleep(0.15)
                 e = min(dur, t + 3.0)
-                yield _FakeSeg(t, e, " 시험 문장 %d번입니다." % (i + 1))
+                yield _FakeSeg(t, e, " 시험 문장 %d번입니다." % (i + 1), lps[i % len(lps)] if lps else None)
                 t = e + (2.5 if i % 3 == 2 else 0.2)
                 i += 1
         return gen(), _FakeInfo()
@@ -962,7 +963,7 @@ def cohere_segments(text, words, win_start, win_end):
             for o in out if o["text"].strip()]
 
 
-_Seg = _FakeSeg  # 조각 모양: .start .end .text
+_Seg = _FakeSeg  # 조각 모양: .start .end .text .avg_logprob
 
 
 class _CohereInfo:
@@ -980,7 +981,7 @@ def _is_set(cancel):
 
 class CohereModel:
     """Cohere Transcribe 를 faster-whisper 와 같은 모양으로 쓰게 하는 껍데기.
-    transcribe() 는 (조각들, info) 를 돌려주고, 조각마다 .start .end .text 가 있다."""
+    transcribe() 는 (조각들, info) 를 돌려주고, 조각마다 .start .end .text .avg_logprob 가 있다."""
 
     def __init__(self, path, threads=None):
         import torch
@@ -1008,8 +1009,33 @@ class CohereModel:
         lang = None if language in (None, "", "auto") else language
         return self._run(audio, lang, cancel, on_progress), _CohereInfo(lang)
 
+    def _generate(self, inputs, state, **kw):
+        """model.generate. 토큰을 고를 때마다의 점수(scores)도 함께 받아 창의 점수를 state["lp"] 에 둔다 (확인할 곳).
+        그 선택지를 받지 않는 판이면 이 작업에서는 점수 없이 한다: 점수 때문에 받아쓰기나 낱말 시각을 잃지 않는다."""
+        state["lp"] = None
+        if state["scores"]:
+            try:
+                out = self.model.generate(**inputs, output_scores=True, return_dict_in_generate=True, **kw)
+            except Exception:                                   # 어떤 오류든 점수 없이 한 번 더 해 본다
+                out = self.model.generate(**inputs, **kw)       # 이것도 안 되면 점수 탓이 아니다
+                log("cohere: token scores refused, off for the rest of this job:", traceback.format_exc())
+                state["scores"] = False
+                return out
+            state["lp"] = self._mean_lp(getattr(out, "scores", None))
+            return out
+        return self.model.generate(**inputs, **kw)
+
+    def _mean_lp(self, scores):
+        """고른 토큰들의 로그 확률 평균. scores: 토큰마다의 점수 [(1, 낱말 수), ..]. 늘 가장 큰 것을 고르므로(greedy) 가장 큰 값이 고른 것이다."""
+        try:
+            lps = [float(self.torch.log_softmax(x[0].float(), dim=-1).max()) for x in scores or ()]
+            return sum(lps) / len(lps) if lps else None
+        except Exception:
+            log("cohere: token scores unreadable:", traceback.format_exc())
+            return None
+
     def _window(self, clip, lang, state):
-        """창 하나: (글, 낱말 시각 목록 또는 None, alignment_error)."""
+        """창 하나: (글, 낱말 시각 목록 또는 None, alignment_error). 창의 점수는 state["lp"]."""
         torch = self.torch
         proc, model = self.processor, self.model
         with torch.inference_mode():
@@ -1017,7 +1043,7 @@ class CohereModel:
             out = None
             if state["words"]:
                 try:
-                    out = model.generate(**inputs, return_alignment_logits=True)
+                    out = self._generate(inputs, state, return_alignment_logits=True)
                     texts = proc.decode(out.sequences, skip_special_tokens=True)
                     ts = proc.align_word_timestamps(texts, out.alignment_logits, inputs["attention_mask"],
                                                     language=lang, audio_chunk_index=inputs["audio_chunk_index"])
@@ -1031,7 +1057,7 @@ class CohereModel:
             if out is not None and getattr(out, "sequences", None) is not None:
                 seqs = out.sequences
             else:
-                plain = model.generate(**inputs)
+                plain = self._generate(inputs, state)
                 seqs = getattr(plain, "sequences", plain)
             text = proc.decode(seqs, skip_special_tokens=True, audio_chunk_index=inputs["audio_chunk_index"])
             if isinstance(text, (list, tuple)):
@@ -1044,7 +1070,7 @@ class CohereModel:
             self.torch.set_num_threads(self.threads)
         audio = np.asarray(audio, dtype=np.float32)
         duration = len(audio) / float(SR)
-        state = {"words": self.align_ok}
+        state = {"words": self.align_ok, "scores": True, "lp": None}
         stats = {"windows": 0, "done": 0, "model_s": 0.0, "align_errors": 0}
         t_job = time.time()
         try:
@@ -1065,7 +1091,7 @@ class CohereModel:
                     stats["align_errors"] += 1
                     log("cohere: alignment_error at %.1fs: %s" % (ws, err))
                 for seg in cohere_segments(text, words, ws, we):
-                    yield _Seg(seg["start"], seg["end"], seg["text"])
+                    yield _Seg(seg["start"], seg["end"], seg["text"], state["lp"])
                 if on_progress is not None:
                     on_progress(we / duration if duration > 0 else 1.0)
                 if _is_set(cancel):
@@ -1201,7 +1227,7 @@ class Job:
                 "elapsed": round(elapsed, 1), "eta": None if eta is None else round(eta),
                 "error": self.error, "result_file": self.result_file, "record_id": self.record_id,
                 "dl_done": self.dl_done, "dl_total": self.dl_total,
-                "n_segments": len(self.segments), "segments": [{k: v for k, v in s.items() if k != "gspk"} for s in self.segments[since:]],
+                "n_segments": len(self.segments), "segments": [{k: v for k, v in s.items() if k not in ("gspk", "lp")} for s in self.segments[since:]],
                 "quality": self.quality, "lang": self.lang,
                 "folder": self.folder, "vocab": bool(self.vocab), "auto": self.auto,
                 "auto_started": self.auto_started, "form": self.form,
@@ -1740,6 +1766,9 @@ def run_job(job):
             if job.cancel.is_set():
                 raise Cancelled()
             item = {"start": round(float(seg.start), 2), "end": round(float(seg.end), 2), "text": seg.text}
+            lp = heard_lp(seg)
+            if lp is not None:
+                item["lp"] = lp         # 엔진이 얼마나 자신 있어 했는가 (확인할 곳)
             with job.lock:
                 job.segments.append(item)
                 job.progress = max(job.progress, min(0.999, float(seg.end) / duration))
@@ -2336,6 +2365,7 @@ def record_view(rec):
     v["asks"] = [dict({k: x for k, x in a.items() if k != "ver"}, **({"stale": True} if doc_stale(rec, a) else {}))
                  for a in record_asks(rec)]                # 이 녹음에 물어본 것과 답 (오래된 것부터). stale: 다시 받아쓰기 전의 글로 답했다
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
+    v["unsure"] = record_unsure(rec)                       # 확인할 곳: 엔진이 자신 없어 한 줄 (점수가 없는 기록은 빈 목록)
     v["trans"] = record_trans(rec)                         # 번역본: 결과마다 하나 (원문이 바뀌었으면 stale)
     v["quiz"] = record_quiz(rec)                           # 퀴즈 (없으면 None, 스크립트가 바뀌었으면 stale)
     v["rewrites"] = record_rewrites(rec)                   # 보낼 글: 메신저용·메일용 하나씩 (바탕이 된 글이 바뀌었으면 stale)
@@ -2891,9 +2921,10 @@ def _set_starts(segs, starts):
         segs[a]["p"] = 1
 
 
-def follow_script(rec, old=None):
+def follow_script(rec, old=None, by_hand=False):
     """rec["script"] 를 고친 뒤 부른다: 고친 글을 rec["segments"] 에 옮기고 rec["script_edited_loose"] 를 적는다.
-    old: 고치기 전의 스크립트 (문단이 어디서 나뉘어 있었는지 알아내는 데 쓴다)."""
+    old: 고치기 전의 스크립트 (문단이 어디서 나뉘어 있었는지 알아내는 데 쓴다).
+    by_hand: 사용자가 손으로 고친 글이다. 고친 줄은 본 것이므로 확인할 곳에서 뺀다 (see_line)."""
     if is_doc(rec):
         return _follow_pages(rec)
     segs = rec.get("segments") or []
@@ -2924,6 +2955,8 @@ def follow_script(rec, old=None):
                 s["text"], s["o"] = new, ref
         g["text"] = text
         g["who"], g["body"] = split_who(g["pre"] + text, names)
+        if by_hand:
+            see_line(g["segs"])
         changed = True
     if changed:
         _set_starts(segs, starts)
@@ -2957,10 +2990,10 @@ def _follow_pages(rec):
             segs[k]["text"] = text
 
 
-def keep_up(rec, old=None):
+def keep_up(rec, old=None, by_hand=False):
     """follow_script 를 부르되, 여기서 잘못되어도 글 저장은 막지 않는다."""
     try:
-        follow_script(rec, old)
+        follow_script(rec, old, by_hand)
     except Exception:
         log("follow script failed:", traceback.format_exc())
         rec["script_edited_loose"] = True
@@ -2977,6 +3010,164 @@ def timed_record(rec):
 
 def script_loose(rec):
     return not is_doc(rec) and bool(timed_record(rec).get("script_edited_loose"))
+
+
+# ----------------------------------------------------------------------------
+# 확인할 곳: 받아쓰기 엔진이 스스로 자신 없어 한 줄 (docs/BACKEND_CONTRACT.md "Lines to check"). 웹판도 이 코드를 그대로 쓴다.
+# - 조각의 "lp": 고른 말들의 로그 확률의 평균. 0 이면 아주 확실하고, 작을수록 자신이 없다. 점수를 주지 않는 엔진(클라우드 AI, 웹판의 Whisper)으로
+#   받아쓴 것과 예전 기록에는 없고, 그런 기록에는 아무것도 표시하지 않는다.
+# - 조각의 "ok": 1 = 사용자가 그 줄을 고쳤거나 ‘확인’을 눌렀다. lp 는 지우지 않는다: 줄을 세울 때 빼면 그다음 줄이 새로 표시되어 끝이 나지 않는다.
+# - 줄(문단)의 점수는 그 줄의 조각들 가운데 가장 낮은 것이다. 줄을 합치거나 나누어도, 말한 사람을 나누느라 조각을 잘라도 점수는 조각을 따라간다.
+# 아래 수들은 진짜 녹음으로 맞춰 본 적이 없다. 그래서 점수의 크기를 믿지 않고 그 기록 안에서 견준다. 재 보게 되면 여기만 고치면 된다.
+# ----------------------------------------------------------------------------
+UNSURE_SHARE = 0.1      # 점수가 있는 줄 가운데 가장 자신 없는 이만큼까지만 (올림: 짧은 기록에서도 하나는 된다)
+UNSURE_MAX = 20         # 아무리 긴 기록이라도 이만큼까지만
+UNSURE_GAP = 0.1        # 그 기록의 가운데 줄보다 이만큼은 낮아야 한다: 고르게 받아쓴 기록이나 한 줄짜리 기록에는 표시하지 않는다
+UNSURE_SURE = -0.2      # 이보다 높은 줄은 충분히 확실하다 (고른 말의 확률이 평균 82%쯤)
+UNSURE_CHARS = 4        # 글자가 이보다 적은 조각("네.", "음, 네.")의 점수는 보지 않는다: 들쭉날쭉하고, 틀려도 고칠 것이 없다
+HEARD_QUIET = 0.5       # Whisper 가 '말이 없는 소리'일 확률을 이보다 높게 본 조각은 그만큼 점수를 깎는다 (지어낸 말일 수 있다)
+HEARD_LOOP = 2.4        # 같은 말이 되풀이되어 이보다 많이 눌리는 조각도 (Whisper 가 다시 받아쓰는 기준과 같다)
+SURE_KEY_RE = re.compile(r"^\d+\.\d\d-\d+\.\d\d(-[0-9a-f]{1,40})?\Z")
+
+
+def clean_lp(v):
+    """점수를 적어 둘 모양으로: 0 이하의 수(소수 셋째 자리까지). 수가 아니거나 NaN·무한대면 None."""
+    if isinstance(v, (bool, str)):
+        return None
+    try:
+        v = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return round(min(0.0, max(v, -99.0)), 3) + 0.0 if math.isfinite(v) else None       # + 0.0: -0.0 을 0.0 으로
+
+
+def heard_lp(seg):
+    """엔진이 준 조각 하나의 점수. 없으면 None. faster-whisper 는 한 번에 받아쓴 30초 안의 조각들에 같은 값을 준다."""
+    lp = clean_lp(getattr(seg, "avg_logprob", None))
+    if lp is None:
+        return None
+
+    def over(name, limit):
+        try:
+            v = float(getattr(seg, name, None))
+        except (TypeError, ValueError):
+            return 0.0
+        return max(0.0, v - limit) if math.isfinite(v) else 0.0
+    return clean_lp(lp - 2 * over("no_speech_prob", HEARD_QUIET) - over("compression_ratio", HEARD_LOOP))
+
+
+def unsure_lines(scores):
+    """확인할 줄의 번호들. scores: 줄마다의 점수 (없으면 None). 가장 낮은 것부터 UNSURE_SHARE 만큼(UNSURE_MAX 까지), 그 가운데
+    충분히 확실하거나(UNSURE_SURE) 기록의 가운데 줄과 별로 다르지 않은(UNSURE_GAP) 것은 뺀다. 점수가 같으면 앞의 줄부터."""
+    have = sorted((v, i) for i, v in enumerate(clean_lp(x) for x in scores) if v is not None)
+    if not have:
+        return set()
+    n = len(have)
+    middle = (have[(n - 1) // 2][0] + have[n // 2][0]) / 2
+    most = min(UNSURE_MAX, math.ceil(n * UNSURE_SHARE - 1e-9))
+    limit = min(UNSURE_SURE, middle - UNSURE_GAP)
+    return {i for v, i in have[:most] if v <= limit}
+
+
+def seg_lp(s):
+    """조각의 점수. 너무 짧은 조각이면 None. 고친 조각은 처음 받아쓴 말("o")의 길이로 본다: 고쳐서 짧아졌다고 줄의 순위가 달라지면 안 된다."""
+    text = s["o"] if isinstance(s.get("o"), str) else s.get("text")
+    return clean_lp(s.get("lp")) if "lp" in s and len(_loose(text)) >= UNSURE_CHARS else None
+
+
+def sure_key(rec, s):
+    """조각 하나를 가리키는 이름: 시각과, 다시 받아쓴 글이면 그 글의 표시(ver). 글을 고쳐도 그대로이고, 다시 받아쓰면 달라진다."""
+    ver = rec.get("ver")
+    return "%.2f-%.2f%s" % (float(s.get("start") or 0), float(s.get("end") or 0), "-" + ver if isinstance(ver, str) and ver else "")
+
+
+def _script_paras(rec):
+    """(스크립트의 줄들, 그 줄들을 이루는 문단들)."""
+    names = _names_long_first(rec)
+    lines = script_lines(rec.get("script") or "", names)
+    return lines, _para_groups(rec, _para_starts(rec, lines, names), names)
+
+
+def see_line(segs):
+    """줄 하나를 사용자가 보았다."""
+    for s in segs:
+        if "lp" in s:
+            s["ok"] = 1
+
+
+def check_lines(rec, checked):
+    """‘확인’을 누른 줄(또는 되돌린 줄)을 적는다. checked: {조각의 이름(sure_key): 보았는가}. 모르는 이름은 그냥 둔다: 그사이 다시 받아쓴 글이다.
+    되돌리기는 확인만 되돌린다: 그 뒤에 고친 줄은 본 줄이다."""
+    if not checked or is_doc(rec) or not rec.get("segments"):
+        return
+    for g in _script_paras(rec)[1]:
+        on = next((checked[k] for k in (sure_key(rec, s) for s in g["segs"] if "lp" in s) if k in checked), None)
+        if on:
+            see_line(g["segs"])
+        elif on is False and not any("o" in s for s in g["segs"]):
+            for s in g["segs"]:
+                s.pop("ok", None)
+
+
+def checked_ok(checked):
+    return isinstance(checked, dict) and len(checked) <= 500 and all(SURE_KEY_RE.match(k) and isinstance(v, bool) for k, v in checked.items())
+
+
+def _letters(text):
+    """빈칸을 뺀 글자 수. 화면(bare)처럼 UTF-16 으로 센다."""
+    return len("".join(text.split()).encode("utf-16-le", "surrogatepass")) // 2
+
+
+def _unsure(rec):
+    segs = rec.get("segments") or []
+    if is_doc(rec) or not any("lp" in s for s in segs):
+        return []
+    lines, paras = _script_paras(rec)
+    low = [min((v for v in map(seg_lp, g["segs"]) if v is not None), default=None) for g in paras]
+    pick = unsure_lines(low)
+    limit = max((low[i] for i in pick), default=0)
+    where = {}          # 글자까지 같은 줄만: 시각과 맞지 않게 고쳐 쓴 줄은 사용자가 본 줄이다
+    for x in lines:
+        if x["t"] is not None:
+            where.setdefault((x["t"], x["who"], _flat(x["body"])), []).append(x["i"])
+    out = []
+    for i, g in enumerate(paras):
+        same = where.get((g["t"], g["who"], g["body"]))
+        line = same.pop(0) if same else None
+        if i not in pick or line is None:
+            continue
+        parts, worst, on, at = [], None, False, _letters(g["body"]) - _letters(g["text"])       # 글로 적힌 이름이 앞에 있으면 그만큼은 세지 않는다
+        for s in g["segs"]:
+            n = _letters(s.get("text") or "")
+            if not n:
+                continue
+            at += n
+            v = seg_lp(s)
+            if v is None or v > limit or s.get("ok"):
+                on = False
+                continue
+            a, b = round(float(s["start"]), 2) + 0.0, round(float(s["end"]), 2) + 0.0
+            if on:
+                parts[-1][1], parts[-1][3] = max(parts[-1][1], b), at
+            else:
+                parts.append([a, b, max(0, at - n), at])
+            on = True
+            if worst is None or v < worst[0]:
+                worst = (v, sure_key(rec, s))
+        if parts:
+            out.append({"k": worst[1], "t": g["t"], "line": line, "parts": parts})
+    return out
+
+
+def record_unsure(rec):
+    """화면에 보낼 확인할 곳들, 글의 차례대로 [{"k": 이름, "t": 줄의 시각(초), "line": 몇째 줄, "parts": 자신 없어 한 대목들}].
+    대목은 [시작 초, 끝 초, 그 줄의 말에서 몇째 글자부터, 몇째까지] (빈칸은 세지 않는다).
+    덤으로 보이는 것이라, 여기서 잘못되어도 기록은 열려야 한다."""
+    try:
+        return _unsure(rec)
+    except Exception:
+        log("lines to check failed:", traceback.format_exc())
+        return []
 
 
 
@@ -12192,6 +12383,10 @@ def _in_segments(items, doc):
             seg["spk"] = spk
         if s.get("p"):
             seg["p"] = 1
+        if clean_lp(s.get("lp")) is not None:       # 확인할 곳
+            seg["lp"] = clean_lp(s["lp"])
+            if s.get("ok"):
+                seg["ok"] = 1
         out.append(seg)
     return out
 
@@ -15594,7 +15789,8 @@ class Handler(BaseHTTPRequestHandler):
         if "doc_lang" in data and doc_lang(data["doc_lang"]) != data["doc_lang"]:
             return self._send(400, {"error": "쓰는 언어를 다시 골라 주세요."})
         cuts, skipped, known, changed, merged = data.pop("cuts", {}), [], data.pop("known", {}), [], {}
-        if not cuts_ok(cuts) or not known_ok(known):
+        checked = data.pop("checked", {})       # ‘확인’을 누른 줄들 (확인할 곳)
+        if not cuts_ok(cuts) or not known_ok(known) or not checked_ok(checked):
             return self._send(400, {"error": "저장할 내용이 올바르지 않아요."})
 
         class Refused(Exception):
@@ -15617,7 +15813,7 @@ class Handler(BaseHTTPRequestHandler):
                 if now != data["title"].strip()[:200] and now not in [x.strip()[:200] for x in known["title"]]:
                     changed.append("title")
                     del data["title"]
-            if changed and not cuts and not [k for k in data if k != "docs" or data[k]]:
+            if changed and not cuts and not checked and not [k for k in data if k != "docs" or data[k]]:
                 raise Refused()
 
         def change(rec):
@@ -15661,7 +15857,8 @@ class Handler(BaseHTTPRequestHandler):
                     rec.pop("fix_undo", None)   # 글을 손으로 고친 뒤에는 낱말 바로잡기를 되돌리지 않는다
                 rec["script"] = data["script"]
                 if data["script"] != old or "script_edited_loose" not in rec:
-                    keep_up(rec, old)           # 고친 글을 시각이 있는 조각(자막 파일)에도 옮긴다
+                    keep_up(rec, old, True)     # 고친 글을 시각이 있는 조각(자막 파일)에도 옮긴다
+            check_lines(rec, checked)
             docs = data.get("docs")
             if isinstance(docs, dict):
                 for kind in DOC_KINDS:
@@ -15693,6 +15890,8 @@ class Handler(BaseHTTPRequestHandler):
         out.update(merged)
         if isinstance(data.get("script"), str):
             out["script_edited_loose"] = script_loose(rec)
+        if isinstance(data.get("script"), str) or checked:
+            out["unsure"] = record_unsure(rec)
         return self._send(200, out)
 
     def _terms_extract(self, q):
