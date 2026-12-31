@@ -18,7 +18,7 @@ struct SorigulApp: App {
         _library = State(initialValue: l); _prefs = State(initialValue: p); _work = State(initialValue: Work(library: l, prefs: p))
         UNUserNotificationCenter.current().delegate = Tap.shared
         Wrist.shared.open()
-        l.noted = Spot.shared.note
+        l.noted = { [weak l] r, gone in Spot.shared.note(r, gone: gone); if let l { Shares.shared.note(r, gone, l) } }
         SorigulApp.sweep()
     }
 
@@ -29,7 +29,7 @@ struct SorigulApp: App {
                 .onContinueUserActivity(CSSearchableItemActionType) { a in if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { Tap.shared.press(Spot.head + id) } }
                 .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); Shop.shared.open(); Spot.shared.fill(library.alive); if Keen.able { if prefs.keen { Keen.shared.get() }; if prefs.crowd { Keen.crowd.get() } } }
                 .task { let n = await work.mend(); if n > 0 { stage.say(n == 1 ? "앱이 꺼지기 전까지의 녹음을 보드로 남겼어요" : "앱이 꺼지기 전까지의 녹음 \(n)개를 보드로 남겼어요") } }
-                .onChange(of: phase, initial: true) { wrist(); if phase == .active { Bell.agenda(on: prefs.notifyAgenda) } else if phase == .background { Spot.shared.flush() } }
+                .onChange(of: phase, initial: true) { wrist(); if phase == .active { Bell.agenda(on: prefs.notifyAgenda); Shares.shared.resume(library) } else if phase == .background { Spot.shared.flush() } }
                 .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in Bell.agenda(on: prefs.notifyAgenda) }
         }
     }

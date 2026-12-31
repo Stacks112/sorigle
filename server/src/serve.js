@@ -2,10 +2,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Bad, assertion, attestation, receipt, sha } from "./proof.js";
 import { month, day } from "./ledger.js";
+import { gone, sheet, show } from "./page.js";
 
 const GOOGLE = "https://generativelanguage.googleapis.com";
 const JOBS = { sum: { kind: "sum", out: 16384 }, ask: { kind: "ask", out: 8192 }, name: { kind: "name", out: 1024, chars: 8000 } };
-const MAX = { body: 3_000_000, chars: 600_000, system: 6000, turns: 40 };
+const MAX = { body: 3_000_000, page: 1_500_000, chars: 600_000, system: 6000, turns: 40 };
 const PRICE = { in: 0.30, out: 2.50 };            // 백만 토큰에 몇 달러인가(가장 비싼 모델 기준으로 PRICE_IN, PRICE_OUT 에서 바꾼다)
 
 class Stop extends Error { constructor(code, status, more) { super(code); this.status = status; this.more = more; } }
@@ -34,17 +35,17 @@ async function who(request, env, on, body, d) {
   const key = Buffer.from(request.headers.get("x-key") ?? "", "base64"), proof = Buffer.from(request.headers.get("x-proof") ?? "", "base64");
   if (key.length !== 32 || !proof.length) throw new Stop("device", 401);
   if (!known(env, d.challenge)) throw new Stop("challenge", 401);
-  const me = on.person("d:" + key.toString("base64url")), pub = await me.pub();
+  const own = "d:" + key.toString("base64url"), me = on.person(own), pub = await me.pub();
   if (!pub || pub.test && env.DEV !== "1") throw new Stop("device", 401);
   if (!(await me.fresh(assertion({ blob: proof, body, pub, app: env.APP_ID })))) throw new Stop("device", 401);
   if (d.receipt) {
     try {
       const t = receipt(d.receipt, { bundle: env.APP_ID.split(".").slice(1).join("."), products: env.PRODUCTS.split(","), root: env.STORE_ROOT });
       const box = t.environment !== "Production";   // 시험 결제는 몇 분마다 갱신되므로 하루 단위로 센다
-      if (!box || env.SANDBOX === "1") return { plan: "plus", period: box ? day() : new Date(t.purchaseDate).toISOString(), book: on.person((box ? "t:" : "s:") + t.originalTransactionId) };
+      if (!box || env.SANDBOX === "1") return { plan: "plus", period: box ? day() : new Date(t.purchaseDate).toISOString(), own, book: on.person((box ? "t:" : "s:") + t.originalTransactionId) };
     } catch (e) { if (!(e instanceof Bad)) throw e; }
   }
-  return { plan: "free", period: month(), book: me };
+  return { plan: "free", period: month(), book: me, own };
 }
 
 /** 앱이 보낸 글만 골라 구글에 보낼 모양으로 만든다. 다른 것은 버린다. */
@@ -123,9 +124,29 @@ async function write(request, env, on) {
   return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8", "cache-control": "no-store" } });
 }
 
+/** 공유 페이지를 올리거나 고치거나(doc) 없앤다(off). 주소와 끄는 암호는 앱이 지어 오므로, 끊겨서 다시 보내도 페이지가 둘이 되지 않는다. */
+async function share(request, env, on) {
+  const raw = await read(request, MAX.page), d = parse(raw), me = await who(request, env, on, raw, d);
+  if (!/^[\w-]{22}$/.test(d.id ?? "") || !/^[\w-]{43}$/.test(d.pass ?? "")) throw new Stop("bad", 400);
+  const page = on.page(d.id), pass = sha(d.pass).toString("base64url"), mine = on.person(me.own);
+  if (d.off === true) {
+    const by = await page.drop(pass); if (by === false) throw new Stop("none", 404);
+    await mine.unshare(d.id); if (by && by !== me.own) await on.person(by).unshare(d.id);
+    return json({ ok: true });
+  }
+  const doc = sheet(d.doc); if (!doc) throw new Stop("bad", 400);
+  if (!(await mine.share(d.id))) throw new Stop("many", 429);
+  if (!(await page.keep(doc, pass, me.own))) { await mine.unshare(d.id); throw new Stop("none", 404); }
+  return json({ ok: true });
+}
+
 export async function handle(request, env, on) {
   const path = request.method + " " + new URL(request.url).pathname;
   try {
+    if (path.startsWith("GET /s/")) {
+      const id = path.slice(7), doc = /^[\w-]{22}$/.test(id) ? await on.page(id).read() : null;
+      return doc ? show(doc) : gone();
+    }
     switch (path) {
       case "GET /v1/challenge": return json({ challenge: challenge(env) });
       case "POST /v1/device": {
@@ -135,6 +156,7 @@ export async function handle(request, env, on) {
         await on.person("d:" + key.toString("base64url")).join(pub); return json({ ok: true });
       }
       case "POST /v1/left": { const raw = await read(request, 60_000), me = await who(request, env, on, raw, parse(raw)); return json({ plan: me.plan, left: await me.book.look(me.plan, me.period) }); }
+      case "POST /v1/share": return await share(request, env, on);
       case "POST /v1/write": return await write(request, env, on);
       default: return json({ error: "none" }, 404);
     }

@@ -8,7 +8,7 @@
   "placement": { "region": "gcp:asia-northeast3" },
   // 요청 내용을 남기지 않는다
   "observability": { "enabled": false },
-  "durable_objects": { "bindings": [{ "name": "PERSON", "class_name": "Person" }, { "name": "TOTAL", "class_name": "Total" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Person", "Total"] }],
+  "durable_objects": { "bindings": [{ "name": "PERSON", "class_name": "Person" }, { "name": "TOTAL", "class_name": "Total" }, { "name": "PAGE", "class_name": "Page" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Person", "Total", "Page"] }],
   "vars": { "MODELS": "gemini-3.5-flash-lite", "PRODUCTS": "io.github.stacks112.sorigul.plus.month", "DAY_LIMIT_USD": "5", "DEV": "0", "SANDBOX": "0" }
 }

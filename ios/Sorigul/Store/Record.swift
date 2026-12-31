@@ -198,6 +198,11 @@ extension [String: Any] {
     var slides: [Slide] = []
     var from: [String] = []
     var trans: [String: Any] = [:]
+    /// 켜 둔 공유 링크와 끄는 암호. 다른 기기로 옮기는 파일에는 담지 않는다(exported)
+    struct Link: Codable, Equatable, Sendable { var id: String, pass: String }
+    var shared: Link?
+    /// 공유 페이지에 마지막으로 올린 글의 지문
+    @ObservationIgnored var sharedPrint = ""
     /// 받아쓰는 중이면 얼마나 했는지(0~1). 파일에는 적지 않는다. failure 는 잘못된 까닭이고, 다시 켜도 보이게 적어 둔다.
     var progress: Double?
     var stage = ""
@@ -238,6 +243,7 @@ extension [String: Any] {
         slides = d.dict("slides").list("items").compactMap(Slide.init)
         trans = d.dict("trans"); from = d["made_from"] as? [String] ?? []
         failure = d["failure"] as? String
+        let l = d.dict("app_share"); if !l.str("id").isEmpty { shared = Link(id: l.str("id"), pass: l.str("pass")); sharedPrint = l.str("print") }
         raw = d
         segments = segs.compactMap(Segment.init)
         paragraphs = Paragraph.build(segments)
@@ -291,6 +297,7 @@ extension [String: Any] {
         func put(_ k: String, _ v: Any, _ empty: Bool) { if empty { d.removeValue(forKey: k) } else { d[k] = v } }
         put("spk_names", names, names.isEmpty); put("marks", marks, marks.isEmpty); put("asks", asks.map(\.json), asks.isEmpty)
         put("link", link, link.isEmpty); put("file", file, file.isEmpty); put("trans", trans, trans.isEmpty); put("made_from", from, from.isEmpty)
+        put("app_share", ["id": shared?.id ?? "", "pass": shared?.pass ?? "", "print": sharedPrint], shared == nil)
         put("failure", failure ?? "", failure == nil); put("trashed", trashed ?? 0, trashed == nil)
         let first = quizzes.first { !$0.items.isEmpty }     // 다른 소리글은 'quiz' 한 칸만 읽는다
         put("quiz", d.dict("quiz").merging(["items": first?.items.map(\.json) ?? [], "level": first?.level ?? "normal", "made": d.dict("quiz")["made"] ?? updated]) { $1 }, first == nil)
@@ -302,7 +309,7 @@ extension [String: Any] {
 
     /// 다른 기기로 옮기는 파일의 모양. 이 기기에만 뜻이 있는 칸은 뺀다.
     var exported: [String: Any] {
-        let drop: Set<String> = ["id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "fix_undo", "spk_undo", "trashed", "file", "failure", "made_from", "app_ended"]
+        let drop: Set<String> = ["id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "fix_undo", "spk_undo", "trashed", "file", "failure", "made_from", "app_ended", "app_share"]
         return json.filter { !drop.contains($0.key) && !$0.key.contains("voice") && !$0.key.hasPrefix("todo_") }
     }
 }

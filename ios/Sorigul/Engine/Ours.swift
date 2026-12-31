@@ -57,6 +57,22 @@ actor Ours {
         Ours.note(d); return Ours.left
     }
 
+    /// 공유 페이지를 올리거나 고친다(doc 이 있을 때). 없으면 페이지를 지운다. 주소와 암호를 앱이 지으므로 다시 보내도 둘이 되지 않는다.
+    func share(_ l: Record.Link, _ doc: [String: Any]?) async throws {
+        var d: [String: Any] = ["id": l.id, "pass": l.pass]
+        if let doc { d["doc"] = doc } else { d["off"] = true }
+        let (bytes, code) = try await send("/v1/share", d)
+        var all = Data(); for try await b in bytes { all.append(b); if all.count > 20_000 { break } }
+        guard code != 200 else { return }
+        switch Ours.read(all).str("error") {
+        case "many": throw Trouble("링크를 너무 많이 만들었어요. 안 쓰는 링크를 끄거나 내일 다시 해 주세요.")
+        case "long": throw Trouble("글이 너무 길어 링크로 공유할 수 없어요.")
+        case "bad": throw Trouble("공유할 글이 없어요.")
+        case "none": throw Shares.Lost()
+        default: throw Trouble("링크를 만들지 못했어요. 잠시 뒤에 다시 해 주세요.")
+        }
+    }
+
     // MARK: 보내기
     private func send(_ path: String, _ d: [String: Any]) async throws -> (URLSession.AsyncBytes, Int) {
         var body = d

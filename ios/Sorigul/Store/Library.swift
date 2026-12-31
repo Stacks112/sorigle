@@ -193,7 +193,7 @@ struct GoneFolder: Codable, Identifiable {
     func importFile(_ data: Data) -> Record? {
         guard let d = try? JSONSerialization.jsonObject(with: data) as? [String: Any], d.str("app") == "sorigul", d.str("kind") == "record",
               d.num("format") == 1, let src = d["record"] as? [String: Any], let r = Record(src, id: Record.newID()) else { return nil }
-        r.audio = ""; r.file = ""; r.trashed = nil; r.failure = nil
+        r.audio = ""; r.file = ""; r.trashed = nil; r.failure = nil; r.shared = nil
         if !folders.contains(r.folder) { r.folder = "" }
         add(r)
         return r

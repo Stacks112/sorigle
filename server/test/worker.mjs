@@ -29,5 +29,8 @@ try {
   const many = await Promise.all([1, 2, 3, 4].map((i) => call({ job: "sum", seconds: 1500, prompt: "글" + i }).then(async (x) => (await x.text(), x.status)))); assert.deepEqual(many.sort(), [200, 200, 402, 402]); console.log("한꺼번에 보내도 한도를 지킴");
   const jws = sale(store, { bundleId: "io.github.stacks112.sorigul", productId: "io.github.stacks112.sorigul.plus.month", transactionId: "2", originalTransactionId: "1", purchaseDate: Date.now() - 1000, expiresDate: Date.now() + 9e8, environment: "Production" });
   const left = await (await call({ receipt: jws }, "/v1/left")).json(); if (left.plan !== "plus") console.log(left, log.slice(-1200)); assert.deepEqual([left.plan, left.left.ask], ["plus", 60]); console.log("구독 영수증 확인 됨", left);
+  const page = { id: "A".repeat(22), pass: "B".repeat(43) }, open = async () => { const r = await fetch(at("/s/" + page.id)); return [r.status, await r.text()]; };
+  const put = await call({ ...page, doc: { title: "화분 <b>옮기기</b>", sum: "## 핵심 요약\n- 토요일에 옮김 [00:03]", paras: [{ t: 3, s: 1, x: "화분은 토요일에 옮겨요." }] } }, "/v1/share"); assert.equal(put.status, 200, await put.text() + log.slice(-1500));
+  const [code, html] = await open(); assert.equal(code, 200); assert.ok(html.includes("화분은 토요일에 옮겨요.") && !html.includes("<b>옮기기")); assert.equal((await call({ ...page, off: true }, "/v1/share")).status, 200); assert.equal((await open())[0], 404); console.log("공유 페이지를 올리고 끔");
   assert.equal(asked, 3); console.log("모두 통과");
 } finally { p.kill("SIGINT"); fake.close(); setTimeout(() => process.exit(process.exitCode), 1500); }

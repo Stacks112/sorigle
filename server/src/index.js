@@ -1,8 +1,9 @@
 // 소리글 서버: 받아쓴 글을 구글 AI 에 보내 요약을 받아 돌려준다. 녹음은 받지 않는다.
-// 글과 답은 저장하지 않고 기록에도 남기지 않는다. 남기는 것은 쓴 양과 확인용 공개 열쇠뿐이다.
+// 요약과 질문의 글과 답은 저장하지 않고 기록에도 남기지 않는다. 남기는 것은 쓴 양과 확인용 공개 열쇠,
+// 그리고 이용자가 ‘링크로 공유’를 켠 기록의 글(공유 페이지)이다. 공유를 끄면 지운다.
 import { DurableObject } from "cloudflare:workers";
 import { handle } from "./serve.js";
-import { Ledger, Till } from "./ledger.js";
+import { Ledger, Sheet, Till } from "./ledger.js";
 
 export class Person extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.book = new Ledger(ctx.storage); }
@@ -12,16 +13,24 @@ export class Person extends DurableObject {
   look(...a) { return this.book.look(...a); }
   hold(...a) { return this.book.hold(...a); }
   settle(...a) { return this.book.settle(...a); }
+  share(id) { return this.book.share(id); }
+  unshare(id) { return this.book.unshare(id); }
 }
 export class Total extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.till = new Till(ctx.storage); }
   add(n) { return this.till.add(n); }
   room(...a) { return this.till.room(...a); }
 }
+export class Page extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); this.sheet = new Sheet(ctx.storage); }
+  read() { return this.sheet.read(); }
+  keep(...a) { return this.sheet.keep(...a); }
+  drop(pass) { return this.sheet.drop(pass); }
+}
 
 export default {
   fetch(request, env, ctx) {
     const at = (space, name) => space.get(space.idFromName(name), { locationHint: "apac-ne" });
-    return handle(request, env, { person: (name) => at(env.PERSON, name), total: () => at(env.TOTAL, "all"), later: (p) => ctx.waitUntil(p) });
+    return handle(request, env, { person: (name) => at(env.PERSON, name), page: (id) => at(env.PAGE, id), total: () => at(env.TOTAL, "all"), later: (p) => ctx.waitUntil(p) });
   },
 };

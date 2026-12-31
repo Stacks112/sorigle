@@ -113,3 +113,46 @@ test("기록에 글도 열쇠도 남기지 않는다", async () => {
     const kept = JSON.stringify(await Promise.all([...on.people.values()].map(async (p) => [await p.store.get("use:free"), await p.pub()]))); assert.ok(!kept.includes("남기면")); } finally { console.log = log; }
   assert.ok(!out.join("\n").match(/남기면|비밀/), out.join("\n"));
 });
+
+// 공유 페이지
+const note = (o = {}) => ({ title: "화분 옮기기", day: "2027년 1월 1일", long: 65, sum: "## 핵심 요약\n- 화분을 토요일에 옮김 [00:03]", flow: "", names: { 1: "민지" }, paras: [{ t: 3, s: 1, x: "화분은 토요일에 옮겨요." }, { t: 9, s: 2, x: "좋아요." }], words: ["화분"], marks: [9], ...o });
+const link = () => ({ id: randomBytes(16).toString("base64url"), pass: randomBytes(32).toString("base64url") });
+const open_ = async (env, on, id, method = "GET") => { const r = await handle(new Request("https://x/s/" + id, { method }), env, on); return { status: r.status, h: r.headers, text: await r.text() }; };
+const share = (env, on, phone, d) => call(env, on, phone, d, { path: "/v1/share" });
+
+test("링크로 공유하고, 고치고, 끈다", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on), l = link();
+  assert.equal((await open_(env, on, l.id)).status, 404);
+  assert.equal((await share(env, on, phone, { ...l, doc: note() })).ok, true);
+  let p = await open_(env, on, l.id); assert.equal(p.status, 200); assert.ok(p.text.includes("화분은 토요일에 옮겨요."));
+  assert.match(p.h.get("x-robots-tag"), /noindex/); assert.equal(p.h.get("cache-control"), "private, no-store"); assert.match(p.h.get("content-security-policy"), /default-src 'none'/);
+  assert.equal((await share(env, on, phone, { ...l, doc: note({ title: "화분 옮기는 날" }) })).ok, true);
+  p = await open_(env, on, l.id); assert.ok(p.text.includes("<title>화분 옮기는 날</title>")); assert.equal(on.pages.size, 1);
+  assert.equal((await share(env, on, phone, { ...l, off: true })).ok, true);
+  assert.equal((await open_(env, on, l.id)).status, 404); assert.equal((await share(env, on, phone, { ...l, off: true })).ok, true);
+  assert.equal(await on.page(l.id).read(), null); assert.equal(env.fetch.calls.length, 0);
+});
+test("남의 페이지는 고치거나 끌 수 없고, 가짜 앱은 올리지 못한다", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on), other = (await joined(env, on)).phone, l = link();
+  await share(env, on, phone, { ...l, doc: note() });
+  const bad = { id: l.id, pass: link().pass };
+  assert.equal((await share(env, on, other, { ...bad, doc: note({ title: "바꿈" }) })).status, 404); assert.equal((await share(env, on, other, { ...bad, off: true })).status, 404);
+  assert.ok((await open_(env, on, l.id)).text.includes("<title>화분 옮기기</title>"));
+  assert.equal((await share(env, on, new Phone(APP, apple), { ...link(), doc: note() })).status, 401);
+  assert.equal((await share(env, on, other, { ...l, off: true })).ok, true);      // 기록을 새 기기로 옮긴 사람은 암호로 끌 수 있다
+  assert.equal((await open_(env, on, l.id)).status, 404);
+  for (const d of [{ id: "짧음", pass: l.pass, doc: note() }, { ...link(), pass: "x", doc: note() }, { ...link(), doc: {} }, { ...link(), doc: note({ paras: [], sum: "" }) }, link()]) assert.equal((await share(env, on, phone, d)).status, 400);
+});
+test("기록에 든 꺾쇠가 페이지의 코드가 되지 않고, 모르는 칸은 버린다", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on), l = link(), evil = `</script><script>alert(1)</script><img src=x onerror=alert(2)>`;
+  await share(env, on, phone, { ...l, doc: note({ title: `"><b>${evil}`, sum: evil, names: { 1: evil, x: "버림" }, paras: [{ t: 0, s: 1, x: evil }, { t: -5, s: 700, x: "둘" }, { x: 3 }], memo: "비밀 메모" }) });
+  const { text } = await open_(env, on, l.id), body = text.replace(/<script nonce="[^"]+">var[^]*<\/script>/, "");
+  assert.equal((body.match(/<script/g) ?? []).length, 1); assert.ok(!body.includes("<img")); assert.ok(!text.includes("비밀 메모")); assert.ok(!text.includes("버림"));
+  const d = JSON.parse(text.match(/id="data">([^]*?)<\/script>/)[1]); assert.equal(d.paras.length, 2); assert.equal(d.paras[0].x, evil); assert.deepEqual(d.paras[1], { t: 0, x: "둘" });
+});
+test("한 기기가 하루에 만들 수 있는 페이지에 끝이 있다", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on); let ok = 0, last, first;
+  for (let i = 0; i < 61; i++) { const l = link(); first ??= l; last = await share(env, on, phone, { ...l, doc: note() }); if (last.ok) ok++; }
+  assert.equal(ok, 60); assert.equal(last.status, 429); assert.equal(last.error, "many");
+  assert.equal((await share(env, on, phone, { ...first, doc: note({ title: "고침" }) })).ok, true);
+});

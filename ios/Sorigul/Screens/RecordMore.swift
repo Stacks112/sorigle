@@ -259,8 +259,50 @@ struct ExportSheet: View {
     }
 }
 
-/// 소리글에는 서버가 없으므로 링크 대신 파일과 글로 나눈다.
+/// 공유하기: 링크로 여는 페이지를 켜고 끄고, 켜 있으면 주소를 복사하거나 보낸다. 서버가 없는 판에서는 글로만 나눈다.
 struct ShareSheet: View {
+    let record: Record
+    @Environment(Stage.self) private var stage
+    @Environment(Library.self) private var library
+    @Environment(Prefs.self) private var prefs
+    @State private var busy = false
+    var body: some View {
+        if !Shares.ready { ShareText(record: record) } else {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("공유하기").face(17, .semibold).padding(.horizontal, 24).padding(.vertical, 12)
+                SwitchRow(title: "링크로 공유", detail: record.shared == nil ? "켜면 요약과 스크립트를 소리글 서버에 올려 링크로 볼 수 있게 해요. 녹음과 메모는 올리지 않아요." : "링크를 아는 사람은 누구나 볼 수 있어요. 고친 것도 페이지에 이어서 반영돼요.", height: 64, on: Binding { record.shared != nil } set: { $0 ? ask() : off() })
+                    .disabled(busy || !record.made).opacity(record.made ? 1 : 0.4)
+                if let l = record.shared {
+                    Text(Shares.url(l)).face(14, .regular, Look.sub).lineLimit(1).truncationMode(.middle).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).background(Look.well, in: .rect(cornerRadius: 12)).padding(.horizontal, 24).padding(.top, 12)
+                    HStack(spacing: 8) {
+                        PillButton(title: "보내기", tone: .gray) { let u = Shares.url(l); stage.close { FilePicker.share([URL(string: u) ?? u]) } }
+                        PillButton(title: "링크 복사") { UIPasteboard.general.string = Shares.url(l); stage.close { stage.say("링크를 복사했어요") } }
+                    }
+                    .padding(.horizontal, 24).padding(.top, 12)
+                } else if busy { HStack(spacing: 8) { ProgressView(); Text("링크를 만들고 있어요").face(14, .regular, Look.sub) }.frame(maxWidth: .infinity, minHeight: 48) }
+                LinkRow(title: "글로 보내기", last: true) { stage.close { stage.sheet { ShareText(record: record) } } }.padding(.horizontal, 8).padding(.top, 12)
+            }
+            .padding(.bottom, 24)
+        }
+    }
+    /// 처음 한 번은 무엇이 나가는지 묻는다
+    private func ask() {
+        guard prefs.first("share") else { on(); return }
+        stage.dialog { AskBox(title: "링크로 공유할까요?", message: "이 기록의 요약, 스크립트, 참석자 이름이\n소리글 서버에 올라가요.\n링크를 아는 사람은 누구나 볼 수 있어요.\n공유를 끄면 서버에서 바로 지워요.", yes: "공유하기") { prefs.done("share"); on() } }
+    }
+    private func on() {
+        busy = true
+        Task { defer { busy = false }
+            do { try await Shares.shared.open(record, library) } catch let e as Trouble { stage.say(e.text) } catch { stage.say("링크를 만들지 못했어요. 잠시 뒤에 다시 해 주세요.") } }
+    }
+    private func off() {
+        busy = true
+        Task { let done = await Shares.shared.close(record, library); busy = false; stage.say(done ? "링크를 껐어요" : "아직 링크를 끄지 못했어요.\n인터넷에 연결된 뒤 앱을 열면 마저 끌게요.") }
+    }
+}
+
+/// 링크 없이 글로 나눈다
+struct ShareText: View {
     let record: Record
     @Environment(Stage.self) private var stage
     @Environment(Library.self) private var library
@@ -268,7 +310,7 @@ struct ShareSheet: View {
     @State private var withScript = true
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("공유하기").face(17, .semibold).padding(.horizontal, 24).padding(.vertical, 12)
+            Text("글로 보내기").face(17, .semibold).padding(.horizontal, 24).padding(.vertical, 12)
             SwitchRow(title: "요약 넣기", on: $withSummary).disabled(record.docs["summary"] == nil).opacity(record.docs["summary"] == nil ? 0.4 : 1)
             SwitchRow(title: "스크립트 넣기", on: $withScript)
             HStack(spacing: 8) {

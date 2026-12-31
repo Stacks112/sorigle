@@ -1,6 +1,6 @@
 // 시험용 가짜 애플(인증서와 서명), 가짜 구글, 가짜 저장소
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { Ledger, Till } from "../src/ledger.js";
+import { Ledger, Sheet, Till } from "../src/ledger.js";
 import { oid } from "../src/proof.js";
 export const sha = (...b) => { const h = createHash("sha256"); for (const x of b) h.update(x); return h.digest(); };
 const der = (tag, ...b) => { const body = Buffer.concat(b.map((x) => Buffer.from(x))), n = body.length; return Buffer.concat([Buffer.from(n < 128 ? [tag, n] : n < 256 ? [tag, 0x81, n] : [tag, 0x82, n >> 8, n & 255]), body]); };
@@ -43,10 +43,10 @@ export function sale(by, d, { extra = [["1.2.840.113635.100.6.11.1", Buffer.from
   const head = b(JSON.stringify({ alg: "ES256", x5c: [leaf, by.midCert].map((c) => c.toString("base64")) })), body = b(JSON.stringify(d));
   return `${head}.${body}.${sign("sha256", Buffer.from(head + "." + body), { key: key.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
 }
-export function shelf() { const m = new Map(); return { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)) }; }
+export function shelf() { const m = new Map(); return { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)), deleteAll: async () => m.clear() }; }
 export function office() {
-  const people = new Map(), till = new Till(shelf()), wait = [];
-  return { wait, till, people, person: (n) => people.get(n) ?? people.set(n, new Ledger(shelf())).get(n), total: () => till, later: (p) => wait.push(p) };
+  const people = new Map(), pages = new Map(), till = new Till(shelf()), wait = [];
+  return { wait, till, people, pages, page: (id) => pages.get(id) ?? pages.set(id, new Sheet(shelf())).get(id), person: (n) => people.get(n) ?? people.set(n, new Ledger(shelf())).get(n), total: () => till, later: (p) => wait.push(p) };
 }
 /** 구글처럼 조금씩 답한다 */
 export function gemini(parts, { status = 200, usage = { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 50 }, cut = false } = {}) {

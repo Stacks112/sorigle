@@ -1,8 +1,10 @@
-// 한 사람이 이번 달에 얼마나 썼는지 센다. 글은 남기지 않는다(같은 글인지 가릴 짧은 지문만 하루 둔다).
+// 한 사람이 이번 달에 얼마나 썼는지 센다. 요약과 질문의 글은 남기지 않는다(같은 글인지 가릴 짧은 지문만 하루 둔다).
+// 글을 두는 곳은 맨 아래의 공유 페이지(Sheet)뿐이고, 이용자가 ‘링크로 공유’를 켠 기록만이다.
 export const LIMITS = {
   free: { sum: 3600, ask: 0, name: 60 },          // 요약 한 달 1시간
   plus: { sum: 108_000, ask: 60, name: 1000 },    // 요약 한 달 30시간, 질문 60번
 };
+export const PAGES = { live: 500, day: 60 };
 const DAY = 86_400_000, HOLD = 600_000, AGAIN = 3;
 
 /** 한국 시각의 달. 무료 한도는 매달 1일에 새로 찬다. */
@@ -57,6 +59,16 @@ export class Ledger extends Line {
     await this.store.put("use:" + plan, u);
     return { ok: true, id, left: Ledger.#left(u, plan) };
   }
+  /** 켜 둔 공유 페이지의 주소를 적어 둔다. 한 기기에 500개, 하루에 새로 60개까지. */
+  share(id, now = Date.now()) { return this.turn(async () => {
+    const p = (await this.store.get("pages")) ?? { ids: [], day: "", n: 0 }, today = day(now);
+    if (p.ids.includes(id)) return true;
+    if (p.day !== today) { p.day = today; p.n = 0; }
+    if (p.ids.length >= PAGES.live || p.n >= PAGES.day) return false;
+    p.ids.push(id); p.n++; await this.store.put("pages", p); return true;
+  }); }
+  unshare(id) { return this.turn(async () => { const p = await this.store.get("pages"); if (p?.ids.includes(id)) { p.ids = p.ids.filter((x) => x !== id); await this.store.put("pages", p); } }); }
+
   /** 끝났다. 답을 한 글자라도 보냈으면 센다. */
   settle(plan, period, id, sent, now = Date.now()) { return this.turn(() => this.#settle(plan, period, id, sent, now)); }
   async #settle(plan, period, id, sent, now) {
@@ -75,4 +87,13 @@ export class Till extends Line {
   async spent(now = Date.now()) { const d = await this.store.get("day"); return d?.day === day(now) ? d.spent : 0; }
   add(micro, now = Date.now()) { return this.turn(async () => { const spent = (await this.spent(now)) + Math.max(0, Math.round(micro)); await this.store.put("day", { day: day(now), spent }); return spent; }); }
   async room(plan, limit, now = Date.now()) { return (await this.spent(now)) < limit * (plan === "free" ? 0.6 : 1); }
+}
+
+/** 공유 페이지 하나. 끄면 글까지 통째로 지운다. */
+export class Sheet extends Line {
+  async read() { return (await this.store.get("page"))?.doc ?? null; }
+  /** 없으면 만들고, 있으면 암호가 맞을 때만 고친다 */
+  keep(doc, pass, by) { return this.turn(async () => { const p = await this.store.get("page"); if (p && p.pass !== pass) return false; await this.store.put("page", { doc, pass, by: p?.by ?? by }); return true; }); }
+  /** 지운 페이지를 만든 기기를 돌려준다. 이미 없으면 null, 암호가 틀리면 false */
+  drop(pass) { return this.turn(async () => { const p = await this.store.get("page"); if (!p) return null; if (p.pass !== pass) return false; await this.store.deleteAll(); return p.by; }); }
 }
