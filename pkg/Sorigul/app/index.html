@@ -3434,23 +3434,31 @@
   // 녹음하는 창은 그동안 잠금을 쥔다 (holdStart). 이 브라우저에서 잠금을 쥔 채 보낸 것(lock 이 여기 이름과 같다)인데 잠금이 풀려 있으면 그 창은 닫힌 것이다: 기다리지 않고 바로 보인다.
   // 잠금을 알 수 없는 것(다른 브라우저의 창, 잠금이 없는 브라우저)은 마지막 조각이 30초(TAKE_BUSY)보다 새것이면 녹음하는 중으로 본다(busy)
   // 목록을 먼저 받고 잠금을 그다음에 본다: 거꾸로면 그사이 다른 창이 시작한 녹음을 끊긴 것으로 안다. 잠금으로 안 것은 그사이 잘 끝나서 치운 것일 수 있으므로 목록을 한 번 더 받아 아직 있는 것만 보인다
-  var leftRecs = [], leftSig = "", leftTimer = null, myTakes = {}, TAKE_BUSY = 30;
+  // leftHere: 이 창이 녹음을 마치고 남겨 둔 것(holdLeave). 방금 적은 것이라 녹음하는 중으로 보이지만 바로 보인다
+  // withRest: 거기에 더할 것. 남겨 두려 하지만 아직 다 적어 두지 못해서 이 창의 메모리에 소리가 있는 것 (restTakes). 다 적으면 서버의 것으로 바뀐다
+  var leftRecs = [], leftSig = "", leftTimer = null, myTakes = {}, leftHere = {}, TAKE_BUSY = 30;
+  function withRest(list) {
+    return list.concat(restTakes.map(function (h) {
+      var q = new URLSearchParams(h.note), of = function (k) { return q.get(k) || ""; };
+      return { id: h.id, title: of("title"), memo: of("memo"), marks: of("marks").split(",").filter(Boolean).map(Number), attend: of("attend"), people: of("people"), event: of("event"), started: h.at, sec: Math.floor(recElapsed(h.st) / 1000), sent: false, rest: true };
+    })).sort(function (a, b) { return b.started - a.started; });
+  }
   function loadLeft() {
     var no = askLeft.ask(), ask = function () { return getJSON("/api/rec/left").then(function (j) { return (j.recs || []).filter(function (x) { return !myTakes[x.id]; }); }); };
     clearTimeout(leftTimer);
     return ask().then(function (list) {
       return takesHeld().then(function (names) {
         var here = browserId(), live = function (x) { return !!names && names.indexOf(TAKE_LOCK + x.id) >= 0; }, shut = function (x) { return !!names && !!here && x.lock === here && !live(x); };
-        var busy = function (x) { return live(x) || x.busy && !shut(x); };
+        var busy = function (x) { return !leftHere[x.id] && (live(x) || x.busy && !shut(x)); };
         return (list.some(function (x) { return x.busy && shut(x); }) ? ask() : Promise.resolve(list)).then(function (now) {
           if (!askLeft.fresh(no)) return;
-          renderLeft(now.filter(function (x) { return !busy(x) && list.some(function (y) { return y.id === x.id; }); }));
+          renderLeft(withRest(now.filter(function (x) { return !busy(x) && list.some(function (y) { return y.id === x.id; }); })));
           var wait = now.filter(busy).map(function (x) { return live(x) ? 10000 : (x.updated + TAKE_BUSY) * 1000 - Date.now() + 300; });
           clearTimeout(leftTimer);
           if (wait.length) leftTimer = setTimeout(loadLeft, Math.max(1000, Math.min.apply(null, wait.concat(10000))));      // 30초가 되는 바로 그때 다시 본다
         });
       });
-    }).catch(function () { /* 다음에 홈을 열 때 다시 */ });
+    }).catch(function () { if (restTakes.length) renderLeft(withRest(leftRecs.filter(function (x) { return !x.rest; }))); /* 다음에 홈을 열 때 다시 */ });
   }
   function leftError(msg) { Array.prototype.forEach.call(document.querySelectorAll(".js-left-error"), function (e) { e.textContent = msg || ""; e.classList.toggle("hidden", !msg); }); }
   function renderLeft(list) {
@@ -3466,15 +3474,20 @@
     var day = isoDay(new Date(x.started * 1000)), name = x.title.trim() || day + " 녹음", row = el("div", "unf-row"), acts = el("div", "row");
     var go = el("button", "primary js-left-go", "받아쓰기"), save = el("button", "js-left-save", "파일로 저장"), no = el("button", "js-left-drop", "지우기"), all = [go, save, no];
     var free = function (off) { all.forEach(function (b) { b.disabled = off; }); };
+    var here = function () { return restTakes.filter(function (h) { return h.id === x.id; })[0]; };      // 소리가 아직 이 창에 있으면 그것 (withRest)
+    var gone = function () { myTakes[x.id] = true; renderLeft(leftRecs.filter(function (y) { return y.id !== x.id; })); };
     var sound = function () {
-      leftError(""); free(true);
+      var h = here();
+      leftError("");
+      if (h) return Promise.resolve(new Blob(h.chunks, { type: h.st.mime }));
+      free(true);
       return api("GET", "/api/rec/sound?id=" + enc(x.id)).then(function (r) { if (!r.ok) throw 0; return r.blob(); }).then(function (b) { free(false); return b; }, function (e) {
         free(false); leftError("녹음을 꺼내지 못했어요. 잠시 뒤에 다시 눌러 주세요."); loadLeft(); throw e;
       });
     };
     all.forEach(function (b) { b.type = "button"; b.setAttribute("aria-label", "‘" + name + "’ " + b.textContent); acts.appendChild(b); });
     row.appendChild(el("b", null, name));
-    row.appendChild(el("span", "note", (x.sec ? fmtMinSec(x.sec) + " · " : "") + fmtDay(x.started) + (x.sent ? " · 받아쓰기를 시작했던 녹음이에요. 받아쓴 기록이 이미 있으면 지워도 돼요." : "") + (away ? " · 받아쓰면 녹음의 소리가 구글 서버로 나가요." : ""))); row.appendChild(acts);
+    row.appendChild(el("span", "note", (x.sec ? fmtMinSec(x.sec) + " · " : "") + fmtDay(x.started) + (x.sent ? " · 받아쓰기를 시작했던 녹음이에요. 받아쓴 기록이 이미 있으면 지워도 돼요." : "") + (x.rest ? " · 아직 저장해 두지 못했어요. 창을 닫으면 사라질 수 있어요." : "") + (away ? " · 받아쓰면 녹음의 소리가 구글 서버로 나가요." : ""))); row.appendChild(acts);
     var refused = function (msg) {      // 누른 곳(홈, 녹음 화면, 목록)에서 알린다. 그사이 다른 화면으로 갔으면 알림으로
       if (view === "recorder") renderRecUI(); else if (view === "records") renderRecords();
       leftError(msg); go.focus();
@@ -3488,18 +3501,20 @@
         var s = recSend(x.title, day, x.memo.trim(), x.marks, x.event);
         s.o.attend = x.attend.split(",").filter(Boolean); s.o.people = x.people; s.o.take = x.id; s.o.from = from;
         startUpload(blob, s.name + ".webm", s.o, function (msg) { refused(msg + " 녹음한 내용은 사라지지 않았어요."); }, null, function () {
-          myTakes[x.id] = true; dropTake(x.id, true, 3).catch(function () { /* 다음에 열 때 다시 묻는다 */ });
-          renderLeft(leftRecs.filter(function (y) { return y.id !== x.id; }));
+          if (here()) holdEnd(here(), true); else dropTake(x.id, true, 3).catch(function () { /* 다음에 열 때 다시 묻는다 */ });
+          gone();
         });
       }, function () { /* 알렸다 */ });
     });
     save.addEventListener("click", function () {
-      sound().then(function (blob) { downloadBlob(blob, safeName(name, "녹음") + ".webm", "녹음 파일을 다운로드 폴더에 저장했어요."); }, function () { /* 알렸다 */ });
+      sound().then(function (blob) { if (here()) here().st.filed = true; downloadBlob(blob, safeName(name, "녹음") + ".webm", "녹음 파일을 다운로드 폴더에 저장했어요."); }, function () { /* 알렸다 */ });
     });
     no.addEventListener("click", function () {
       sure({ title: "녹음을 지울까요?", text: "‘" + name + "’의 소리를 지워요. 파일로 저장해 두지 않았으면 다시 찾을 수 없어요.", yes: "지우기", no: "그대로 두기" }, function () {
-        leftError(""); free(true);
-        dropTake(x.id, false, 1).then(function () { myTakes[x.id] = true; renderLeft(leftRecs.filter(function (y) { return y.id !== x.id; })); toast("녹음을 지웠어요."); }, function () { free(false); leftError("지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."); });
+        leftError("");
+        if (here()) { holdEnd(here()); gone(); toast("녹음을 지웠어요."); return; }
+        free(true);
+        dropTake(x.id, false, 1).then(function () { gone(); toast("녹음을 지웠어요."); }, function () { free(false); leftError("지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."); });
       });
     });
     return row;
@@ -5418,7 +5433,9 @@
   // ---------------------------------------------------------------- 상태 확인 (주기적으로)
   function schedule(ms) { clearTimeout(timer); timer = setTimeout(poll, ms); }
   function wantAi() { return askP.open || view === "recorder" || view === "rec" || view === "home" || view === "records" || dlgStack.indexOf("dlg-new") >= 0 || dlgStack.indexOf("dlg-ai") >= 0; }
+  var pollNo = 0;      // 몇 번째로 물은 것인가 (askpLost)
   function poll() {
+    var no = ++pollNo;
     clearTimeout(timer);
     api("GET", "/api/state?since=" + nSeg + (wantAi() ? "&ai=1" : "")).then(function (r) { return r.json(); }).then(function (st) {
       fails = 0; $("gone").classList.add("hidden");
@@ -5434,7 +5451,7 @@
       jobActive = st.job && ["done", "error", "cancelled"].indexOf(st.job.status) < 0 ? st.job : null;
       if (uploading) { doneTick(true); schedule(1000); return; }
       var next = handleJob(st.job);
-      handleAi();
+      handleAi(); askpLost(no);
       handleSpkJob();
       queueTick(st);
       doneTick(!!(jobActive || qu.cur || queueGoing() || aiActive() || spkJobActive()));
@@ -7632,7 +7649,7 @@
   // 질문과 답은 예전 자리에 그대로 있다(기록 하나에 물은 것은 그 기록에, 나머지는 _askall.json 에). 판은 그것을 대화로 묶어 보인다.
   //   scope: 다음 질문이 읽을 범위 { kind: record|ids|folder|person|all|none, … }
   //   pin: 범위를 직접 골랐는가. 고르지 않았으면 다음에 여는 기록을 따라간다
-  //   chat: 지금 대화의 id ("" 는 아직 묻지 않은 새 대화). mine: 이 판에서 물은 일의 id 들
+  //   chat: 지금 대화의 id ("" 는 아직 묻지 않은 새 대화). mine: 이 판에서 물었고 아직 끝났다고 듣지 못한 일의 id → { chat: 그 대화, no: 이 번호 뒤에 보낸 상태 확인(poll)의 답에는 그 일이 있다 }
   //   after: 마지막 답이 아니라 앞의 어느 답에 이어 묻기로 했으면 그 답 { id, q }
   var askP = { open: false, mini: false, listOpen: false, chats: [], chat: "", items: [], scope: { kind: "all" }, pin: false, sending: false, after: null, sig: "", listSig: "", from: null, mine: {}, seq: 0 };
   ["wait", "install", "off"].forEach(function (k) {      // AI 준비 안내는 기록 화면의 것을 그대로 베껴 쓴다 (js- 단추는 class 로 한꺼번에 다룬다)
@@ -7707,7 +7724,7 @@
   }
   // 내 기록에서 고른 폴더를 따라간다. 나누던 대화가 있으면 그대로 둔다
   function askpFollowList() {
-    if (!askP.open || askP.pin || view !== "records" || askP.items.length || askP.chat) return;
+    if (!askP.open || askP.pin || view !== "records" || askP.items.length || askP.chat || askP.sending) return;
     var c = listFilter.kind === "folder" ? { kind: "folder", folder: listFilter.folder } : { kind: "all" };
     if (scopeKey(c) !== scopeKey(askP.scope)) askpPick("", c, false);
   }
@@ -7726,22 +7743,28 @@
     askpError(""); renderAskp();
     return id ? loadAskpChat() : Promise.resolve();
   }
+  // 늦게 온 답이 새것을 되돌리지 않게: 대화 목록과 대화는 가장 나중에 물은 것의 답만 받는다 (newestOnly)
+  var askList = newestOnly(), askChat = newestOnly();
+  function askpWaits(id) { return Object.keys(askP.mine).some(function (k) { return askP.mine[k].chat === id; }); }      // 물었고 아직 답이 오지 않은 대화인가
   function loadAskpChat() {
-    var id = askP.chat, n = askP.seq;
+    var id = askP.chat, n = askP.seq, no;
     if (!id) return Promise.resolve();
+    no = askChat.ask();
     return getChat(id).then(function (j) {
-      if (n !== askP.seq || askP.chat !== id) return;      // 그사이 다른 대화를 골랐다
+      if (n !== askP.seq || askP.chat !== id || !askChat.fresh(no)) return;      // 그사이 다른 대화를 골랐거나, 더 새것을 이미 받았다
       if (j) { askP.items = j.items || []; if (askP.after && !askP.items.some(function (x) { return x.id === askP.after.id; })) askP.after = null; }
-      else if (!askpJobHere() && !askP.sending) { askP.chat = ""; askP.items = []; }      // 지워진 대화. 첫 답을 쓰는 중이면 아직 적히지 않은 것이다
+      else if (j === null && !askpWaits(id) && !askpJobHere() && !askP.sending) { askP.chat = ""; askP.items = []; }      // 지워진 대화. 첫 답을 기다리는 중이면 아직 적히지 않은 것이다: 상태 확인(poll)이 그 일을 보기 전에도 그렇다
       renderAskp();
     });
   }
-  function getChat(id) { return getJSON("/api/ask/chat?id=" + enc(id)).catch(function () { return null; }); }
+  // 대화 하나. 없으면 null, 읽지 못했으면(지워졌는지 알 수 없다) undefined
+  function getChat(id) { return api("GET", "/api/ask/chat?id=" + enc(id)).then(function (r) { if (r.status === 404) return null; if (!r.ok) throw 0; return r.json(); }).catch(function () { return undefined; }); }
   function askpRefresh() {      // 대화 목록과 지금 대화를 새로 읽는다 (다른 자리에서 묻거나 지웠을 때도)
     if (!askP.open) return Promise.resolve();
-    return getJSON("/api/ask/chats").then(function (j) { askP.chats = j.chats || []; return loadAskpChat(); }).then(renderAskp).catch(function () {});
+    var no = askList.ask();
+    return getJSON("/api/ask/chats").then(function (j) { if (askList.fresh(no)) askP.chats = j.chats || []; return loadAskpChat(); }).then(renderAskp).catch(function () {});
   }
-  function askpTook(res) { askP.chats = res.j.chats || []; renderAskp(); }
+  function askpTook(res) { askList.changed(); askP.chats = res.j.chats || []; renderAskp(); }
 
   // 범위 고르기
   function askpSetScope(scope, pin) {
@@ -7832,7 +7855,7 @@
     flushSave().then(function () { return postJSON(one ? "/api/ask" : "/api/ask/all", body); }).then(function (res) {
       askP.sending = false;
       if (res.ok) {
-        askP.mine[res.j.id] = true;
+        askP.mine[res.j.id] = { chat: res.j.chat, no: pollNo };
         if (n === askP.seq) { askP.chat = res.j.chat; askP.after = null; $("askp-q").value = ""; }      // 그사이 다른 대화로 옮겼으면 그 화면은 그대로 둔다
       } else askpError(res.j.error || "물어보지 못했어요.");
       if (res.status === 404 && n === askP.seq) askpRefresh();
@@ -7845,12 +7868,23 @@
     var here = askP.open && !(askP.mini && isPhone()) && !!job.chat && askP.chat === job.chat;
     delete askP.mine[job.id]; $("btn-askp-cancel").disabled = false;
     if (here && job.status === "done") {      // 새로 읽어 오기 전에도 답이 사라져 보이지 않게
+      askChat.changed();      // 답이 적히기 전에 물어 둔 것이 늦게 와서 이 답을 지우지 않게
       askP.items = askP.items.filter(function (x) { return x.id !== job.id; }).concat([{ id: job.id, q: job.question, a: job.answer, rid: job.rid || undefined, scope: job.rid ? { kind: "record", rid: job.rid } : job.scope || { kind: "all" }, sources: [], next: job.next || [], after: job.after || undefined }]);
     } else if (job.status !== "done" && askP.chat === job.chat && !askP.items.length) askP.chat = "";      // 첫 답이 남지 않았다: 다시 물으면 새 대화로 (서버에는 이 대화가 없다)
     askpRefresh();
     if (job.status === "done") { if (!here) toast("질문에 답했어요.", "보기", function () { openAskp({ chat: job.chat }); }); }
     else if (job.status === "cancelled") toast("답 쓰기를 멈췄어요.");
     else if (here) askpError(job.error || "문제가 생겼어요."); else toast(job.error || "문제가 생겼어요.");
+  }
+  // no: 상태 확인(poll)의 번호. 물은 일이 거기에 없다: 다른 창이 끝난 것을 먼저 보고 치웠거나(/api/ai/reset) 소리글이 다시 켜졌다. 적힌 답이 있으면 그것을 보이고, 없으면 그렇게 알린다
+  function askpLost(no) {
+    var gone = Object.keys(askP.mine).filter(function (k) { return askP.mine[k].no < no && !(aiJob && aiJob.id === k); }).map(function (k) { var x = askP.mine[k]; delete askP.mine[k]; return { id: k, chat: x.chat }; });
+    if (!gone.length) return;
+    var x = gone.filter(function (y) { return askP.open && !!y.chat && y.chat === askP.chat; })[0], n = askP.seq;
+    $("btn-askp-cancel").disabled = false;
+    askpRefresh().then(function () { return x ? getChat(x.chat) : undefined; }).then(function (j) {
+      if (j !== undefined && n === askP.seq && !(j && j.items || []).some(function (y) { return y.id === x.id; })) askpError("답을 받지 못했어요. 다시 물어봐 주세요.");
+    });
   }
   // 답의 표시를 누르면 그 기록의 그 자리로. 판은 닫지 않고, 물어볼 범위도 바꾸지 않는다 (근거를 확인하러 간 것이므로)
   function askpGo(src, body) {
@@ -10251,22 +10285,27 @@
   // heard·clock·beat·stuck: 소리가 언제까지 왔는지 (recLost). gap·slept: 아직 알리지 않은 끊긴 동안 (recGapTell). mute·flat·told: 마이크가 끊겼는가, 소리가 전혀 없는가, 지금 보이는 알림 (recWarn). wake: 화면이 꺼지지 않게 잡아 둔 것
   // flatAt·looked: 언제부터 소리가 전혀 없는지, 언제 마지막으로 보았는지 (recFlat). since: 화면의 시계가 언제부터 끊기지 않고 갔는지 (recBeat). rest·restAt: 섞는 처리기가 쉬고 있다고 알렸는가, 마지막으로 돌던 때 (recBeat)
   // ending: 끝내기를 눌렀거나 스스로 끝나는 중이다: 녹음기의 마지막 소리와 onstop 을 기다린다 (finishSoon)
+  // ats: chunks 하나하나가 녹음한 지 몇 초까지인지. filed: 파일로 저장했다
   // 녹음기와 트랙에 건 일은 모두 자기 녹음의 상태(st)만 다룬다: 버린 녹음의 onstop 이 늦게 와도 그사이 새로 시작한 녹음을 건드리지 않는다
-  var recState = { active: false, paused: false, mr: null, stream: null, chunks: [], startAt: 0, acc: 0, tick: null, ctx: null, raf: null, mime: "", discard: false, blob: null, marks: [], micNote: "", told: "" };
+  var recState = { active: false, paused: false, mr: null, stream: null, chunks: [], ats: [], startAt: 0, acc: 0, tick: null, ctx: null, raf: null, mime: "", discard: false, blob: null, marks: [], micNote: "", told: "" };
   var recOpening = false, recOpenNo = 0;      // 마이크나 공유 창의 답을 기다리는 중인가, 몇 번째로 물은 것인가 (늦게 온 답은 버린다)
   // 한 번 눌러 녹음: 화면을 열고 기억해 둔 설정으로 바로 시작한다. fill: 일정에서 채울 것
   function recordNow(fill) {
     openRecorder(fill);
     if (view === "recorder" && !recState.active && !recState.blob) startRecording();
   }
-  var REC_WAITS = "아직 받아쓰지 않은 녹음이 있어요. ‘다시 받아쓰기’를 누르거나 파일로 저장해 주세요. ‘시작’을 누르면 이 녹음은 지워지고 새로 녹음해요.";
+  var REC_WAITS = "아직 받아쓰지 않은 녹음이 있어요. ‘다시 받아쓰기’를 누르거나 파일로 저장해 주세요. ‘시작’을 누르면 이 녹음은 남겨 두고 새로 녹음해요.";
+  // 제목·메모·참석자·책갈피를 새 녹음의 것으로 비운다
+  function recBlank(fill) {
+    recEvent = fill || null;
+    $("recorder-title").value = fill ? fill.title : isoToday() + " 녹음";
+    $("recorder-memo").value = fill ? fill.memo : ""; recorderPicker.names(fill ? fill.people : []);
+  }
   function openRecorder(fill) {
     if (!show("recorder")) return;
     if (recState.blob) recMsg(REC_WAITS), $("rec-save").classList.remove("hidden");
     else if (!recState.active) {
-      recEvent = fill || null; recOpenNo++; recOpening = false;
-      $("recorder-title").value = fill ? fill.title : isoToday() + " 녹음";
-      $("recorder-memo").value = fill ? fill.memo : ""; recorderPicker.names(fill ? fill.people : []);
+      recBlank(fill); recOpenNo++; recOpening = false;
       recState.marks = []; recState.micNote = ""; recState.acc = 0; recMsg("");
       $("rec-save").classList.add("hidden");
     }
@@ -10392,6 +10431,14 @@
   var CANT_REC = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이나 녹음기로 녹음한 뒤 ‘파일 받아쓰기’로 올려 주세요.";
   function closeSource(got) { stopStream(got.stream); got.owned.forEach(stopStream); if (got.ctx) { try { got.ctx.close(); } catch (e) {} } }
   function startRecording() {
+    var was = recState;
+    if (was.blob && !was.up && was.hold.fails && !was.filed) {      // 앞의 녹음을 적어 두지 못하고 있다: 이 창에만 있으므로 새로 시작하기 전에 파일로 남긴다
+      sure({ title: "앞의 녹음을 파일로 저장할까요?", text: "앞의 녹음을 소리글에 저장해 두지 못했어요. 먼저 파일로 저장한 다음 새로 녹음할게요.", yes: "저장하고 녹음하기", no: "그대로 두기" }, function () {
+        if (recState === was && was.blob) recToFile();
+        startRecording();
+      });
+      return;
+    }
     recMsg("");
     var md = navigator.mediaDevices, src = recSource(), no = ++recOpenNo;
     if (!md || !md.getUserMedia || typeof window.MediaRecorder !== "function") {
@@ -10415,12 +10462,12 @@
       var mr;
       try { mr = mime ? new MR(stream, { mimeType: mime }) : new MR(stream); }
       catch (e) { closeSource(got); throw e; }
-      var st = { active: true, paused: false, mr: mr, stream: stream, owned: got.owned, source: src, chunks: [], startAt: Date.now(), acc: 0, tick: null, ctx: got.ctx, raf: null, mime: mime || "audio/webm", discard: false, blob: null, done: false, endSay: "", marks: [], micNote: got.micNote || "", hold: null, up: false,
+      var st = { active: true, paused: false, mr: mr, stream: stream, owned: got.owned, source: src, chunks: [], ats: [], startAt: Date.now(), acc: 0, tick: null, ctx: got.ctx, raf: null, mime: mime || "audio/webm", discard: false, blob: null, done: false, endSay: "", marks: [], micNote: got.micNote || "", hold: null, up: false,
         heard: 0, clock: 0, beat: Date.now(), stuck: false, nap: 0, gap: 0, slept: false, mute: false, flat: false, flatAt: 0, looked: 0, since: 0, rest: false, restAt: Date.now(), ending: false, told: "", wake: null };
       mr.ondataavailable = function (e) {
         if (st.done) return;
         recHeard(st);
-        if (e.data && e.data.size) { st.chunks.push(e.data); holdTick(st.hold); }
+        if (e.data && e.data.size) { st.chunks.push(e.data); st.ats.push(Math.floor(recElapsed(st) / 1000)); holdTick(st.hold); }
       };
       // 브라우저의 ‘공유 중지’를 누르거나 마이크가 뽑히면 그 소리가 끝난다: 그때까지 녹음한 것으로 마친다
       var ends = [[got.shared, "화면 공유가 끝나서 녹음을 마쳤어요. 녹음한 데까지 받아쓸게요."], [got.mic, "마이크 연결이 끊겨서 녹음을 마쳤어요. 녹음한 데까지 받아쓸게요."]].filter(function (x) { return x[0]; });
@@ -10434,8 +10481,12 @@
       mr.onerror = function () { endRecording(st, "녹음이 갑자기 멈춰서 여기까지로 마쳤어요. 녹음한 데까지 받아쓸게요."); };
       try { mr.start(SLICE); }      // 여기까지는 앞의 상태(recState)를 건드리지 않았다: 안 되면 연 것만 닫고 처음처럼 둔다
       catch (e) { closeSource(got); throw { name: "NoStart" }; }
-      if (recState.hold && !recState.up) holdEnd(recState.hold);      // 받아쓰지 않고 남겨 둔 앞의 녹음은 여기서 지워진다 (openRecorder 가 알렸다)
+      // 아직 받아쓰지 않은 앞의 녹음은 지우지 않고 ‘끝내지 못한 녹음’으로 남긴다. 칸에 적힌 것은 그 녹음의 것이므로 함께 보내고(holdNote) 비운다. 보내는 중(up)이면 거절됐을 때 남긴다 (uploadRecording)
+      var old = recState;
+      if (old.blob) holdNote(old.hold);
       recState = st;
+      if (old.blob) recBlank(null);
+      if (old.blob && !old.up) { holdLeave(old.hold); toast("앞의 녹음은 지우지 않고 홈의 ‘끝내지 못한 녹음’에 남겨 두었어요."); }
       st.tick = setInterval(function () { recBeat(st); renderRecUI(); }, 250);
       holdStart(st); recWake(st);
       ends.forEach(function (x) { x[0].getAudioTracks().forEach(function (t) { if (t.addEventListener) t.addEventListener("ended", function () { endRecording(st, x[1]); }); }); });
@@ -10581,14 +10632,18 @@
     if (missed || st.paused || st.mute || document.visibilityState === "hidden" || st.ctx && st.ctx.state && st.ctx.state !== "running") { st.flatAt = now; return; }
     if (!st.flat && now - st.flatAt >= FLAT_WAIT) { st.flat = true; recWarn(st); }
   }
-  // ---- 녹음하는 동안 맡아 두기: 10초마다, 그리고 잠깐 멈추거나 끝내거나 창이 가려질 때 그때까지의 소리를 조각 하나로 적어 둔다 (/api/rec/part).
+  // ---- 녹음하는 동안 맡아 두기: 3초마다, 그리고 잠깐 멈추거나 끝내거나 창이 가려지거나 닫힐 때 그때까지의 소리를 조각 하나로 적어 둔다 (/api/rec/part).
   // 창이 닫히거나 꺼지면 다음에 열 때 홈에서 돌려준다 (loadLeft). 받아쓰기로 보내는 것은 예전처럼 이 창의 메모리에 있는 것이고, 받아쓰기가 시작되면 치운다 (holdEnd).
   // 차례가 어긋나지 않게 한 번에 하나만 보낸다. 한 번 자른 조각은 그대로 다시 보낸다: 답만 받지 못했을 수 있어서, 늘려 보내면 늘린 만큼을 잃는다.
-  //   chunks: 녹음한 소리 전부, ends[n]·secs[n]: n번째 조각이 어디까지인지(chunks 의 수, 초), ok: 적어 둔 조각의 수, soon: 기다리지 않고 곧 보낸다
-  var HOLD_EVERY = 10000, HOLD_RETRY = 3000, HOLD_WAIT = 30000, TAKE_LOCK = "sorigul-take-";
+  // 조각은 60000바이트(KEEP_MAX)까지로 자른다: 창이 닫힌 뒤에도 마저 가는 요청(keepalive)은 브라우저가 가고 있는 것의 몸통을 모두 합쳐 64KB 까지만 받아 준다.
+  // 그래서 소리가 HOLD_FULL 만큼 모이면 3초가 되지 않아도 보낸다: 언제 닫혀도 아직 보내지 않은 것이 그 안에 들게. 새 소리가 없는 동안(HOLD_IDLE)은 뜸하게 알린다
+  //   chunks: 녹음한 소리 전부, ats: 그 하나하나가 몇 초까지인지, ends[n]·secs[n]: n번째 조각이 어디까지인지(chunks 의 수, 초), ok: 적어 둔 조각의 수, soon: 기다리지 않고 곧 보낸다
+  //   run: 지금 가고 있는 요청, no: 그 조각의 번호, tail: 창이 닫힐 때 한꺼번에 보낸 것들, out: 그 가운데 아직 답이 오지 않은 마지막 번호 (holdLast), sure: 저쪽에 다 있다는 답을 받았다 (holdLeave)
+  //   keepFly: 가고 있는 keepalive 요청들의 바이트
+  var HOLD_EVERY = 3000, HOLD_IDLE = 10000, HOLD_FULL = 30000, KEEP_MAX = 60000, HOLD_RETRY = 3000, HOLD_WAIT = 30000, TAKE_LOCK = "sorigul-take-", keepFly = 0;
   function holdStart(st) {
-    var h = st.hold = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, "") + "00", st: st, at: Date.now() / 1000, chunks: st.chunks, ends: [0], secs: [0], ok: 0,
-      last: Date.now(), fails: 0, soon: false, run: null, tried: false, over: false, bad: "", note: "", free: null, tick: null };
+    var h = st.hold = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 12).replace(/[^a-z0-9]/g, "") + "00", st: st, at: Date.now() / 1000, chunks: st.chunks, ats: st.ats, ends: [0], secs: [0], ok: 0,
+      last: Date.now(), fails: 0, soon: false, run: null, tail: null, no: 0, out: 0, sure: false, leave: false, tried: false, over: false, bad: "", note: "", free: null, tick: null };
     myTakes[h.id] = true;
     h.tick = setInterval(function () { holdTick(h); }, 1000);
     try {      // 다른 창이 이 녹음을 끝내지 못한 것으로 보지 않게 (오래 멈춰 둔 동안 브라우저가 시계를 늦춰도)
@@ -10607,8 +10662,11 @@
       return id;
     } catch (e) { return ""; }
   }
+  function holdBytes(h) { return h.chunks.slice(h.ends[h.ok]).reduce(function (n, c) { return n + c.size; }, 0); }      // 아직 적어 두지 못한 소리
   function holdTick(h) {
-    if (h && !h.over && !h.run && (h.soon || Math.abs(Date.now() - h.last) >= (h.fails ? HOLD_RETRY : HOLD_EVERY))) holdSend(h);
+    if (!h || h.over || h.run) return;
+    var more = holdBytes(h);
+    if (h.soon || !h.fails && more >= HOLD_FULL || Math.abs(Date.now() - h.last) >= (h.fails ? HOLD_RETRY : more ? HOLD_EVERY : HOLD_IDLE)) holdSend(h);
   }
   // 제목과 메모는 녹음하면서 고칠 수 있으므로 보낼 때마다 함께 보낸다. 이 칸들이 다른 녹음의 것이 된 뒤에는 마지막에 본 것을 쓴다
   function holdNote(h) {
@@ -10617,54 +10675,104 @@
     return h.note = "&started=" + h.at + "&source=" + h.st.source + "&mime=" + enc(h.st.mime) + "&title=" + enc($("recorder-title").value.trim()) + "&memo=" + enc($("recorder-memo").value) +
       "&marks=" + h.st.marks.join(",") + "&attend=" + enc(ids.join(",").slice(0, 2000)) + "&people=" + enc(names.join(", ").slice(0, 500)) + (recEvent ? "&event=" + enc(recEvent.id) : "") + (h.free ? "&lock=" + enc(browserId()) : "");
   }
+  // 아직 자르지 않은 소리를 room 바이트까지 다음 조각으로 자른다. one: 처음 1초가 그보다 커도 그것만은 자른다. 자를 것이 없으면 false
+  function holdCut(h, room, one) {
+    var from = h.ends[h.ends.length - 1], to = from, size = 0;
+    while (to < h.chunks.length && ((size += h.chunks[to].size) <= room || one && to === from)) to++;
+    if (to === from) return false;
+    h.ends.push(to); h.secs.push(to < h.chunks.length ? h.ats[to - 1] : Math.floor(recElapsed(h.st) / 1000));
+    return true;
+  }
+  function holdPart(h, n) { return new Blob(h.chunks.slice(h.ends[n - 1], h.ends[n])); }
+  function holdPost(h, n, blob, last) {
+    var o = { method: "POST", cache: "no-store" }, size = blob ? blob.size : 0, late, sent, over;
+    if (blob) o.body = blob;
+    if (keepFly + size <= KEEP_MAX) o.keepalive = true; else size = 0;      // 가는 도중에 창이 닫혀도 마저 가게. 넘치면 브라우저가 거절하므로 보통으로 보낸다
+    h.tried = true; keepFly += size;
+    sent = fetch("/api/rec/part?id=" + h.id + "&seq=" + n + "&sec=" + h.secs[n] + holdNote(h) + (last ? "&last=1" : ""), o);
+    over = function () { keepFly -= size; }; sent.then(over, over);
+    return Promise.race([
+      sent.then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); }),
+      new Promise(function (_, no) { late = setTimeout(no, HOLD_WAIT, new Error("no answer")); })
+    ]).then(function (res) { clearTimeout(late); return res; }, function (e) { clearTimeout(late); throw e; });
+  }
   // 새 소리가 없으면(잠깐 멈춘 동안) 마지막 번호로 소리 없이 보낸다: 아직 녹음하는 중이라는 것과 그사이 고친 제목·메모를 알린다
-  function holdSend(h, leaving) {
+  function holdSend(h) {
     if (h.over) return;
     if (h.run) { h.soon = true; return; }
-    var n = h.ok + 1, st = h.st, blob, late;
+    var n = h.ok + 1, blob = null;
     h.soon = false; h.last = Date.now();
-    if (h.ends.length === n && h.chunks.length > h.ends[h.ok]) { h.ends.push(h.chunks.length); h.secs.push(Math.floor(recElapsed(st) / 1000)); }
-    if (h.ends.length > n) blob = new Blob(h.chunks.slice(h.ends[h.ok], h.ends[n])); else if (h.ok) n = h.ok; else return;
-    var o = { method: "POST", cache: "no-store" };
-    if (blob) o.body = blob;
-    if ((leaving || document.visibilityState === "hidden") && (!blob || blob.size < 60000)) o.keepalive = true;      // 창이 닫힌 뒤에도 마저 가게 (브라우저가 64KB 까지만 받아 준다)
-    h.tried = true;
-    h.run = Promise.race([
-      fetch("/api/rec/part?id=" + h.id + "&seq=" + n + "&sec=" + h.secs[n] + holdNote(h), o).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); }),
-      new Promise(function (_, no) { late = setTimeout(no, HOLD_WAIT, new Error("no answer")); })
-    ]).then(function (res) {
-      if (res.ok) { h.ok = n; h.fails = 0; return; }
+    if (h.ends.length > n || holdCut(h, KEEP_MAX, true)) blob = holdPart(h, n); else if (h.ok) n = h.ok; else return;
+    h.no = n;
+    h.run = holdPost(h, n, blob).then(function (res) {
+      if (res.ok) {
+        h.ok = Math.max(h.ok, n); h.fails = 0; h.sure = true;
+        if (h.ends.length > h.ok + 1 || holdBytes(h) >= HOLD_FULL) h.soon = true;      // 밀린 것이 있다: 이어서 보낸다
+        return;
+      }
       if (res.status === 409 && res.j.parts < h.ok) {      // 저쪽에 앞의 것이 없다(다른 창에서 지웠다 등): 있는 데 다음부터 다시 보낸다
-        h.ok = res.j.parts; h.ends.length = h.secs.length = h.ok + 1; h.soon = true; return;
+        h.ok = res.j.parts; h.ends.length = h.secs.length = h.ok + 1; h.out = 0; h.soon = true; return;
       }
       h.full = !!res.j.full; h.fails++;
-    }).catch(function () { h.full = false; h.fails++; }).then(function () { clearTimeout(late); h.run = null; holdTell(h); if (h.leave) holdLeave(h); else if (h.soon && !h.fails) holdTick(h); });
+    }).catch(function () { h.full = false; h.fails++; }).then(function () { h.run = null; holdTell(h); if (h.leave) holdLeave(h); else if (h.soon && !h.fails) holdTick(h); });
   }
   // 지금 있는 것까지 곧바로: 멈추거나 창이 가려질 때. 녹음기가 아직 내놓지 않은 마지막 1초도 달라고 한다
-  function holdNow(h, leaving) {
+  function holdNow(h) {
     if (!h || h.over) return;
-    if (leaving || h.chunks.length > h.ends[h.ok]) holdSend(h, leaving);
-    if (h.st.active && !leaving) { h.soon = true; try { h.st.mr.requestData(); } catch (e) {} }
+    if (h.chunks.length > h.ends[h.ok]) holdSend(h);
+    if (h.st.active) { h.soon = true; try { h.st.mr.requestData(); } catch (e) {} }
+  }
+  // 창이 닫힌다: 답을 기다릴 수 없으므로 남은 것을 한꺼번에 보낸다. 가고 있는 조각(닫을지 물을 때 보낸 것도)은 마저 가므로 그다음 것부터, room 바이트까지. 남은 room 을 돌려준다.
+  // 앞의 조각과 나란히 가므로 그렇다고 알린다(last): 받는 쪽은 앞의 것이 적힐 때까지 잠깐 기다린다. 닫지 않기로 했으면 답이 온 데까지는 적어 둔 것이고, 나머지는 holdSend 가 같은 조각으로 다시 보낸다
+  // 웹판에서는 가고 있던 조각도 또 보낸다: 보통으로 적던 것은 창과 함께 없던 일이 되고, last 로 적은 것만 남는다 (같은 것을 두 번 적어도 하나다)
+  function holdLast(h, room) {
+    var n = (window.SORIGUL_WEB ? h.ok : Math.max(h.ok, h.run ? h.no : 0, h.out)) + 1, any = false, post = function (n, blob) {
+      var sent = holdPost(h, n, blob, true).then(function (res) {
+        if (!res.ok) throw 0;
+        if (!h.over && n < h.ends.length) { h.ok = Math.max(h.ok, n); holdTell(h); }
+      }).catch(function () { h.out = 0; /* 다음 차례에 다시 */ });
+      h.out = n; h.tail = Promise.all([h.tail, sent]);
+    };
+    for (; h.ends.length > n || holdCut(h, room); n++) {
+      var blob = holdPart(h, n);
+      if (blob.size > room) break;
+      room -= blob.size; any = true; post(n, blob);
+    }
+    if (!any && !h.run && h.ok && n === h.ok + 1) post(h.ok, null);      // 새 소리가 없어도 마지막에 고친 제목과 메모는
+    return room;
+  }
+  // 지금 녹음부터, 이어서 아직 다 적어 두지 못한 앞의 녹음들도. 웹판은 이 창 안에서 바로 저장소에 적으므로(backend.js 의 takePart) 크기를 가리지 않는다
+  function holdAllLast() {
+    [recState.hold].concat(restTakes).filter(function (h) { return h && !h.over; }).reduce(function (room, h) { return holdLast(h, room); }, window.SORIGUL_WEB ? Infinity : KEEP_MAX - keepFly);
   }
   function holdTell(h) {
     if (recState !== h.st || h.over) return;
     h.bad = h.fails >= 3 ? (h.full ? "저장 공간이 모자라서 " : "") + "녹음을 저장해 두지 못하고 있어요. 녹음은 계속되지만, 창이 닫히면 사라질 수 있어요." : "";
     recWarn(h.st); renderRecUI();
   }
-  function holdStop(h) { h.over = true; clearInterval(h.tick); h.chunks = []; }
+  function holdStop(h) { h.over = true; clearInterval(h.tick); h.chunks = []; h.ats = []; restTakes = restTakes.filter(function (x) { return x !== h; }); }
   // 받아쓰기로 넘겼거나(used) 버렸다: 가고 있는 조각이 닿은 뒤에 맡아 둔 것을 치운다
   function holdEnd(h, used) {
     if (!h || h.over) return;
     var end = function () { if (h.free) h.free(); };
     holdStop(h);
     if (!h.tried) { end(); return; }
-    (h.run || Promise.resolve()).then(function () { return dropTake(h.id, used, 3); }).then(end, end);
+    Promise.all([h.run, h.tail]).then(function () { return dropTake(h.id, used, 3); }).then(end, end);
   }
-  // 이 창에서는 더 다룰 수 없게 됐다: 지우지 않고 끝내지 못한 녹음으로 둔다. 아직 적어 두지 못한 조각이 있으면 다 적은 뒤에 놓는다 (holdSend 가 다시 부른다)
+  // 새 녹음에 자리를 내준 앞의 녹음을 지우지 않고 ‘끝내지 못한 녹음’으로 둔다. 다 적어 두었다는 답을 새로 받은 뒤에 놓는다: 그동안 다른 곳에서 치웠으면 여기서 다시 보낸다 (holdSend 가 끝날 때마다 다시 부른다).
+  // 그때까지는 restTakes 에 두고 목록에는 메모리의 소리로 보인다 (withRest). 적어 두지 못하는 동안에는 3초마다 다시 해 보고, 창을 닫으려 하면 묻는다
+  var restTakes = [];
   function holdLeave(h) {
     if (!h || h.over) return;
-    if (h.run || h.chunks.length > h.ends[h.ok]) { h.leave = true; h.soon = !h.fails; holdTick(h); return; }
-    holdStop(h); if (h.free) h.free(); delete myTakes[h.id]; loadLeft();
+    if (!h.chunks.length) { holdEnd(h); return; }
+    if (!h.leave) { h.leave = true; h.sure = false; restTakes.push(h); if (h.fails) loadLeft(); }
+    if (h.run) return;
+    if (h.sure && h.chunks.length === h.ends[h.ok]) {
+      holdStop(h); if (h.free) h.free(); leftHere[h.id] = true; delete myTakes[h.id]; loadLeft(); return;
+    }
+    if (!h.fails) { holdSend(h); return; }
+    if (h.fails === 1) loadLeft();
+    if (h.fails === 3) toast("앞의 녹음을 저장해 두지 못하고 있어요. 창을 닫으면 사라질 수 있어요.", "", null, true);
   }
   document.addEventListener("visibilitychange", function () {
     var st = recState;
@@ -10725,16 +10833,17 @@
     return { name: name, o: o };
   }
   function uploadRecording() {
-    var blob = recState.blob; if (!blob) return;
-    if (uploading || qu.waiting.length) {      // 대기 목록이 도는 동안에는 녹음을 이 화면에 그대로 둔다
+    var mine = recState, blob = mine.blob; if (!blob) return;
+    var wait = function () {      // 대기 목록이 도는 동안에는 녹음을 이 화면에 그대로 둔다
       recMsg("고른 파일들을 차례로 받아쓰는 중이에요. 다 끝난 뒤에 ‘다시 받아쓰기’를 눌러 주세요. 녹음한 내용은 사라지지 않았어요.");
       $("rec-save").classList.remove("hidden");
-      return;
-    }
-    var s = recSend($("recorder-title").value, isoToday(), $("recorder-memo").value.trim(), recState.marks, recEvent && recEvent.id), ro = s.o, mine = recState;
+    };
+    if (uploading || mine.up || qu.waiting.length) { wait(); return; }
+    var s = recSend($("recorder-title").value, isoToday(), $("recorder-memo").value.trim(), recState.marks, recEvent && recEvent.id), ro = s.o;
     ro.take = mine.hold ? mine.hold.id : "";
+    mine.up = true;
     recorderPicker.settle(ro, $("btn-rec-retry"), function () {
-      mine.up = true;
+      if (uploading) { mine.up = false; if (recState === mine) wait(); else holdLeave(mine.hold); return; }      // 새 이름을 넣는 사이에 다른 파일을 보내기 시작했다 (startUpload 는 하나씩만 받는다)
       startUpload(blob, s.name + ".webm", ro, function (msg) {
         mine.up = false;
         if (recState !== mine) {      // 보내는 사이에 새로 녹음하기 시작했다: 이 화면은 그 녹음의 것이다. 앞의 것은 ‘끝내지 못한 녹음’으로 돌려준다
@@ -10750,18 +10859,20 @@
   $("btn-rec-pause").addEventListener("click", pauseRecording);
   $("btn-rec-stop").addEventListener("click", stopRecording);
   $("btn-rec-retry").addEventListener("click", function () { recMsg(""); $("rec-save").classList.add("hidden"); uploadRecording(); });
-  $("btn-rec-download").addEventListener("click", function () {
-    if (recState.blob) downloadBlob(recState.blob, safeName($("recorder-title").value, "녹음") + ".webm", "녹음 파일을 다운로드 폴더에 저장했어요.");
-  });
+  function recToFile() {
+    if (!recState.blob) return;
+    downloadBlob(recState.blob, safeName($("recorder-title").value, "녹음") + ".webm", "녹음 파일을 다운로드 폴더에 저장했어요."); recState.filed = true;
+  }
+  $("btn-rec-download").addEventListener("click", recToFile);
 
   // ---------------------------------------------------------------- 창을 닫을 때
   window.addEventListener("pagehide", function () {
-    holdNow(recState.hold, true);
-    lineEnd(true, false, true); flushSave(true);
+    lineEnd(true, false, true); flushSave(true); holdAllLast();
     try { navigator.sendBeacon("/api/bye"); } catch (e) {}
   });
   window.addEventListener("beforeunload", function (e) {
-    if (view === "run" || qu.waiting.length || aiBusyHere || askJob() || recState.active || recState.blob) { e.preventDefault(); e.returnValue = ""; }
+    holdAllLast();      // 닫을지 묻는 창이 떠 있는 동안 화면은 멈춰 있지만 보낸 것은 간다
+    if (view === "run" || qu.waiting.length || aiBusyHere || askJob() || recState.active || recState.blob || restTakes.some(function (h) { return !h.st.filed; })) { e.preventDefault(); e.returnValue = ""; }
   });
 
   // ---------------------------------------------------------------- 시작

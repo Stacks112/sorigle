@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -114,6 +115,25 @@ class Parts(unittest.TestCase):
         files = sorted(p.name for p in (TAKES / ONE).iterdir())
         self.assertEqual(files, ["%06d.part" % (i + 1) for i in range(len(PARTS))] + ["note.json"])     # 조각마다 제 파일이고, 받다 만 것은 없다
         self.assertEqual((TAKES / ONE / "000003.part").read_bytes(), PARTS[2])
+
+    def test_sent_side_by_side_when_the_window_closes(self):
+        """last=1: 앞의 조각을 아직 적는 중일 때 온 다음 조각은 앞의 것을 잠깐 기다린다. 앞의 것이 끝내 오지 않으면 보통처럼 거절한다."""
+        self.part(ONE, 1, PARTS[0])
+        got = {}
+        late = [threading.Thread(target=lambda n=n: got.__setitem__(n, self.part(ONE, n, PARTS[n - 1], last=1))) for n in (4, 3)]
+        for t in late:
+            t.start()
+        time.sleep(0.5)
+        self.assertEqual((got, self.left()[0]["parts"]), ({}, 1))
+        self.assertEqual(self.part(ONE, 2, PARTS[1])[0], 200)
+        for t in late:
+            t.join(10)
+        self.assertEqual({n: (code, r["parts"] >= n) for n, (code, r) in got.items()}, {3: (200, True), 4: (200, True)})
+        self.assertEqual(self.sound(ONE)[1], b"".join(PARTS[:4]))
+        t0 = time.time()
+        self.assertEqual((self.part(ONE, 6, b"x")[0], time.time() - t0 < 2), (409, True))        # 보통 조각은 기다리지 않는다
+        code, r = self.part(ONE, 6, b"x", last=1)
+        self.assertEqual((code, r["parts"], self.sound(ONE)[1]), (409, 4, b"".join(PARTS[:4])))
 
     def test_the_same_part_again_and_a_gap(self):
         self.part(ONE, 1, PARTS[0])

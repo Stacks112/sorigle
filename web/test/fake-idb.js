@@ -1,6 +1,7 @@
 // 시험용 IndexedDB 흉내. 진짜 브라우저가 아니라 표준의 약속을 이 저장소의 시험이 쓰는 만큼만 따른다:
 //  - 트랜잭션은 만든 차례대로 돈다. 같은 저장소를 다루는 쓰기(readwrite)는 혼자 돌고, 읽기끼리는 함께 돈다 (탭이 달라도).
 //  - 요청은 나중에(비동기로) 하나씩 답하고, 남은 요청이 없으면 저절로 끝난다(commit). 끝나기 전에 멈추면 쓴 것이 모두 없던 일이 된다.
+//  - commit() 을 부른 트랜잭션은 더 받지 않고, 탭이 닫혀도 저장소가 마저 한다 (답은 받을 곳이 없다).
 //  - 넣고 꺼낼 때마다 값을 복사한다. 답을 받는 함수가 오류를 내면 트랜잭션이 취소된다.
 //  - 열 때 판(version)이 올라가면 onupgradeneeded 를 부르고, 거기서 취소하면 새 데이터베이스는 생기지 않는다.
 // 진짜 IDBFS(Pyodide 에 든 것)도 이 위에서 돈다: 예전 저장 모양을 시험 자료로 만들 때 쓴다.
@@ -67,7 +68,7 @@ class Storage {      // 브라우저 하나의 저장소
   }
 
   _pump(db) {
-    db.txs = db.txs.filter((t) => { if (!t.over && t.conn.tab.dead) t._end(false, true); return !t.over; });
+    db.txs = db.txs.filter((t) => { if (!t.over && t.conn.tab.dead && !t.sealed) t._end(false, true); return !t.over; });
     db.txs.forEach((t, i) => {
       if (t.running) return;
       const wait = db.txs.slice(0, i).some((o) => o.mode === "versionchange" || t.mode === "versionchange" ||
@@ -79,7 +80,7 @@ class Storage {      // 브라우저 하나의 저장소
 
 class Tx {
   constructor(storage, db, conn, scope, mode) {
-    Object.assign(this, { storage, db, conn, scope, mode, reqs: [], view: new Map(), running: false, over: false, error: null, oncomplete: null, onerror: null, onabort: null, done: null });
+    Object.assign(this, { storage, db, conn, scope, mode, reqs: [], view: new Map(), running: false, over: false, sealed: false, error: null, oncomplete: null, onerror: null, onabort: null, done: null });
     db.txs.push(this);
   }
   _say(h, type) { if (!this.conn.tab.dead && typeof this[h] === "function") this[h]({ type, target: this, preventDefault() {} }); }
@@ -91,16 +92,16 @@ class Tx {
   }
   _step() {
     if (this.over) return;
-    if (this.conn.tab.dead) { this._end(false, true); this.storage._pump(this.db); return; }
+    if (this.conn.tab.dead && !this.sealed) { this._end(false, true); this.storage._pump(this.db); return; }
     const r = this.reqs.shift();
     if (!r) { this._end(true); return; }
     try {
       try { r.req.result = r.op(); r.req.readyState = "done"; } catch (e) {
         r.req.error = e;
-        if (r.req.onerror) r.req.onerror({ type: "error", target: r.req, preventDefault() {} });
+        if (r.req.onerror && !this.conn.tab.dead) r.req.onerror({ type: "error", target: r.req, preventDefault() {} });
         this.error = e; this._say("onerror", "error"); this._end(false); return;
       }
-      if (r.req.onsuccess) r.req.onsuccess({ type: "success", target: r.req });
+      if (r.req.onsuccess && !this.conn.tab.dead) r.req.onsuccess({ type: "success", target: r.req });
     } catch (e) { console.error("fake-idb: a handler failed:", e); this.error = err("AbortError", String(e)); this._end(false); return; }
     later(() => this._step());
   }
@@ -114,8 +115,9 @@ class Tx {
     this.storage._pump(this.db);
   }
   abort() { if (this.over) throw err("InvalidStateError"); this.error = this.error || null; later(() => this._end(false)); this.reqs.length = 0; }
+  commit() { if (this.over || this.sealed) throw err("InvalidStateError"); this.sealed = true; }
   _ask(op) {
-    if (this.over || this.conn.tab.dead) throw err("TransactionInactiveError");
+    if (this.over || this.sealed || this.conn.tab.dead) throw err("TransactionInactiveError");
     const req = { onsuccess: null, onerror: null, result: undefined, error: null, transaction: this };
     this.reqs.push({ req, op });
     return req;

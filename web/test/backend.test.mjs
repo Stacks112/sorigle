@@ -2216,6 +2216,22 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       const n = (await left(b))[0].parts, now = await sound(b, ONE);
       ok(now.equals(await whole([...PARTS, PARTS[0]].concat(n === 6 ? [PARTS[2]] : []))) && [5, 6].includes(n), "parts: a tab that dies while writing leaves whole parts only: " + n);
 
+      // 창이 닫히면서 보낸 것(last=1): 탭은 저장소의 답을 하나도 받지 못하고 사라진다. 그래도 적힌다. 64KB 보다 커도 된다
+      {
+        const THREE = "mabc1230three", big = tone(13, 90000), last = async (t, seq, body, more) => { t.fetch("/api/rec/part?" + new URLSearchParams(Object.assign({ id: THREE, seq, title: "닫힌 창" }, more)), { method: "POST", body }).catch(() => {}); for (let i = 0; i < 50; i++) await null; };
+        const there = async () => { await calm(); const y = (await left(b)).find((z) => z.id === THREE); return [y ? y.parts : 0, y ? y.bytes : 0, y ? y.title : ""]; };
+        let d = await open(br, { session: new Map() }); await part(d, THREE, 1, PARTS[0]); await last(d, 2, big, {}); d.kill();
+        ok(J(await there()) === J([1, PARTS[0].size, ""]), "parts: (an ordinary one is lost when its tab is gone at once)");
+        d = await open(br, { session: new Map() }); await part(d, THREE, 1); await last(d, 2, big, { last: 1 }); d.kill();
+        ok(J(await there()) === J([2, PARTS[0].size + big.size, "닫힌 창"]) && (await sound(b, THREE)).equals(await whole([PARTS[0], big])), "parts: the last one of a closing tab is stored though the tab is gone at once: " + J(await there()));
+        d = await open(br, { session: new Map() }); const r = [await part(d, THREE, 3, PARTS[1], { last: 1 }), await part(d, THREE, 4, PARTS[2], { last: 1 }), await part(d, THREE, 4, PARTS[2], { last: 1 }), await part(d, THREE, 6, PARTS[2], { last: 1 }), await part(d, THREE, 5, PARTS[3])];
+        ok(r.map((y) => y[0] + ":" + y[1].parts).join() === "200:3,200:4,200:4,409:4,200:5" && (await sound(b, THREE)).equals(await whole([PARTS[0], big, PARTS[1], PARTS[2], PARTS[3]])), "parts: the same rules for those when the tab stays: " + J(r));
+        // 보통으로 적고 있던 조각을 닫히면서 또 보낸다: 앞의 것은 사라져도 뒤의 것이 남고, 둘 다 되면 하나다
+        await last(d, 6, PARTS[0], {}); await last(d, 6, PARTS[0], { last: 1 }); d.kill(); await calm();
+        ok((await left(b)).find((z) => z.id === THREE).parts === 6 && (await sound(b, THREE)).equals(await whole([PARTS[0], big, PARTS[1], PARTS[2], PARTS[3], PARTS[0]])), "parts: one that was being stored, sent again by the closing tab: stored, once"); d = await open(br, { session: new Map() });
+        await drop(d, THREE); ok((await part(d, THREE, 6, PARTS[0], { last: 1 }))[0] === 409 && (await part(d, THREE, 1, PARTS[0], { last: 1 }))[0] === 200, "parts: once removed, it does not go on from what was there"); await drop(d, THREE); d.kill();
+      }
+
       // 받아쓰기로 넘긴 것: 넘겨받은 칸에 소리가 들어간 뒤에 치운다. 그 뒤에 탭이 죽으면 '받아쓰지 못한 녹음'으로 나온다
       const go = (t, body) => t.fetch("/api/start?name=" + enc("봄 화분.webm") + "&lang=de&quality=fast&vocab=0&auto=none&live=1", { method: "POST", body }), stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__")).length;
       b.mute = true; ok((await go(b, new Blob([now]))).status === 200, "parts: handed over"); const gone = await drop(b, ONE, "&used=1");
