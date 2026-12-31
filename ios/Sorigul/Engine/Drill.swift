@@ -66,16 +66,27 @@ extension Digest {
     static func sound(_ q: String, _ answer: String, _ wrong: [String], _ fact: String) -> QuizItem? {
         func neat(_ s: String) -> String { s.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"'“”‘’").union(.whitespaces)).replacingOccurrences(of: "^([1-4][).]|[①②③④]) *", with: "", options: .regularExpression) }
         func bone(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
-        var q = neat(q); let a = neat(answer), w = wrong.map(neat), all = [a] + w
+        var q = neat(q); let a = neat(answer), w = numbers(a, wrong.map(neat), fact), all = [a] + w
         guard q.count > 7, !bone(a).isEmpty, a.count < 36, !bone(q).contains(bone(a)), q.range(of: "무엇|무슨|뭐|어떤|어떻게|어느|어디|언제|누구|누가|왜|몇|얼마|까닭|이유", options: .regularExpression) != nil else { return nil }
         if !"?？.。".contains(q.last!) { q += "?" }
         let vague: Set<String> = ["논의", "확인", "검토", "필요", "예정", "가능", "개선", "진행", "결정", "추가", "변경", "사용", "표시", "정리", "의견", "방안", "판단"]
         if wrong.isEmpty { return a.count <= 20 && !vague.contains(a) && bone(fact).contains(bone(a)) ? QuizItem(q: q, word: a, accept: [], why: fact) : nil }
         guard Set(all.map(bone)).count == 4, !w.contains(where: { bone($0).isEmpty || bone(fact).contains(bone($0)) }), like(pairs(a), pairs(fact)) > 0.5 else { return nil }
         if a.count > 8, w.contains(where: { like(pairs($0), pairs(a)) > 0.8 }) { return nil }      // 맞는 답과 거의 같은 보기
+        // 틀린 보기가 물음을 되풀이하기만 하면 맞는 답이 눈에 띈다
+        if w.filter({ $0.count > a.count + 8 && like(apart($0), pairs(q)) > 0.5 }).count > 1 { return nil }
+        // 틀린 보기의 낱말이 모두 그 사실에 나오면 그것도 맞는 말일 수 있다
+        if w.contains(where: { x in let l = x.split(separator: " ").filter { $0.count > 1 }; return l.count > 2 && l.allSatisfy { bone(fact).contains(bone(String($0.prefix("않없있".contains($0.first!) ? 1 : 2)))) } }) { return nil }
         // "개선 사항, 개선 항목, 개선 계획"처럼 말만 바꾼 보기는 고를 수가 없다
         if let first = a.split(separator: " ").first, a.contains(" "), a.count < 12, w.filter({ $0.hasPrefix(first + " ") }).count > 1 { return nil }
         return QuizItem(q: q, choices: all, answer: 0, why: fact)
+    }
+    /// 답이 "50개"인데 틀린 보기가 "50개 이상, 50개 미만"이면 고를 수가 없다. 가까운 다른 수로 바꾼다
+    static func numbers(_ a: String, _ wrong: [String], _ fact: String) -> [String] {
+        guard wrong.count == 3, let m = a.wholeMatch(of: /([0-9]{1,6})( ?[^0-9 ]{1,4})/), let n = Int(m.1), n > 0, wrong.contains(where: { $0.contains(String(m.1)) }) else { return wrong }
+        let step = n >= 1000 ? n / 5 : n >= 100 ? 50 : n >= 20 ? 10 : n >= 8 ? 2 : 1, known = Set(fact.split { !$0.isNumber }.compactMap { Int($0) })
+        let near = [n - step, n + step, n + 2 * step, n - 2 * step, n + 3 * step, n + 4 * step].filter { $0 > 0 && !known.contains($0) }
+        return near.count < 3 ? wrong : near.prefix(3).map { "\($0)\(m.2)" }
     }
     /// 조각마다 돌아가며 하나씩 골라 count 개까지. 같은 사실을 비슷하게 묻는 문제는 하나만 두고, 차례는 글의 차례대로, 맞는 답의 자리는 고루 섞는다.
     static func mixed(_ got: [[QuizItem]], _ count: Int) -> [QuizItem] {
