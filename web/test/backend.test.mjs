@@ -31,6 +31,7 @@ const W = py.pyimport("sorigul_web");
 const blobs = new Set();      // 따로 두는 녹음 소리 흉내 (진짜는 backend.js 의 IndexedDB)
 const reconcile = () => { const keep = JSON.parse(String(W.audio_ids())); [...blobs].forEach((k) => { if (!keep.includes(k)) blobs.delete(k); }); };      // backend.js 의 reconcileAudio 와 같은 규칙
 const calls = { over: [], purged: 0, transcribe: [], diarize: [], chat: [], keep: [], persist: 0, logs: [], marks: [], ended: 0, work: [] };
+let lpOf = null;      // 조각마다의 점수 흉내 (확인할 곳). 없으면 점수를 주지 않는 엔진(웹판의 Whisper)
 let longScript = false, chatFail = false, chatHiccup = 0, hold = null, chatHold = null, voiceStub = null, chatLeft = -1;
 let todoMode = "direct";    // 긴 글에서 할 일을 찾는 흉내. direct: 받아쓴 글 조각마다 세 가지, one: 첫 조각에서 하나만, follow: 하나도 없고 메모에 '확인 필요' 줄이 있음
 let titleFail = false;      // 제목 짓는 부탁만 실패하게
@@ -52,7 +53,7 @@ const bridge = {
     const n = longScript ? 200 : LINES.length;
     cb("start", n * 4, 0, "");
     for (let i = 0; i < n; i++) {
-      cb("segments", (i + 1) / n, 0, JSON.stringify([{ start: i * 4, end: i * 4 + 3.5, text: " " + LINES[i % LINES.length] + (longScript ? " 덧붙이는 말 " + i : "") }]));
+      cb("segments", (i + 1) / n, 0, JSON.stringify([Object.assign({ start: i * 4, end: i * 4 + 3.5, text: " " + LINES[i % LINES.length] + (longScript ? " 덧붙이는 말 " + i : "") }, lpOf ? { lp: lpOf(i) } : {})]));
       if (i % 50 === 0) await sleep(1);
     }
     return JSON.stringify({ ok: true, duration: n * 4 });
@@ -237,6 +238,8 @@ ok(calls.ended === 1, "the page is told when the transcription job has ended (to
 let am = calls.marks.filter(m => m[0] === "ai_inflight").map(m => m[1]);
 ok(am.length === 2 && am[0] && am[0].rid === rid && am[0].kinds.join() === "summary" && typeof am[0].model === "string" && am[0].model && am[0].t > 1.7e12 && am[1] === null, "documents job leaves a mark while it runs and clears it when it ends");
 
+ok(Array.isArray(rec.unsure) && rec.unsure.length === 0, "an engine without scores: no lines to check");
+
 // ---- 손으로 회의록 + 할 일
 r = req("POST", "/api/ai/start?id=" + rid + "&kinds=minutes,tasks&model=" + encodeURIComponent("onnx-community/test-model-ONNX"));
 ok(r.code === 200, "ai start accepted");
@@ -274,13 +277,14 @@ ok(sj.status === "done" && sj.count === 2, "speakers job done");
 ok(calls.diarize[1].rid === rid && calls.diarize[1].speakers === "2", "diarize was asked for the stored recording");
 
 // ---- 긴 글: 메모를 먼저 뽑는 길 (make_notes 의 쌍둥이)
-longScript = true; calls.chat.length = 0;
+longScript = true; lpOf = (i) => i === 100 ? -1.5 : i === 101 ? "-9" : i === 102 ? null : -0.3; calls.chat.length = 0;
 r = req("POST", "/api/start?name=long.mp3&lang=ko&quality=fast&auto=all", new Uint8Array([120]));
 ok(r.code === 200, "long start accepted");
 const done2 = await until(() => { const s = req("GET", "/api/state").json; return s.job && s.job.status === "done" && s.job.n_segments === 200 ? s : null; }, "long job");
 await until(() => req("GET", "/api/state").json.ai_job.status === "done", "long ai done", 15000);
 const rec2 = req("GET", "/api/record?id=" + done2.job.record_id).json;
 ok(rec2.docs.summary && rec2.docs.minutes && rec2.docs.tasks, "all three documents for a long script");
+ok(rec2.unsure.length === 1 && JSON.stringify(rec2.unsure[0].parts.map((p) => p.slice(0, 2))) === "[[400,403.5]]" && rec2.script.split("\n")[rec2.unsure[0].line].includes("덧붙이는 말 100"), "lines to check: the engine's score is kept with its piece, and what is no number is left out: " + JSON.stringify(rec2.unsure));
 ok(calls.chat.length >= 4 && calls.chat.some((c) => c.maxTokens === 560), "notes were taken in pieces first (fast mode)");
 // 할 일: 받아쓴 글에서 바로 찾은 줄을 그대로 쓴다 (make_direct_tasks 의 쌍둥이). AI에게 줄을 다시 쓰게 하지 않는다
 const nNotes = calls.chat.filter((c) => c.maxTokens === 560).length, nTodo = calls.chat.filter((c) => c.maxTokens === 240).length;
@@ -349,7 +353,7 @@ ok(req("GET", "/api/records").json.records.length === 2, "two records listed");
   ok(["summary", "minutes", "tasks"].every((k) => docs[k].text.replace("cut", "long") === rec2.docs[k].text), "web resume: the documents equal those of an uninterrupted run");
   req("POST", "/api/record/delete?id=" + id); req("POST", "/api/reset"); req("POST", "/api/ai/reset");
 }
-longScript = false;
+longScript = false; lpOf = null;
 
 // ---- 요약 틀: 웹판의 run_ai_job 쌍둥이도 틀을 따르고, 끊겼을 때 다시 시작하는 표시에 틀을 적는다
 {
@@ -1626,7 +1630,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
           if (tab.noModel) { setTimeout(() => tell({ type: "error", stage: "download", detail: "offline" }), 5); return; }      // 모델을 내려받지 못함
           setTimeout(() => {
             tell({ type: "ready", device: "webgpu", dtype: "" });
-            tell({ type: "window", chunks: [{ start: 0, end: 2, text: "Neue Pflanzen kommen im Frühling." }], startSec: 0, durSec: 3, end: m.audio.length });
+            tell({ type: "window", chunks: [{ start: 0, end: 2, text: "Neue Pflanzen kommen im Frühling.", lp: -0.4 }], startSec: 0, durSec: 3, end: m.audio.length });
             tell({ type: "done" });
           }, 5);
           return;
@@ -1824,6 +1828,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     let j1 = await end(a);
     ok(j1.status === "done" && a.heard.length === 1 && a.heard[0].language === "de" && a.heard[0].n === 48000, "again (tab): the kept sound went to the worker: " + JSON.stringify([j1.status, j1.error, a.heard]));
     await until(() => /Neue Pflanzen/.test(onDisk(br, RID + ".json").script), "again (tab): stored");
+    ok(onDisk(br, RID + ".json").segments[0].lp === -0.4, "again (tab): the worker's score is stored with the piece: " + JSON.stringify(onDisk(br, RID + ".json").segments));
     ok(onDisk(br, RID + ".json").prev.script === LONG && br.audio.size === 1 && br.audio.get(RID).blob === sound && !JSON.parse(br.ls.get("sorigul.web.job_inflight") || "null"), "again (tab): old script kept, sound untouched, no mark left");
     await a.send("POST", "/api/reset");
     ok((await a.send("POST", URL_.replace(RID, "20260101-000000-aaaaaa"))).code === 404, "again (tab): an unknown record is a 404");
@@ -2605,6 +2610,19 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         const late = await open(br, { session: new Map() }); await calm(); ok(tell(late).build === lib.NEW_BUILD, say + "an older page that is opened later is told as well: " + J(tell(late))); late.kill(); d.kill();
       } catch (e) { ok(false, "new build (" + how + "): " + (e && e.stack || e)); }
     }
+
+    // ---- 확인할 곳: 두 탭이 저마다 다른 줄을 확인하고, 한 탭은 그사이 다른 줄을 고친다. 모두 남고, 새로 연 탭에도 그렇다
+    try {
+      const LPS = [-0.3, -1.5, -0.3, -0.3, -1.2, -0.3, -0.3, -0.3, -0.3, -0.3, -0.3], segs = LPS.map((lp, k) => ({ start: k * 10, end: k * 10 + 6, text: k + "번째 화분에 물을 줬어요.", lp }));
+      const script = segs.map((x, k) => "[0" + Math.floor(k / 6) + ":" + (k % 6) + "0] " + x.text).join("\n\n") + "\n";
+      const { br } = await start({ [A + ".json"]: make(A, "흐릿한 회의", { segments: segs, script }) }), a = await open(br), b = await open(br); await calm();
+      const seen = await get(a, A); ok(J(seen.unsure.map((u) => [u.t, u.line])) === "[[10,2],[40,8]]", "lines to check: the same rule in the browser: " + J(seen.unsure));
+      const [k1, k4] = seen.unsure.map((u) => u.k);
+      const two = await Promise.all([save(a, A, { checked: { [k1]: true } }), save(b, A, { checked: { [k4]: true } }), save(a, A, { script: script.replace("7번째", "일곱째"), known: { script: [await a.py.runPython("import sorigul as S\nS.text_sig(" + J(script) + ")")] } })]); await calm();
+      const r = await look(br, (t) => get(t, A));
+      ok(r.unsure.length === 0 && /일곱째/.test(r.script) && two.every((x) => x.code === 200 && Array.isArray(x.json.unsure)), "lines to check: seen in two tabs, a line edited meanwhile: nothing is lost: " + J([r.unsure, two.map((x) => x.json)]));
+      a.kill(); b.kill();
+    } catch (e) { ok(false, "lines to check: " + (e && e.stack || e)); }
 
     // ---- 두 탭이 거의 동시에 바꾼다: 파일마다 나중에 적은 쪽만 남지 않게 바꾸는 요청은 한 탭씩 한다 (oneByOne). 목록은 더하고 뺀 것만 보내므로 둘 다 남는다
     try {

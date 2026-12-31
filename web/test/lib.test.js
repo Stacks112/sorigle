@@ -787,6 +787,53 @@ function covers(ws, total) {
   check("pieceAt on 1,500 pieces", L.pieceAt(big, 3600) === 1000 && L.pieceAt(big, 3601) === 1000 && L.pieceAt(big, 5396.5) === 1499 && L.pieceAt(big, 3.59) === 0);
 }
 
+// ---------------------------------------------------------------- 확인할 곳: 고른 토큰의 로그 확률, 문장마다의 점수, 점수가 조각을 따라가는 길
+{
+  // 견줄 셈: 차례대로 log-softmax 를 그대로 한다 (가장 큰 값을 먼저 찾고 그다음에 다시 훑는다)
+  const slow = a => {
+    let m = -Infinity, at = 0; a.forEach((v, i) => { if (v > m) { m = v; at = i; } });
+    let sum = 0; a.forEach(v => { const e = Math.exp(v - m); if (e === e) sum += e; });
+    return { id: at, lp: -Math.log(sum) };
+  };
+  const rnd = (() => { let s = 12345; return () => (s = (s * 1103515245 + 12345) % 2147483648) / 2147483648; })();
+  const kinds = { "small": () => rnd() * 4 - 2, "like a real model": () => rnd() * 30 - 25, "very large": () => 1e4 + rnd() * 20, "very negative": () => -1e4 - rnd() * 20, "both at once": () => (rnd() < 0.5 ? -1 : 1) * rnd() * 1e6, "all but equal": () => 7 + rnd() * 1e-3 };
+  Object.keys(kinds).forEach(name => {
+    let worst = 0, same = true;
+    for (let n = 0; n < 40; n++) {
+      const a = Float32Array.from({ length: n % 2 ? 16384 : 1 + Math.floor(rnd() * 50) }, kinds[name]), p = L.pickToken(a), q = slow(a);
+      same = same && p.id === q.id && p.id === L.argmax(a); worst = Math.max(worst, Math.abs(p.lp - q.lp));
+    }
+    check("token score: same pick as argmax, same value as a plain log-softmax (" + name + ")", same && worst < 1e-9, [same, worst]);
+  });
+  const up = Float32Array.from({ length: 5000 }, (_, i) => i / 100), down = up.slice().reverse();
+  check("token score: the order of the scores does not matter", Math.abs(L.pickToken(up).lp - L.pickToken(down).lp) < 1e-9 && L.pickToken(up).id === 4999 && L.pickToken(down).id === 0);
+  const lp = (...a) => L.pickToken(Float32Array.from(a)).lp;
+  check("token score: equal scores share, the first one is taken", Math.abs(lp(3, 3) + Math.log(2)) < 1e-9 && L.pickToken(Float32Array.from([1, 3, 3])).id === 1 && lp(3) === 0 && !Object.is(lp(3), -0));
+  check("token score: -Infinity counts for nothing", Math.abs(lp(-Infinity, 1, -Infinity, 1) + Math.log(2)) < 1e-9 && lp(-Infinity, 4) === 0 && lp(9, -Infinity) === 0);
+  check("token score: NaN is passed over, +Infinity is certain, nothing to pick from is NaN", Math.abs(lp(NaN, 2, NaN, 2) + Math.log(2)) < 1e-9 && lp(1, Infinity, 5) === 0 && Number.isNaN(lp()) && Number.isNaN(lp(NaN, NaN)) && Number.isNaN(lp(-Infinity)));
+  check("token score: never above 0", Array.from({ length: 200 }, () => L.pickToken(Float32Array.from({ length: 9 }, () => rnd() * 60 - 30)).lp).every(v => v <= 0));
+
+  const tb = L.cohereTokenTable({ model: { type: "BPE", vocab: { "<unk>": 0, "\u2581회의": 1, "를": 2, ".": 3, "\u2581네": 4, "<0xEC>": 5, "<0x95>": 6, "<0x88>": 7, "\u2581": 8, "요.": 9, "<0xF0>": 10, "<0x9F>": 11, "<0x8C>": 12, "<0xB1>": 13 } }, added_tokens: [{ id: 0, content: "<unk>", special: true }] });
+  const by = (ids, lps) => { const text = L.cohereDecode(tb, ids); return [text, L.sentenceLps(tb, ids, lps, L.wordsToChunks(text, [], 10).map(c => c.text))]; };
+  check("sentence scores: each sentence gets the mean of its own tokens", JSON.stringify(by([1, 2, 3, 4, 3, 1, 9], [-1, -2, -3, -0.5, -0.1, -4, -6])) === JSON.stringify(["회의를. 네. 회의요.", [-2, -0.3, -5]]), by([1, 2, 3, 4, 3, 1, 9], [-1, -2, -3, -0.5, -0.1, -4, -6]));
+  check("sentence scores: a letter made of byte tokens belongs to one sentence", JSON.stringify(by([4, 3, 8, 5, 6, 7, 9, 10, 11, 12, 13], [-1, -1, -1, -3, -3, -3, -3, -5, -5, -5, -5])) === JSON.stringify(["네. 안요.\u{1F331}", [-1, -3, -5]]), by([4, 3, 8, 5, 6, 7, 9, 10, 11, 12, 13], [-1, -1, -1, -3, -3, -3, -3, -5, -5, -5, -5]));
+  check("sentence scores: special tokens, NaN and unknown ids are left out", JSON.stringify(by([0, 1, 99, -1, 2, 3], [-50, -1, -50, -50, NaN, -3])) === JSON.stringify(["회의를.", [-2]]), by([0, 1, 99, -1, 2, 3], [-50, -1, -50, -50, NaN, -3]));
+  check("sentence scores: nothing to go by is null, and no sentences are no scores", JSON.stringify(L.sentenceLps(tb, [1], [NaN], ["회의"])) === "[null]" && JSON.stringify(L.sentenceLps(tb, undefined, undefined, ["회의"])) === "[null]" && L.sentenceLps(tb, [1], [-1], []).length === 0);
+  let whole = true;      // 글자 수를 세는 법이 글을 만드는 법과 맞는지: 문장마다 쓴 토큰을 다 더하면 모든 토큰이다
+  for (let n = 0; n < 200; n++) {
+    const ids = Array.from({ length: 1 + Math.floor(rnd() * 40) }, () => 1 + Math.floor(rnd() * 4)), lps = ids.map(() => -rnd()), text = L.cohereDecode(tb, ids), ts = L.wordsToChunks(text, [], 10).map(c => c.text), got = L.sentenceLps(tb, ids, lps, ts);
+    let k = 0, i = 0; const want = [];      // 마침표 토큰(3)이 이어진 끝에서 문장이 끝난다
+    while (i < ids.length) { let s = 0, c = 0; while (i < ids.length) { s += lps[i]; c++; const end = ids[i] === 3 && ids[i + 1] !== 3; i++; if (end) break; } want[k++] = Math.round(s / c * 1000) / 1000; }
+    if (JSON.stringify(got) !== JSON.stringify(want)) { whole = [text, got, want]; break; }
+  }
+  check("sentence scores: two hundred made-up token rows, counted another way", whole === true, whole);
+
+  const C = (a, b, text, lp) => Object.assign({ timestamp: [a, b], text }, lp === undefined ? {} : { lp });
+  const segs = L.offsetSegments([C(0, 2, " 화분을 옮겨요.", -0.5), C(2, null, "물을 줘요."), C(3, 4, "흙", NaN)], 10, 5);
+  check("a score goes with its piece; a piece without one gets no field", segs[0].lp === -0.5 && !("lp" in segs[1]) && !("lp" in segs[2]) && segs[0].start === 10, segs);
+  check("and through both noise filters", L.dropWindowNoise(segs, 5)[0].lp === -0.5 && !("lp" in L.dropWindowNoise(segs, 5)[1]) && L.guardSegments([], segs)[0].lp === -0.5 && JSON.stringify(L.guardSegments([], [{ start: 0, end: 1, text: "가나다" }])) === '[{"start":0,"end":1,"text":"가나다"}]');
+}
+
 // ---------------------------------------------------------------- 일꾼(worker.js)을 가짜 도구로 돌려 보기
 // worker.js 를 vm 에서 읽습니다. import "./lib.js" 는 빼고 self.SorigulLib 에 이 lib 을 넣고,
 // 도구 불러오기(import(TJS_URL))는 가짜 도구로 바꿉니다. 진짜 모델은 여기서 돌릴 수 없습니다.
@@ -797,11 +844,14 @@ async function workerTests() {
     const calls = [];
     const mk = seq => (ids, past) => { calls.push({ ids: ids.slice(), past }); const lg = new Float32Array(50); const n = (past || 0) + 1; lg[n <= seq.length ? seq[n - 1] : 3] = 1; return Promise.resolve({ logits: lg, past: n }); };
     let r = await L.cohereGreedy([10, 11, 12], mk([20, 21, 22]));
+    const e = Math.E, flat = -Math.log(1 + 49 / e);      // 고른 것만 1, 나머지 49개는 0
+    check("greedy: the score of every token taken, not of the end token", r.lps.length === 3 && r.lps.every(v => Math.abs(v - flat) < 1e-9), r.lps);
     check("greedy: stops at the end token, prompt first then one token at a time", r.ids.join() === "20,21,22" && r.stopped === "eos" && r.steps === 4 && calls[0].ids.join() === "10,11,12" && calls[0].past === null && calls[1].ids.join() === "20" && calls[1].past === 1 && calls.length === 4, r);
     r = await L.cohereGreedy([10], mk([20, 21, 22, 23, 24, 25]), { maxNew: 4 });
     check("greedy: stops at the limit", r.ids.join() === "20,21,22,23" && r.stopped === "max", r);
     r = await L.cohereGreedy([10], mk([20, 21].concat(Array(40).fill(30))));
     check("greedy: a repeating token is kept once and stops the run", r.ids.join() === "20,21,30" && r.stopped === "loop", r);
+    check("greedy: and its scores with it", r.lps.length === 3, r.lps);
     r = await L.cohereGreedy(Array(510).fill(1), mk(Array(30).fill(0).map((_, i) => 5 + i)));
     check("greedy: never longer than the model's limit", r.ids.length === 2 && r.stopped === "max", r.ids.length);
   }
@@ -856,7 +906,7 @@ async function workerTests() {
         const script = opts.cohereScript || [255, 256, 257, 258, 259, 257, 3];
         const made = past + T - 6;           // 지금까지 나온 토큰 수 (처음 토큰 6개 뒤)
         const logits = new Float32Array(T * V);
-        logits[(T - 1) * V + (made < script.length ? script[made] : 3)] = 5;
+        logits[(T - 1) * V + (made < script.length ? script[made] : 3)] = (opts.cohereTop || [])[made] || 5;      // 높을수록 자신 있다
         const out = { logits: new Tensor("float32", logits, [1, T, V]) };
         for (let i = 0; i < 4; i++) { out["present_key." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); out["present_value." + i] = new Tensor("float32", new Float32Array(4 * (past + T) * 128), [1, 4, past + T, 128]); }
         return Promise.resolve(place(out));
@@ -914,6 +964,7 @@ async function workerTests() {
   check("worker: quiet window skipped as noSpeech, not transcribed", wins[0].noSpeech === true && wins[0].chunks.length === 0 && wins[0].speechSec === 0 && wins[0].vad === true && log.asr.length === 2 && log.asr[0].len === 20 * SR && log.asr[1].len < 20 * SR);
   check("worker: speech after the last piece gets one more pass, repeated text is not added twice", wins[1].gaps === 1 && wins[1].gapFilled === 0, wins[1]);
   check("worker: speech window transcribed with speechSec", !wins[1].noSpeech && wins[1].chunks.length === 1 && wins[1].speechSec >= 19.9 && wins[1].retried === false && wins[1].startSec === 10 && wins[1].durSec === 20, wins[1]);
+  check("worker: the pipeline gives no scores, so none are made up", wins.every(m => m.chunks.every(c => !("lp" in c))), wins[1].chunks);
   check("worker: transcribe options unchanged", log.asr[0].o.task === "transcribe" && log.asr[0].o.return_timestamps === true && log.asr[0].o.language === "ko");
   check("worker: finishes with done", msgs[msgs.length - 1].type === "done");
 
@@ -966,6 +1017,13 @@ async function workerTests() {
   check("cohere worker: later calls feed one token and the returned state", d1.input_ids.dims.join() === "1,1" && d1.input_ids.data[0] === 255n && d1["past_key.0"].dims.join() === "1,4,6,128" && log.dec[2]["past_value.2"].dims.join() === "1,4,7,128" && log.dec.length === 7, [Number(d1.input_ids.data[0]), d1["past_key.0"].dims, log.dec.length]);
   check("cohere worker: text split into sentences over the window, no word times", cw[1].chunks.map(c => c.text).join("|") === "Hello world.|안녕하세요." && cw[1].chunks[0].timestamp[0] === 0 && cw[1].chunks[1].timestamp[1] === 6 && cw[1].retried === false && cw[1].wordTimes === false && cw[1].cohere.tokens === 6 && cw[1].cohere.stopped === "eos", cw[1]);
   check("cohere worker: finishes with done", msgs[msgs.length - 1].type === "done" && !msgs.some(m => m.type === "error" || m.type === "fallback"));
+
+  // 문장마다의 점수 (확인할 곳): 둘째 문장이 흐릿하다. 토큰은 셋씩이고 끝 토큰의 점수는 들지 않는다
+  ({ msgs, log } = await runWorker({ cohereTop: [20, 20, 20, 7, 6, 7, 1] }, caudio, cwindows, cjob));
+  cw = msgs.filter(m => m.type === "window");
+  const lpAt = h => h - Math.log(Math.exp(h) + 999), near = (a, b) => Math.abs(a - b) <= 0.0006;
+  check("cohere worker: every sentence carries the mean log-probability of its tokens", cw[1].chunks.length === 2 && near(cw[1].chunks[0].lp, lpAt(20)) && near(cw[1].chunks[1].lp, (2 * lpAt(7) + lpAt(6)) / 3) && cw[1].chunks[1].lp < -0.5, cw[1].chunks);
+  check("cohere worker: the notes for the log hold no tokens", !("ids" in cw[1].cohere) && !("lps" in cw[1].cohere) && cw[1].cohere.tokens === 6, cw[1].cohere);
 
   // 언어를 비우면 모델이 스스로 알아내는 토큰, 글자를 바이트로 나눈 토큰도 한 글자로
   ({ msgs, log } = await runWorker({ cohereScript: [258, 260, 261, 262, 3] }, caudio, cwindows, Object.assign({}, cjob, { language: null })));
