@@ -242,11 +242,14 @@
   // ---------------------------------------------------------------------------
   function num(v) { return typeof v === "number" && isFinite(v) ? v : (v != null && v !== "" && isFinite(Number(v)) ? Number(v) : NaN); }
   function r2(v) { return Math.round(v * 100) / 100; }
+  /** 새로 만든 조각(to)에 원래 조각(from)의 점수를 옮깁니다. 점수는 모델이 고른 말들의 로그 확률 평균(0 이하)이고, 없는 엔진도 있습니다. */
+  function withLp(to, from) { if (from && typeof from.lp === "number" && isFinite(from.lp)) to.lp = from.lp; return to; }
 
   /**
    * 모델이 준 조각 [{timestamp:[s,e], text}] 의 시각을 조각 안(0~winDur)으로 바로잡고,
    * 조각 시작 시각(offsetSec)을 더해 [{start, end, text}] 로 돌려줍니다.
    * 끝 시각이 없으면 다음 조각 시작(없으면 조각 끝), 끝이 시작보다 앞이면 시작과 같게 둡니다.
+   * 조각에 점수(lp)가 있으면 그대로 옮깁니다 (withLp).
    */
   function offsetSegments(chunks, offsetSec, winDurSec) {
     var out = [];
@@ -266,7 +269,7 @@
       e = Math.min(Math.max(e, 0), dur);
       if (e < s) e = s;
       prevStart = s; prevEnd = e;
-      out.push({ start: r2(offsetSec + s), end: r2(offsetSec + e), text: String(c.text == null ? "" : c.text) });
+      out.push(withLp({ start: r2(offsetSec + s), end: r2(offsetSec + e), text: String(c.text == null ? "" : c.text) }, c));
     });
     return out;
   }
@@ -438,7 +441,7 @@
     (segs || []).forEach(function (s) {
       var text = cleanText(s && s.text);
       if (!text || ONLY_PUNCT.test(text) || isHallucination(text) || isFillerOnly(text)) return;
-      out.push({ start: s.start, end: s.end, text: text });
+      out.push(withLp({ start: s.start, end: s.end, text: text }, s));
     });
     if (out.length) {
       var all = out.map(function (s) { return s.text; }).join(" ");
@@ -459,7 +462,7 @@
       var text = cleanText(seg.text);
       if (!text || ONLY_PUNCT.test(text) || isHallucination(text) || isFillerOnly(text)) return;
       if (last.length === 2 && last[0] === text && last[1] === text) return;
-      out.push({ start: seg.start, end: seg.end, text: text });
+      out.push(withLp({ start: seg.start, end: seg.end, text: text }, seg));
       last.push(text); if (last.length > 2) last.shift();
     });
     return out;
@@ -638,7 +641,7 @@
       return (chunks || []).map(function (c) {
         var ts = Array.isArray(c.timestamp) ? c.timestamp : [];
         var s = num(ts[0]), e = num(ts[1]);
-        return { text: c.text, timestamp: [r2((isNaN(s) ? 0 : s) + by), isNaN(e) ? null : r2(e + by)] };
+        return withLp({ text: c.text, timestamp: [r2((isNaN(s) ? 0 : s) + by), isNaN(e) ? null : r2(e + by)] }, c);
       });
     }
     return Promise.resolve().then(function () { return deps.detectSpeech ? deps.detectSpeech(samples) : null; })
@@ -715,7 +718,7 @@
               var raw = (extra || []).reduce(function (n, c) { return n + nonSpaceLen(c && c.text); }, 0);
               var add = raw > pieceSec * VAD.gapMaxCps ? [] : dropWindowNoise(offsetSegments(extra || [], a / sr, pieceSec), pieceSec)
                 .filter(function (x) { return !isStockOnly(x.text) && !isEchoOf(x.text, have); })
-                .map(function (x) { return { text: x.text, timestamp: [r2(x.start), r2(x.end)] }; });
+                .map(function (x) { return withLp({ text: x.text, timestamp: [r2(x.start), r2(x.end)] }, x); });
               if (add.length) {
                 res.gapFilled += add.length;
                 res.chunks = res.chunks.concat(add).sort(function (x, y) {
@@ -1460,6 +1463,21 @@
     return best - from;
   }
 
+  /**
+   * 가장 큰 값의 자리(id)와, 그것을 고른 로그 확률(lp: 전체에 log-softmax 를 했을 때의 그 자리의 값).
+   * argmax 와 똑같이 한 번만 훑으면서 함께 셉니다: 지금까지의 가장 큰 값 bv 를 기준으로 exp(v - bv) 를 더해 두고,
+   * 더 큰 값이 나오면 그 기준으로 고칩니다. 그래서 아주 크거나 작은 점수에서도 넘치지 않습니다. 셀 수 없으면 lp 는 NaN.
+   */
+  function pickToken(arr) {
+    var best = 0, bv = -Infinity, sum = 0;
+    for (var i = 0, n = arr.length; i < n; i++) {
+      var v = arr[i];
+      if (v > bv) { sum = sum ? sum * Math.exp(bv - v) + 1 : 1; bv = v; best = i; }
+      else { var d = v - bv; if (d > -40) sum += Math.exp(d); }      // 이보다 작으면 더해도 달라지지 않는다 (NaN 도 여기서 빠진다)
+    }
+    return { id: best, lp: sum > 1 ? -Math.log(sum) : sum ? 0 : NaN };
+  }
+
   /** 토큰 끝이 같은 묶음의 되풀이인지. 되풀이면 그 묶음 길이, 아니면 0. */
   function tokenLoop(ids) {
     for (var p = 1; p <= 8; p++) {
@@ -1478,30 +1496,30 @@
    * 다음 토큰을 하나씩 골라 끝 토큰이 나올 때까지 이어 갑니다 (가장 그럴듯한 것만 고름).
    * step(ids, past) 는 { logits: 마지막 자리의 점수(Float32Array), past } 를 돌려주는 함수입니다 (일꾼이 넣어 줍니다).
    * 같은 토큰 묶음이 계속 되풀이되면 한 번만 남기고 멈춥니다.
-   * 돌려주는 값: { ids, steps, stopped: "eos"|"max"|"loop" }
+   * 돌려주는 값: { ids, lps: 토큰마다 그것을 고른 로그 확률, steps, stopped: "eos"|"max"|"loop" }
    */
   async function cohereGreedy(prompt, step, opts) {
     opts = opts || {};
     var eos = opts.eos == null ? COHERE.eos : opts.eos;
     var maxNew = Math.max(1, Math.min(opts.maxNew || Infinity, COHERE.maxLength - prompt.length));
-    var out = [], steps = 0, stopped = "max";
+    var out = [], lps = [], steps = 0, stopped = "max";
     var res = await step(prompt, null);
     for (;;) {
       steps++;
-      var next = argmax(res.logits);
+      var pick = pickToken(res.logits), next = pick.id;
       if (next === eos) { stopped = "eos"; break; }
-      out.push(next);
+      out.push(next); lps.push(pick.lp);
       var p = tokenLoop(out);
       if (p) {
         var reps = Math.max(4, Math.ceil(16 / p));
-        out.length = out.length - p * (reps - 1);
+        out.length = lps.length = out.length - p * (reps - 1);
         stopped = "loop";
         break;
       }
       if (out.length >= maxNew) break;
       res = await step([next], res.past);
     }
-    return { ids: out, steps: steps, stopped: stopped };
+    return { ids: out, lps: lps, steps: steps, stopped: stopped };
   }
 
   /**
@@ -1545,6 +1563,26 @@
       for (var i = 0; i < b.length; i++) bytes.push(b[i]);
     });
     return new TextDecoder("utf-8").decode(new Uint8Array(bytes)).replace(/\s+/g, " ").trim();
+  }
+
+  /**
+   * 문장마다의 점수: 그 문장을 이루는 토큰들의 로그 확률 평균. texts 는 cohereDecode 로 만든 글을 차례대로 나눈 문장들.
+   * 토큰이 어느 문장의 것인지는 빈칸을 뺀 글자를 처음부터 세어 압니다 (한 글자를 여러 바이트 토큰으로 나눠 낸 것은 첫 바이트에서 셉니다).
+   * 셀 토큰이 없는 문장은 null.
+   */
+  function sentenceLps(table, ids, lps, texts) {
+    var ends = [], n = 0, at = 0, k = 0, sum = [], cnt = [];
+    (texts || []).forEach(function (t) { n += nonSpaceLen(t); ends.push(n); sum.push(0); cnt.push(0); });
+    if (!ends.length) return [];
+    (ids || []).forEach(function (id, i) {
+      if (!(id >= 0 && id < table.size) || table.special[id]) return;
+      var p = table.pieces[id], hex = /^<0x([0-9A-Fa-f]{2})>$/.exec(p), b = hex ? parseInt(hex[1], 16) : 0;
+      var len = !hex ? nonSpaceLen(p.replace(/▁/g, " ")) : b <= 32 || (b & 0xc0) === 0x80 ? 0 : b >= 0xf0 ? 2 : 1;
+      while (len && k < ends.length - 1 && at >= ends[k]) k++;      // 이 토큰이 새 글자를 시작하면 그 글자가 든 문장으로
+      if (len || at) { if (isFinite(lps[i])) { sum[k] += lps[i]; cnt[k]++; } }
+      at += len;
+    });
+    return ends.map(function (_, i) { return cnt[i] ? Math.round(sum[i] / cnt[i] * 1000) / 1000 : null; });
   }
 
   // ---------------------------------------------------------------------------
@@ -1671,7 +1709,7 @@
     baseName: baseName, safeFileName: safeFileName, toTxt: toTxt, splitMatches: splitMatches,
     classifyDecodeError: classifyDecodeError, topWords: topWords,
     COHERE: COHERE, coherePrompt: coherePrompt, cohereMelFilters: cohereMelFilters, cohereFeatures: cohereFeatures,
-    fftInPlace: fftInPlace, argmax: argmax, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
+    fftInPlace: fftInPlace, argmax: argmax, pickToken: pickToken, sentenceLps: sentenceLps, withLp: withLp, tokenLoop: tokenLoop, cohereGreedy: cohereGreedy,
     cohereTokenTable: cohereTokenTable, cohereDecode: cohereDecode, cohereGpuOutputs: cohereGpuOutputs,
     RESCUE: RESCUE, liftQuiet: liftQuiet,
     RESUME: RESUME, SUMMARY_FORMS: SUMMARY_FORMS, knownForm: knownForm, againOf: againOf, folderIn: folderIn, withFolder: withFolder, byCloud: byCloud, onDevice: onDevice, resumePlan: resumePlan, missingDocs: missingDocs,

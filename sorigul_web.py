@@ -141,8 +141,10 @@ async def web_run_job(job):
             items = json.loads(str(c))
             with job.lock:
                 for it in items:
-                    job.segments.append({"start": round(float(it["start"]), 2), "end": round(float(it["end"]), 2),
-                                         "text": str(it["text"])})
+                    seg, lp = {"start": round(float(it["start"]), 2), "end": round(float(it["end"]), 2), "text": str(it["text"])}, S.clean_lp(it.get("lp"))
+                    if lp is not None:
+                        seg["lp"] = lp          # 확인할 곳
+                    job.segments.append(seg)
                 job.progress = max(job.progress, min(0.999, float(a)))
         elif kind == "spk":
             with job.lock:
