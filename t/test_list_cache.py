@@ -144,6 +144,8 @@ class List(unittest.TestCase):
     def test_old_trash_is_still_cleared(self):
         s.trash_record(A)
         s.list_trash()
+        today = s.datetime.date.today().toordinal()     # 그동안 날마다 썼다: 기한은 쓴 날로도 센다 (t/test_two_windows.py)
+        s.write_json(s.TRASH_DAYS_PATH, {"days": list(range(today, today + s.TRASH_DAYS + 1))})
         with mock.patch.object(s.time, "time", lambda now=time.time(): now + (s.TRASH_DAYS + 1) * 86400):
             self.assertEqual(s.list_trash(), [])
         self.assertFalse(s.trash_path(A).exists())
@@ -152,6 +154,7 @@ class List(unittest.TestCase):
         self.assertEqual(s.list_trash(), [])
         self.assertTrue(s.trash_path(B).exists())
         os.utime(s.trash_path(B), (1000, 1000))
+        s.write_json(s.TRASH_DAYS_PATH, {"days": list(range(today - s.TRASH_DAYS, today + 1))})
         s.list_trash()
         self.assertFalse(s.trash_path(B).exists())
 

@@ -131,7 +131,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
   $("audio").pause();
   check("Enter saves", !field() && await saved(1), st.saves);
   check("the line shows the new words, focus back on the pencil", rows()[1].querySelector(".stext").textContent === "물은 화요일 아침에 줍니다." && d.activeElement === pen(1));
-  check("only that line of the script differs", st.saves[0].script === SCRIPT.replace("월요일에", "화요일 아침에") && Object.keys(st.saves[0]).join() === "script", st.saves[0]);
+  check("only that line of the script differs", st.saves[0].script === SCRIPT.replace("월요일에", "화요일 아침에") && Object.keys(st.saves[0]).join() === "script,known", st.saves[0]);
   let r = await server("/api/record?id=" + RID), srt = await text("/api/record/srt?id=" + RID);
   check("srt carries the new words, the rest is the same", srt === srt0.replace("월요일에", "화요일 아침에") && srt !== srt0, srt);
   check("not loose; bookmark kept", r.script_edited_loose === false && r.marks.join() === "30", [r.script_edited_loose, r.marks]);

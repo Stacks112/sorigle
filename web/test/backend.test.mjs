@@ -1208,6 +1208,8 @@ ok(req("POST", "/api/record/delete?id=" + imp + "&forever=1").code === 200 && !J
   ok(blobs.has(rid) && /\.m4a$/.test(String(W.audio_name(rid))) && req("GET", "/api/record?id=" + rid).json.has_audio, "trash: a restored record can be played");
   req("POST", "/api/record/delete?id=" + rid);
   py.runPython("import json, sorigul\np = sorigul.trash_path('" + rid + "')\nd = json.loads(p.read_text(encoding='utf-8'))\nd['trashed'] -= 31 * 86400\np.write_text(json.dumps(d), encoding='utf-8')");
+  ok(req("GET", "/api/records").json.trash === 1 && calls.purged === 0 && blobs.has(rid), "trash: a clock that jumped a month ahead purges nothing");
+  py.runPython("import datetime\nn = datetime.date.today().toordinal()\nsorigul.TRASH_DAYS_PATH.write_text(json.dumps({'days': list(range(n - 40, n))}), encoding='utf-8')");      // 그동안 날마다 썼다
   const before = calls.purged;
   ok(req("GET", "/api/records").json.trash === 0 && calls.purged === before + 1 && !blobs.has(rid), "trash: purge after 30 days frees the sound");
   ok(req("GET", "/api/trash").json.records.length === 0 && calls.purged === before + 1, "trash: nothing more to purge");
@@ -1541,6 +1543,25 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     rmSync(OLD_DIR, { recursive: true, force: true });
     return oldBuild;
   };
+  // 이 판의 바로 앞에 올라가 있던 것: 같은 저장소(sorigul-web-files)를 쓰고, 받아쓰지 못한 녹음을 하나만 남긴다. 그때 연 탭은 새로 고칠 때까지 그 코드로 돈다
+  const PREV_BUILD = "21f0f856cff2d06dda2c1081774bfee8aa7fbb2b";
+  let prevBuild = null, nextBuild = null;
+  const thePrevBuild = () => {
+    if (prevBuild) return prevBuild;
+    mkdirSync(OLD_DIR, { recursive: true });
+    const names_ = { "backend.js": "web/backend.js", "lib.js": "web/lib.js", "sorigul_web.py": "web/sorigul_web.py", "sorigul.py": "pkg/Sorigul/app/sorigul.py" };
+    Object.keys(names_).forEach((n) => writeFileSync(path.join(OLD_DIR, "prev-" + n), execFileSync("git", ["-C", root, "show", PREV_BUILD + ":" + names_[n]], { maxBuffer: 1 << 26 })));
+    const js = readFileSync(path.join(OLD_DIR, "prev-backend.js"), "utf8");
+    if (js.split(PULL_NOW).length !== 2 || !/가장 새것 하나를/.test(js)) throw new Error("not the build before");
+    prevBuild = { run: new Function(...names, js.replace(PULL_NOW, "return window.pyodideModule;")), lib: createRequire(import.meta.url)(path.join(OLD_DIR, "prev-lib.js")),
+      py: readFileSync(path.join(OLD_DIR, "prev-sorigul.py")), web: readFileSync(path.join(OLD_DIR, "prev-sorigul_web.py")) };
+    rmSync(OLD_DIR, { recursive: true, force: true });
+    return prevBuild;
+  };
+  // 이 판의 다음에 올릴 판: 번호만 다르다
+  const NOW_V = (/var V = "([^"]+)"/.exec(src) || [])[1], NEXT_V = "20991231z";
+  const theNextBuild = () => nextBuild || (nextBuild = { run: new Function(...names, src.replace(PULL_NOW, "return window.pyodideModule;").replace('var V = "' + NOW_V + '"', 'var V = "' + NEXT_V + '"')), lib,
+    py: readFileSync(path.join(root, "pkg/Sorigul/app/sorigul.py")), web: readFileSync(path.join(root, "web/sorigul_web.py")) });
   const AUDIO = (/var AUDIO_DB = "([^"]+)"/.exec(src) || [0, "sorigul-web-audio"])[1], OLD_AUDIO = "sorigul-web-audio";
   const RID = "20261226-101010-cccccc";
   const record = JSON.stringify({ id: RID, title: "긴 시안 회의", filename: "가.m4a", created: Date.now() / 1000, date: "2026-12-26", people: "", duration: 2800, script: LONG, segments: [{ start: 0, end: 1, text: "가" }], docs: {} });
@@ -1552,15 +1573,17 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       at("meta").set(name, Object.assign({ rev: ((at("meta").get(name) || {}).rev || 0) + 1, t: Date.now() }, m)); at("meta").set("#", Object.assign({}, at("meta").get("#"), { rev: ((at("meta").get("#") || {}).rev || 0) + 1 }));
       if (bytes) at("data").set(name, bytes); else at("data").delete(name);
     };
-    return { meta: (n) => at("meta").get(n), has: (n) => at("data").has(n), get: (n) => at("data").get(n), set: (n, bytes) => put(n, { size: bytes.length }, bytes), delete: (n) => put(n, { gone: true }), names: () => [...at("data").keys()].sort() };
+    return { meta: (n) => at("meta").get(n), has: (n) => at("data").has(n), get: (n) => at("data").get(n), set: (n, bytes) => put(n, { size: bytes.length }, bytes), delete: (n) => put(n, { gone: true }), names: () => [...at("data").keys()].filter((n) => n !== "_trash_days.json").sort() };      // _trash_days.json: 휴지통에 무언가 있으면 날마다 하나씩 늘어난다 (t/test_two_windows.py)
   };
+  const isStash = (k) => /^(__inflight__|kept:)/.test(k);      // 맡아 둔 녹음의 열쇠: kept:<칸> 이 마이크로 녹음한 것, __inflight__(:<칸>) 이 파일로 넣은 것과 앞의 판이 둔 것
   const browser = (locks = true) => {
-    const idb = new Storage(), sounds = new Storage(), br = { ls: new Map([["sorigul.web.migrated", "true"]]), idb, sounds, disk: diskOf(idb), held: new Map(), locks, tabs: [], hears: true, said: [], estimate: null };
+    const idb = new Storage(), sounds = new Storage(), br = { ls: new Map([["sorigul.web.migrated", "true"]]), idb, sounds, disk: diskOf(idb), held: new Map(), turn: null, line: [], locks, tabs: [], hears: true, said: [], estimate: null };
     // 녹음 소리의 데이터베이스들: 새 판의 것이 br.audio, 예전 판의 것이 br.oldAudio (기록 id → { blob, name }). 넣으면 그 데이터베이스가 생긴다
     const shelf = (name) => ({ enumerable: true, get: () => { const db = sounds.dbs.get(name); return db && db.stores.get("audio").data; },
       set: (map) => { sounds.dbs.set(name, { name, version: 1, txs: [], conns: (sounds.dbs.get(name) || { conns: [] }).conns, stores: new Map([["audio", { data: map, indexes: new Set() }]]) }); } });
     Object.defineProperties(br, { audio: shelf(AUDIO), oldAudio: shelf(OLD_AUDIO) });
     br.disk.set(RID + ".json", new TextEncoder().encode(record));
+    br.next = () => { br.turn = null; while (br.line.length && !br.turn) { const x = br.line.shift(); if (!x.tab.dead) x.run(); } };
     return br;
   };
   async function open(br, o = {}) {
@@ -1583,6 +1606,11 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       request(name, opts, cb) {
         if (typeof opts === "function") { cb = opts; opts = {}; }
         if (opts.mode === "shared") return new Promise(() => {});      // 탭을 멈추지 않게 쥐는 잠금 (holdBusy) 은 여기서 보지 않는다
+        if (name === "sorigul-web-post") return new Promise((resolve, reject) => {      // 바꾸는 요청을 탭끼리 줄 세우는 잠금. br.turn 이 쥔 것, br.line 이 기다리는 것들
+          const me = { tab, run: () => { br.turn = me; Promise.resolve().then(() => cb({ name, mode: "exclusive" })).then(resolve, reject).finally(() => { if (br.turn === me) br.next(); }); } };
+          if (opts.signal) opts.signal.addEventListener("abort", () => { if (br.line.includes(me)) { br.line = br.line.filter((x) => x !== me); reject(new Error("AbortError")); } });
+          br.line.push(me); if (!br.turn) br.next();
+        });
         if (br.held.has(name)) return opts.ifAvailable ? Promise.resolve(cb(null)) : new Promise(() => {});
         br.held.set(name, tab);
         return Promise.resolve().then(() => cb({ name, mode: "exclusive" })).finally(() => { if (br.held.get(name) === tab) br.held.delete(name); });
@@ -1612,10 +1640,12 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       }
       terminate() { this.onmessage = null; }
     }
-    const files = br.idb.factory(tab), sounds = br.sounds.factory(tab), old = o.old ? theOldBuild() : null;      // o.old: 예전 판의 페이지
-    const document = { body: null, addEventListener: listen("document"), visibilityState: "visible", hidden: false, wasDiscarded: !!o.discarded };
+    const files = br.idb.factory(tab), sounds = br.sounds.factory(tab), old = o.old ? theOldBuild() : o.prev ? thePrevBuild() : o.next ? theNextBuild() : null;      // o.old: 예전 판의 페이지, o.prev: 바로 앞의 판, o.next: 다음 판
+    // o.dom: 알림의 단추를 눌러 볼 때만 쓰는 아주 작은 화면
+    const node = () => ({ style: {}, kids: [], setAttribute() {}, appendChild(x) { this.kids.push(x); x.up = this; return x; }, remove() { if (this.up) this.up.kids = this.up.kids.filter((x) => x !== this); }, cloneNode() { const x = node(); x.type = this.type; Object.assign(x.style, this.style); return x; } });
+    const document = { body: o.dom ? node() : null, createElement: node, addEventListener: listen("document"), visibilityState: "visible", hidden: false, wasDiscarded: !!o.discarded };
     const window = {
-      SorigulLib: old ? old.lib : lib, location: new URL("http://localhost/"),
+      SorigulLib: old ? old.lib : lib, location: Object.assign(new URL("http://localhost/"), { reload() { tab.reloads = (tab.reloads || 0) + 1; } }),
       indexedDB: { open: (name, v) => (name.startsWith("sorigul-web-audio") ? sounds : files).open(name, v) },
       addEventListener: listen("window"), dispatchEvent: (ev) => { if (ev.type === "sorigul-files") tab.told.push(...ev.detail); },
       BroadcastChannel: o.deaf || br.hears === "storage" ? undefined : FakeChannel,
@@ -1644,11 +1674,12 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     tab.ai = async () => (await tab.send("GET", "/api/state")).json.ai_job;
     tab.start = (x) => tab.send("POST", "/api/ai/start?id=" + x.rid + "&kinds=" + x.kinds.join(",") + "&model=" + encodeURIComponent(x.model) + "&form=" + x.form + "&doc_lang=" + x.doc_lang);
     tab.done = async () => { for (let i = 0; i < 400; i++) { const j = await tab.ai(); if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(25); } throw new Error("timeout: tab job"); };
-    tab.fire = fire; tab.web = window.SORIGUL_WEB;
+    tab.fire = fire; tab.web = window.SORIGUL_WEB; tab.window = window;
+    tab.press = (text) => { const all = (x) => [x].concat(...(x.kids || []).map(all)), b = all(document.body).filter((x) => x.onclick && x.textContent === text); if (b.length) b[0].onclick(); return b.length; };
     tab.see = (on) => { document.visibilityState = on ? "visible" : "hidden"; document.hidden = !on; fire("document", "visibilitychange"); };
     tab.post = async (url, body) => { const r = await window.fetch(url, { method: "POST", body: JSON.stringify(body || {}), headers: { "Content-Type": "application/json" } }); return { code: r.status, json: await r.json() }; };
     tab.file = (name) => { const f = OLD_DB + "/" + name; return tab.py.FS.analyzePath(f).exists ? new TextDecoder().decode(tab.py.FS.readFile(f)) : null; };
-    tab.kill = () => { tab.dead = true; br.idb.dbs.forEach((db) => br.idb._pump(db)); [...br.held].forEach(([name, who]) => { if (who === tab) br.held.delete(name); }); };
+    tab.kill = () => { tab.dead = true; br.idb.dbs.forEach((db) => br.idb._pump(db)); [...br.held].forEach(([name, who]) => { if (who === tab) br.held.delete(name); }); if (br.turn && br.turn.tab === tab) br.next(); };
     tab.first = tab.docs();     // 화면이 열리자마자 묻는 것
     tab.first.catch(() => {});  // 시작하지 못한 탭
     await window.SORIGUL_WEB.ready;
@@ -2055,13 +2086,13 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         ok(!br.disk.names().includes(A + ".json") && br.disk.names().includes(A + ".trash.json") && !tell(a).storage, "room: and goes there later"); a.kill();
         // 탭 사이에는 '저장했다'는 말만 오간다: 글도 이름도 키도 없다
         const s2 = await full(); const b = await open(s2.br), c = await open(s2.br); await save(b, A, { memo: "비밀 이야기" }); await b.post("/api/cloud/key", { key: "test-key-9876543210" }); await calm();
-        ok(s2.br.said.length > 0 && s2.br.said.every((x) => J(x) === '{"saved":1}') && ![...s2.br.ls.values()].some((v) => /비밀|test-key|가 회의/.test(v)), "news: messages between tabs carry nothing but the news: " + J(s2.br.said.slice(0, 3))); b.kill(); c.kill();
+        ok(s2.br.said.length > 0 && s2.br.said.every((x) => /^\{("saved":1,)?"v":"20\d{6}[a-z]"\}$/.test(J(x))) && ![...s2.br.ls.values()].some((v) => /비밀|test-key|가 회의/.test(v)), "news: messages between tabs carry nothing but the news: " + J(s2.br.said.slice(0, 3))); b.kill(); c.kill();
       },
       // 마이크로 녹음한 것(live=1)은 받아쓰지 못해도 남는다: 잘 받아쓰거나 버릴 때까지, 몇 개든
       async kept() {
         const { br } = await start(three()); br.audio = new Map();
-        const marks = () => [...br.ls.entries()].filter(([k, v]) => /job_inflight/.test(k) && v !== "null").map(([k, v]) => [k.slice(12), JSON.parse(v)]);
-        const stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__"));
+        const marks = () => [...br.ls.entries()].filter(([k, v]) => /^sorigul\.web\.(job_inflight|kept:)/.test(k) && v !== "null").map(([k, v]) => [k.slice(12), JSON.parse(v)]);
+        const stash = () => [...br.audio.keys()].filter(isStash);
         const b64 = async (b) => Buffer.from(await b.arrayBuffer()).toString("base64");
         const go = (t, name, blob, more) => t.fetch("/api/start?name=" + enc(name) + "&lang=de&quality=fast&vocab=0&auto=none" + (more === undefined ? "&live=1" : more), { method: "POST", body: blob });
         const over = async (t) => { for (let i = 0; i < 400; i++) { const j = (await t.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(20); } throw new Error("timeout: job over"); };
@@ -2084,12 +2115,12 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         await go(a, "안 된 파일.m4a", tone(9), ""); j = await over(a); await a.send("POST", "/api/reset"); await calm();
         ok(j.kept === false && (await recs(a)).length === 2 && stash().length === 2, "kept: a file the user still has is not kept");
         // 저장소를 잠깐 읽지 못한 것을 없는 것으로 알고 치우지 않는다
-        br.sounds.unread = (_store, k) => k === "__inflight__:" + first; const say = [(await a.send("GET", "/api/unfinished/sound?id=" + first)).code, (await a.send("POST", "/api/unfinished/resume?id=" + first)).code]; br.sounds.unread = null;
+        br.sounds.unread = (_store, k) => k === "kept:" + first; const say = [(await a.send("GET", "/api/unfinished/sound?id=" + first)).code, (await a.send("POST", "/api/unfinished/resume?id=" + first)).code]; br.sounds.unread = null;
         ok(J(say) === "[500,500]" && (await recs(a)).length === 2 && await sound(a, first) === await b64(tone(3)), "kept: a sound that could not be read just now is not taken for gone: " + J([say, await recs(a)]));
         // 다른 탭에서 다시 받아쓰기: 같은 설정으로, 끝나면 기록에 소리가 딸리고 맡아 둔 것은 없어진다
         const b = await open(br, { session: new Map() });
         ok((await b.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200, "kept: tried again from another tab"); j = await over(b); await b.send("POST", "/api/reset"); await calm();
-        ok(j.status === "done" && b.heard[0].language === "de" && await b64(br.audio.get(j.record_id).blob) === await b64(tone(7)) && (await recs(b)).map((x) => x.id).join() === first && (await recs(a)).map((x) => x.id).join() === first && stash().join() === "__inflight__:" + first && marks().length === 1, "kept: then it is a record with its sound, and only the other one is left: " + J([j.status, stash(), marks()]));
+        ok(j.status === "done" && b.heard[0].language === "de" && await b64(br.audio.get(j.record_id).blob) === await b64(tone(7)) && (await recs(b)).map((x) => x.id).join() === first && (await recs(a)).map((x) => x.id).join() === first && stash().join() === "kept:" + first && marks().length === 1, "kept: then it is a record with its sound, and only the other one is left: " + J([j.status, stash(), marks()]));
         ok((await b.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 404, "kept: not twice");
         const thrown = await b.send("POST", "/api/unfinished/drop?id=" + first); ok(thrown.code === 200 && J(thrown.json.recs) === "[]" && stash().length === 0 && marks().length === 0, "kept: the other one is thrown away by itself");
         // 멈춘 것도 남는다. 또 안 되면 또 남는다. 버리면 없어진다
@@ -2104,7 +2135,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         // 받아쓰는 중에 탭이 죽거나 새로 고침하면: 다시 연 탭이 묻는다. 재워졌다 깬 것이면 예전처럼 스스로 다시 시작한다
         a.noModel = false; a.mute = true; await go(a, "끊긴 녹음.webm", tone(13)); await until(() => marks().length === 1 && stash().length === 1, "kept: running again"); a.kill();
         r = await recs(b); ok(r.length === 1 && r[0].name === "끊긴 녹음.webm" && /닫혔/.test(r[0].why), "kept: offered by another tab after a crash: " + J(r));
-        const turns = [], ls = br.ls; ls.set = (k, v) => { if (k.includes("job_inflight:")) turns.push("적음"); return Map.prototype.set.call(ls, k, v); }; ls.delete = (k) => { if (k.includes("job_inflight:")) turns.push("치움"); return Map.prototype.delete.call(ls, k); };
+        const turns = [], ls = br.ls; ls.set = (k, v) => { if (k.includes("web.kept:")) turns.push("적음"); return Map.prototype.set.call(ls, k, v); }; ls.delete = (k) => { if (k.includes("web.kept:")) turns.push("치움"); return Map.prototype.delete.call(ls, k); };
         a = await open(br, { session: S, discarded: true }); ok((await over(a)).status === "done" && (await recs(a)).length === 0, "kept: a tab that slept still goes on by itself"); await a.send("POST", "/api/reset"); await calm(); delete ls.set; delete ls.delete;
         ok(turns.join() === "적음,치움", "kept: its mark stays until it is written again, so that a tab closed in between loses nothing: " + turns);
         a.mute = true; await go(a, "새로 고침.webm", tone(17)); await until(() => marks().length === 1 && stash().length === 1, "kept: running once more"); a.kill();
@@ -2113,7 +2144,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         // 여섯 시간이 지나도 녹음은 치우지 않는다, 몇 개든. 예전 판이 까닭을 적어 둔 하나(크기는 없다)도 그대로 보인다
         br.ls.set("sorigul.web.job_inflight:was1", J({ q: "name=y&live=1", name: "예전 판의 녹음.webm", t: Date.now() - 30 * 86400000, failed: "예전 까닭이에요." })); br.audio.set("__inflight__:was1", { blob: tone(37), name: "예전 판의 녹음.webm", t: Date.now() - 30 * 86400000 });
         br.ls.set("sorigul.web.job_inflight:old1", J({ q: "name=x&live=1", name: "아주 옛 녹음.webm", t: Date.now() - 9 * 3600000 })); br.audio.set("__inflight__:old1", { blob: tone(2), t: Date.now() - 9 * 3600000 });
-        br.ls.set("sorigul.web.job_inflight:" + r[0].id, J(Object.assign(JSON.parse(br.ls.get("sorigul.web.job_inflight:" + r[0].id)), { t: Date.now() - 8 * 3600000 })));
+        br.ls.set("sorigul.web.kept:" + r[0].id, J(Object.assign(JSON.parse(br.ls.get("sorigul.web.kept:" + r[0].id)), { t: Date.now() - 8 * 3600000 })));
         const c = await open(br, { session: new Map() }); await calm();
         let all = await recs(c);
         ok(all.map((x) => x.name).join() === "새로 고침.webm,아주 옛 녹음.webm,예전 판의 녹음.webm" && stash().length === 3 && all[2].why === "예전 까닭이에요." && !("size" in all[2]) && await sound(c, "was1") === await b64(tone(37)) && await sound(c, "old1") === await b64(tone(2)), "kept: every one stays however old, also what the version before left: " + J([all, stash()]));
@@ -2121,25 +2152,25 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
         // 표시를 적을 자리(localStorage)가 없었던 마이크 녹음: 소리만 남아 있어도 다음에 여는 탭이 보인다. 파일로 넣은 것이면 예전처럼 치운다
         const nine = Date.now() - 9 * 3600000; br.audio.set("__inflight__:bare1", { blob: tone(41), name: "표시 없는 녹음.webm", t: nine, q: "name=z&live=1" }); br.audio.set("__inflight__:bare2", { blob: tone(43), name: "파일.m4a", t: nine, q: "name=z" });
         const e = await open(br, { session: new Map() }); await calm(); all = await recs(e);
-        ok(all.map((x) => x.name + x.size).join() === "표시 없는 녹음.webm" + tone(41).size && stash().join() === "__inflight__:bare1", "kept: a sound without its mark is found again: " + J([all, stash()]));
+        ok(all.map((x) => x.name + x.size).join() === "표시 없는 녹음.webm" + tone(41).size && stash().join() === "kept:bare1", "kept: a sound without its mark is found again: " + J([all, stash()]));
         await e.send("POST", "/api/unfinished/drop?id=bare1"); e.kill(); c.kill(); b.kill();
         // 자리가 모자라 맡기지도 못하면: 이 탭이 열려 있는 동안 메모리에 있고, 닫으려 하면 브라우저가 묻는다
         br.sounds.refuse = () => true; a.noModel = true; await go(a, "맡기지 못한 녹음.webm", tone(19)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
         let asked = 0; a.fire("window", "beforeunload", { preventDefault: () => { asked++; } });
         ok(r.length === 1 && r[0].rest === true && await sound(a, r[0].id) === await b64(tone(19)) && marks().length === 0 && asked === 1, "kept: with no room it is in this tab only, and closing asks first: " + J([r, asked])); const here = r[0].id;
         br.audio.set("__inflight__:old2", { blob: tone(23), t: Date.now() }); br.ls.set("sorigul.web.job_inflight:old2", J({ q: "live=1", name: "앞의 것", t: Date.now(), failed: "" }));
-        br.sounds.refuse = () => [...br.audio.keys()].some((k) => k.startsWith("__inflight__")); await go(a, "자리가 난 녹음.webm", tone(29)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
+        br.sounds.refuse = () => [...br.audio.keys()].some(isStash); await go(a, "자리가 난 녹음.webm", tone(29)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a);
         ok(r.map((x) => x.name + !!x.rest).sort().join() === ["자리가 난 녹음.webmtrue", "앞의 것false", "맡기지 못한 녹음.webmtrue"].sort().join() && marks().length === 1 && await sound(a, here) === await b64(tone(19)), "kept: with no room nothing before it is thrown away to make some: " + J([r, stash()])); const last = r.find((x) => x.name === "자리가 난 녹음.webm").id;
         await a.send("POST", "/api/unfinished/drop?id=old2"); r = await recs(a);
-        ok(r.length === 2 && !r.find((x) => x.id === here).rest && r.find((x) => x.id === last).rest === true && stash().join() === "__inflight__:" + here && marks().length === 1, "kept: one that was thrown away made room for the next: " + J([r, stash()]));
+        ok(r.length === 2 && !r.find((x) => x.id === here).rest && r.find((x) => x.id === last).rest === true && stash().join() === "kept:" + here && marks().length === 1, "kept: one that was thrown away made room for the next: " + J([r, stash()]));
         await a.send("POST", "/api/unfinished/drop?id=" + here); r = await recs(a); asked = 0; a.fire("window", "beforeunload", { preventDefault: () => { asked++; } });
-        ok(r.length === 1 && r[0].id === last && !r[0].rest && asked === 0 && marks().length === 1 && await b64(br.audio.get("__inflight__:" + last).blob) === await b64(tone(29)), "kept: stored after all, and then closing asks nothing: " + J([r, stash()]));
+        ok(r.length === 1 && r[0].id === last && !r[0].rest && asked === 0 && marks().length === 1 && await b64(br.audio.get("kept:" + last).blob) === await b64(tone(29)), "kept: stored after all, and then closing asks nothing: " + J([r, stash()]));
         // 표시를 적지 못하면(localStorage 가 가득 참) 저장한 것으로 치지 않는다
-        br.sounds.refuse = null; br.lsFull = (k) => k.includes("job_inflight"); a.noModel = true; await go(a, "표시할 자리가 없는 녹음.webm", tone(47)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a); br.lsFull = null;
+        br.sounds.refuse = null; br.lsFull = (k) => /job_inflight|web\.kept:/.test(k); a.noModel = true; await go(a, "표시할 자리가 없는 녹음.webm", tone(47)); await over(a); await a.send("POST", "/api/reset"); r = await recs(a); br.lsFull = null;
         ok(r.length === 2 && r[0].rest === true, "kept: one whose mark could not be written is not taken for stored: " + J(r)); await a.send("POST", "/api/unfinished/drop?id=" + r[0].id); r = await recs(a);
         ok(r.length === 1 && r[0].id === last && stash().length === 1, "kept: thrown away too");
         // 받아쓰기는 됐는데 소리를 보관하지 못하면: 기록은 남고, 소리는 맡아 둔 채로 저장할 수 있다
-        br.sounds.refuse = (store, k) => !k.startsWith("__inflight__"); a.noModel = false; a.mute = false;
+        br.sounds.refuse = (store, k) => !isStash(k); a.noModel = false; a.mute = false;
         ok((await a.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200, "kept: tried again"); j = await over(a); await a.send("POST", "/api/reset"); await calm(); r = await recs(a);
         ok(j.status === "done" && r.length === 1 && /소리는 저장 공간이 모자라서 보관하지 못했어요/.test(r[0].why) && await sound(a, r[0].id) === await b64(tone(29)) && /녹음 소리를 보관하지 못했어요/.test(tell(a).storage), "kept: a sound that could not go with its record can still be saved: " + J([j.status, r, tell(a)]));
         br.sounds.refuse = null; a.web.closeNotice("storage"); a.see(false); await calm(); ok(!tell(a).storage, "kept: the notice about the sound goes when it is closed"); await a.send("POST", "/api/unfinished/drop?id=" + r[0].id); a.kill();
@@ -2255,13 +2286,13 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       }
 
       // 받아쓰기로 넘긴 것: 넘겨받은 칸에 소리가 들어간 뒤에 치운다. 그 뒤에 탭이 죽으면 '받아쓰지 못한 녹음'으로 나온다
-      const go = (t, body) => t.fetch("/api/start?name=" + enc("봄 화분.webm") + "&lang=de&quality=fast&vocab=0&auto=none&live=1", { method: "POST", body }), stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__")).length;
+      const go = (t, body) => t.fetch("/api/start?name=" + enc("봄 화분.webm") + "&lang=de&quality=fast&vocab=0&auto=none&live=1", { method: "POST", body }), stash = () => [...br.audio.keys()].filter(isStash).length;
       b.mute = true; ok((await go(b, new Blob([now]))).status === 200, "parts: handed over"); const gone = await drop(b, ONE, "&used=1");
       ok(gone.code === 200 && gone.json.recs.length === 0 && shelf("part").length === 0 && shelf("note").length === 0 && stash() === 1, "parts: removed, and by then the other place has it"); b.kill();
       b = await open(br, { session: new Map() }); x = (await b.send("GET", "/api/unfinished")).json.recs;
       ok((await left(b)).length === 0 && x.length === 1 && x[0].name === "봄 화분.webm", "parts: offered once, as a recording that was not transcribed: " + J(x)); await b.send("POST", "/api/unfinished/drop?id=" + x[0].id);
       // 거기 넣을 자리가 없으면 받아쓰기가 끝날 때까지 조각을 둔다
-      await part(b, TWO, 1, PARTS[2]); br.sounds.refuse = (_store, k) => k.startsWith("__inflight__"); b.mute = false; b.noModel = false;
+      await part(b, TWO, 1, PARTS[2]); br.sounds.refuse = (_store, k) => isStash(k); b.mute = false; b.noModel = false;
       b.mute = true; await go(b, PARTS[2]); ok((await drop(b, TWO, "&used=1")).json.recs.length === 0 && shelf("part").length === 1 && (await left(b)).length === 0, "parts: no room there: kept, but not offered by the tab that is transcribing it");
       b.kill(); b = await open(br, { session: new Map() }); ok((await sound(b, TWO)).equals(await raw(PARTS[2])), "parts: so that tab may die too");
       await go(b, PARTS[2]); await drop(b, TWO, "&used=1");
@@ -2274,7 +2305,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       b.mute = true; ok((await live(b, PARTS[2], ONE)).status === 200, "parts: started with its number"); await until(() => shelf("part").length === 0 && shelf("note").length === 0, "parts: removed without being told to"); ok(stash() === 1, "parts: by then the other place has it"); b.kill();
       b = await open(br, { session: new Map() }); x = (await b.send("GET", "/api/unfinished")).json.recs; ok((await left(b)).length === 0 && x.length === 1, "parts: and it is offered once: " + J(x)); await b.send("POST", "/api/unfinished/drop?id=" + x[0].id);
       // 넘겨받을 자리가 없어서 조각을 둔 채로 탭이 닫혔다: 그렇게 적혀 있고, 늦게 온 조각이 그 표시를 지우지 않는다
-      await part(b, TWO, 1, PARTS[2]); br.sounds.refuse = (_store, k) => k.startsWith("__inflight__"); b.mute = true; await live(b, PARTS[2], TWO); await until(async () => (await left(b)).length === 0, "parts: no room there: this tab does not offer it"); await part(b, TWO, 1, undefined, { title: "늦은 메모" });
+      await part(b, TWO, 1, PARTS[2]); br.sounds.refuse = (_store, k) => isStash(k); b.mute = true; await live(b, PARTS[2], TWO); await until(async () => (await left(b)).length === 0, "parts: no room there: this tab does not offer it"); await part(b, TWO, 1, undefined, { title: "늦은 메모" });
       ok(shelf("part").length === 1, "parts: no room there: kept"); b.kill(); br.sounds.refuse = null; b = await open(br, { session: new Map() }); x = await left(b);
       ok(x.length === 1 && x[0].sent === true && x[0].title === "늦은 메모" && (await sound(b, TWO)).equals(await raw(PARTS[2])), "parts: offered by the next tab as one that was started before: " + J(x)); await drop(b, TWO); b.kill();
     } catch (e) { ok(false, "parts: " + (e && e.stack || e)); }
@@ -2461,8 +2492,8 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     {
       const { br } = await start(three()); br.audio = new Map();
       const S1 = new Map(), S2 = new Map(), sound = (n) => new Blob([new Uint8Array(n)]);
-      const marks = () => [...br.ls.entries()].filter(([k, v]) => /job_inflight/.test(k) && v !== "null").map(([k, v]) => [k.slice(12), JSON.parse(v)]);
-      const stash = () => [...br.audio.keys()].filter((k) => k.startsWith("__inflight__"));
+      const marks = () => [...br.ls.entries()].filter(([k, v]) => /^sorigul\.web\.(job_inflight|kept:)/.test(k) && v !== "null").map(([k, v]) => [k.slice(12), JSON.parse(v)]);
+      const stash = () => [...br.audio.keys()].filter(isStash);
       const go = (t, name, n, lang) => t.fetch("/api/start?name=" + name + "&lang=" + (lang || "de") + "&quality=fast&vocab=0&auto=none", { method: "POST", body: sound(n) });
       const over = async (t) => {
         for (let i = 0; i < 400; i++) { const j = (await t.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) return j; await sleep(20); }
@@ -2514,6 +2545,84 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       // 녹음한 기록이 셋 (b, a, d, g): 어느 탭의 것도 없어지지 않았다
       ok((await look(br, list)).records.filter((x) => /^[a-g]$/.test(x.title)).map((x) => x.title).sort().join() === "a,b,d,e", "jobs: every finished transcription is in the list");
     }
+
+    // ---- 판이 다른 탭. 웹판은 자주 새로 올리고, 그전에 연 탭은 새로 고칠 때까지 예전 코드로 같은 저장소를 쓴다.
+    // 앞의 판(PREV_BUILD)은 받아쓰지 못한 녹음을 가장 새것 하나만 남기고 지운다: 이 판이 맡아 둔 것은 그 판이 보지 않는 자리에 있고, 그 판이 적어 둔 것은 여기로 옮긴다
+    try {
+      const { br } = await start(three()); br.audio = new Map();
+      const b64 = async (b) => Buffer.from(await b.arrayBuffer()).toString("base64"), stash = () => [...br.audio.keys()].filter(isStash).sort();
+      const recs = async (t) => (await t.send("GET", "/api/unfinished")).json.recs, sound = async (t, id) => { const r = await t.fetch("/api/unfinished/sound?id=" + id); return r.ok ? b64(await r.blob()) : r.status; };
+      const fail1 = async (t, name, n, more) => {
+        await t.fetch("/api/start?name=" + enc(name) + ".webm&lang=de&quality=fast&vocab=0&auto=none&live=1" + (more || ""), { method: "POST", body: tone(n) });
+        for (let i = 0; i < 400; i++) { const j = (await t.send("GET", "/api/state")).json.job; if (j && j.status === "error") break; await sleep(20); }
+        await t.send("POST", "/api/reset"); await calm();
+      };
+      const every = async (t, want) => {      // 이름과 소리가 하나도 빠지지 않고 그대로인지
+        const r = await recs(t), got = {};
+        for (const x of r) got[x.name.replace(".webm", "")] = await sound(t, x.id);
+        const all = {}; for (const k of Object.keys(want)) all[k] = await b64(tone(want[k]));
+        return isDeepStrictEqual(got, all) ? "" : J(r.map((x) => x.name)) + J(stash());
+      };
+      // 앞의 판이 남긴 것: 읽고, 이 판의 자리로 옮긴다
+      let p = await open(br, { prev: true, session: new Map() }); p.noModel = true; await fail1(p, "앞의 판에서 안 된 것", 3);
+      ok(stash().length === 1 && stash()[0].startsWith("__inflight__:"), "builds: the build before keeps it in its own place: " + stash()); p.kill();
+      const n = await open(br, { session: new Map() }); n.noModel = true; await calm();
+      let bad = await every(n, { "앞의 판에서 안 된 것": 3 });
+      ok(!bad && stash().length === 1 && stash()[0].startsWith("kept:") && ![...br.ls.keys()].some((k) => k.startsWith("sorigul.web.job_inflight:")), "builds: this build reads it and moves it to where the one before does not look: " + bad + stash());
+      await fail1(n, "새 판에서 안 된 것", 5, "&folder=" + enc("화분")); await fail1(n, "새 판에서 또 안 된 것", 7);
+      // 예전 탭이 열리고(열릴 때 치운다), 거기서도 녹음이 안 된다
+      p = await open(br, { prev: true, session: new Map() }); p.noModel = true; await calm();
+      bad = await every(n, { "앞의 판에서 안 된 것": 3, "새 판에서 안 된 것": 5, "새 판에서 또 안 된 것": 7 }); ok(!bad, "builds: a tab of the build before opens, and clears none of them: " + bad);
+      await fail1(p, "예전 탭에서 안 된 것", 11); await fail1(p, "예전 탭에서 또 안 된 것", 13);
+      bad = await every(n, { "앞의 판에서 안 된 것": 3, "새 판에서 안 된 것": 5, "새 판에서 또 안 된 것": 7, "예전 탭에서 안 된 것": 11, "예전 탭에서 또 안 된 것": 13 });
+      ok(!bad && stash().length === 5, "builds: nor when recordings fail there, one after another: " + bad);
+      ok(!tell(n).build, "builds: nothing to tell yet: " + J(tell(n)));
+      // 예전 탭에는 알릴 길이 없으므로, 그 탭이 저장하는 것을 들은 이 탭이 알린다. 그 탭을 새로 고치면(새 판이 열리면) 없어진다
+      await p.post("/api/folders", { folders: ["화분", "예전 탭의 폴더"] }); await calm();
+      ok(tell(n).build === lib.OLD_TAB, "builds: a tab of the build before saves something: this tab says that it is open: " + J(tell(n))); p.kill();
+      const again = await open(br, { session: new Map() }); await calm(); ok(!tell(n).build && !tell(again).build, "builds: and takes it back when that tab is opened anew: " + J([tell(n), tell(again)]));
+      // 맡아 둔 녹음의 폴더도 이름을 따라간다
+      ok((await n.post("/api/folders/rename", { from: "화분", to: "물 준 화분" })).code === 200 && [...br.ls].filter(([k]) => k.startsWith("sorigul.web.kept:")).filter(([, v]) => lib.folderIn(JSON.parse(v).q) === "물 준 화분").length === 1, "builds: a folder that is renamed is renamed there too");
+      for (const x of await recs(n)) await n.send("POST", "/api/unfinished/drop?id=" + x.id);
+      ok((await recs(again)).length === 0 && stash().length === 0 && ![...br.ls.keys()].some((k) => /\.kept:|job_inflight:/.test(k)), "builds: thrown away, nothing is left of them: " + stash()); again.kill(); n.kill();
+    } catch (e) { ok(false, "builds: " + (e && e.stack || e)); }
+
+    // 이 판부터는 저마다 제 판을 알린다: 새 판이 열리면 앞의 탭이 새로 고치라고 알린다. 스스로 새로 고치지 않고, 하던 일이 있으면 단추를 눌러도 새로 고치지 않는다
+    for (const how of ["channel", "storage"]) {
+      try {
+        const { br } = await start(three(), { hears: how === "storage" ? "storage" : true }); br.audio = new Map(); const say = "new build (" + how + "): ";
+        const a = await open(br, { dom: true, session: new Map() }), same = await open(br, { session: new Map() }); await calm();
+        ok(!tell(a).build && !tell(same).build, say + "two tabs of the same build say nothing: " + J([tell(a), tell(same)])); same.kill();
+        const c = await open(br, { next: true, session: new Map() }); await calm();
+        ok(tell(a).build === lib.NEW_BUILD && !tell(c).build && !a.reloads, say + "the older tab says so, the newer one does not, and nothing is reloaded by itself: " + J([tell(a), tell(c), a.reloads]));
+        a.mute = true; await a.fetch("/api/start?name=x.webm&lang=de&quality=fast&vocab=0&auto=none&live=1", { method: "POST", body: tone(3) }); await until(() => a.heard.length > 0, say + "transcribing");
+        ok(a.press("새로 고침") === 1 && !a.reloads && tell(a).build === lib.NEW_BUILD_BUSY, say + "not while it is transcribing: " + J([a.reloads, tell(a)]));
+        await a.send("POST", "/api/cancel"); await until(async () => (await a.send("GET", "/api/state")).json.job.status === "cancelled", say + "stopped"); await a.send("POST", "/api/reset"); await calm();
+        a.window.sorigul = { busy: () => true }; a.press("새로 고침"); ok(!a.reloads && tell(a).build === lib.NEW_BUILD_BUSY, say + "nor while the page is recording or has something unsaved");
+        a.window.sorigul = { busy: () => false }; a.press("새로 고침"); ok(a.reloads === 1, say + "then it is: " + a.reloads);
+        a.web.closeNotice("build"); c.kill(); const d = await open(br, { next: true, session: new Map() }); await calm();
+        ok(!tell(a).build, say + "closed: not shown again for the same build"); a.kill();
+        const late = await open(br, { session: new Map() }); await calm(); ok(tell(late).build === lib.NEW_BUILD, say + "an older page that is opened later is told as well: " + J(tell(late))); late.kill(); d.kill();
+      } catch (e) { ok(false, "new build (" + how + "): " + (e && e.stack || e)); }
+    }
+
+    // ---- 두 탭이 거의 동시에 바꾼다: 파일마다 나중에 적은 쪽만 남지 않게 바꾸는 요청은 한 탭씩 한다 (oneByOne). 목록은 더하고 뺀 것만 보내므로 둘 다 남는다
+    try {
+      const { br } = await start(three()); let a = await open(br), b = await open(br); await calm();
+      for (let i = 0; i < 3; i++) await Promise.all([a.post("/api/folders", { add: "가" + i }), b.post("/api/folders", { add: "나" + i }), a.post("/api/vocab", { add: "단어" + i }), b.post("/api/vocab", { add: "낱말" + i })]);
+      await calm(); let r = await look(br, async (t) => [(await t.send("GET", "/api/folders")).json.folders, (await t.send("GET", "/api/vocab")).json.words]);
+      ok(J([...r[0]].sort()) === J(["가0", "가1", "가2", "나0", "나1", "나2", "화분"].sort()) && J([...r[1]].sort()) === J(["낱말0", "낱말1", "낱말2", "단어0", "단어1", "단어2"].sort()), "same moment: what both tabs add to a list is there: " + J(r));
+      await Promise.all([save(a, A, { memo: "가 탭의 메모" }), save(b, A, { star: true }), save(a, A, { folder: "가0" }), save(b, A, { date: "2026-12-30" })]); await calm();
+      r = await look(br, (t) => get(t, A)); ok(r.memo === "가 탭의 메모" && r.star === true && r.folder === "가0" && r.date === "2026-12-30", "same moment: fields of one record changed in two tabs are all there: " + J([r.memo, r.star, r.folder, r.date]));
+      const sig = (await a.py.runPython("import sorigul as S\nS.text_sig('가 탭의 메모')"));
+      const two = await Promise.all([save(a, A, { memo: "가 탭의 새 메모", known: { memo: [sig] } }), save(b, A, { memo: "나 탭의 새 메모", known: { memo: [sig] } })]); await calm();
+      r = (await look(br, (t) => get(t, A))).memo; const won = two.findIndex((x) => !(x.json.changed || []).length), lost = two.findIndex((x) => J(x.json.changed) === '["memo"]');
+      ok(won >= 0 && lost >= 0 && r === ["가 탭의 새 메모", "나 탭의 새 메모"][won], "same moment: the same text changed in both: one is stored, the other is told so: " + J([two.map((x) => x.json), r]));
+      // 앞의 탭이 잠금을 쥔 채 멈춰 있으면(재워진 탭) 2초만 기다린다. 잠금이 없는 브라우저도 예전처럼 저장한다
+      br.turn = { tab: a }; const t0 = Date.now(); ok((await b.post("/api/folders", { add: "기다린 폴더" })).code === 200 && Date.now() - t0 > 1500 && Date.now() - t0 < 6000, "same moment: a tab that never lets go is waited for two seconds only: " + (Date.now() - t0)); br.next();
+      ok(br.line.length === 0, "same moment: and nothing waits after that"); await calm(); a.kill(); b.kill();
+      br.locks = false; a = await open(br); ok((await a.post("/api/folders", { add: "잠금 없는 폴더" })).code === 200, "same moment: a browser without locks saves as before"); await calm(); a.kill();
+    } catch (e) { ok(false, "same moment: " + (e && e.stack || e)); }
   }
 }
 

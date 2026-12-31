@@ -391,6 +391,11 @@ TCU=$($PY -I -B "$ROOT/t/test_cuts.py" 2>&1)
 echo "$TCU" | grep '^RESULT:'
 check "test_cuts.py all passed" "$(echo "$TCU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== two windows changing the same thing, a clock that jumps, old answers (t/test_two_windows.py)"
+TTW=$($PY -I -B "$ROOT/t/test_two_windows.py" 2>&1)
+echo "$TTW" | grep '^RESULT:'
+check "test_two_windows.py all passed" "$(echo "$TTW" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== recordings saved in parts while they are made (t/test_rec_parts.py, server killed and started again)"
 TRP=$($PY -I -B "$ROOT/t/test_rec_parts.py" 2>&1)
 echo "$TRP" | grep '^RESULT:'

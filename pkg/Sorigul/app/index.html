@@ -1944,6 +1944,7 @@
       <div class="notice hidden" id="askp-error" role="alert"></div>
       <div id="askp-ai"></div>
       <div class="askp-items" id="askp-items" aria-live="polite"></div>
+      <p class="note hidden" id="askp-full"></p>
       <div class="askempty" id="askp-empty">
         <div class="lb"><h3 id="askp-empty-note">기록에 궁금한 것을 물어보세요.</h3><span class="tip note" data-tip="묻기">AI가 관련된 곳을 찾아 짧게 답하고, 어디에 나온 말인지 알려 줘요.</span></div>
         <div class="askstart" id="askp-starts">
@@ -3059,7 +3060,7 @@
   $("nav-new").addEventListener("click", function () { openNew(null); });
   $("nav-records").addEventListener("click", function () { goList("list"); });
   $("nav-cal").addEventListener("click", function () { goList("cal"); });
-  $("nav-vocab").addEventListener("click", function () { closeDialog("dlg-settings"); goVocab(); });
+  $("nav-vocab").addEventListener("click", function () { leaveDialog("dlg-settings", goVocab); });
   $("vocab-back").addEventListener("click", function () {
     if (vocabFrom === "rec" && rec) openRecord(rec.id, { tab: docTab, pane: recPane, asking: true }).then(function () { openSettings("tools"); });
     else { if (vocabFrom === "records") goRecords(); else goHome(); openSettings("tools"); }
@@ -3073,7 +3074,7 @@
   $("btn-all-records").addEventListener("click", function () { listFilter = { kind: "all", folder: "" }; flt = fltNone(); page = 0; goList("list"); });
 
   // ---------------------------------------------------------------- 대화상자, 메뉴, 키보드
-  var dlgStack = [], dlgReturn = {}, dlgOnClose = {};
+  var dlgStack = [], dlgReturn = {}, dlgOnClose = {}, dlgTyped = {};      // dlgTyped: 창마다, 적었지만 저장하지 않은 것이 있는지 알려 주는 함수
   function focusables(root) {
     return Array.prototype.filter.call(root.querySelectorAll("button, select, input, textarea, [tabindex]"), function (e) {
       return !e.disabled && e.getAttribute("tabindex") !== "-1" && shown(e);
@@ -3097,6 +3098,13 @@
     if (dlgOnClose[id]) dlgOnClose[id]();
     var r = dlgReturn[id];
     if (r && r.focus && document.body.contains(r)) { try { r.focus(); } catch (e) {} }
+  }
+  // 사용자가 창을 닫는다(닫기, 완료, Esc). 적던 것을 저장하지 않았으면 먼저 묻는다. then: 닫은 뒤에 할 일
+  function typedIn(id) { return !!dlgTyped[id] && dlgTyped[id](); }
+  function sureLeave(go) { sure({ title: "적던 것을 저장하지 않을까요?", text: "아직 저장하지 않은 글이 있어요. 계속하면 사라져요.", yes: "저장 안 하기", no: "계속 적기" }, go); }
+  function leaveDialog(id, then) {
+    var go = function () { closeDialog(id); if (then) then(); };
+    if (dlgStack.indexOf(id) >= 0 && typedIn(id)) sureLeave(go); else go();
   }
   // 되돌릴 수 없는 일을 하기 전에 묻는다. o: { title: 물음, text: 어떻게 되는지, yes: 하겠다는 단추, no: 그만두는 단추(없으면 ‘취소’) }.
   // 하겠다면 yes 를, 그만두거나 창을 닫으면 no 를 부른다. 되돌릴 수 있는 일은 묻지 않고 하고, 알림의 ‘되돌리기’를 준다 (toast)
@@ -3229,7 +3237,7 @@
       if (tipNow) { e.preventDefault(); closeTip(); return; }
       if (menuOpen) { e.preventDefault(); closeMenu(true); return; }
       if (popNow) { e.preventDefault(); closePop(true); return; }
-      if (dlgStack.length) { e.preventDefault(); closeDialog(dlgStack[dlgStack.length - 1]); return; }
+      if (dlgStack.length) { e.preventDefault(); leaveDialog(dlgStack[dlgStack.length - 1]); return; }
       if (askpEscape(e)) return;
     }
     if (menuOpen && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {      // 묶음에 들어가고 나오기
@@ -3647,12 +3655,13 @@
   function recChanged(id) {      // 연 기록이 다른 곳에서 바뀌었다
     getJSON("/api/record?id=" + enc(id)).then(function () {
       if (view !== "rec" || !rec || rec.id !== id) return;
-      if (Object.keys(dirty).length || scriptEditing || docEditing || lineNow || slideEditing >= 0 || attendAdding || audio.currentTime > 0) toast("다른 탭에서 이 기록이 바뀌었어요.", "새로 보기", function () { if (rec && rec.id === id) refreshRecord(); });
+      if (recBusy()) toast("다른 탭에서 이 기록이 바뀌었어요.", "새로 보기", function () { if (rec && rec.id === id) refreshRecord(); });
       else refreshRecord();
     }, function () {
       if (view === "rec" && rec && rec.id === id) { dirty = {}; toast("다른 탭에서 이 기록을 지웠어요."); goRecords(); }
     });
   }
+  function recBusy() { return !!(Object.keys(dirty).length || scriptEditing || docEditing || lineNow || slideEditing >= 0 || attendAdding || audio.currentTime > 0); }      // 연 기록을 고치거나 듣는 중인가
   function refreshRecord() {      // 보던 탭과 자리 그대로 다시 연다
     var top = $("script-body").scrollTop, page = $("view-rec").scrollTop;
     return openRecord(rec.id, { tab: docTab, pane: recPane, asking: true }).then(function () { $("script-body").scrollTop = top; $("view-rec").scrollTop = page; });
@@ -3940,7 +3949,7 @@
     var items = [{ label: "폴더로 옮기기" }, { text: "폴더 없음", icon: "list", run: function () { selMove(""); } }];
     folders.forEach(function (f) { items.push({ text: f, icon: "folder", run: function () { selMove(f); } }); });
     items.push({ sep: true }, { text: "새 폴더 만들어 옮기기", icon: "plus", run: function () {
-      askName("새 폴더", "", function (name) { return saveFolders(folders.concat([name])).then(function (err) { if (!err) selMove(name); return err; }); });
+      askName("새 폴더", "", function (name) { return folderPost({ add: name }).then(function (err) { if (!err) selMove(name); return err; }); });
     } });
     openMenu($("sel-folder"), items);
   });
@@ -4206,8 +4215,9 @@
     }).catch(function () { toast("시작하지 못했어요."); schedule(0); });
   }
   function saveBrief(r, change) {
-    postJSON("/api/record/save?id=" + enc(r.id), change).then(function (res) {
+    postJSON("/api/record/save?id=" + enc(r.id), Object.assign("title" in change ? { known: { title: [r.title || "", ""] } } : {}, change)).then(function (res) {      // "": 제목이 없는 기록은 목록에 ‘녹음’으로 보인다
       if (!res.ok) { toast(res.j.error || "저장하지 못했어요."); if ("title" in change) loadRecords(); return; }
+      if ((res.j.changed || []).length) { toast("그사이 다른 창에서 이름을 ‘" + res.j.brief.title + "’(으)로 바꿨어요. 그래도 바꾸려면 다시 해 주세요."); loadRecords(); return; }
       Object.keys(change).forEach(function (k) { r[k] = change[k]; });
       if (res.j.brief) records.forEach(function (x, i) { if (x.id === r.id) records[i] = res.j.brief; });
       if (rec && rec.id === r.id) { Object.keys(change).forEach(function (k) { rec[k] = change[k]; }); seen(Object.keys(change)); renderRecMeta(); }
@@ -4478,9 +4488,8 @@
     go.type = no.type = "button";
     go.setAttribute("aria-label", "‘" + e.title + "’ 녹음 시작"); no.setAttribute("aria-label", "‘" + e.title + "’ 알림 닫기");
     go.addEventListener("click", function () {
-      eventHide(e.id);
-      while (dlgStack.length) closeDialog(dlgStack[dlgStack.length - 1]);
-      recordEvent(e);
+      var start = function () { eventHide(e.id); while (dlgStack.length) closeDialog(dlgStack[dlgStack.length - 1]); recordEvent(e); };
+      if (dlgStack.some(typedIn)) sureLeave(start); else start();
     });
     no.addEventListener("click", function () { eventHide(e.id); });
     card.appendChild(ttl); card.appendChild(el("span", "note", text)); acts.appendChild(go); acts.appendChild(no); card.appendChild(acts);
@@ -4621,15 +4630,16 @@
   $("name-input").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); nameOk(); } });
   $("name-cancel").addEventListener("click", function () { closeDialog("dlg-name"); });
   $("name-close").addEventListener("click", function () { closeDialog("dlg-name"); });
-  function saveFolders(list) {
-    return postJSON("/api/folders", { folders: list }).then(function (res) {
-      if (!res.ok) return res.j.error || "폴더를 저장하지 못했어요.";
-      folders = res.j.folders || list; return loadRecords().then(function () { return null; });
+  // 바꾼 폴더 하나만 보낸다({ add, at } | { remove }): 이 창의 목록을 통째로 보내면 다른 창이 그사이 만든 폴더가 사라진다
+  function folderPost(what) {
+    return keepPost("/api/folders", what, "_folders.json").then(function (res) {
+      if (!res.ok) { loadRecords(); return res.j.error || "폴더를 저장하지 못했어요."; }
+      folders = res.j.folders || folders; return loadRecords().then(function () { return null; });
     }).catch(function () { return "폴더를 저장하지 못했어요."; });
   }
   $("btn-add-folder").addEventListener("click", function () {
     askName("새 폴더", "", function (name) {
-      return saveFolders(folders.concat([name])).then(function (err) {
+      return folderPost({ add: name }).then(function (err) {
         if (!err) { setFilter({ kind: "folder", folder: name }); toast("‘" + name + "’ 폴더를 만들었어요."); }
         return err;
       });
@@ -4637,7 +4647,7 @@
   });
   function renameFolder(name) {
     askName("폴더 이름 바꾸기", name, function (to) {
-      return postJSON("/api/folders/rename", { from: name, to: to }).then(function (res) {
+      return keepPost("/api/folders/rename", { from: name, to: to }, "_folders.json").then(function (res) {
         if (!res.ok) return res.j.error || "이름을 바꾸지 못했어요.";
         followFolder(name, to);
         return loadRecords().then(function () { toast("이름을 바꿨어요."); return null; });
@@ -4655,21 +4665,19 @@
     if (recPref.own && recPref.own.folder === from) { recPref.own.folder = to; saveRecPref(); }
     qu.waiting.concat(qu.cur || []).forEach(function (x) { if (x.o && x.o.folder === from) x.o = Object.assign({}, x.o, { folder: to }); });
     if (askP.scope.kind === "folder" && askP.scope.folder === from) askP.scope = Object.assign({}, askP.scope, { folder: to });
-    if (askP.open) askpRefresh();
+    if (askP.open) { renderAskp(); askpRefresh(); }
   }
   // 폴더 지우기는 되돌릴 수 있으므로 묻지 않는다. 안에 있던 기록은 폴더 없이 남고, 되돌리면 그 기록들을 다시 넣는다
   function deleteFolder(name) {
     var at = folders.indexOf(name), ids = records.filter(function (r) { return (r.folder || "") === name; }).map(function (r) { return r.id; });
-    saveFolders(folders.filter(function (f) { return f !== name; })).then(function (err) {
+    folderPost({ remove: name }).then(function (err) {
       if (err) { toast(err); return; }
       if (rec && rec.folder === name) { rec.folder = ""; seen(["folder"]); renderRecMeta(); }
       toast("‘" + name + "’ 폴더를 지웠어요." + (ids.length ? " 안에 있던 기록 " + ids.length + "개는 폴더 없이 남아 있어요." : ""), "되돌리기", function () { restoreFolder(name, at, ids); });
     });
   }
   function restoreFolder(name, at, ids) {
-    var list = folders.slice();
-    if (list.indexOf(name) < 0) list.splice(Math.min(at, list.length), 0, name);
-    saveFolders(list).then(function (err) {
+    folderPost({ add: name, at: at }).then(function (err) {
       if (err) { toast(err); return; }
       ids = ids.filter(function (id) { return records.some(function (r) { return r.id === id && !r.folder; }); });      // 그사이 다른 폴더로 옮긴 기록은 그대로 둔다
       var all = Promise.resolve(true);
@@ -5629,14 +5637,25 @@
     dirty = {}; delete body.attendees;
     return saving = saving.then(function () { return Promise.all([attend && saveAttendees(id, attend), Object.keys(body).length && postEdits(id, body)]); });
   }
+  // 차례를 기다리는 사이에 더 고쳤거나, 다른 창의 것과 합쳐서(파일로 받게 해서) 끝난 값은 보내지 않는다: 합치기 전의 글이 합친 글을 덮는다. 더 고친 것은 곧 따로 보낸다
+  function editLive(id, key, v) { var x = editOf(id, key); return !!x && x.now === v; }
   function postEdits(id, body) {
-    var list = editList(body), sentFolder = "folder" in body || "star" in body || "title" in body;
+    var list = editList(body).filter(function (x) { return editLive(id, x.key, x.now); });
+    if (!list.length) { saveSaid(id, true); return null; }
+    body = editBody(list);
+    var sentFolder = "folder" in body || "star" in body || "title" in body, known = editKnown(id, list);
     list.forEach(function (x) { editSent(id, x.key, x.now); });
-    return api("POST", "/api/record/save?id=" + enc(id), JSON.stringify(body)).then(function (r) {
+    return api("POST", "/api/record/save?id=" + enc(id), JSON.stringify(Object.assign(body, known))).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.ok) {
-          var not = j.skipped || [];      // AI가 지금 쓰고 있어서 서버가 넣지 않은 글
-          list.forEach(function (x) { if (not.indexOf(x.key) >= 0) editFailed(id, x.key, x.now, 0); else editGot(id, x.key, x.now); });
+          var not = j.skipped || [], other = j.changed || [];      // AI가 지금 쓰고 있어서, 그리고 다른 창이 그사이 바꿔서 서버가 넣지 않은 글
+          list.forEach(function (x) {
+            if (not.indexOf(x.key) >= 0) editFailed(id, x.key, x.now, 0);
+            else if (other.indexOf(x.key) >= 0) editStale(id, x.key, x.now);
+            else editGot(id, x.key, x.now, x.key === "people" && j.people ? j.people.people : x.now);
+          });
+          if (j.people) tookPeople(id, j.people);
+          if (other.length) return editsRun(id);      // 바로 새 글을 받아 합치거나 알린다
           saveSaid(id, !not.length);
           if ("script_edited_loose" in j && rec && id === rec.id) rec.script_edited_loose = j.script_edited_loose;
           if (j.brief) { records.forEach(function (x, i) { if (x.id === j.brief.id) records[i] = j.brief; }); if (sentFolder) { renderRecords(); renderHome(); } }
@@ -5653,13 +5672,19 @@
   // ---- 아직 저장됐다는 답을 받지 못한 것. 창이 닫힐 때 남은 것을 보내지만(editsLast) 닫히는 창이 보낼 수 있는 것은 모두 합쳐 64KB 까지이고(긴 글은 한 시간이면 넘는다), 답도 받지 못한다.
   // 보통으로 보내던 것은 창과 함께 끊기고, 웹판에서는 파이썬이 받았어도 저장소(IndexedDB)에 적던 것이 창과 함께 없던 일이 된다. 그래서 닫히거나 가려질 때 여기 남은 것을
   // localStorage 에 그 자리에서 적어 두고(editsKeep), 다음에 연 창이 서버의 글과 견주어 넣는다(editsTake). 저장이 실패한 것도 여기 남아 저절로 다시 저장해 본다(editsAgain).
-  //   edits: 기록 id → { title, keys: 칸 → { now: 지금 값, base: 서버에 있는 것으로 아는 값, was: 서버에 있어도 되는 값들의 지문(그 밖의 값이면 다른 창이 바꾼 것), got: 서버가 받은 값, no: 저장소에 들어가지 못한 값, bad } }
-  //   bad: "again" 저장하지 못해 다시 해 볼 것, "no" 서버가 받지 않은 것(너무 긴 메모 등. 고치면 다시 보낸다), "ask" 다른 곳에서 바뀌어 저절로 넣지 못한다고 알린 것
+  // 창 둘(탭 둘)이 같은 기록을 고칠 때: 저장할 때마다 이 창이 알던 것(editKnown)을 함께 보내서, 다른 창이 그사이 바꾼 글이면 서버가 넣지 않게 한다. 그러면 새 글을 받아
+  // 고친 자리가 겹치지 않으면 합쳐 저장하고(textMerge), 겹치면 다른 창의 글을 보이고 고친 것은 파일로 받게 한다. 짧은 칸은 이 창이 고친 것만 보내고, 참석자는 더하고 뺀 사람만 서버가 옮긴다.
+  //   edits: 기록 id → { title, keys: 칸 → { now: 지금 값, base: 서버에 있는 것으로 아는 값, was: 서버에 있어도 되는 값들의 지문(그 밖의 값이면 다른 창이 바꾼 것), sent: 보냈지만 답을 받지 못한 값들(긴 글은 지문), got: 서버가 받은 값, no: 저장소에 들어가지 못한 값, bad } }
+  //     책갈피는 "mark:<초>" 라는 칸(꽂았는지)이다. 누를 때마다 바로 저장하지만(toggleMark), 답이 오기 전에 창이 닫혀도 잃지 않게 여기에도 적는다
+  //   bad: "again" 저장하지 못해 다시 해 볼 것, "no" 서버가 받지 않은 것(너무 긴 메모 등. 고치면 다시 보낸다)
+  //   editsLeft: 다른 곳에서 바뀌어 저절로 넣지 못한다고 알린 것들 { name: 적어 둔 자리, box: 적을 것 }. 하나씩 따로 적어 두어서, 같은 칸을 또 고쳐도 사라지지 않는다
   //   srv: 연 기록의, 서버에 있는 것으로 아는 값들. 서버가 새로 준 값을 rec 에 옮길 때마다 적는다 (seen)
   var EDITS = "sorigul.edits.", editsMe = EDITS + Date.now().toString(36) + Math.random().toString(36).slice(2, 10), EDITS_GONE = 30 * 86400000;
   var EDIT_KEYS = ["title", "date", "folder", "star", "people", "attendees", "doc_lang", "memo", "script"].concat(KINDS), CUT_KEYS = ["script", "memo"].concat(KINDS);
-  var edits = {}, srv = {}, editsKept = false, editsTimer = null, editsFree = null;
+  var edits = {}, srv = {}, editsKept = false, editsTimer = null, editsFree = null, editsLeft = [], leftNo = 0, posts = [];
+  function markOf(key) { return key.indexOf("mark:") === 0 ? Number(key.slice(5)) : null; }
   function editVal(j, key) {      // 서버가 준 기록에서 그 칸의 값
+    if (markOf(key) != null) return (j.marks || []).some(function (m) { return Math.abs(m - markOf(key)) <= MARK_TOL; });
     if (KINDS.indexOf(key) >= 0) return (j.docs && j.docs[key] && j.docs[key].text) || "";
     return key === "attendees" ? { ids: j.people_ids || [], extra: j.people_extra || "" } : key === "star" ? !!j.star : j[key] || "";
   }
@@ -5681,20 +5706,47 @@
   }
   function seen(keys, j) { if (!rec) return; if (srv.id !== rec.id) srv = { id: rec.id }; keys.forEach(function (k) { srv[k] = editVal(j || rec, k); }); }
   function editOf(id, key) { return edits[id] && edits[id].keys[key]; }
+  // 긴 글의 지문: 길이와 CRC-32. 서버(sorigul.py 의 text_sig)와 같은 값이어야 한다
+  var CRC = null;
+  function textSig(t) {
+    var c, i, k, n;
+    if (!CRC) for (CRC = [], n = 0; n < 256; n++) { for (k = 0, c = n; k < 8; k++) c = c & 1 ? c >>> 1 ^ 0xedb88320 : c >>> 1; CRC[n] = c; }
+    for (c = -1, i = 0; i < t.length; i++) { n = t.charCodeAt(i); c = c >>> 8 ^ CRC[(c ^ n) & 255]; c = c >>> 8 ^ CRC[(c ^ n >> 8) & 255]; }
+    return "c" + t.length + "." + ("0000000" + (~c >>> 0).toString(16)).slice(-8);
+  }
+  // 저장에 함께 보낼 { known }: 이 창이 알던 글과, 보냈지만 답을 받지 못한 글. 서버에 있는 것이 이 가운데 하나가 아니면 다른 창이 바꾼 것이다. 고르는 칸(날짜, 폴더, 중요 표시, 언어)은 나중에 고른 것이 맞다
+  function knownOf(key, v) { return CUT_KEYS.indexOf(key) >= 0 ? textSig(v) : v; }      // 긴 글은 지문만 (여러 벌 들고 있지 않게)
+  function editKnown(id, list) {
+    var out = {};
+    list.forEach(function (x) {
+      var e = editOf(id, x.key);
+      if (!e || e.base == null) return;
+      if (x.key === "title" || CUT_KEYS.indexOf(x.key) >= 0) out[x.key] = [knownOf(x.key, e.base)].concat(e.sent); else if (x.key === "people") out.people = e.base;
+    });
+    return Object.keys(out).length ? { known: out } : {};
+  }
   function editNote(key, value) {
     editPut(rec.id, rec.title, key, value, srv.id === rec.id && key in srv, srv[key]);
   }
   function editPut(id, title, key, value, known, base) {
     var e = edits[id] = edits[id] || { keys: {} }, x = e.keys[key];
-    if (!x || x.bad === "ask") x = e.keys[key] = { base: known ? base : null, was: known ? [editSig(key, base)] : [] };
+    if (!x) x = e.keys[key] = { base: known ? base : null, was: known ? [editSig(key, base)] : [], sent: [] };
+    else if (known && "got" in x && x.got === x.now) { x.base = base; x.was.push(editSig(key, base)); }      // 서버는 받았고 저장소만 기다리던 것이다: 지금 보이는 글에서 새로 고친다
     e.title = title || ""; x.now = value; x.bad = ""; editsHold();
   }
-  function editSent(id, key, v) { var x = editOf(id, key), g = editSig(key, v); if (x && x.was.indexOf(g) < 0) x.was.push(g); }
-  function editGot(id, key, v) {
+  function editSent(id, key, v) { var x = editOf(id, key), g = editSig(key, v); if (!x) return; if (x.was.indexOf(g) < 0) x.was.push(g); if (x.sent.indexOf(knownOf(key, v)) < 0) x.sent.push(knownOf(key, v)); }
+  function editGot(id, key, v, now) {      // now: 서버에 있게 된 값 (다른 창의 것과 합쳐서 보낸 것과 다를 수 있다)
     var x = editOf(id, key);
-    if (srv.id === id) srv[key] = v;
-    if (x) { x.base = x.got = v; if (x.now === v) x.bad = ""; }
+    if (key === "people") {      // 글로 적은 참석자를 저장했다: 목록에서 고른 사람은 없고 이 글만 있다. 이어서 목록에서 고른 것(attendees)은 여기서 고친 것이다
+      var both = { ids: [], extra: v }, a = editOf(id, "attendees");
+      if (srv.id === id) srv.attendees = both;
+      if (a) { a.base = both; a.was.push(editSig("attendees", both)); }
+    }
+    if (srv.id === id) srv[key] = now;
+    if (x) { x.base = x.now === v ? now : v; x.got = v; x.sent = []; if (x.now === v) x.bad = ""; }      // 그사이 더 고친 것은 이 창이 보던 값(v)에서 고친 것이다
   }
+  // 다른 창이 먼저 바꿔서 서버가 넣지 않았다: 새 글과 견주어 다시 한다 (editsRun)
+  function editStale(id, key, v) { var x = editOf(id, key); if (x) { x.sent = x.sent.filter(function (y) { return y !== knownOf(key, v); }); x.bad = "again"; } }
   function editFailed(id, key, v, status) {
     var x = editOf(id, key);
     if (!x || x.now !== v) return;      // 그사이 더 고쳤다: 그것을 곧 보낸다
@@ -5718,21 +5770,21 @@
     editsHold();
   }
   function editsBad(id) { var e = edits[id]; return !!e && Object.keys(e.keys).some(function (k) { return e.keys[k].bad === "again" || e.keys[k].bad === "no"; }); }
-  function editWaits(key) { var x = rec && editOf(rec.id, key); return !!x && x.bad !== "ask" && !("got" in x && x.got === x.now); }      // 연 기록의 이 칸에, 고쳤지만 서버가 아직 받지 않은 것이 있는가
+  function editWaits(key) { var x = rec && editOf(rec.id, key); return !!x && !("got" in x && x.got === x.now); }      // 연 기록의 이 칸에, 고쳤지만 서버가 아직 받지 않은 것이 있는가
   // 저장되지 않은 것이 있는 동안 잠금을 쥔다: 다른 창이 이 창의 것을 닫힌 창의 것으로 알고 가져가지 않게
   function editsHold() {
-    var any = Object.keys(edits).length > 0;
-    if (!any) { if (typeof editsFree === "function") { editsFree(); editsFree = null; } return; }
+    var any = function () { return Object.keys(edits).length + editsLeft.length + posts.length > 0; };
+    if (!any()) { if (typeof editsFree === "function") { editsFree(); editsFree = null; } return; }
     if (editsFree) return;
     editsFree = true;
-    try { navigator.locks.request(editsMe, function () { return new Promise(function (r) { if (Object.keys(edits).length) editsFree = r; else { editsFree = null; r(); } }); }).catch(function () {}); } catch (e) { /* 잠금이 없는 브라우저 */ }
+    try { navigator.locks.request(editsMe, function () { return new Promise(function (r) { if (any()) editsFree = r; else { editsFree = null; r(); } }); }).catch(function () {}); } catch (e) { /* 잠금이 없는 브라우저 */ }
   }
   // 이 브라우저에 적어 둔다. 적었거나 적을 것이 없으면 true
   function editsKeep() {
     var out = {}, any = Object.keys(edits).length > 0;
     Object.keys(edits).forEach(function (id) {
       var keys = {};
-      Object.keys(edits[id].keys).forEach(function (k) { var x = edits[id].keys[k]; keys[k] = { now: x.now, was: x.was }; });
+      Object.keys(edits[id].keys).forEach(function (k) { var x = edits[id].keys[k]; keys[k] = { now: x.now, was: x.was }; if (/^(people|attendees)$/.test(k) && x.base != null) keys[k].base = x.base; });
       out[id] = { title: edits[id].title, keys: keys };
     });
     try {
@@ -5751,14 +5803,15 @@
   function editsMail(room) {
     var out = [], size = function (t) { return new Blob([t]).size; };
     Object.keys(edits).forEach(function (id) {
-      var e = edits[id], list = Object.keys(e.keys).filter(function (k) { var x = e.keys[k]; return x.bad !== "ask" && !("got" in x && x.got === x.now); }).map(function (k) { return { key: k, now: e.keys[k].now, base: e.keys[k].base }; });
+      var e = edits[id], list = Object.keys(e.keys).filter(function (k) { var x = e.keys[k]; return !("got" in x && x.got === x.now); }).map(function (k) { return { key: k, now: e.keys[k].now, base: e.keys[k].base }; });
       var add = function (to, body) { var t = JSON.stringify(body), n = size(t); if (n > room) return false; room -= n; out.push({ url: to + "?id=" + enc(id), body: t, size: n }); return true; };
-      var cuts = function (x) { return CUT_KEYS.indexOf(x.key) >= 0 && typeof x.base === "string"; }, SAVE = "/api/record/save", rest;
-      list.filter(function (x) { return x.key === "attendees"; }).forEach(function (x) { add("/api/record/people", x.now); });
-      list = list.filter(function (x) { return x.key !== "attendees"; });
-      if (!list.length || add(SAVE, editBody(list))) return;
+      var cuts = function (x) { return CUT_KEYS.indexOf(x.key) >= 0 && typeof x.base === "string"; }, SAVE = "/api/record/save", rest, body = function (list) { return Object.assign(editBody(list), editKnown(id, list)); };
+      list.filter(function (x) { return x.key === "attendees"; }).forEach(function (x) { add("/api/record/people", x.base ? Object.assign({ known: x.base }, x.now) : x.now); });
+      list.filter(function (x) { return markOf(x.key) != null; }).forEach(function (x) { out.push({ url: markUrl(id, markOf(x.key), x.now), body: "", size: 0 }); });
+      list = list.filter(function (x) { return x.key !== "attendees" && markOf(x.key) == null; });
+      if (!list.length || add(SAVE, body(list))) return;
       rest = list.filter(function (x) { return !cuts(x); });
-      if (rest.length && !add(SAVE, editBody(rest))) rest.forEach(function (x) { add(SAVE, editBody([x])); });
+      if (rest.length && !add(SAVE, body(rest))) rest.forEach(function (x) { add(SAVE, body([x])); });
       list.filter(cuts).forEach(function (x) { var one = {}; one[x.key] = textCut(x.base, x.now); add(SAVE, { cuts: one }); });
     });
     return out;
@@ -5778,32 +5831,60 @@
   }
   // 지금 닫아도 잃는 것이 없는가. 적어 둘 수도 없고(저장소가 막혔거나 가득 참) 닫히면서 다 보낼 수도 없으면 false
   function editsSafe() {
+    if (!editsLeft.every(leftKeep)) return false;
     if (editsKeep()) return true;
     var n = 0, want = 0;
-    editsMail(KEEP_MAX - keepFly).forEach(function (m) { var b = JSON.parse(m.body); n += /people\?/.test(m.url) ? 1 : editList(b).filter(function (x) { return x.key !== "cuts"; }).length + Object.keys(b.cuts || {}).length; });
-    Object.keys(edits).forEach(function (id) { want += Object.keys(edits[id].keys).filter(function (k) { return edits[id].keys[k].bad !== "ask"; }).length; });
+    editsMail(KEEP_MAX - keepFly).forEach(function (m) { var b = JSON.parse(m.body || "{}"); n += /\/(people|mark)\?/.test(m.url) ? 1 : editList(b).filter(function (x) { return x.key !== "cuts" && x.key !== "known"; }).length + Object.keys(b.cuts || {}).length; });
+    Object.keys(edits).forEach(function (id) { want += Object.keys(edits[id].keys).length; });
     return !window.SORIGUL_WEB && n >= want;
   }
+  // 같은 글(base)을 두 창이 저마다 고쳤다: 고친 줄이 서로 다르면 하나로 합친 글, 같은 줄을 다르게 고쳤으면 null. 줄 수가 그대로면 줄마다, 달라졌으면 고친 자리를 통째로 하나씩 견준다
+  function textMerge(base, mine, theirs) {
+    var o = base.split("\n"), a = mine.split("\n"), b = theirs.split("\n"), x, y, z;
+    if (o.length === a.length && o.length === b.length) {
+      if (o.some(function (t, i) { return a[i] !== t && b[i] !== t && a[i] !== b[i]; })) return null;
+      return o.map(function (t, i) { return a[i] !== t ? a[i] : b[i]; }).join("\n");
+    }
+    x = textCut(base, mine); y = textCut(base, theirs);
+    if (y.at < x.at) { z = x; x = y; y = z; }
+    if (x.at + x.was.length >= y.at + (x.was.length && y.was.length ? 1 : 0)) return null;      // 겹치거나, 한쪽이 끼워 넣은 줄이 다른 쪽이 고친 자리에 붙어 있다
+    return o.slice(0, x.at).concat(x.new, o.slice(x.at + x.was.length, y.at), y.new, o.slice(y.at + y.was.length)).join("\n");
+  }
   /**
-   * 저장하지 못한 것들(e.keys)을 서버의 글과 견주어 넣는다: 이미 있으면 그만, 서버의 글이 고치기 전의 것이면 저장, 다른 곳에서 바뀌었으면 넣지 않고 ask 에 담는다(물어본다).
-   * only: 그 칸만(참을 주는 것만), done(칸, 값, 저장소에도 들어갔는지): 서버에 있는 것. 넣은 것의 수를 준다. 기록이 없으면 -1, 서버가 답하지 않으면 오류로 끝난다.
+   * 저장하지 못한 것들(e.keys)을 서버의 글과 견주어 넣는다: 이미 있으면 그만, 서버의 글이 고치기 전의 것이면 저장, 다른 곳에서 바뀌었으면 합쳐서 저장하고, 합칠 수 없으면 넣지 않고 ask 에 담는다(물어본다).
+   * only: 그 칸만(참을 주는 것만), done(칸, 값, 저장소에도 들어갔는지, 서버에 있게 된 값): 서버에 있는 것. mixed(칸, 합친 글, 서버의 글): 저장하기 바로 전에 부른다 (이 창에서 고친 것일 때만).
+   * 넣은 것의 수를 준다. 기록이 없으면 -1, 서버가 답하지 않으면 오류로 끝난다.
    */
-  function editsSettle(id, e, only, done, ask) {
+  function editsSettle(id, e, only, done, ask, mixed) {
     return api("GET", "/api/record?id=" + enc(id)).then(function (r) {
       if (r.status === 404) return -1;
       if (!r.ok) throw new Error(String(r.status));
       return r.json().then(function (j) {
         return Object.keys(e.keys).filter(only).reduce(function (p, k) {
           return p.then(function (n) {
-            var x = e.keys[k], v = x && x.now, now = editSig(k, editVal(j, k)), clash = function () { ask.push({ id: id, title: j.title || e.title, key: k, now: v }); return n; };
-            var there = function (more) { return new Promise(function (go) { stored(id, function (ok) { done(k, v, ok); go(ok ? n + more : n); }); }); };      // 저장소에도 들어갔는지까지 본다
+            var x = e.keys[k], v = x && x.now, theirs = editVal(j, k), now = editSig(k, theirs), mark = markOf(k), who = k === "attendees", other = false, body = null, known = {};
+            var clash = function () { ask.push({ id: id, title: j.title || e.title, key: k, now: v, base: x.base, theirs: theirs, other: other }); return n; };
+            var there = function (more, then) { return new Promise(function (go) { stored(id, function (ok) { done(k, v, ok, then === undefined ? v : then); go(ok ? n + more : n); }); }); };      // 저장소에도 들어갔는지까지 본다
             if (!x) return n;
-            if (now === editSig(k, v)) return there(0);
-            if (x.was.indexOf(now) < 0) return clash();
-            return postJSON(k === "attendees" ? "/api/record/people?id=" + enc(id) : "/api/record/save?id=" + enc(id), k === "attendees" ? v : editBody([{ key: k, now: v }])).then(function (res) {
+            if (now === editSig(k, v)) return there(0, theirs);
+            if (x.was.indexOf(now) < 0 && !(k === "title" && j.title_ai)) {      // 다른 곳에서 바뀌었다. AI가 지은 제목은 사용자가 적은 것에 자리를 내준다
+              other = true;
+              if ((who || k === "people") && x.base != null) known = x.base;      // 더하고 뺀 사람만 서버가 옮긴다
+              else if (!mixed || !/^(date|folder|star|doc_lang)$/.test(k)) {      // 열린 창에서 고른 것은 나중에 고른 것이 맞다 (editKnown)
+                var mix = mixed && CUT_KEYS.indexOf(k) >= 0 && typeof x.base === "string" ? textMerge(x.base, v, theirs) : null;
+                if (mix == null) return clash();
+                mixed(k, mix, theirs); v = mix;
+              }
+            }
+            if (who) body = known.ids ? Object.assign({ known: known }, v) : v;
+            else if (mark == null) { body = editBody([{ key: k, now: v }]); if (CUT_KEYS.indexOf(k) >= 0) (body.known = {})[k] = [textSig(theirs)]; else if (typeof known === "string") body.known = { people: known }; }      // 묻고 답하는 사이에 또 바뀌었으면 넣지 않게
+            return postJSON(mark != null ? markUrl(id, mark, v) : (who ? "/api/record/people?id=" : "/api/record/save?id=") + enc(id), body || undefined).then(function (res) {
+              if (mark != null && (res.status === 400 || res.status === 404)) { done(k, v, true, theirs); toastNext("창이 닫힐 때 누른 책갈피를 넣지 못했어요. 그 줄이 없어졌을 수 있어요."); return n; }
               if (res.status === 400 || res.status === 404) return clash();
-              if (!res.ok || (res.j.skipped || []).indexOf(k) >= 0) throw new Error(String(res.status));
-              return there(1);
+              if (!res.ok || (res.j.skipped || []).concat(res.j.changed || []).indexOf(k) >= 0) throw new Error(String(res.status));
+              var view_ = who ? res.j : res.j.people;
+              if (view_) tookPeople(id, view_);
+              return there(1, who ? { ids: res.j.people_ids, extra: res.j.people_extra } : view_ ? view_.people : v);
             });
           });
         }, Promise.resolve(0));
@@ -5811,45 +5892,80 @@
     });
   }
   // 저장이 실패한 것을 조금 뒤에 다시. 하나씩 차례로 가는 줄(saving) 안에서 한다
-  function editsAgain() {
-    clearTimeout(editsTimer);
-    return saving = saving.then(function () {
-      var ask = [], late = false, again = function (id) { return function (k) { var x = editOf(id, k); return !!x && x.bad === "again"; }; };
-      return Object.keys(edits).filter(function (id) { return Object.keys(edits[id].keys).some(again(id)); }).reduce(function (p, id) {
-        return p.then(function () {
-          if (!edits[id]) return null;
-          return editsSettle(id, edits[id], again(id), function (k, v, ok) { editGot(id, k, v); if (!ok && editOf(id, k)) editOf(id, k).no = { v: v }; else if (editOf(id, k) && editOf(id, k).now === v) delete edits[id].keys[k]; }, ask).then(function (n) {
-            if (n < 0 && edits[id]) Object.keys(edits[id].keys).filter(again(id)).forEach(function (k) { edits[id].keys[k].bad = "no"; });
-            ask.filter(function (a) { return a.id === id; }).forEach(function (a) { a.drop = editAsked(id, a.key, a.now); });
-            if (n > 0) loadRecords();
-            if (rec && rec.id === id && !Object.keys(dirty).length) saveSaid(id, true);
-          }).catch(function () { late = true; });
-        });
-      }, Promise.resolve()).then(function () {
-        editsTidy(); editsAsk(ask);
-        if (late) { clearTimeout(editsTimer); editsTimer = setTimeout(editsAgain, 15000); }
+  function editsAgain() { clearTimeout(editsTimer); return saving = saving.then(function () { return editsRun(); }).catch(function () { /* 다음에 고칠 때 */ }); }
+  function editsRun(one) {      // one: 이 기록의 것만 (다른 창이 바꿨다는 답을 받고 바로 다시 할 때)
+    var ask = [], late = false, met = false, again = function (id) { return function (k) { var x = editOf(id, k); return !!x && x.bad === "again"; }; };
+    return Object.keys(edits).filter(function (id) { return (!one || id === one) && Object.keys(edits[id].keys).some(again(id)); }).reduce(function (p, id) {
+      return p.then(function () {
+        if (!edits[id]) return null;
+        return editsSettle(id, edits[id], again(id), function (k, v, ok, now) { editGot(id, k, v, now); if (!ok && editOf(id, k)) editOf(id, k).no = { v: v }; else if (editOf(id, k) && editOf(id, k).now === v) delete edits[id].keys[k]; }, ask, function (k, mix, theirs) {
+          var x = editOf(id, k);
+          x.now = mix; x.base = theirs; x.was.push(editSig(k, theirs)); met = true;
+          if (rec && rec.id === id) editShow(k, mix);
+        }).then(function (n) {
+          if (n < 0 && edits[id]) Object.keys(edits[id].keys).filter(again(id)).forEach(function (k) { edits[id].keys[k].bad = "no"; });
+          ask.filter(function (a) { return a.id === id; }).forEach(function (a) {
+            if (editOf(id, a.key)) a.now = editOf(id, a.key).now;      // 묻고 답하는 사이에 더 적은 것까지
+            a.drop = editAsked(id, a.key, a.now);
+            if (a.live = a.other) { met = true; if (rec && rec.id === id) { srv[a.key] = a.theirs; editShow(a.key, a.theirs); } }      // 다른 창의 글을 보인다. 고친 것은 아래에서 파일로 받게 한다
+          });
+          if (n > 0) loadRecords();
+          if (rec && rec.id === id && !Object.keys(dirty).length) saveSaid(id, true);
+          // 나머지 칸도 새로 읽는다. 적는 중이면 커서를 옮기지 않게 둔다
+          if (met && n >= 0) { if (rec && rec.id === id && view === "rec" && !recBusy()) setTimeout(function () { if (rec && rec.id === id && !recBusy() && !/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) refreshRecord(); }, 0); if (!ask.length) toast("다른 창에서 고친 것과 합쳐서 저장했어요."); }
+        }).catch(function () { late = true; });
       });
-    }).catch(function () { /* 다음에 고칠 때 */ });
+    }, Promise.resolve()).then(function () {
+      editsTidy(); editsAsk(ask);
+      if (late) { clearTimeout(editsTimer); editsTimer = setTimeout(editsAgain, 15000); if (one && rec && rec.id === one) saveSaid(one, false); }
+    });
   }
-  // 저절로 넣지 못해 묻는 것으로 적는다. 치우는 함수를 준다 (그사이 또 고쳤으면 그것은 두고)
+  // 새 글을 보던 화면에 바로 보인다. 적는 중인 칸이면 커서는 그 자리의 글을 따라간다
+  function putText(box, v) {
+    var was = box.value, a = box.selectionStart || 0, b = box.selectionEnd || 0, i = 0, j = 0;
+    if (was === v) return;
+    while (i < was.length && i < v.length && was[i] === v[i]) i++;
+    while (j < was.length - i && j < v.length - i && was[was.length - 1 - j] === v[v.length - 1 - j]) j++;
+    var to = function (p) { return p <= i ? p : p >= was.length - j ? p + v.length - was.length : Math.min(p, v.length - j); };
+    box.value = v;
+    if (document.activeElement === box) box.setSelectionRange(to(a), to(b));
+  }
+  function editShow(key, v) {
+    if (KINDS.indexOf(key) < 0) delete dirty[key]; else if (dirty.docs) { delete dirty.docs[key]; if (!Object.keys(dirty.docs).length) delete dirty.docs; }
+    if (key === "script") { rec.script = v; putText($("text"), v); if (!scriptEditing) scriptAnew(); }
+    else if (key === "memo") { rec.memo = v; putText($("memo"), v); memoNote(false); renderDots(); }
+    else if (KINDS.indexOf(key) >= 0) { rec.docs[key] = Object.assign({}, rec.docs[key], { text: v }); if (docTab === key && docEditing) putText($("doc"), v); docSig = ""; renderDots(); renderAi(); }
+    else if (key === "title") { rec.title = v; $("rec-title").value = v; document.title = (v || "기록") + " · 소리글"; }
+  }
+  function scriptAnew() {      // 줄 하나를 고치는 중이면 그것을 마친 뒤에 다시 그린다
+    clearTimeout(lineTimer);
+    if (!rec || scriptEditing) return;
+    if (lineNow) lineTimer = setTimeout(scriptAnew, 400); else { renderRows(); renderTransBar("script"); }
+  }
+  // 저절로 넣지 못해 묻는 것으로 따로 적어 둔다. 파일로 받으면 치우는 함수를 준다
   function editAsked(id, key, now) {
-    var x = editOf(id, key);
-    if (x && x.now === now) x.bad = "ask";
-    return function () { if (x && editOf(id, key) === x && x.bad === "ask") { delete edits[id].keys[key]; editsTidy(); } };
+    var x = editOf(id, key), keys = {}, a = { name: editsMe + "~" + (++leftNo), kept: false, box: { at: Date.now(), recs: {} } };
+    keys[key] = { now: now, was: x ? x.was : [] }; a.box.recs[id] = { title: edits[id] ? edits[id].title : "", keys: keys };
+    editsLeft.push(a); leftKeep(a);
+    if (x && x.now === now) delete edits[id].keys[key];
+    editsTidy();
+    return function () { editsLeft = editsLeft.filter(function (y) { return y !== a; }); try { localStorage.removeItem(a.name); } catch (e) { /* 다음에 다시 묻는다 */ } editsHold(); };
   }
+  function leftKeep(a) { try { if (!a.kept) localStorage.setItem(a.name, JSON.stringify(a.box)); a.kept = true; } catch (e) { /* 닫을 때 묻는다 (editsSafe) */ } return a.kept; }
   function editOk(key, x) {
     var v = x && x.now;
+    if (/^mark:\d+(\.\d+)?$/.test(key)) return !!x && Array.isArray(x.was) && typeof v === "boolean";
     return EDIT_KEYS.indexOf(key) >= 0 && !!x && Array.isArray(x.was) && (key === "star" ? typeof v === "boolean" : key === "attendees" ? !!v && Array.isArray(v.ids) && typeof v.extra === "string" : typeof v === "string");
   }
   // 닫힌 창이 적어 둔 것을 넣는다. 아직 열려 있는 창(잠금을 쥐고 있다)의 것은 두고, 다 넣은 것부터 치운다. 기록이 없으면(휴지통에 있다가 되살릴 수 있다) 30일 동안 둔다
   var editsIn = Promise.resolve(), editsTold = {};      // editsTold: 이 창에서 이미 물어본 것
   function editsTake() {
     var keys = [];
-    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(EDITS) === 0 && k !== editsMe) keys.push(k); } } catch (e) { return editsIn; }
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(EDITS) === 0 && k.split("~")[0] !== editsMe) keys.push(k); } } catch (e) { return editsIn; }
     if (!keys.length) return editsIn;
     return editsIn = editsIn.then(takesHeld).then(function (names) {
       var ask = [], last = "", late = false, here = false;
-      return keys.filter(function (k) { return !names || names.indexOf(k) < 0; }).reduce(function (p, k) {
+      return keys.filter(function (k) { return !names || names.indexOf(k.split("~")[0]) < 0; }).reduce(function (p, k) {
         var box = null, put = function () {
           Object.keys(box.recs).forEach(function (id) { if (!Object.keys(box.recs[id].keys).length) delete box.recs[id]; });
           try { if (Object.keys(box.recs).length) localStorage.setItem(k, JSON.stringify(box)); else localStorage.removeItem(k); } catch (e) { /* 다음에 */ }
@@ -5864,7 +5980,7 @@
             var e = box.recs[id];
             if (localStorage.getItem(k) == null) return null;      // 그사이 그 창이 저장했거나, 다른 창이 넣었다
             return editsSettle(id, e, function (x) { return !editsTold[k + id + x]; }, function (x, v, ok) { if (ok) { delete e.keys[x]; put(); } }, ask).then(function (n) {
-              if (n < 0 && !(Date.now() - box.at < EDITS_GONE)) { e.keys = {}; put(); }
+              if (n < 0 && !(Date.now() - box.at < EDITS_GONE)) return api("GET", "/api/record?trash=1&id=" + enc(id)).then(function (r) { if (r.status === 404) { e.keys = {}; put(); } });      // 휴지통에 있으면 되살릴 수 있으므로 날짜와 상관없이 둔다 (PC의 날짜가 잘못됐을 수도 있다)
               if (n > 0) { last = id; here = here || !!rec && rec.id === id; }
               ask.filter(function (a) { return a.id === id && !a.drop; }).forEach(function (a) { editsTold[k + id + a.key] = true; a.drop = function () { delete e.keys[a.key]; put(); }; });
             }).catch(function () { late = true; });
@@ -5878,18 +5994,82 @@
       });
     }).catch(function () { /* 다음에 */ });
   }
-  window.addEventListener("storage", function (e) { if (e.newValue && String(e.key).indexOf(EDITS) === 0) setTimeout(editsTake, 3000); });      // 다른 창이 적었다: 그 창이 닫히는 중이면 여기서 넣는다
+  // ---- 폴더, 단어장, 사람, 요약 틀, 설정을 바꾼 것도 저장됐다는 것을 볼 때까지 적어 둔다: 웹판에서는 바꾸자마자 탭이 사라지면 저장소에 적던 것이 없던 일이 된다.
+  // 목록을 통째로가 아니라 바꾼 것 하나씩 보내므로(더하기, 빼기, 이 칸만) 다음에 연 창이 그대로 다시 보내도 된다. again: 이미 그렇게 되어 있으면 그대로 두라는 뜻 (서버)
+  //   posts: 저장됐다는 것을 아직 보지 못한 것 [{ url, body, file: 저장소가 거절해서 나중에 저장될 파일 }]. 주소나 키 같은 비밀은 여기로 보내지 않는다
+  var POSTS = "sorigul.posts.", POSTS_OK = /^\/api\/(folders|folders\/rename|vocab|settings|people\/(save|delete)|forms\/(save|delete|restore))$/;
+  function postsKeep() {
+    var me = POSTS + editsMe.slice(EDITS.length);
+    try { if (posts.length) localStorage.setItem(me, JSON.stringify({ at: Date.now(), list: posts.map(function (x) { return { url: x.url, body: x.body }; }) })); else localStorage.removeItem(me); } catch (e) { /* 적을 수 없는 브라우저: 보통대로 보낸다 */ }
+    editsHold();
+  }
+  function postOver(x) { posts = posts.filter(function (y) { return y !== x; }); postsKeep(); }
+  function keepPost(url, body, file) {      // postJSON 과 같은 답. file: 이것이 들어 있는 파일 (stored)
+    var x = { url: url, body: body };
+    posts.push(x); postsKeep();
+    return postJSON(url, body).then(function (res) {
+      if (res.ok) stored(file, function (ok) { if (ok) postOver(x); else x.file = file; }); else postOver(x);      // 되지 않은 것은 부른 쪽이 알린다
+      return res;
+    }, function (e) { postOver(x); throw e; });
+  }
+  window.addEventListener("sorigul-storage", function (e) { posts.filter(function (x) { return x.file && (e.detail || []).indexOf(x.file) < 0; }).forEach(postOver); });
+  // 닫힌 창이 적어 둔 것을 다시 보낸다. 그사이 다른 창에서 바뀌어 넣지 못한 것은 고친 글처럼 파일로 받게 한다
+  var postsTold = {};      // 이 창에서 이미 물어본 것
+  function postsTake() {
+    var keys = [], WHAT = { folders: "폴더", vocab: "단어장", settings: "설정", people: "사람 목록", forms: "요약 틀" };
+    try { for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k.indexOf(POSTS) === 0 && k.slice(POSTS.length) !== editsMe.slice(EDITS.length)) keys.push(k); } } catch (e) { return; }
+    if (!keys.length) return;
+    takesHeld().then(function (names) {
+      var ask = [], late = false, any = false;
+      return keys.filter(function (k) { return !names || names.indexOf(EDITS + k.slice(POSTS.length)) < 0; }).reduce(function (p, k) {
+        var list = [], at = 0, over = function (x) {      // at 은 그대로 둔다: 같은 것을 다시 적으면 다른 창에 알림(storage)이 가지 않는다
+          list = list.filter(function (y) { return y !== x; });
+          try { if (list.length) localStorage.setItem(k, JSON.stringify({ at: at, list: list })); else localStorage.removeItem(k); } catch (e) { /* 다음에 */ }
+        };
+        return p.then(function () {
+          try { var box = JSON.parse(localStorage.getItem(k)); at = box.at; list = box.list.filter(function (x) { return POSTS_OK.test(x.url) && x.body && typeof x.body === "object"; }); } catch (e) { /* 모양이 이상한 것은 버린다 */ }
+          over();
+          return list.reduce(function (p, x) {
+            var sig = k + x.url + JSON.stringify(x.body);
+            if (postsTold[sig]) return p;
+            return p.then(function () { return postJSON(x.url, Object.assign({}, x.body, { again: true })); }).then(function (res) {
+              if (res.status >= 500) { late = true; return; }
+              any = true;
+              if (res.ok || res.j.same_id || /\/delete$/.test(x.url)) { over(x); return; }      // 뒤의 둘: 그때 이미 저장됐거나 지워졌다
+              var says = [], dig = function (v) { if (typeof v === "string") says.push(v); else if (Array.isArray(v)) v.forEach(dig); else if (v && typeof v === "object") Object.keys(v).forEach(function (n) { if (n !== "known" && n !== "id") dig(v[n]); }); };
+              dig(x.body); postsTold[sig] = true;
+              ask.push({ title: WHAT[x.url.split("/")[2]], key: "", now: says.filter(Boolean).join("\n") + (res.j.error ? "\n(" + res.j.error + ")" : ""), drop: function () { over(x); } });
+            }).catch(function () { late = true; });
+          }, Promise.resolve());
+        });
+      }, Promise.resolve()).then(function () {
+        if (any) { loadSettings(); loadRecords(); loadVocab(); loadPeople(false); loadForms(); }
+        editsAsk(ask);
+        if (late) setTimeout(postsTake, 30000);
+      });
+    }).catch(function () { /* 다음에 */ });
+  }
+  window.addEventListener("storage", function (e) {      // 다른 창이 적었다: 그 창이 닫히는 중이면 여기서 넣는다
+    if (e.newValue && String(e.key).indexOf(EDITS) === 0) setTimeout(editsTake, 3000);
+    if (e.newValue && String(e.key).indexOf(POSTS) === 0) setTimeout(postsTake, 3000);
+  });
   // 저절로 넣지 못한 것: 말없이 버리지도, 바뀐 글을 덮지도 않고 파일로 받게 한다. 받기 전에는 치우지 않고 다음에 열 때 다시 묻는다
   function editsAsk(list) {
     if (!list.length) return;
     if (sureNow) { setTimeout(editsAsk, 2000, list); return; }
     var NAMES = { title: "제목", date: "날짜", folder: "폴더", star: "중요 표시", people: "참석자", attendees: "참석자", doc_lang: "글의 언어", memo: "메모", script: "스크립트" };
-    var name = function (k) { return NAMES[k] || KIND_NAME[k]; }, where = list.map(function (x) { return "‘" + (x.title || "제목 없는 기록") + "’의 " + name(x.key); }).filter(function (t, i, a) { return a.indexOf(t) === i; });
-    var says = function (x) {
+    var name = function (k) { return NAMES[k] || KIND_NAME[k]; }, where = list.map(function (x) { return "‘" + (x.title || "제목 없는 기록") + "’" + (x.key ? "의 " + name(x.key) : ""); }).filter(function (t, i, a) { return a.indexOf(t) === i; });
+    var live = list.every(function (x) { return x.live; }), says = function (x) {      // live: 지금 두 창에서 같은 곳을 고쳤다
       return x.key === "star" ? (x.now ? "켬" : "끔") : x.key === "doc_lang" ? langName(x.now) || x.now : x.key !== "attendees" ? x.now : people.filter(function (p) { return x.now.ids.indexOf(p.id) >= 0; }).map(personLabel).concat(x.now.extra || []).join(", ");
     };
-    sure({ title: "저장하지 못한 수정이 있어요", text: where.slice(0, 3).join(", ") + (where.length > 3 ? " 등 " + where.length + "곳" : "") + "에 고친 것을 저장하지 못했어요. 그 뒤에 글이 바뀌었거나 그대로는 저장할 수 없는 내용이라 저절로 넣지 않았어요. 파일로 받아 두고 필요한 곳만 옮겨 주세요.", yes: "파일로 받기", no: "나중에" }, function () {
-      download(list.map(function (x) { return "■ " + (x.title || "제목 없는 기록") + " · " + name(x.key) + "\n\n" + says(x) + "\n"; }).join("\n\n"), "저장하지 못한 수정.txt");
+    var some = function (x) {      // 긴 글이면 이 창에서 고친 줄을 앞에 따로 적는다
+      var cut = typeof x.base === "string" && CUT_KEYS.indexOf(x.key) >= 0 ? textCut(x.base, x.now) : null;
+      return cut && cut.of > 5 && cut.new.length < cut.of / 2 ? "[고친 곳]\n" + cut.new.join("\n") + "\n\n[글 전체]\n" : "";
+    };
+    where = where.slice(0, 3).join(", ") + (where.length > 3 ? " 등 " + where.length + "곳" : "");
+    sure({ title: live ? "다른 창에서 먼저 고쳤어요" : "저장하지 못한 수정이 있어요", text: live ? where + "에 다른 창에서 먼저 고친 글이 있어서 그대로 두었어요. 이 창에서 고친 것은 저장하지 않았으니, 파일로 받아 두고 필요한 곳만 옮겨 주세요."
+      : where + "에 고친 것을 저장하지 못했어요. 그 뒤에 글이 바뀌었거나 그대로는 저장할 수 없는 내용이라 저절로 넣지 않았어요. 파일로 받아 두고 필요한 곳만 옮겨 주세요.", yes: "파일로 받기", no: "나중에" }, function () {
+      download(list.map(function (x) { return "■ " + (x.title || "제목 없는 기록") + (x.key ? " · " + name(x.key) : "") + "\n\n" + some(x) + says(x) + "\n"; }).join("\n\n"), "저장하지 못한 수정.txt");
       list.forEach(function (x) { if (x.drop) x.drop(); });
     }, function () { toast("고친 것은 남아 있어요. 다음에 열 때 다시 물어볼게요."); });
   }
@@ -5904,8 +6084,9 @@
   function editsOnto(j) {
     var e = edits[j.id];
     Object.keys(e ? e.keys : {}).forEach(function (k) {
-      var x = e.keys[k];
-      if (x.bad === "ask" || "got" in x && x.got === x.now) return;
+      var x = e.keys[k], t = markOf(k);
+      if ("got" in x && x.got === x.now) return;
+      if (t != null) { j.marks = (j.marks || []).filter(function (m) { return Math.abs(m - t) > MARK_TOL; }).concat(x.now ? [t] : []).sort(function (a, b) { return a - b; }); return; }
       if (KINDS.indexOf(k) >= 0) j.docs[k] = Object.assign({}, j.docs[k], { text: x.now });
       else if (k === "attendees") { j.people_ids = x.now.ids; j.people_extra = x.now.extra; j.attendees = people.filter(function (p) { return x.now.ids.indexOf(p.id) >= 0; }); }
       else j[k] = x.now;
@@ -5955,7 +6136,7 @@
     var p = rec.prev, moves = [{ text: "폴더 없음", icon: "list", current: !rec.folder, run: function () { moveRec(""); } }];
     folders.forEach(function (f) { moves.push({ text: f, icon: "folder", current: rec.folder === f, run: function () { moveRec(f); } }); });
     moves.push({ sep: true }, { text: "새 폴더 만들어 옮기기", icon: "plus", run: function () {
-      askName("새 폴더", "", function (name) { return saveFolders(folders.concat([name])).then(function (err) { if (!err) moveRec(name); return err; }); });
+      askName("새 폴더", "", function (name) { return folderPost({ add: name }).then(function (err) { if (!err) moveRec(name); return err; }); });
     } });
     return [
       isPhone() && { text: "슬라이드 만들기", icon: "slides", id: "rec-more-slides", run: function () { openMade("slides"); } },
@@ -6370,9 +6551,12 @@
   function renameSpk(who, name, remember) {
     var id = rec.id;
     function send(merge) {
-      return postJSON("/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name) + (merge ? "&merge=1" : "") + (remember ? "&remember=1" : ""));
+      return postJSON("/api/record/speaker-name?id=" + enc(id) + "&n=" + who.n + "&name=" + enc(name) + "&was=" + enc(who.name) + (merge ? "&merge=1" : "") + (remember ? "&remember=1" : ""));
     }
     function done(res, merged) {
+      if (res.status === 409 && res.j.now) {      // 다른 창이 그사이 다른 이름을 적었다: 그 이름을 보이고, 한 번 더 누르면 바꾼다
+        takeSpeakers(id, res.j.now); who.name = ((res.j.now.speaker_names || []).filter(function (x) { return x.n === who.n; })[0] || who).name;
+      }
       if (!res.ok) return res.j.error || "이름을 바꾸지 못했어요.";
       var j = res.j;
       takeSpeakers(id, j);
@@ -6470,7 +6654,8 @@
   function lineEnd(save, stay, later) {
     var x = lineNow;
     if (!x) return true;
-    var r = x.r, text = x.ta.value.replace(/\s*[\r\n]+\s*/g, " ").trim(), lines = (rec && rec.script || "").split("\n"), old = lines[r.line];
+    var r = x.r, text = x.ta.value.replace(/\s*[\r\n]+\s*/g, " ").trim(), lines = (rec && rec.script || "").split("\n"), at = lines.indexOf(r.raw), old = lines[r.line];
+    if (rec && rec.id === x.id && old !== r.raw && at >= 0 && at === lines.lastIndexOf(r.raw)) { r.line = at; old = r.raw; }      // 다른 창에서 고친 것과 합치면서 줄이 밀렸다
     var changed = save && text !== r.text.trim();
     if (changed && !text) {
       toast("빈 줄로는 저장할 수 없어요. 줄을 지우려면 위쪽의 ‘고치기’를 눌러 주세요.");
@@ -6480,7 +6665,7 @@
     lineNow = null;
     x.box.remove(); r.textEl.classList.remove("hidden"); r.lineEl.classList.remove("hidden");
     if (!changed) return true;
-    if (!rec || rec.id !== x.id || old == null || old.replace(/\r$/, "") !== r.raw) { toast("그사이 글이 바뀌어서 고친 것을 넣지 못했어요."); return true; }
+    if (!rec || rec.id !== x.id || old == null || old.replace(/\r$/, "") !== r.raw) { toast("그사이 글이 바뀌어서 고친 것을 넣지 못했어요.", "파일로 받기", function () { download(text, "저장하지 못한 수정.txt"); }); return true; }
     // 표시로 읽힐 말로 시작하면 시각·쪽·말한 사람이 바뀐 것이 되므로 한 칸 띄운다
     if (!/\]\s?$/.test(r.pre) && !r.who) text = text.replace(/^\[(?=\d|p\.)/, "[ ");
     if (!r.who) (rec.speaker_names || []).forEach(function (n) { if (text.indexOf(n.name + ": ") === 0) text = n.name + " : " + text.slice(n.name.length + 2); });
@@ -6713,8 +6898,11 @@
     var put = function (t) { rec.script = t; $("text").value = t; markDirty("script", t); return flushSave(); };
     if (was && was.id === id && was.text !== mine) {
       put(was.text).then(function () { return marks.length ? getJSON("/api/record?id=" + enc(id)) : null; }).then(function (j) {      // 고치는 사이에 줄이 지워져 서버가 버린 책갈피를 다시 꽂는다
-        marks.filter(function (t) { return j && (j.marks || []).indexOf(t) < 0; }).reduce(function (p, t) { return p.then(function () { return postJSON("/api/record/mark?id=" + enc(id) + "&t=" + t + "&on=1"); }); }, Promise.resolve());
-      }).catch(function () {});
+        return marks.filter(function (t) { return j && (j.marks || []).indexOf(t) < 0; }).reduce(function (p, t) { return p.then(function (bad) { return postJSON(markUrl(id, t, true)).then(function (res) { return bad + (res.ok ? 0 : 1); }, function () { return bad + 1; }); }); }, Promise.resolve(0));
+      }).then(function (bad) { if (bad) throw 0; }).catch(function () {      // 되살리지 못한 책갈피가 있는 것처럼 보이지 않게 다시 읽는다
+        toastNext("책갈피를 모두 되살리지 못했어요. 빠진 책갈피가 있는지 확인해 주세요.");
+        getJSON("/api/record?id=" + enc(id)).then(function (j) { if (rec && rec.id === id && !scriptEditing) { rec.marks = j.marks || []; paintMarks(); } }).catch(function () { /* 알림은 띄웠다 */ });
+      });
       scriptEdited = was.edited;
       toast("고친 것을 취소했어요.", "되살리기", function () { if (rec && rec.id === id && !scriptEditing && rec.script === was.text) { scriptEdited = true; put(mine); renderRows(); renderTrans(); } });
     }
@@ -6813,6 +7001,7 @@
     var none = marksOnly && rows.length > 0 && !rows.some(function (r) { return !r.el.classList.contains("hidden"); });
     $("marks-empty").classList.toggle("hidden", !none || scriptEditing);
   }
+  function markUrl(id, t, on) { return "/api/record/mark?id=" + enc(id) + "&t=" + t + "&on=" + (on ? "1" : "0"); }
   var markJobs = Promise.resolve(), markLast = 0;      // 잇달아 누른 책갈피는 누른 차례대로 하나씩 보내고, 마지막 답만 화면에 옮긴다
   function toggleMark(r) {
     if (!rec || scriptEditing || r.t == null) return;
@@ -6821,17 +7010,21 @@
     rec.marks = on ? before.concat([r.t]).sort(function (a, b) { return a - b; }) : before.filter(function (m) { return Math.abs(m - r.t) > MARK_TOL; });
     paintMarks();
     if (marksOnly) applySearch();
+    var key = "mark:" + r.t;      // 답이 오기 전에 창이 닫혀도 잃지 않게 적어 둔다 (edits)
+    editPut(id, rec.title, key, on, true, !on);
     var undo = function (msg) {
+      if (edits[id]) { delete edits[id].keys[key]; editsTidy(); }
       if (!rec || rec.id !== id) return;
       rec.marks = (rec.marks || []).filter(function (m) { return !here(m); }).concat(before.filter(here)).sort(function (a, b) { return a - b; });
       paintMarks(); if (marksOnly) applySearch();
       toast(msg || "책갈피를 저장하지 못했어요.");
     };
     markJobs = markJobs.then(function () { return flushSave(); }).then(function () {
-      return api("POST", "/api/record/mark?id=" + enc(id) + "&t=" + r.t + "&on=" + (on ? "1" : "0"));
+      return api("POST", markUrl(id, r.t, on));
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (j) {
         if (!res.ok || !Array.isArray(j.marks)) return undo(j && j.error);
+        editGot(id, key, on, on); stored(id, function (ok) { editsStored(id, ok); });
         if (rec && rec.id === id && nth === markLast) { rec.marks = j.marks; paintMarks(); }
       });
     }).catch(function () { undo(); });
@@ -7933,8 +8126,9 @@
   //   scope: 다음 질문이 읽을 범위 { kind: record|ids|folder|person|all|none, … }
   //   pin: 범위를 직접 골랐는가. 고르지 않았으면 다음에 여는 기록을 따라간다
   //   chat: 지금 대화의 id ("" 는 아직 묻지 않은 새 대화). mine: 이 판에서 물었고 아직 끝났다고 듣지 못한 일의 id → { chat: 그 대화, no: 이 번호 뒤에 보낸 상태 확인(poll)의 답에는 그 일이 있다 }
+  //   full: 답을 둘 자리가 거의 찬 곳들. 기록 id(나머지는 "") → { n, max, cut: 오래되어 지워진 답의 수 }
   //   after: 마지막 답이 아니라 앞의 어느 답에 이어 묻기로 했으면 그 답 { id, q }
-  var askP = { open: false, mini: false, listOpen: false, chats: [], chat: "", items: [], scope: { kind: "all" }, pin: false, sending: false, after: null, sig: "", listSig: "", from: null, mine: {}, seq: 0 };
+  var askP = { open: false, mini: false, listOpen: false, chats: [], chat: "", items: [], scope: { kind: "all" }, pin: false, sending: false, after: null, sig: "", listSig: "", from: null, mine: {}, seq: 0, full: {} };
   ["wait", "install", "off"].forEach(function (k) {      // AI 준비 안내는 기록 화면의 것을 그대로 베껴 쓴다 (js- 단추는 class 로 한꺼번에 다룬다)
     var c = $("ai-" + k).cloneNode(true); c.id = "askp-ai-" + k;
     Array.prototype.forEach.call(c.querySelectorAll("[id]"), function (e) { e.removeAttribute("id"); });
@@ -8045,14 +8239,15 @@
   function askpRefresh() {      // 대화 목록과 지금 대화를 새로 읽는다 (다른 자리에서 묻거나 지웠을 때도)
     if (!askP.open) return Promise.resolve();
     var no = askList.ask();
-    return getJSON("/api/ask/chats").then(function (j) { if (askList.fresh(no)) askP.chats = j.chats || []; return loadAskpChat(); }).then(renderAskp).catch(function () {});
+    return getJSON("/api/ask/chats").then(function (j) { if (askList.fresh(no)) { askP.chats = j.chats || []; askP.full = j.full || {}; } return loadAskpChat(); }).then(renderAskp).catch(function () {});
   }
   function askpTook(res) { askList.changed(); askP.chats = res.j.chats || []; renderAskp(); }
 
   // 범위 고르기
   function askpSetScope(scope, pin) {
     askP.scope = scope; askP.pin = pin; renderAskp(); $("askp-q").focus();
-    if (askP.items.length) postJSON("/api/ask/chats/save", { id: askP.chat, scope: scope, pin: pin }).then(function (res) { if (res.ok) askpTook(res); }).catch(function () {});
+    var fail = function (m) { toast(m || "물어볼 범위를 이 대화에 저장하지 못했어요. 지금 묻는 데에는 그대로 쓸 수 있어요."); };
+    if (askP.items.length) postJSON("/api/ask/chats/save", { id: askP.chat, scope: scope, pin: pin }).then(function (res) { if (res.ok) askpTook(res); else fail(res.j.error); }).catch(function () { fail(); });
   }
   function askpScopeMenu() {
     var c = askP.scope, here = view === "rec" && rec, items = [{ label: "어디에 물을까요?" }];
@@ -8266,6 +8461,11 @@
       say("askp-run-tip", job.proc && job.model !== "cloud" ? aiRunNote() : "");      // 구글로 나간다는 말은 아래(askp-note)에 늘 보인다
       if ($("askp-status").textContent !== s) $("askp-status").textContent = s;
     }
+    var top = askP.full[askP.scope.kind === "record" ? askP.scope.rid : ""], said = !top ? "" :
+      (askP.scope.kind === "record" ? "이 기록에 물은" : "여러 기록에 묻거나 기록 없이 물은") + " 답은 새것부터 " + top.max + "개까지 남아요. " +
+      (top.n < top.max ? "지금 " + top.n + "개예요. 다 차면 오래된 답부터 지워지니" : "다 차서 새로 물으면 가장 오래된 답부터 지워져요" + (top.cut ? "(지금까지 " + top.cut + "개 지워졌어요)" : "") + ".") + " 남겨 둘 답은 복사해 두세요.";
+    if ($("askp-full").textContent !== said) $("askp-full").textContent = said;
+    $("askp-full").classList.toggle("hidden", !said);
     var gone = !askpHas(askP.scope), label = scopeName(askP.scope) + (gone ? " (지금은 없어요)" : "");
     if ($("askp-scope-text").textContent !== label) $("askp-scope-text").textContent = label;
     $("askp-scope").setAttribute("aria-label", "물어볼 기록: " + label + ". 눌러서 바꾸기");
@@ -8778,7 +8978,7 @@
   }
   function slideKeep() { var v = slideTyped(); if (v) slideSave(slideEditing, v.title, v.bullets, v.notes); }
   function slideSave(i, title, bulletsText, notes, err, btn) {      // err, btn: 고치는 칸의 알림과 단추. 없으면 떠나면서 저장하는 것이라 알림으로 말한다
-    var say = function (msg) { if (err) { err.textContent = msg; err.classList.remove("hidden"); } else toast("고치던 슬라이드를 저장하지 못했어요. " + msg, "", null, true); };
+    var say = function (msg) { if (err) { err.textContent = msg; err.classList.remove("hidden"); } else toast("고치던 슬라이드를 저장하지 못했어요. " + msg, "파일로 받기", function () { download([title, bulletsText, notes].join("\n\n"), "저장하지 못한 슬라이드.txt"); }, true); };
     if (!rec || !rec.slides) return;
     var items = slideItems().map(function (it) { return { title: it.title, bullets: it.bullets.slice(), notes: it.notes || "" }; });
     var t = title.replace(/\s+/g, " ").trim();
@@ -8789,8 +8989,9 @@
     items[i] = { title: t, bullets: bs, notes: notes.trim() };
     if (btn) btn.disabled = true;
     var id = rec.id;
-    postJSON("/api/record/slides/save?id=" + enc(id), { items: items }).then(function (res) {
+    postJSON("/api/record/slides/save?id=" + enc(id), { items: items, known: slideItems() }).then(function (res) {      // 다른 창이 고친 다른 장은 서버가 남긴다
       if (btn) btn.disabled = false;
+      if (res.status === 409 && res.j.slides && rec && rec.id === id && res.j.slides.items.length > i) rec.slides.items = res.j.slides.items;      // 같은 장을 다른 창이 먼저 고쳤다. 고치던 칸은 그대로 두고, 한 번 더 누르면 적은 것으로 바꾼다
       if (!res.ok) { say(res.j.error || (err ? "저장하지 못했어요." : "")); return; }
       if (rec && rec.id === id) { rec.slides = res.j.slides || rec.slides; slideEditing = -1; slidesSig = ""; renderSlides(); }
       toast("슬라이드를 고쳤어요.");
@@ -9184,26 +9385,29 @@
     $("forms-empty").classList.toggle("hidden", !!forms.length || !formsLoaded);
     formsBuilt.forEach(function (x) { built.appendChild(formRow(x, false)); });
   }
+  function formNow() { return { name: $("form-name").value.trim(), heads: $("form-heads").value.split("\n").map(function (h) { return h.trim(); }).filter(Boolean), ask: $("form-ask").value }; }
+  function formTyped() { return !!formEdit && JSON.stringify(formNow()) !== formEdit.was; }      // 고치던 틀에 아직 저장하지 않은 것이 있는가
   function editForm(id, x) {
-    formEdit = { id: id }; formsError("");
+    formEdit = { id: id, known: { name: x.name, heads: x.heads, ask: x.ask || "" } }; formsError("");
     $("form-name").value = x.name || ""; $("form-heads").value = (x.heads || []).join("\n"); $("form-ask").value = x.ask || "";
-    countFormAsk(); renderForms();
+    formEdit.was = JSON.stringify(formNow()); countFormAsk(); renderForms();
     $("dlg-forms").querySelector(".dlg-body").scrollTop = 0; $("form-name").focus();
   }
   function countFormAsk() { $("form-ask-count").textContent = $("form-ask").value.length + " / 600자"; }
   function formBack(focus) { formEdit = null; formsError(""); renderForms(); (focus && $("dlg-forms").querySelector(focus) || $("btn-form-new")).focus(); }
   function saveForm() {
     if (!formEdit) return;
-    var heads = $("form-heads").value.split("\n").map(function (h) { return h.trim(); }).filter(Boolean), body = { name: $("form-name").value.trim(), heads: heads, ask: $("form-ask").value };
+    var body = formNow(), heads = body.heads;
     var fail = function (m, at) { formsError(m); if (at) $(at).focus(); };
     if (!body.name) return fail("틀의 이름을 적어 주세요.", "form-name");
     if (heads.length > 8) return fail("소제목은 8개까지 넣을 수 있어요.", "form-heads");
     if (heads.some(function (h) { return h.length > 40; })) return fail("소제목은 줄마다 40자까지 쓸 수 있어요.", "form-heads");
-    if (formEdit.id) body.id = formEdit.id;
+    if (formEdit.id) { body.id = formEdit.id; body.known = formEdit.known; }      // 다른 창이 고친 다른 칸은 서버가 남긴다
     var isNew = !formEdit.id;
     $("form-save").disabled = true;
-    return postJSON("/api/forms/save", body).then(function (res) {
+    return keepPost("/api/forms/save", body, "_settings.json").then(function (res) {
       $("form-save").disabled = false;
+      if (res.status === 409 && res.j.now && formEdit) formEdit.known = { name: res.j.now.name, heads: res.j.now.heads, ask: res.j.now.ask };      // 같은 칸을 다른 창이 먼저 고쳤다. 한 번 더 누르면 적은 것으로 바꾼다
       if (!res.ok) return fail(res.j.error || "저장하지 못했어요.");
       changedForms(res.j); formBack('[data-form="' + res.j.form.id + '"] .js-form-edit');
       toast(isNew ? "틀을 만들었어요. 요약 틀을 고를 때 맨 아래에 있어요." : "틀을 고쳤어요. 다음에 만드는 요약부터 써요.");
@@ -9213,11 +9417,11 @@
   function removeForm(x) {
     var picked = FORM_PICKERS.filter(function (id) { return $(id).value === x.id; });
     formsError("");
-    postJSON("/api/forms/delete", { id: x.id }).then(function (res) {
+    keepPost("/api/forms/delete", { id: x.id }, "_settings.json").then(function (res) {
       if (!res.ok) { formsError(res.j.error || "지우지 못했어요."); if (res.status === 404) loadForms(); return; }
       changedForms(res.j); $("btn-form-new").focus();
       toast("‘" + x.name + "’ 틀을 지웠어요. 이미 만든 요약은 그대로예요.", "되돌리기", function () {
-        postJSON("/api/forms/restore", res.j.removed).then(function (back) {
+        keepPost("/api/forms/restore", res.j.removed, "_settings.json").then(function (back) {
           if (!back.ok) { toast(back.j.error || "되돌리지 못했어요."); return; }
           picked.forEach(function (id) { $(id).formWant = x.id; });
           changedForms(back.j); toast("틀을 되돌렸어요.");
@@ -9230,8 +9434,8 @@
   $("form-ask").addEventListener("input", countFormAsk);
   $("form-back").addEventListener("click", function () { formBack(); });
   $("form-save").addEventListener("click", saveForm);
-  dlgOnClose["dlg-forms"] = function () { formEdit = null; };
-  ["forms-close", "forms-done"].forEach(function (id) { $(id).addEventListener("click", function () { closeDialog("dlg-forms"); }); });
+  dlgOnClose["dlg-forms"] = function () { formEdit = null; }; dlgTyped["dlg-forms"] = formTyped;
+  ["forms-close", "forms-done"].forEach(function (id) { $(id).addEventListener("click", function () { leaveDialog("dlg-forms"); }); });
   $("btn-make").addEventListener("click", function () { startAi([docTab]); });
   $("btn-make-all").addEventListener("click", function () { startAi(KINDS); });
   $("btn-ai-cancel").addEventListener("click", function () {
@@ -9310,7 +9514,7 @@
   // ---------------------------------------------------------------- 사람 목록과 참석자 고르기
   // people: 이 기기의 사람 목록. 고르는 칸(peoplePicker)은 기록 화면, 새 받아쓰기, 녹음 화면이 함께 쓴다.
   // 칸의 사람은 {id, name, org}. id 가 없는 것은 아직 목록에 없는 이름이고, 시작하거나 저장할 때 목록에 넣는다.
-  var people = [], personEdit = null, pickers = [];
+  var people = [], personEdit = null, personWas = {}, pickers = [];      // personWas: 고치기 시작할 때의 칸들
   function personLabel(p) { return p.name + (p.org ? "(" + p.org + ")" : ""); }
   function sameName(a, b) { return a.trim().toLowerCase() === b.trim().toLowerCase(); }
   function findPerson(name) { return people.filter(function (p) { return sameName(p.name, name); })[0] || null; }
@@ -9325,7 +9529,7 @@
   function createPeople(items) {
     var failed = [];
     return items.filter(function (x) { return !x.id; }).reduce(function (before, x) {
-      return before.then(function () { return postJSON("/api/people/save", { name: x.name }); }).then(function (res) {
+      return before.then(function () { return keepPost("/api/people/save", { name: x.name }, "_people.json"); }).then(function (res) {
         if (res.ok) { x.id = res.j.person.id; x.name = res.j.person.name; people.push(res.j.person); }
         else if (res.j.same_id) x.id = res.j.same_id;
         else failed.push(x);
@@ -9483,26 +9687,38 @@
     rec.people_ids = items.map(function (x) { return x.id; }).concat(rec.people_ids && !items.length ? rec.people_ids : []);      // 저장이 끝날 때까지는 이 길로 보낸다
     markDirty("attendees", { ids: items.map(function (x) { return x.id; }), extra: extra });
   }
-  function saveAttendees(id, body) {
+  function saveAttendees(id, body) {      // 이 창이 알던 참석자(known)도 보낸다: 서버는 더하고 뺀 사람만 옮기므로, 다른 창이 그사이 넣은 사람이 빠지지 않는다
+    var was = editOf(id, "attendees");
+    if (!editLive(id, "attendees", body)) return null;
     editSent(id, "attendees", body);
-    return postJSON("/api/record/people?id=" + enc(id), body).then(function (res) {
-      if (res.ok) editGot(id, "attendees", body); else editFailed(id, "attendees", body, res.status);
+    return postJSON("/api/record/people?id=" + enc(id), was && was.base ? Object.assign({ known: was.base }, body) : body).then(function (res) {
+      if (res.ok) editGot(id, "attendees", body, { ids: res.j.people_ids || [], extra: res.j.people_extra || "" }); else editFailed(id, "attendees", body, res.status);
       saveSaid(id, res.ok);
       if (!res.ok) { toast(res.j.error || "참석자를 저장하지 못했어요."); return; }
       if (!rec || rec.id !== id) return;
       rec.rewrites = res.j.rewrites || {};
-      if (!dirty.attendees) { rec.people = res.j.people; rec.people_ids = res.j.people_ids; rec.people_extra = res.j.people_extra; rec.attendees = res.j.attendees; seen(["people", "attendees"]); if (!attendAdding) recPicker.set(rec.attendees); if (!scriptEditing) renderKeywords(); }
+      tookPeople(id, res.j);
       renderAi();
     }).catch(function () { editFailed(id, "attendees", body, 0); saveSaid(id, false); });
+  }
+  function tookPeople(id, j) {      // 서버에 있게 된 참석자를 보인다: 다른 창이 그사이 넣은 사람까지. 그사이 이 창에서 또 고쳤으면 그것을 둔다
+    if (!rec || rec.id !== id || editWaits("attendees") || editWaits("people")) return;
+    var other = String(j.people_extra || "") !== $("rec-people").value.replace(/\s+/g, " ").trim();
+    rec.people = j.people; rec.people_ids = j.people_ids; rec.people_extra = j.people_extra; rec.attendees = j.attendees; seen(["people", "attendees"]);
+    if (!attendAdding) recPicker.set(rec.attendees);
+    if (other && document.activeElement !== $("rec-people")) $("rec-people").value = j.people_extra || "";
+    renderWho(); if (!scriptEditing) renderKeywords();
   }
   // 사람 목록 창
   function peopleError(m) { $("people-error").textContent = m; $("people-error").classList.toggle("hidden", !m); }
   function editPerson(p) {
-    personEdit = p ? p.id : null;
+    personEdit = p ? p.id : null; personWas = {}; ["name", "org", "email", "note"].forEach(function (k) { personWas[k] = p ? p[k] : ""; });
     ["name", "org", "email", "note"].forEach(function (k) { $("person-" + k).value = p ? p[k] : ""; });
     $("person-save").textContent = p ? "저장" : "추가"; $("person-cancel").classList.toggle("hidden", !p);
     peopleError("");
   }
+  function personTyped() { return Object.keys(personWas).some(function (k) { return $("person-" + k).value !== personWas[k]; }); }      // 적던 칸에 아직 저장하지 않은 것이 있는가
+  dlgTyped["dlg-people"] = personTyped;
   function renderPeopleList() {
     var box = $("people-rows"), q = $("people-find").value.trim().toLowerCase(); clear(box);
     $("people-find-row").classList.toggle("hidden", people.length < 9 && !q);
@@ -9514,10 +9730,10 @@
       who.appendChild(el("span", "optnote", [p.email, p.note, "기록 " + (p.records || 0) + "개"].filter(Boolean).join(" · ")));
       var ed = el("button", null, "고치기"), del = el("button", null, "지우기"); ed.type = del.type = "button";
       ed.setAttribute("aria-label", "‘" + p.name + "’ 고치기"); del.setAttribute("aria-label", "‘" + p.name + "’ 지우기");
-      ed.addEventListener("click", function () { editPerson(p); $("person-name").focus(); });
+      ed.addEventListener("click", function () { var go = function () { editPerson(p); $("person-name").focus(); }; if (personTyped()) sureLeave(go); else go(); });
       del.addEventListener("click", function () {
         sure({ title: "사람 목록에서 지울까요?", text: "‘" + p.name + "’을(를) 사람 목록에서 지워요. 이미 기록에 적힌 이름은 그대로 남아요.", yes: "지우기" }, function () {
-          postJSON("/api/people/delete", { id: p.id }).then(function (res) {
+          keepPost("/api/people/delete", { id: p.id }, "_people.json").then(function (res) {
             if (!res.ok) { peopleError(res.j.error || "지우지 못했어요."); return; }
             if (personEdit === p.id) editPerson(null);
             return loadPeople(true);
@@ -9531,20 +9747,21 @@
   function savePerson() {
     var body = { name: $("person-name").value, org: $("person-org").value, email: $("person-email").value, note: $("person-note").value };
     if (!body.name.trim()) { peopleError("이름을 적어 주세요."); $("person-name").focus(); return; }
-    if (personEdit) body.id = personEdit;
+    if (personEdit) { body.id = personEdit; body.known = personWas; }      // 다른 창이 고친 다른 칸은 서버가 남긴다
     $("person-save").disabled = true;
-    postJSON("/api/people/save", body).then(function (res) {
+    keepPost("/api/people/save", body, "_people.json").then(function (res) {
       $("person-save").disabled = false;
+      if (res.status === 409 && res.j.now && personEdit === res.j.now.id) Object.keys(personWas).forEach(function (k) { personWas[k] = res.j.now[k]; });      // 같은 칸을 다른 창이 먼저 고쳤다. 한 번 더 누르면 적은 것으로 바꾼다
       if (!res.ok) { peopleError(res.j.error || "저장하지 못했어요."); return; }
       editPerson(null); $("person-name").focus();
       if (rec && view === "rec") getJSON("/api/record?id=" + enc(rec.id)).then(function (j) { if (rec && rec.id === j.id) { rec.rewrites = j.rewrites || {}; renderAi(); } }).catch(function () {});      // 메일로 보낼 글의 받는 사람
       return loadPeople(true);
     }).catch(function () { $("person-save").disabled = false; peopleError("저장하지 못했어요."); });
   }
-  $("nav-people").addEventListener("click", function () { closeDialog("dlg-settings"); openPeople(); });
-  $("people-back").addEventListener("click", function () { closeDialog("dlg-people"); if (dlgStack.indexOf("dlg-settings") < 0) openSettings("tools"); });
-  $("people-close").addEventListener("click", function () { closeDialog("dlg-people"); });
-  $("people-done").addEventListener("click", function () { closeDialog("dlg-people"); });
+  $("nav-people").addEventListener("click", function () { leaveDialog("dlg-settings", openPeople); });
+  $("people-back").addEventListener("click", function () { leaveDialog("dlg-people", function () { if (dlgStack.indexOf("dlg-settings") < 0) openSettings("tools"); }); });
+  $("people-close").addEventListener("click", function () { leaveDialog("dlg-people"); });
+  $("people-done").addEventListener("click", function () { leaveDialog("dlg-people"); });
   $("people-find").addEventListener("input", renderPeopleList);
   $("person-save").addEventListener("click", savePerson);
   $("person-cancel").addEventListener("click", function () { editPerson(null); });
@@ -9563,7 +9780,7 @@
     vocab.words.forEach(function (w) {
       var c = el("span", "chip"); c.appendChild(el("span", null, w));
       var x = el("button"); x.type = "button"; x.setAttribute("aria-label", "‘" + w + "’ 빼기"); x.appendChild(icon("close"));
-      x.addEventListener("click", function () { saveVocab(vocab.words.filter(function (v) { return v !== w; }), "‘" + w + "’ 을(를) 뺐어요."); });
+      x.addEventListener("click", function () { saveVocab({ remove: w }, "‘" + w + "’ 을(를) 뺐어요."); });
       c.appendChild(x); box.appendChild(c);
     });
     $("vocab-empty").classList.toggle("hidden", vocab.words.length > 0);
@@ -9571,11 +9788,11 @@
     $("btn-vocab-add").disabled = vocab.words.length >= vocab.max;
   }
   function vocabError(m) { var e = $("vocab-error"); e.textContent = m; e.classList.toggle("hidden", !m); }
-  function saveVocab(list, okMsg) {
+  function saveVocab(what, okMsg) {      // { add } | { remove }: 폴더(folderPost)처럼 바꾼 단어 하나만
     vocabError("");
-    return postJSON("/api/vocab", { words: list }).then(function (res) {
-      if (!res.ok) { vocabError(res.j.error || "단어장을 저장하지 못했어요."); return false; }
-      vocab = { words: res.j.words || list, max: res.j.max || vocab.max };
+    return keepPost("/api/vocab", what, "_vocab.json").then(function (res) {
+      if (!res.ok) { vocabError(res.j.error || "단어장을 저장하지 못했어요."); loadVocab(); return false; }
+      vocab = { words: res.j.words || vocab.words, max: res.j.max || vocab.max };
       renderVocab(); renderVocabOption(); if (okMsg) toast(okMsg);
       return true;
     }).catch(function () { vocabError("단어장을 저장하지 못했어요."); return false; });
@@ -9584,7 +9801,7 @@
     var w = $("vocab-input").value.trim();
     if (!w) { vocabError("넣을 단어를 적어 주세요."); $("vocab-input").focus(); return; }
     if (vocab.words.some(function (v) { return v.toLowerCase() === w.toLowerCase(); })) { vocabError("‘" + w + "’ 은(는) 이미 단어장에 있어요."); return; }
-    saveVocab(vocab.words.concat([w])).then(function (ok) { if (ok) { $("vocab-input").value = ""; $("vocab-input").focus(); } });
+    saveVocab({ add: w }).then(function (ok) { if (ok) { $("vocab-input").value = ""; $("vocab-input").focus(); } });
   }
   $("btn-vocab-add").addEventListener("click", addWord);
   $("vocab-input").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addWord(); } });
@@ -9691,12 +9908,12 @@
     if (termsBusy || !addTermTyped()) return;
     if (termsMode !== "rec") { newTerms = termsDraft.slice(); closeDialog("dlg-terms"); renderTermsOption(); return; }
     if (!rec) { closeDialog("dlg-terms"); return; }
-    var id = rec.id, list = termsDraft.slice();
+    var id = rec.id, list = termsDraft.slice(), was = rec.terms || [];
     setTermsBusy(true);
-    flushSave().then(function () { return postJSON("/api/record/save?id=" + enc(id), { terms: list }); }).then(function (res) {
+    flushSave().then(function () { return postJSON("/api/record/save?id=" + enc(id), { terms: list, known: { terms: was } }); }).then(function (res) {      // 다른 창이 그사이 넣은 낱말은 서버가 남긴다
       setTermsBusy(false);
       if (!res.ok) { termsError(res.j.error || "낱말을 저장하지 못했어요."); return; }
-      if (rec && rec.id === id) rec.terms = list;
+      if (rec && rec.id === id) rec.terms = res.j.terms || list;
       closeDialog("dlg-terms");
       if (dlgStack.indexOf("dlg-fix") >= 0) loadFix(); else stored(id, function (ok) { toast(ok ? "낱말을 이 기록에 저장했어요. ‘낱말 바로잡기’에서 써요." : NOT_STORED); });
     }).catch(function () { setTermsBusy(false); termsError("낱말을 저장하지 못했어요."); });
@@ -9848,7 +10065,8 @@
     if (nstyleBusy) return;
     text = text.trim();
     setNstyleBusy(true); nstyleError(""); $("nstyle-state").textContent = "저장하는 중…";
-    postJSON("/api/settings", { minutes_style: text }).then(function (res) {
+    keepPost("/api/settings", { minutes_style: text, known: { minutes_style: settings.minutes_style || "" } }, "_settings.json").then(function (res) {
+      if (res.status === 409) settings.minutes_style = res.j.now || "";      // 다른 창이 그사이 바꿨다. 한 번 더 누르면 바꾼다
       if (!res.ok) { setNstyleBusy(false); $("nstyle-state").textContent = ""; nstyleError(res.j.error || "저장하지 못했어요."); return; }
       settings = res.j; styleDirty = false; renderSettings();
       if (!text) { setNstyleBusy(false); closeDialog("dlg-style"); toast("넣어 둔 회의록을 지웠어요. 기본 형식으로 회의록을 써요."); return; }
@@ -10330,7 +10548,8 @@
   }
   function saveStyle(text) {
     $("btn-style-save").disabled = true;
-    postJSON("/api/settings", { minutes_style: text }).then(function (res) {
+    keepPost("/api/settings", { minutes_style: text, known: { minutes_style: settings.minutes_style || "" } }, "_settings.json").then(function (res) {
+      if (res.status === 409) settings.minutes_style = res.j.now || "";      // 다른 창이 그사이 바꿨다. 한 번 더 누르면 바꾼다
       if (!res.ok) { renderStyleState(res.j.error || "저장하지 못했어요."); $("btn-style-save").disabled = false; return; }
       settings = res.j; styleDirty = false; $("set-style").value = settings.minutes_style || "";
       stored("_settings.json", function (ok) { renderStyleState(!ok ? NOT_STORED : text.trim() ? "저장했어요. 다음에 만드는 회의록부터 이 짜임새와 말투를 따라 써요." : "지웠어요. 기본 형식으로 회의록을 써요."); });
@@ -10359,7 +10578,7 @@
   }
   function saveSetting(change) {
     $("set-error").classList.add("hidden");
-    return postJSON("/api/settings", change).then(function (res) {
+    return keepPost("/api/settings", change, "_settings.json").then(function (res) {
       if (!res.ok) { var e = $("set-error"); e.textContent = res.j.error || "설정을 저장하지 못했어요."; e.classList.remove("hidden"); loadSettings(); return; }
       settings = res.j; renderSettings();
     }).catch(function () { var e = $("set-error"); e.textContent = "설정을 저장하지 못했어요."; e.classList.remove("hidden"); });
@@ -10435,8 +10654,8 @@
     r.addEventListener("change", function () { syncSeg("ai-speed"); settings.ai_speed = r.value; saveSetting({ ai_speed: r.value }); });
   });
   $("btn-open-folder").addEventListener("click", openResults);
-  $("set-close").addEventListener("click", function () { $("cloud-key").value = ""; closeDialog("dlg-settings"); });
-  $("set-done").addEventListener("click", function () { $("cloud-key").value = ""; closeDialog("dlg-settings"); });
+  dlgTyped["dlg-settings"] = function () { return styleDirty && $("set-style").value.trim() !== (settings.minutes_style || "").trim(); }; dlgOnClose["dlg-settings"] = function () { $("cloud-key").value = ""; styleDirty = false; };
+  ["set-close", "set-done"].forEach(function (id) { $(id).addEventListener("click", function () { leaveDialog("dlg-settings"); }); });
 
   // ---------------------------------------------------------------- 녹음 설정
   // 녹음할 소리(src)와 마이크(mic)는 녹음에만 있다. 받아쓰기 선택지는 새 받아쓰기 창에서 마지막으로 쓴 것을 그대로 쓰다가,
@@ -11166,16 +11385,20 @@
     lineEnd(true, false, true); holdAllLast(); editsLast();      // 녹음의 조각이 먼저다: 고친 글은 보내지 못해도 적어 둔 것이 남는다
     try { navigator.sendBeacon("/api/bye"); } catch (e) {}
   });
+  function windowBusy() {      // 지금 새로 고치면 끊기거나 사라질 것이 있는가
+    return !!(Object.keys(edits).length || posts.length || lineNow || slideTyped() || dlgStack.some(typedIn) || uploading || jobId || qu.waiting.length || aiActive() || recState.active || recState.blob || restTakes.some(function (h) { return !h.st.filed; }));
+  }
   window.addEventListener("beforeunload", function (e) {
     holdAllLast();      // 닫을지 묻는 창이 떠 있는 동안 화면은 멈춰 있지만 보낸 것은 간다
     var safe = editsSafe(); if (!safe) flushSave();
-    if (!safe || slideTyped() || view === "run" || qu.waiting.length || aiBusyHere || askJob() || recState.active || recState.blob || restTakes.some(function (h) { return !h.st.filed; })) { e.preventDefault(); e.returnValue = ""; }
+    if (!safe || slideTyped() || dlgStack.some(typedIn) || view === "run" || qu.waiting.length || aiBusyHere || askJob() || recState.active || recState.blob || restTakes.some(function (h) { return !h.st.filed; })) { e.preventDefault(); e.returnValue = ""; }
   });
 
   // ---------------------------------------------------------------- 시작
   window.sorigul = {
     show: show, home: goHome, records: goRecords, vocab: goVocab, openNew: openNew, openRecorder: openRecorder,
     openSettings: openSettings, openPeople: openPeople, openRecord: openRecord, setDocTab: setDocTab, seekTo: seekTo, topWords: topWords, splitSentences: splitSentences,
+    busy: windowBusy,      // 웹판의 새로 고침 안내가 묻는다 (backend.js)
     openAsk: openAskp, closeAsk: closeAskp,      // 휴대폰 앱의 뒤로 단추가 닫는다 (mobile/native.js)
     openDoc: openDoc, readDocFile: readDocFile, splitTextPages: splitTextPages, goPage: goPage,
     mdFromDoc: mdFromDoc, chatFromDoc: chatFromDoc,
@@ -11186,7 +11409,7 @@
     }
   };
   show("home"); renderHome();
-  editsTake(); loadSettings(); loadRecords(); loadUnfinished(); loadVocab(); loadPeople(false); loadForms();
+  editsTake(); postsTake(); loadSettings(); loadRecords(); loadUnfinished(); loadVocab(); loadPeople(false); loadForms();
   poll();
 })();
 </script>

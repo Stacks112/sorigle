@@ -56,7 +56,13 @@ def put(rec, folder=None):
 
 
 def names():
-    return sorted(p.name for p in s.RECORDS_DIR.iterdir())
+    return sorted(p.name for p in s.RECORDS_DIR.iterdir() if p != s.TRASH_DAYS_PATH)
+
+
+def used_daily():
+    """휴지통에 무언가 있는 동안 날마다 소리글을 썼다: 기한은 이 날들로도 센다 (t/test_two_windows.py)"""
+    today = s.datetime.date.today().toordinal()
+    s.write_json(s.TRASH_DAYS_PATH, {"days": list(range(today - 40, today))})
 
 
 class Clean(unittest.TestCase):
@@ -217,6 +223,7 @@ class Trash(Clean):
         calls, real = [], s.trash_purged
         s.trash_purged = lambda: calls.append(1)
         self.addCleanup(setattr, s, "trash_purged", real)
+        used_daily()
         for rid, days in ((RID, 29.5), (OTHER, 30.1)):
             put(record(rid))
             s.trash_record(rid)
@@ -232,6 +239,7 @@ class Trash(Clean):
         (s.RECORDS_DIR / (RID + ".json")).write_text("{망가짐", encoding="utf-8")
         self.assertTrue(s.trash_record(RID))
         self.assertEqual((s.list_trash(), names()), ([], [RID + ".trash.json"]))
+        used_daily()
         old = time.time() - 31 * DAY
         os.utime(s.trash_path(RID), (old, old))
         s.list_trash()

@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20270101a";
+  var V = "20270101b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -52,10 +52,11 @@
   }
   // 화면 위쪽에 떠 있는 알림: 닫을 때까지, 또는 까닭이 없어질 때까지 남습니다. kind 하나에 하나씩 ("storage" 저장하지 못함, "old" 예전 페이지)
   var notices = {}, noticeBox = null;
-  function showNotice(kind, text, onClose) {
+  // act: 닫기 말고 다른 단추 { text, run } (없으면 닫기만)
+  function showNotice(kind, text, onClose, act) {
     if (notices[kind] && notices[kind].text === text) return;
     if (notices[kind]) hideNotice(kind);
-    var me = notices[kind] = { text: text, onClose: onClose, el: null };
+    var me = notices[kind] = { text: text, onClose: onClose, act: act, el: null };
     whenBody(function () {
       if (notices[kind] !== me) return;
       if (!noticeBox) {
@@ -65,7 +66,7 @@
           "display:flex;flex-direction:column;gap:8px";
         document.body.appendChild(noticeBox);
       }
-      var row = me.el = document.createElement("div"), p = document.createElement("p"), b = document.createElement("button");
+      var row = me.el = document.createElement("div"), p = document.createElement("p"), b = document.createElement("button"), go = null;
       row.id = "web-notice-" + kind;
       row.setAttribute("role", kind === "storage" ? "alert" : "status");
       row.style.cssText = "background:" + (kind === "storage" ? "#7a1212" : "#111") + ";color:#fff;font-size:14px;line-height:1.55;padding:12px 14px;border-radius:10px;" +
@@ -74,7 +75,9 @@
       b.type = "button"; b.textContent = "닫기";
       b.style.cssText = "flex:none;background:#fff;color:#111;border:0;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer";
       b.onclick = function () { closeNotice(kind); };
-      row.appendChild(p); row.appendChild(b); noticeBox.appendChild(row);
+      row.appendChild(p);
+      if (act) { go = b.cloneNode(false); go.textContent = act.text; go.onclick = act.run; row.appendChild(go); }
+      row.appendChild(b); noticeBox.appendChild(row);
     });
   }
   function hideNotice(kind) { var n = notices[kind]; delete notices[kind]; if (n && n.el) n.el.remove(); }
@@ -173,7 +176,10 @@
   }
   function audioKeys() { return audioTx("readonly", function (s) { return s.getAllKeys(); }); }
   function audioDelete(id) { return audioTx("readwrite", function (s) { return s.delete(id); }); }
-  var STASH = "__inflight__";      // 받아쓰는 동안만 따로 맡아 두는 녹음 (탭이 잠들었다 깨면 여기서 다시 시작). 탭마다 제 칸: slot(STASH)
+  var STASH = "__inflight__";      // 받아쓰는 동안만 따로 맡아 두는, 파일로 넣은 녹음 (탭이 잠들었다 깨면 여기서 다시 시작). 탭마다 제 칸: slot(STASH). 표시는 job_inflight:<칸>
+  // 마이크로 녹음한 것은 소리도 표시도 KEPT:<칸> 에 둡니다. 앞의 판(20261231c 까지)은 위의 자리에 두면서 받아쓰지 못한 것을 하나만 남기고 지웁니다: 새로 고치지 않은 탭에서
+  // 그 판이 아직 돌 수 있으므로, 그 판이 보지 않는 이름을 씁니다. 그 판이 위의 자리에 적어 둔 것은 읽고, 여기로 옮깁니다 (moveKept).
+  var KEPT = "kept";
   // 기록을 아주 지우면 그 녹음도 지웁니다 (휴지통에 있는 동안에는 남겨 둡니다). 새 데이터베이스에서만 지웁니다. 다른 탭이 만든 기록을 모르고 지우지 않게
   // 먼저 저장소와 맞추고, 저장소를 못 읽었으면 아무것도 지우지 않습니다. 지웠다는 것을 아직 저장하지 못한 기록의 소리도 둡니다.
   function reconcileAudio() {
@@ -365,16 +371,19 @@
   // 알림을 놓쳐도 됩니다: 탭이 다시 보일 때, 그리고 화면의 요청을 처리하기 전마다(fresh) 저장소를 봅니다.
   var channel = null;
   function announce() {
-    if (channel) { try { channel.postMessage({ saved: 1 }); return; } catch (e) { /* 아래로 */ } }
+    if (channel) { try { channel.postMessage({ saved: 1, v: V }); return; } catch (e) { /* 아래로 */ } }
     lsSet("files_saved", Date.now() + Math.random());
   }
   function listenTabs() {
     try {
-      if (typeof window.BroadcastChannel === "function") { channel = new window.BroadcastChannel(FILES_DB); channel.onmessage = function () { syncNow(); }; }
+      if (typeof window.BroadcastChannel === "function") { channel = new window.BroadcastChannel(FILES_DB); channel.onmessage = function (e) { syncNow(); if (!(e && e.data && e.data.v)) oldTab(); }; }
     } catch (e) { channel = null; }
     try {
       window.addEventListener("storage", function (e) {
         if (e.key === "sorigul.web.files_saved") syncNow();
+        else if (e.key === "sorigul.web.build") heardBuild(lsGet("build", ""));
+        // 앞의 판의 탭이 받아쓰지 못한 녹음을 적었습니다. 그 판은 하나만 남기고 지우므로, 다음 것이 생기기 전에 여기로 옮겨 둡니다
+        else if (e.newValue && L.slotOf(e.key, "sorigul.web.job_inflight")) stashDo(moveKept);
         // 예전 판은 열릴 때 하던 일의 표시를 "null" 로 적습니다 (새 판은 지웁니다): 그런 페이지가 지금 열렸다는 뜻입니다
         else if (/^sorigul\.web\.(job|ai)_inflight$/.test(e.key || "")) lookOld(e.newValue === "null");
       });
@@ -382,6 +391,44 @@
       window.addEventListener("pageshow", function (e) { if (e.persisted) syncNow(); });
     } catch (e) { /* 무시 */ }
   }
+  // ---- 판이 다른 탭: 웹판은 자주 새로 올리는데, 그전에 연 탭은 새로 고칠 때까지 예전 코드로 같은 저장소를 씁니다. 저마다 제 판(V)을 알리고, 새 판이 열린 것을 들으면
+  // 새로 고치라고 알립니다. 스스로 새로 고치지는 않습니다. 이 약속을 모르는 앞의 판은 화면에 알릴 길이 없으므로, 그런 탭이 저장하는 것을 들으면 이 탭에서 알립니다.
+  var builds = null, buildTold = "";
+  function listenBuilds() {
+    try {
+      if (typeof window.BroadcastChannel === "function") {
+        builds = new window.BroadcastChannel("sorigul-web-build");
+        builds.onmessage = function (e) { heardBuild(e && e.data && e.data.v); };
+      }
+    } catch (e) { builds = null; }
+    tellBuild();
+  }
+  function tellBuild() {
+    if (builds) { try { builds.postMessage({ v: V }); return; } catch (e) { /* 아래로 */ } }
+    if (lsGet("build", "") !== V) lsSet("build", V);      // 다른 탭의 storage 이벤트로
+  }
+  function heardBuild(v) {
+    if (typeof v !== "string" || !v) return;
+    if (v === V) { if (buildTold === "old") { buildTold = ""; hideNotice("build"); } return; }      // 그 탭을 새로 고쳤습니다. 예전 탭이 더 있으면 다시 알립니다
+    if (v < V) { tellBuild(); return; }      // 그 탭이 예전 판입니다. 이 판을 알려 주면 거기서 알립니다
+    if (buildTold === v) return;
+    buildTold = v; log("a newer build is open:", v);
+    showNotice("build", L.NEW_BUILD, null, { text: "새로 고침", run: reloadPage });
+  }
+  function reloadPage() {      // 하던 일이 있으면 새로 고치지 않고 그렇다고 알립니다
+    var page = window.sorigul;
+    if (jobNow || run || hearing || spkRun || aiCall || docsRid || unsaved.length || kept.length || (page && page.busy && page.busy())) {
+      hideNotice("build"); showNotice("build", L.NEW_BUILD_BUSY, null, { text: "새로 고침", run: reloadPage });
+      return;
+    }
+    window.location.reload();
+  }
+  function oldTab() {
+    if (buildTold) return;
+    buildTold = "old"; log("a tab of the build before is open");
+    showNotice("build", L.OLD_TAB, null);
+  }
+
   /** 다른 탭이 저장한 것이 있으면 먼저 읽어 옵니다. 저장소가 답하지 않으면 2초만 기다리고, 답할 때까지는 기다리지 않습니다. */
   var lookLate = false;
   function fresh() {
@@ -1287,11 +1334,11 @@
         me.slot = tabId;
         if (jobNow !== me && !me.live) { free(); return null; }                // 그사이 일이 벌써 끝났습니다
         me.free = free;
-        var mark = { q: q, name: me.name, t: me.t, size: me.blob.size }, note = function () { if (jobNow === me) lsSet(slot("job_inflight"), mark); };
+        var mark = { q: q, name: me.name, t: me.t, size: me.blob.size }, note = function () { if (jobNow === me) lsSet(me.live ? KEPT + ":" + tabId : slot("job_inflight"), mark); }, at = me.live ? KEPT + ":" + tabId : slot(STASH);
         // 다시 받아쓰기: 소리는 이미 기록과 함께 있으므로 또 맡기지 않고 표시만 적어 둡니다
         if (L.againOf(q)) { note(); return null; }
-        return (from && from === tabId && !keptHere(from) ? Promise.resolve() : audioPut(slot(STASH), { blob: staged.blob, name: mark.name, t: mark.t, q: q }))
-          .then(function () { me.stored = true; keptGone(from); note(); });
+        return (from && from === tabId && !keptHere(from) ? newAudioGet(at) : Promise.resolve(null)).then(function (has) { return has && has.blob ? null : audioPut(at, { blob: staged.blob, name: mark.name, t: mark.t, q: q }); })
+          .then(function () { me.stored = true; keptGone(from); note(); return me.live ? dropWas(tabId) : null; });
       });
     });
   }
@@ -1304,32 +1351,53 @@
     stashDo(function () {
       return Promise.resolve(me && me.keeping).then(function (lost) {
         if (me && me.live && (status !== "done" || lost)) return keepRec(me, lost || error || "");
-        else { if (me) keptGone(me.slot); lsDel(slot("job_inflight")); return audioDelete(slot(STASH)).then(keptAgain); }
+        else if (me && me.live) return dropRec(me.slot || tabId);
+        else { lsDel(slot("job_inflight")); return audioDelete(slot(STASH)).then(keptAgain); }
       }).then(function () { if (me && me.free) me.free(); }, function (e) { if (me && me.free) me.free(); throw e; });
     });
   }
 
   // ---- 받아쓰지 못한 녹음 (마이크로 녹음한 것만. 파일로 넣은 것은 사용자에게 파일이 있습니다)
-  // 표시(job_inflight:<칸>)에 까닭(failed)을 적고 소리는 그 칸에 그대로 둔 채, 이 탭은 새 칸으로 옮깁니다. 안 된 것마다 칸이 하나씩이고, 잘 받아쓰거나 버리기 전에는
+  // 표시(kept:<칸>)에 까닭(failed)을 적고 소리는 그 칸에 그대로 둔 채, 이 탭은 새 칸으로 옮깁니다. 안 된 것마다 칸이 하나씩이고, 잘 받아쓰거나 버리기 전에는
   // 몇 개든 그대로 둡니다. 화면은 GET /api/unfinished 의 recs 로 받아 다시 받아쓰거나(resume) 저장하거나(sound) 버리게(drop) 합니다. 설치판과 같은 주소입니다.
   var TAB_GONE = "받아쓰는 중에 탭이나 브라우저가 닫혔어요.";
   var kept = [];                 // 자리가 모자라 맡기지 못한 녹음들 { id, mark, blob }: 소리나 표시가 이 탭의 메모리에만 있어서 닫을 때 묻습니다. 자리가 나면 맡깁니다 (keptAgain)
   function keptHere(id) { return kept.filter(function (x) { return x.id === id; })[0] || null; }
   function keptGone(id) { kept = kept.filter(function (x) { return x.id !== id; }); }
+  function keptMark(id) { return lsGet(KEPT + ":" + id, null) || lsGet("job_inflight:" + id, null); }
   function jobMarks() {
-    return lsKeys().filter(function (k) { return L.slotOf(k, "job_inflight"); }).map(function (k) { return { id: L.slotOf(k, "job_inflight"), mark: lsGet(k, null) }; })
-      .filter(function (x) { return !keptHere(x.id); }).concat(kept);
+    var ids = {};
+    lsKeys().forEach(function (k) { var id = L.slotOf(k, KEPT) || L.slotOf(k, "job_inflight"); if (id) ids[id] = 1; });
+    return Object.keys(ids).map(function (id) { return { id: id, mark: keptMark(id) }; }).filter(function (x) { return !keptHere(x.id); }).concat(kept);
   }
+  function dropWas(id) { lsDel("job_inflight:" + id); return audioDelete(STASH + ":" + id); }      // 앞의 판의 자리에 있던 것
   function dropRec(id) {
     keptGone(id);
-    lsDel("job_inflight:" + id);
-    return audioDelete(STASH + ":" + id).catch(function (e) { log("old stash not removed:", e); }).then(keptAgain);
+    lsDel(KEPT + ":" + id);
+    return dropWas(id).then(function () { return audioDelete(KEPT + ":" + id); }).catch(function (e) { log("old stash not removed:", e); }).then(keptAgain);
+  }
+  // 앞의 판이 까닭을 적어 둔 것들을 이 판의 자리로. 소리는 한 트랜잭션으로 옮기고, 안 되면 거기 그대로 두고 거기서 읽습니다 (recSound)
+  function moveKept() {
+    return lsKeys().map(function (k) { return L.slotOf(k, "job_inflight"); }).filter(Boolean).reduce(function (p, id) {
+      return p.then(function () {
+        var mark = lsGet("job_inflight:" + id, null);
+        if (!mark || !L.liveOf(mark.q) || typeof mark.failed !== "string" || !lsSet(KEPT + ":" + id, mark)) return null;
+        return moveSoundTo(id, mark).then(function () { lsDel("job_inflight:" + id); log("a recording kept by the build before is moved"); });
+      }).catch(function (e) { log("a recording kept by the build before stays where it is:", e && e.name || e); });
+    }, Promise.resolve());
+  }
+  function moveSoundTo(id, mark) {
+    return audioTx("readwrite", function (s) {
+      var rq = s.get(STASH + ":" + id);
+      rq.onsuccess = function () { if (rq.result && rq.result.blob) { s.put(Object.assign({ q: mark.q }, rq.result), KEPT + ":" + id); s.delete(STASH + ":" + id); } };
+      return rq;
+    });
   }
   // 소리와 표시가 다 저장소에 들어가야 이 탭을 닫아도 남습니다
   function keptPut(x) {
-    return audioPut(STASH + ":" + x.id, { blob: x.blob, name: x.mark.name, t: x.mark.t, q: x.mark.q }).then(function () {
+    return audioPut(KEPT + ":" + x.id, { blob: x.blob, name: x.mark.name, t: x.mark.t, q: x.mark.q }).then(function () {
       if (!keptHere(x.id)) return dropRec(x.id);      // 넣는 사이에 버렸습니다
-      if (lsSet("job_inflight:" + x.id, x.mark)) { keptGone(x.id); log("recording kept"); }
+      if (lsSet(KEPT + ":" + x.id, x.mark)) { keptGone(x.id); log("recording kept"); }
     });
   }
   function keptAgain() {
@@ -1338,7 +1406,10 @@
   function keepRec(me, why) {
     var id = me.slot || "r" + Date.now().toString(36), mark = { q: me.q, name: me.name, t: me.t, size: me.blob ? me.blob.size : me.size, failed: why };
     if (tabId === id) newTabId();
-    if (me.stored && lsSet("job_inflight:" + id, mark)) { keptGone(id); log("recording kept"); return Promise.resolve(); }
+    if (me.stored && lsSet(KEPT + ":" + id, mark)) {
+      keptGone(id); log("recording kept");
+      return moveSoundTo(id, mark).then(function () { lsDel("job_inflight:" + id); }, function (e) { log("the sound stays where it is:", e && e.name || e); });      // 앞의 판이 시작한 것이면 소리와 표시가 그 판의 자리에 있습니다
+    }
     if (!me.blob) return Promise.resolve();       // 소리는 저장소에 있고, 표시는 받아쓰기를 시작할 때의 것이 남아 있습니다
     keptGone(id); kept = kept.concat([{ id: id, mark: mark, blob: me.blob }]);
     return keptAgain();
@@ -1354,7 +1425,7 @@
   }
   function recSound(id) {
     if (keptHere(id)) return Promise.resolve(keptHere(id).blob);
-    return audioGet(STASH + ":" + id).then(function (it) { return it && it.blob || null; });
+    return newAudioGet(KEPT + ":" + id).then(function (it) { return it && it.blob ? it : audioGet(STASH + ":" + id); }).then(function (it) { return it && it.blob || null; });
   }
   // 클라우드 AI로 받아쓰던 것을 다시 할 때: 기기 안에서 하라고 했거나(device) 그사이 키를 지웠으면 기기 안의 방식으로 바꿉니다
   function keyed(q, device) { return L.byCloud(q) && (device || keyGone()) ? L.onDevice(q, L.pickQuality({}, gpu)) : q; }
@@ -1505,19 +1576,21 @@
         else if (over(id, t)) lsDel(k);
       });
     });
+    lsKeys().forEach(function (k) { var id = L.slotOf(k, KEPT), v = id && lsGet(k, null); if (v) { stay[id] = 1; if (typeof v.failed !== "string" && over(id, v.t)) lsSet(k, Object.assign(v, { failed: TAB_GONE })); } });
     // 마이크로 녹음한 것은 모두 '받아쓰지 못한 녹음'으로 남깁니다
     late.forEach(function (x) {
       stay[x.id] = 1;
       if (typeof x.mark.failed !== "string") lsSet("job_inflight:" + x.id, Object.assign(x.mark, { failed: TAB_GONE }));
     });
+    stashDo(moveKept);
     audioKeys().then(function (keys) {
       (keys || []).map(String).forEach(function (k) {
-        if (k !== STASH && !L.slotOf(k, STASH)) return;
-        var id = L.slotOf(k, STASH);
+        if (k !== STASH && !L.slotOf(k, STASH) && !L.slotOf(k, KEPT)) return;
+        var id = L.slotOf(k, KEPT) || L.slotOf(k, STASH);
         if (id !== tabId && !stay[id]) newAudioGet(k).then(function (it) {
           if (!over(id, it && it.t || at[id])) return null;
           if (!id || !it || !it.blob || !it.q || !L.liveOf(it.q)) return audioDelete(k);
-          lsSet("job_inflight:" + id, { q: it.q, name: it.name, t: it.t, size: it.blob.size, failed: TAB_GONE }); return null;      // 표시를 적지 못한 채(저장소가 가득 참) 닫힌 탭의 마이크 녹음: 지우지 않고 보입니다
+          lsSet((L.slotOf(k, KEPT) ? KEPT : "job_inflight") + ":" + id, { q: it.q, name: it.name, t: it.t, size: it.blob.size, failed: TAB_GONE }); stashDo(moveKept); return null;      // 표시를 적지 못한 채(저장소가 가득 참) 닫힌 탭의 마이크 녹음: 지우지 않고 보입니다
         }).catch(function () { /* 다음에 */ });
       });
     }).catch(function (e) { log("old stash check failed:", e); });
@@ -1529,7 +1602,7 @@
   // 폴더 이름을 바꾸면 받아쓰던 일의 표시에 적힌 폴더도 따라갑니다 (어느 탭의 것이든)
   function followFolder(o) {
     lsKeys().forEach(function (k) {
-      var v = k === "job_inflight" || L.slotOf(k, "job_inflight") ? lsGet(k, null) : null;
+      var v = k === "job_inflight" || L.slotOf(k, "job_inflight") || L.slotOf(k, KEPT) ? lsGet(k, null) : null;
       if (v && typeof v.q === "string" && o && o.from && L.folderIn(v.q) === o.from) lsSet(k, Object.assign(v, { q: L.withFolder(v.q, o.to) }));
     });
   }
@@ -1537,7 +1610,7 @@
     var held = L.docsHeldIn(state), resumes = lsGet("resumes", []), slept = document.wasDiscarded === true || SEARCH.get("resume_test") === "1";
     // 탭마다 칸을 두기 전의 판에서 재워진 탭: 그때 함께 쓰던 칸을 이어받습니다
     if (slept && tabFresh) { tabId = ""; try { window.sessionStorage.removeItem("sorigul.web.tab"); } catch (e) { /* 무시 */ } }
-    var job = lsGet(slot("job_inflight"), null), ai = lsGet(slot("ai_inflight"), null);
+    var job = tabId && lsGet(KEPT + ":" + tabId, null) || lsGet(slot("job_inflight"), null), ai = lsGet(slot("ai_inflight"), null);
     if (job && typeof job.failed === "string") { job = null; newTabId(); }      // 이 칸의 녹음은 받아쓰지 못한 것으로 남아 있습니다
     if (L.lockHeld(state, L.SLOT_LOCK + tabId) || (ai && held && held.indexOf(String(ai.rid)) >= 0)) {
       job = ai = null; newTabId();       // 같은 칸을 쓰는 다른 탭이 지금 일하고 있습니다: 그 표시는 그대로 두고 새 칸을 씁니다
@@ -1573,12 +1646,32 @@
       return window.fetch("/api/start?" + plan.q, { method: "POST" }).then(function (r) { if (r.ok) noted(); else jobOver("error", ""); return plan; })
         .catch(function (e) { log("resume (again) failed:", e); return null; });
     }
-    return audioGet(slot(STASH)).then(function (item) {
-      if (!item || !item.blob) { lsDel(slot("job_inflight")); return null; }
+    return (tabId && L.liveOf(plan.q) ? recSound(tabId).then(function (blob) { return { blob: blob }; }) : audioGet(slot(STASH))).then(function (item) {
+      if (!item || !item.blob) { lsDel(slot("job_inflight")); lsDel(KEPT + ":" + tabId); return null; }
       log("resume after sleep: transcription");
       if (L.folderIn(plan.q) && folderNames().indexOf(L.folderIn(plan.q)) < 0) plan.q = L.withFolder(plan.q, "");     // 재워진 사이에 지운 폴더: 폴더 없이 넣습니다
       return window.fetch("/api/start?" + plan.q, { method: "POST", body: item.blob }).then(function (r) { if (r.ok) noted(); else closed(); return plan; });
     }).catch(function (e) { log("resume (transcription) failed:", e); return null; });
+  }
+
+  // ------------------------------------------------------------------ 바꾸는 요청은 한 탭씩
+  // 두 탭이 거의 동시에 바꾸면(둘 다 앞의 사본에 고치면) 파일마다 나중에 고친 쪽만 남습니다 (fileStep). 그래서 바꾸는 요청은 모든 탭이 함께 쓰는 잠금을 쥐고 하나씩 합니다:
+  // 저장소를 읽어 오고(fresh), 파이썬이 고치고, 저장소에 다 적은 뒤에 놓습니다. 답은 적기를 기다리지 않고 바로 줍니다. 앞의 탭이 놓지 않으면 2초만 기다리고, 잠금이 없는 브라우저는 예전처럼 합니다.
+  // 오래 걸리는 일을 시작하거나 멈추는 요청과 녹음의 조각은 거치지 않습니다: 저마다의 자리가 따로 있습니다.
+  var POST_LOCK = "sorigul-web-post", POST_FREE = /^\/api\/(start|reset|cancel|bye|open-results|rec\/.*|unfinished\/.*|cloud\/test|ai\/.*|ask|ask\/all|speakers\/.*|record\/speakers|record\/import|doc\/.*|terms\/.*|refs\/read)$/;
+  function oneByOne(name, fn) {
+    var l = locksApi();
+    if (!l || POST_FREE.test(name)) return fn();
+    return new Promise(function (resolve, reject) {
+      var ran = false, ac = typeof AbortController === "function" ? new AbortController() : null, timer = setTimeout(function () { if (ac) ac.abort(); }, 2000);
+      function go() {
+        ran = true; clearTimeout(timer);
+        var p = fn();
+        p.then(resolve, reject);
+        return p.then(function () { return Promise.race([stored(""), new Promise(function (r) { setTimeout(r, 3000); })]); }).catch(function () { /* 답은 이미 줬습니다 */ });
+      }
+      l.request(POST_LOCK, ac ? { signal: ac.signal } : {}, go).catch(function () { if (!ran) go(); });
+    });
   }
 
   // ------------------------------------------------------------------ 요청 가로채기
@@ -1684,8 +1777,10 @@
     if (!path) return realFetch(input, init);
     var method = String((init && init.method) || "GET").toUpperCase();
     // 다른 탭이 그사이 바꾼 것을 먼저 읽어 옵니다 (낡은 글을 보이거나 낡은 글에 이어 고치지 않게). 자주 묻는 상태만 빼고
-    return ready.then(function () { return /^\/api\/(state$|rec\/)/.test(path.split("?")[0]) ? null : fresh(); })
-      .then(function () { return route(method, path, init && init.body, headerOf(init, "Content-Type")); });
+    var name = path.split("?")[0], go = function () {
+      return (/^\/api\/(state$|rec\/)/.test(name) ? Promise.resolve() : fresh()).then(function () { return route(method, path, init && init.body, headerOf(init, "Content-Type")); });
+    };
+    return ready.then(function () { return method === "POST" ? oneByOne(name, go) : go(); });
   };
   // 창을 닫을 때 화면이 보내는 마지막 저장. 파이썬은 바로 답하므로 그 자리에서 처리합니다.
   var realBeacon = navigator.sendBeacon ? navigator.sendBeacon.bind(navigator) : null;
@@ -1800,7 +1895,7 @@
       stage = "storage";
       py.FS.mkdirTree("/sorigul/app");
       py.FS.mkdirTree(REC_MOUNT);
-      listenTabs();
+      listenTabs(); listenBuilds();
       return loadFiles();
     }).then(function () {
       stage = "app";

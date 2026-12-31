@@ -1225,6 +1225,9 @@
     return lead + "예전 기록을 새 자리에 저장하지 못했어요. 기록은 예전 자리에 그대로 있고 지금처럼 쓸 수 있어요. " + how + " 다음에 열 때 다시 옮겨요.";
   }
   var OLD_PAGE = "예전 소리글 페이지가 열려 있었어요. 업데이트한 뒤에 그 페이지에서 만들거나 바꾼 것은 여기로 옮겨지지 않아요. 열어 둔 예전 탭을 모두 닫고 이 페이지를 새로 고쳐 주세요.";
+  var NEW_BUILD = "소리글이 새로 바뀌었어요. 이 탭은 바뀌기 전에 연 것이라, 다른 탭과 함께 쓰면 고친 것이 어긋날 수 있어요. 하던 일을 마치면 새로 고쳐 주세요.";
+  var NEW_BUILD_BUSY = "아직 하던 일이 있어서 새로 고치지 않았어요. 녹음이나 받아쓰기, 글 만들기가 끝나고 고친 것이 저장된 뒤에 다시 눌러 주세요.";
+  var OLD_TAB = "바뀌기 전에 연 소리글 탭이 아직 열려 있어요. 그 탭에서 고치거나 녹음하면 어긋날 수 있으니, 그 탭을 새로 고치거나 닫아 주세요.";
   // ---- 받아쓰지 못한 녹음: 마이크로 녹음한 것(/api/start 의 live=1)은 받아쓰기가 안 되거나 멈춰도 맡아 둔 채로 다시 받아쓰거나 저장하게 한다
   function liveOf(q) { return /(^|[?&])live=1(&|$)/.test(String(q || "")); }
   /**
@@ -1675,7 +1678,7 @@
     DOCS_JOB: DOCS_JOB, docsHeldIn: docsHeldIn, docsOffer: docsOffer,
     SLOT_LOCK: SLOT_LOCK, lockHeld: lockHeld, slotOf: slotOf, slotOver: slotOver, isRecordFile: isRecordFile, sameMark: sameMark, fileStep: fileStep, filePlan: filePlan, filesDirty: filesDirty,
     legacyStep: legacyStep, soundOver: soundOver, unitOf: unitOf, dirtyUnits: dirtyUnits, quickHash: quickHash, oldMark: oldMark, roomFor: roomFor, SOUND_SPARE: SOUND_SPARE,
-    saveWhy: saveWhy, troubleText: troubleText, OLD_PAGE: OLD_PAGE, liveOf: liveOf, keptList: keptList,
+    saveWhy: saveWhy, troubleText: troubleText, OLD_PAGE: OLD_PAGE, NEW_BUILD: NEW_BUILD, NEW_BUILD_BUSY: NEW_BUILD_BUSY, OLD_TAB: OLD_TAB, liveOf: liveOf, keptList: keptList,
     takeOk: takeOk, takeSeq: takeSeq, takeNote: takeNote, takesView: takesView,
     WORK: WORK, workHint: workHint, shouldNotifyDone: shouldNotifyDone
   };
