@@ -4,7 +4,7 @@ enum Route: Hashable {
     case boards(BoardList), record(Record), recordMore(Record), download(Record), forms(Record), people(Record, Int), edit(Record, Int)
     case pdfs, quizzes, decks, translations, deck(Record), quiz(Record), play(Record, String), pickBoards(Basket, Bool), sources(Basket), translation(Record)
     case upload(Upload), youtube, newDeck, newQuiz, newTranslation, room(String, String?), rooms(String)
-    case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, privacy, network, storage, ai, plans, space, about, terms, credits, guide, spread
+    case notices, noticeSetup, features, lessons, newLesson(Lesson?), calendar, words, autoName, persons, person(Person?), links, sharp, privacy, network, storage, ai, plans, space, about, terms, credits, guide, spread
     var hidesBar: Bool {
         switch self { case .boards, .pdfs, .quizzes, .decks, .translations: false; default: true }
     }
@@ -139,6 +139,7 @@ private struct Page: View {
         case .person(let p): PersonEdit(old: p)
         case .links: Links()
         case .privacy: Privacy()
+        case .sharp: Sharp()
         case .network: Network()
         case .storage: Storage()
         case .ai: AISetup()

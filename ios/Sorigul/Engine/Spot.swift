@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @MainActor final class Spot {
     static let shared = Spot()
     static let head = "find-"
-    private static let mark = Data("1".utf8), most = 60_000
+    private static let mark = Data("2".utf8), most = 60_000
     private let index = CSSearchableIndex(name: "record")
     private var dirty: [String: Record?] = [:]
     private var wait: Task<Void, Never>?
@@ -45,6 +45,13 @@ import UniformTypeIdentifiers
         return doc.replacing(#/\*\*|`|\[[0-9:]+\]|(?m:^[ \t]*(#+|[-*>]( \[[ x]\])?|[|]?[-:| ]{3,}$))/#, with: "").replacing("|", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
+    /// 요약의 소제목. 찾는 말로 넣는다
+    static func heads(_ r: Record) -> [String] {
+        let all = r.docs.values.flatMap { $0.text.split(separator: "\n") }.filter { $0.hasPrefix("## ") || $0.hasPrefix("### ") }
+        let names = all.map { $0.replacing(#/^#+ +([0-9]+(-[0-9]+)?\.? +)?|\[[0-9:]+\]/#, with: "").trimmingCharacters(in: .whitespaces) }
+        return Array(names.filter { $0.count > 1 && !["핵심 요약", "할 일", "한눈에 보기"].contains($0) }.prefix(40))
+    }
+
     private static func item(_ r: Record) -> CSSearchableItem {
         let a = CSSearchableItemAttributeSet(contentType: .text), day = Date(timeIntervalSince1970: r.created)
         a.title = r.title
@@ -52,7 +59,7 @@ import UniformTypeIdentifiers
         a.contentDescription = when + "\n" + String(gist(r).prefix(2000))
         a.contentCreationDate = day
         a.textContent = String(([r.memo] + r.docs.values.map(\.text) + r.segments.map(\.text)).filter { !$0.isEmpty }.joined(separator: "\n").prefix(most))
-        a.keywords = Array(r.names.values)
+        a.keywords = Array(r.names.values) + heads(r)
         let i = CSSearchableItem(uniqueIdentifier: r.id, domainIdentifier: "record", attributeSet: a)
         i.expirationDate = .distantFuture
         return i

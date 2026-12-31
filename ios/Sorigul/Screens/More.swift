@@ -32,6 +32,7 @@ struct MoreTab: View {
                     LinkRow(icon: "half", title: "테마", value: prefs.theme.name) { stage.sheet { ThemeSheet() } }
                     LinkRow(icon: "bell", title: "알림") { nav.go(.noticeSetup) }
                     LinkRow(icon: "globe", title: "언어", value: "한국어") { stage.dialog { AskBox(title: "서비스 언어 설정", message: "앱의 언어는 기기 설정을 따라요", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
+                    if Keen.able { LinkRow(icon: "waveform", title: "받아쓰기 정확도", value: prefs.keen || prefs.crowd ? "더 정확하게" : "기본") { nav.go(.sharp) } }
                     LinkRow(icon: "square.grid.2x2", title: "기능") { nav.go(.features) }
                     LinkRow(icon: "share", title: "연결", last: true) { nav.go(.links) }
                 }
@@ -401,7 +402,6 @@ struct Privacy: View {
             Group20 { CardSwitch(title: "클라우드 AI로 받아쓰기", detail: "켜면 녹음을 내 키로 구글에 보내 받아써요. 끄면 이 기기 안에서만 받아써요.", on: Binding { prefs.cloudHear } set: { on in
                 if !on { prefs.cloudHear = false } else if !prefs.hasKey { nav.go(.ai) } else { stage.dialog { AskBox(title: "녹음을 구글로 보낼까요?", message: "앞으로 받아쓰는 녹음이 구글로 나가요.\n단어장을 켜면 낱말도 함께 나가요.\n함께 이야기한 사람에게도 알려 주세요.", yes: "켜기") { prefs.cloudHear = true } } }
             }) }
-            if Keen.able { KeenCard(crowd: false); KeenCard(crowd: true) }
             Group20(title: "소리글이 지키는 것") {
                 VStack(alignment: .leading, spacing: 12) {
                     ForEach(["녹음과 받아쓴 글은 이 기기에만 저장해요. 위 설정을 켜지 않으면 녹음은 밖으로 나가지 않아요.", "구글 키는 이 기기의 키체인에만 두고 소리글 만든 사람도 볼 수 없어요.", "참석자의 목소리는 ‘목소리 기억’을 켠 사람의 것만 이 기기 안에 두고, 끄면 바로 지워요.", "요약과 질문은 AI 기능을 쓸 때만, 그때 필요한 글만 보내요."] + (Ours.ready ? ["소리글 서버는 글과 답을 저장하지 않고 구글 AI에 전하기만 해요."] : []) + ["구글의 무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요."], id: \.self) { t in HStack(alignment: .firstTextBaseline, spacing: 10) { Pic("checkmark").face(12, .bold, Look.green); Text(t).face(14).lineSpacing(3) } }
@@ -411,6 +411,11 @@ struct Privacy: View {
             Group20 { LinkRow(title: "개인정보 안내", last: true) { nav.go(.terms) } }
         }
     }
+}
+
+/// 모델을 내려받아 더 정확하게 받아쓰고 참석자를 나눌지 고르는 화면. 녹음이 밖으로 나가는 일은 아니어서 개인 정보 보호와 따로 둔다
+struct Sharp: View {
+    var body: some View { Settings(title: "받아쓰기 정확도") { KeenCard(crowd: false); KeenCard(crowd: true) } }
 }
 
 /// 더 정확한 받아쓰기와 참석자 구분: 켜고 끄기, 내려받는 모습
@@ -500,7 +505,10 @@ struct AISetup: View {
     @State private var busy = false
     @State private var brains: [Brain] = []
     @State private var left = Ours.left
+    @State private var byHand = false
     @FocusState private var typing: Bool
+    /// 키 없이 이 기기의 AI를 쓰는 중
+    private var alone: Bool { AI.spot(nil, .sum) == .device && !prefs.hasKey }
     var body: some View {
         @Bindable var prefs = prefs
         Settings(title: "AI 키와 모델") {
@@ -513,20 +521,38 @@ struct AISetup: View {
                 PillButton(title: "키 지우기", tone: .redLine, height: 44) { stage.dialog { AskBox(title: "키를 지울까요?", message: "이 기기에서 구글 키가 지워져요.\n받아쓴 글과 요약은 그대로 남아요.", yes: "지우기", tone: .red) { _ = prefs.setKey(nil); Task { await AI.shared.forget() }; stage.say("키를 지웠어요") } } }
             } else {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(Ours.ready ? "내 구글 키 넣기" : "구글의 무료 키 넣기").face(16, .semibold)
-                    SecureField("", text: $key, prompt: Text("키를 붙여 넣어 주세요").foregroundStyle(Look.faint)).face(15).focused($typing).textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).padding(.horizontal, 16).frame(height: 52).background(Look.well, in: .rect(cornerRadius: 12))
-                    PillButton(title: busy ? "확인하는 중…" : "확인하고 저장", height: 44, on: !busy && !clean.isEmpty, action: save)
-                    Button { UIApplication.shared.open(URL(string: "https://aistudio.google.com/apikey")!) } label: { HStack(spacing: 5) { Text("구글에서 무료 키 받기"); Pic("arrow.up.right").font(.system(size: 11)) }.face(14, .medium, Look.blueText) }.buttonStyle(Pressed())
+                    Text(alone ? "구글 AI도 쓰기" : Ours.ready ? "내 구글 키 넣기" : "구글의 무료 키 넣기").face(16, .semibold)
+                    step(1, "구글에 로그인하고 키를 복사해요") { PillButton(title: "구글 열기", tone: .line, height: 36, wide: false) { UIApplication.shared.open(URL(string: "https://aistudio.google.com/apikey")!) } }
+                    step(2, "돌아와서 붙여 넣으면 끝나요") {
+                        if busy { ProgressView().tint(Look.sub).frame(width: 60, height: 36) } else {
+                            PasteButton(payloadType: String.self) { all in Task { @MainActor in key = all.first ?? ""; save() } }.labelStyle(.titleOnly).buttonBorderShape(.capsule).tint(Look.blue)
+                        }
+                    }
+                    if byHand {
+                        SecureField("", text: $key, prompt: Text("키를 입력해 주세요").foregroundStyle(Look.faint)).face(15).focused($typing).textContentType(.none).autocorrectionDisabled().textInputAutocapitalization(.never).submitLabel(.done).padding(.horizontal, 16).frame(height: 52).background(Look.well, in: .rect(cornerRadius: 12))
+                        PillButton(title: busy ? "확인하는 중…" : "확인하고 저장", height: 44, on: !busy && !clean.isEmpty, action: save)
+                    } else {
+                        Button { byHand = true; typing = true } label: { Text("직접 입력하기").face(14, .medium, Look.blueText) }.buttonStyle(Pressed())
+                    }
                 }
                 .padding(16).background(Look.card, in: .rect(cornerRadius: 20))
             }
-            Notes(lines: (AI.spot(nil, .sum) == .ours ? ["요약할 때 받아쓴 글이 소리글 서버를 거쳐 구글 AI로 가요. 서버는 글을 저장하지 않아요.", "내 구글 키를 넣으면 글이 소리글 서버를 거치지 않고, 시간도 세지 않아요."] : ["요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요."]) + ["키는 이 기기의 키체인에만 저장돼요.", "YouTube 받아쓰기는 구글 키가 있어야 돼요."])
+            Notes(lines: (AI.spot(nil, .sum) == .ours ? ["요약할 때 받아쓴 글이 소리글 서버를 거쳐 구글 AI로 가요. 서버는 글을 저장하지 않아요.", "내 구글 키를 넣으면 글이 소리글 서버를 거치지 않고, 시간도 세지 않아요."] : alone ? ["지금은 키 없이 이 기기 안에서 요약하고 답해요.", "키를 넣으면 요약, 질문, 퀴즈, 슬라이드, 번역에 필요한 글이 구글로 나가요."] : ["요약, 질문, 퀴즈, 슬라이드, 번역을 쓸 때 필요한 글이 구글로 나가요."]) + ["키는 이 기기의 키체인에만 저장돼요.", "YouTube 받아쓰기는 구글 키가 있어야 돼요."])
                 .task(id: prefs.hasKey) { if AI.spot(nil, .sum) == .ours, let l = try? await Ours.shared.look() { left = l } }
         }
     }
+    private func step<V: View>(_ n: Int, _ t: String, @ViewBuilder _ go: () -> V) -> some View {
+        HStack(spacing: 10) { Text("\(n)").face(13, .semibold, Look.sub).frame(width: 24, height: 24).background(Look.well, in: .circle); Text(t).face(15); Spacer(minLength: 8); go() }.frame(minHeight: 40)
+    }
     private var clean: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
     private func save() {
-        typing = false; busy = true; let k = clean
+        typing = false; let k = clean
+        // 키가 아닌 것을 복사해 두었을 때 그 글을 구글로 보내지 않는다
+        guard k.wholeMatch(of: /[A-Za-z0-9_.\-]{30,300}/) != nil else {
+            key = ""; stage.dialog { AskBox(title: "키가 아닌 것 같아요", message: "구글에서 키 옆의 복사 단추를 누른 뒤\n다시 붙여 넣어 주세요.", no: "닫기", yes: "확인") {} }
+            return
+        }
+        busy = true
         Task {
             defer { busy = false }
             do { _ = try await AI.shared.check(k); if prefs.setKey(k) { key = ""; stage.say("키를 저장했어요") } else { stage.say("키를 저장하지 못했어요") } } catch { stage.dialog { AskBox(title: "키를 확인하지 못했어요", message: (error as? Trouble)?.text ?? "잠시 뒤에 다시 해 주세요.", no: "닫기", yes: "확인") {} } }
