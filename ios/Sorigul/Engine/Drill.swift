@@ -10,7 +10,10 @@ extension Digest {
         let word = S(type: String.self), all = try await facts(text, summary, count * 2)
         let hard = ["easy": "이름, 날짜, 수처럼 한 번 들으면 떠올릴 수 있는 쉬운 것을 물으세요.", "hard": "까닭과 결과, 조건처럼 이어서 생각해야 답할 수 있는 것을 물으세요."][level] ?? "꼭 알아야 할 내용을 물으세요."
         var got: [[QuizItem]] = [], bad: Error?, left = all
-        for _ in 0..<2 where mixed(got, count).count < count {      // 버려진 문제가 많으면 문제가 되지 못한 사실로 한 번 더 묻는다
+        for _ in 0..<3 where mixed(got, count).count < count {      // 버려진 문제가 많으면 문제가 되지 못한 사실로 한 번 더 묻는다
+            // 짧은 글이라 사실이 모자라면 같은 사실에서 다른 것을 묻는다
+            let told = left.isEmpty ? "\n\n[이미 낸 문제]\n" + got.joined().map { "- " + $0.q }.joined(separator: "\n") : ""
+            if left.isEmpty { left = all }
             for from in stride(from: 0, to: left.count, by: 4) {
                 try Task.checkCancellation()
                 let some = Array(left[from..<min(from + 4, left.count)])
@@ -19,7 +22,7 @@ extension Digest {
                              : [.init(name: "answer", description: "맞는 답, 사실에 있는 말로 30자 안쪽", schema: word), .init(name: "wrong", description: "그럴듯하지만 사실과 다른 답, 맞는 답과 비슷한 길이와 모양", schema: S(arrayOf: word, minimumElements: 3, maximumElements: 3))]))
                 let root = S(name: "Quiz", properties: [.init(name: "items", schema: S(arrayOf: one, minimumElements: some.count, maximumElements: some.count))])
                 do {
-                    let c = try await ask("아래 사실마다 \(short ? "단답형" : "객관식") 문제를 하나씩 지으세요. \(hard) 물음에 답을 적지 마세요.\n\n" + some.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220 * some.count)
+                    let c = try await ask("아래 사실마다 \(short ? "단답형" : "객관식") 문제를 하나씩 지으세요. \(hard) 물음에 답을 적지 마세요.\(told.isEmpty ? "" : " 이미 낸 문제와 다른 것을 물으세요.")\n\n" + some.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n") + told, GenerationSchema(root: root, dependencies: []), 220 * some.count, as: teacher)
                     got.append(try c.value([GeneratedContent].self, forProperty: "items").compactMap {
                         let why = some[try $0.value(Int.self, forProperty: "number") - 1]
                         return sound(try $0.value(String.self, forProperty: "question"), try $0.value(String.self, forProperty: "answer"), short ? [] : try $0.value([String].self, forProperty: "wrong"), why)
@@ -45,10 +48,21 @@ extension Digest {
     }
     /// 문제와 슬라이드의 바탕이 될 사실. 요약에 넉넉히 있으면 그것을, 모자라면 글의 곳곳을 읽어 뽑는다.
     static func facts(_ text: String, _ summary: String, _ n: Int) async throws -> [String] {
-        let have = outline(summary).0.flatMap(\.1).filter { $0.count > 12 }
+        let (heads, _, jobs) = outline(summary), have = heads.flatMap(\.1).filter { $0.count > 12 }
         if have.count >= n / 2 { return spread(have, n) }
         let (got, _) = try await skim(text, n / 4 + 2)
-        return spread(once(got.flatMap(\.lines)).filter { !isOpen($0) }.map(\.text).filter { $0.count > 12 }, n)
+        let more = once(got.flatMap(\.lines)).filter { !isOpen($0) }.map(\.text).filter { $0.count > 8 }
+        return spread(once(have + more + jobs.compactMap(chore) + got.flatMap(\.jobs).compactMap { chore("\($0.task) (\(tail($0)))") }), n)
+    }
+    /// 문제를 낼 때의 지시문. 여느 지시문을 쓰면 틀린 보기에 "회의에서"가 나온다
+    private static let teacher = "당신은 배운 것을 확인하는 문제를 내는 한국어 선생님입니다. 주어진 사실만으로 문제를 내고, 지어내지 않습니다."
+    /// "포스터 만들기 (민지, 기한: 금요일)"처럼 맡은 사람이나 기한이 적힌 할 일은 물을 만한 사실이다
+    static func chore(_ row: String) -> String? {
+        guard let m = row.firstMatch(of: /^(.+) \(([^()]+)\)$/), m.2 != "미정" else { return nil }
+        let all = m.2.components(separatedBy: ", "), due = all.first { $0.hasPrefix("기한: ") }.map { "기한은 " + $0.dropFirst(4) }
+        let who = all.first { !$0.hasPrefix("기한: ") && $0.range(of: "^참석자 ?[0-9]", options: .regularExpression) == nil }.map { "맡은 사람은 " + $0 }
+        let told = [who, due].compactMap { $0 }
+        return told.isEmpty ? nil : "\(m.1): " + told.joined(separator: ", ")
     }
     /// 글의 처음부터 끝까지 고루 고른 조각에서 요점을 뽑는다.
     static func skim(_ text: String, _ n: Int) async throws -> ([Piece], [String]) {
@@ -68,10 +82,11 @@ extension Digest {
         func bone(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
         var q = neat(q); let a = neat(answer), w = numbers(a, wrong.map(neat), fact), all = [a] + w
         guard q.count > 7, !bone(a).isEmpty, a.count < 36, !bone(q).contains(bone(a)), q.range(of: "무엇|무슨|뭐|어떤|어떻게|어느|어디|언제|누구|누가|왜|몇|얼마|까닭|이유", options: .regularExpression) != nil else { return nil }
+        if q.range(of: "[을를] ?(무엇|무슨 [가-힣]+|누구|어디|언제|얼마|몇 ?[가-힣]+)(인가|입니까|일까|이에요|예요)", options: .regularExpression) != nil { return nil }      // "기차표를 무엇인가요?"
         if !"?？.。".contains(q.last!) { q += "?" }
         let vague: Set<String> = ["논의", "확인", "검토", "필요", "예정", "가능", "개선", "진행", "결정", "추가", "변경", "사용", "표시", "정리", "의견", "방안", "판단"]
         if wrong.isEmpty { return a.count <= 20 && !vague.contains(a) && bone(fact).contains(bone(a)) ? QuizItem(q: q, word: a, accept: [], why: fact) : nil }
-        guard Set(all.map(bone)).count == 4, !w.contains(where: { bone($0).isEmpty || bone(fact).contains(bone($0)) }), like(pairs(a), pairs(fact)) > 0.5 else { return nil }
+        guard Set(all.map(bone)).count == 4, !w.contains(where: { bone($0).isEmpty || bone(fact).contains(bone($0)) || bone(q).contains(bone($0)) }), like(pairs(a), pairs(fact)) > 0.5 else { return nil }
         if a.count > 8, w.contains(where: { like(pairs($0), pairs(a)) > 0.8 }) { return nil }      // 맞는 답과 거의 같은 보기
         // 틀린 보기가 물음을 되풀이하기만 하면 맞는 답이 눈에 띈다
         if w.filter({ $0.count > a.count + 8 && like(apart($0), pairs(q)) > 0.5 }).count > 1 { return nil }
@@ -83,18 +98,27 @@ extension Digest {
     }
     /// 답이 "50개"인데 틀린 보기가 "50개 이상, 50개 미만"이면 고를 수가 없다. 가까운 다른 수로 바꾼다
     static func numbers(_ a: String, _ wrong: [String], _ fact: String) -> [String] {
-        guard wrong.count == 3, let m = a.wholeMatch(of: /([0-9]{1,6})( ?[^0-9 ]{1,4})/), let n = Int(m.1), n > 0, wrong.contains(where: { $0.contains(String(m.1)) }) else { return wrong }
+        // "두 시"처럼 말로 적은 수
+        let says = ["한", "두", "세", "네", "다섯", "여섯", "일곱", "여덟", "아홉", "열", "열한", "열두"]
+        if wrong.count == 3, let m = a.wholeMatch(of: /((?:오전|오후|약|총|최대|최소) ?)?([가-힣]{1,2})( [가-힣]{1,2})/), let i = says.firstIndex(of: String(m.2)), wrong.contains(where: { $0.contains(m.2 + m.3) }) {
+            return [i + 1, i - 1, i + 2, i - 2, i + 3].filter { says.indices.contains($0) && !fact.contains(says[$0] + m.3) }.prefix(3).map { "\(m.1 ?? "")\(says[$0])\(m.3)" }
+        }
+        guard wrong.count == 3, let m = a.wholeMatch(of: /((?:오전|오후|약|총|최대|최소) ?)?([0-9]{1,6})( ?[^0-9 ]{1,4})/), let n = Int(m.2), n > 0, wrong.contains(where: { $0.contains(String(m.2)) }) else { return wrong }
+        let unit = m.3.trimmingCharacters(in: .whitespaces), most = unit == "시" ? (m.1 == nil ? 24 : 12) : unit == "월" ? 12 : unit == "일" ? 31 : unit == "%" ? 100 : Int.max
         let step = n >= 1000 ? n / 5 : n >= 100 ? 50 : n >= 20 ? 10 : n >= 8 ? 2 : 1, known = Set(fact.split { !$0.isNumber }.compactMap { Int($0) })
-        let near = [n - step, n + step, n + 2 * step, n - 2 * step, n + 3 * step, n + 4 * step].filter { $0 > 0 && !known.contains($0) }
-        return near.count < 3 ? wrong : near.prefix(3).map { "\($0)\(m.2)" }
+        let near = [n - step, n + step, n + 2 * step, n - 2 * step, n + 3 * step, n + 4 * step].filter { $0 > 0 && $0 <= most && !known.contains($0) }
+        return near.count < 3 ? wrong : near.prefix(3).map { "\(m.1 ?? "")\($0)\(m.3)" }
     }
     /// 조각마다 돌아가며 하나씩 골라 count 개까지. 같은 사실을 비슷하게 묻는 문제는 하나만 두고, 차례는 글의 차례대로, 맞는 답의 자리는 고루 섞는다.
     static func mixed(_ got: [[QuizItem]], _ count: Int) -> [QuizItem] {
         var keep: [(Int, Int, QuizItem)] = []
+        func key(_ x: QuizItem) -> String { x.short ? x.word : x.choices[x.answer] }
+        // 조사만 다른 물음("시간은 몇 시", "시간이 몇 시")은 같은 물음이다
+        func plain(_ s: String) -> [String] { s.split(separator: " ").map { $0.count > 2 ? String($0).replacingOccurrences(of: "[은는이가을를]$", with: "", options: .regularExpression) : String($0) } }
         for k in 0..<(got.map(\.count).max() ?? 0) {
             for (i, l) in got.enumerated() where k < l.count && keep.count < count {
                 let me = pairs(l[k].q)
-                if !keep.contains(where: { $0.2.q == l[k].q || $0.2.why == l[k].why && like(pairs($0.2.q), me) > 0.7 }) { keep.append((i, k, l[k])) }
+                if !keep.contains(where: { plain($0.2.q) == plain(l[k].q) || $0.2.why == l[k].why && (like(pairs($0.2.q), me) > 0.7 || key($0.2) == key(l[k])) }) { keep.append((i, k, l[k])) }
             }
         }
         var seats: [Int] = []

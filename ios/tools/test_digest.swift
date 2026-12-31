@@ -24,6 +24,7 @@ enum Prompts {
         eq(cuts.joined(separator: "\n\n"), long, "조각 이어 붙이기"); eq(cuts.allSatisfy { $0.count <= Digest.room + 500 }, true, "조각 크기")
         let one = "[p.3] " + String(repeating: "아주 긴 한 쪽짜리 글입니다. ", count: 500), pages = Digest.cut(one)
         eq(pages.allSatisfy { $0.split(separator: "\n\n").allSatisfy { $0.hasPrefix("[p.3] ") } }, true, "긴 쪽의 표시"); eq(pages.map(Digest.bare).joined().filter { $0 != "\n" }.count, one.count - 6, "긴 쪽의 글자 수")
+        eq(Digest.noon("발표 시간을 오후 두 시로 정함", "시간은 두 시입니다."), "발표 시간을 두 시로 정함", "글에 없는 ‘오후’"); eq(Digest.noon("발표는 오후 2시임", "시간은 14시입니다."), "발표는 오후 2시임", "24시간으로 말한 때"); eq(Digest.noon("오후 7시에 만남", "저녁 일곱 시에 봐요."), "오후 7시에 만남", "저녁이라고 말한 때"); eq(Digest.noon("오전 회의와 오후 3시 발표", "세 시에 발표해요."), "오전 회의와 3시 발표", "시각에 붙은 것만")
         eq(Digest.cut("[00:01] 짧은 글"), ["[00:01] 짧은 글"], "짧은 글"); eq(Digest.cut(""), [], "빈 글"); eq(Digest.cut(String(repeating: "가", count: 9000)).map(\.count).reduce(0, +), 9000, "끊을 곳 없는 글")
         // 고르기와 겹침 빼기
         eq(Digest.once([L("출시를 3월로 미룸", "결정", 0), L("출시를 3월로 미룸.", "설명", 1), L("예산은 따로 정함", "결정", 1)]).count, 2, "겹침")

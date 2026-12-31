@@ -21,7 +21,7 @@ enum Digest {
     /// 요약한 글과 시간순 요약, 이 기기의 AI가 읽지 못해 빠진 조각의 수를 돌려준다. 오래 걸리는 것은 읽기이므로 한 번 읽어 둘 다 만든다.
     /// brief 가 거짓이면 시간순 요약만 만든다.
     static func make(_ text: String, doc: Bool, memo: String = "", refs: String = "", form: Form?, out: String, brief: Bool = true, live: (@Sendable (String) async -> Void)? = nil) async throws -> (text: String, flow: String, missed: Int) {
-        let parts = cut(text), foreign = tongue(text) != "ko", little = parts.count < 3
+        let all = text, parts = cut(text), foreign = tongue(text) != "ko", little = parts.count < 3
         var got: [Piece] = [], missed = 0
         for (i, p) in parts.enumerated() {
             try Task.checkCancellation()
@@ -39,8 +39,8 @@ enum Digest {
         if little, !doc, !foreign { for i in got.indices { got[i].jobs += duties(parts[i], beside: got[i].jobs, i) } }
         if !doc, !foreign { for i in got.indices { for k in got[i].jobs.indices where got[i].jobs[k].who.isEmpty { got[i].jobs[k].who = taker(got[i].jobs[k].task, parts[i]) } } }
         let text = brief ? try await write(got, parts, memo: memo, form: form, out: out) : ""
-        do { return (text, try await flow(got, parts, out: out), missed) }
-        catch let e where brief && !(e is CancellationError) { return (text, "", missed) }      // 시간순 요약이 안 되어도 다 쓴 요약은 살린다
+        do { return (foreign ? text : noon(text, all), foreign ? try await flow(got, parts, out: out) : noon(try await flow(got, parts, out: out), all), missed) }
+        catch let e where brief && !(e is CancellationError) { return (foreign ? text : noon(text, all), "", missed) }      // 시간순 요약이 안 되어도 다 쓴 요약은 살린다
     }
 
     /// 이야기한 차례 그대로 적는 시간순 요약. 조각 하나가 작은 대목 하나이고, 이웃한 것끼리 묶어 큰 대목으로 삼는다. (모양은 Flow)
@@ -310,7 +310,7 @@ enum Digest {
         let me = Set(voices(part).filter { $0.text.range(of: "(^|[ ,.])(제가|내가|저는|나는)(?= )", options: .regularExpression) != nil }.map(\.who)), mine = me.count == 1 ? me.first! : ""
         var out = Piece(topic: clip(p.topic, 30), lines: [], jobs: [])
         for l in p.lines where l.kind != "잡담" {
-            let t = undated(short(l.text), part), hit = foreign ? find.nth(l.from) : find.find(t)
+            let t = foreign ? short(l.text) : noon(undated(short(l.text), part), part), hit = foreign ? find.nth(l.from) : find.find(t)
             guard !t.hasSuffix("?"), !badDate(t), t.count > 5, let hit, hit.share > 0.12 else { continue }
             out.lines.append(Line(text: named(t, by: mine), kind: l.kind, mark: " " + hit.mark, part: n))
         }
@@ -463,6 +463,12 @@ enum Digest {
     static func undated(_ s: String, _ part: String) -> String {
         s.matches(of: /(?:[0-9]{1,2}월 ?)?[0-9]{1,2}일/).map { String($0.0) }.filter { passing($0, part) }.reduce(s) {
             $0.replacingOccurrences(of: "(?<![0-9])" + NSRegularExpression.escapedPattern(for: $1) + "(에는|에)? (?=[^ ])", with: "", options: .regularExpression)
+        }
+    }
+    /// "두 시"라고만 말한 것을 "오후 두 시"로 적은 것에서, 글에 없는 때를 뺀다
+    static func noon(_ s: String, _ part: String) -> String {
+        [("오후", "오후|저녁|점심|낮|밤|퇴근|(1[3-9]|2[0-4]) ?(시|:)"), ("오전", "오전|아침|새벽|출근")].reduce(s) { t, w in
+            t.contains(w.0) && part.range(of: w.1, options: .regularExpression) == nil ? t.replacingOccurrences(of: w.0 + " ?(?=([0-9]{1,2}|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두) ?(시|:))", with: "", options: .regularExpression) : t
         }
     }
     static func hasDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(0?[1-9]|1[0-2]) ?월|(?<![0-9])(0?[1-9]|[12][0-9]|3[01]) ?일(?! ?(동안|간|째))|요일|(이번|다음|지난) ?(주|달)|내일|모레|연말|월말", options: .regularExpression) != nil }
