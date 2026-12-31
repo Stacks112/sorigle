@@ -230,7 +230,7 @@ enum Digest {
         return parts
     }
     /// 한 문단이 너무 길면 문장 사이에서 나누고, 나눈 것마다 그 문단의 시각을 붙인다.
-    private static func sliced(_ para: String, _ room: Int) -> [String] {
+    static func sliced(_ para: String, _ room: Int) -> [String] {
         let mark = para.range(of: "^\\[(p\\.)?[0-9:]+\\] ", options: .regularExpression).map { String(para[$0]) } ?? ""
         var out: [String] = [], cur = ""
         for one in sentences(String(para.dropFirst(mark.count))) {

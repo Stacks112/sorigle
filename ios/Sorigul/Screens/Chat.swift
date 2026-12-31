@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// 물은 것에 맞는 기록과 그 안의 글을 고른다. 짧으면 전부, 길면 낱말이 겹치는 문단부터 담는다.
-enum Finder {
-    static func parts(_ q: String, _ records: [RecordText], room: Int) -> [(RecordText, String)] {
-        let total = records.reduce(0) { $0 + $1.text.count }
-        if total <= room { return records.filter { !$0.text.isEmpty }.map { ($0, $0.text) } }
-        let words = Set(Prompts.often(q + " " + q))
-        func score(_ s: String) -> Int { let l = s.lowercased(); return words.reduce(0) { $0 + (l.contains($1) ? 1 : 0) } }
-        var rows: [(r: Int, i: Int, s: Int, t: String)] = []
-        for (r, rec) in records.enumerated() {
-            if !rec.summary.isEmpty { rows.append((r, -1, 1 + score(rec.title) * 2 + score(rec.summary), "(요약) " + rec.summary)) }
-            for (i, p) in rec.text.components(separatedBy: "\n\n").enumerated() where !p.isEmpty { rows.append((r, i, score(p) * 2 + score(rec.title), p)) }
-        }
-        var used = 0, keep: [(r: Int, i: Int, s: Int, t: String)] = []
-        for row in rows.sorted(by: { $0.s != $1.s ? $0.s > $1.s : ($0.r, $0.i) < ($1.r, $1.i) }) {
-            if used + row.t.count > room { continue }
-            keep.append(row); used += row.t.count
-        }
-        return Dictionary(grouping: keep, by: \.r).sorted { $0.key < $1.key }.map { r, l in (records[r], l.sorted { $0.i < $1.i }.map(\.t).joined(separator: "\n\n")) }
-    }
-}
-
 /// 처음 한 번, 적은 내용이 밖으로 나간다는 것을 알리고 허락을 받는다.
 @MainActor func consent(_ stage: Stage, _ prefs: Prefs, model: String? = nil, _ go: @escaping () -> Void) {
     let ours = AI.spot(model) == .ours
@@ -379,14 +358,15 @@ struct AskSheet: View {
             defer { asking = nil; live = "" }
             do {
                 try await Task.sleep(for: .milliseconds(350))
-                let parts = await Task.detached { Finder.parts(q, texts, room: AI.room) }.value
+                let parts = await Task.detached { Seek.parts(q, texts, room: AI.room, before: before.last?.q ?? "") }.value
                 withAnimation(.easeInOut(duration: 0.2)) { done = trail(texts.count, parts.map(\.0.title), false) }
                 stageText = parts.isEmpty ? "답을 쓰는 중…" : "기록 \(parts.count)개를 읽는 중…"
                 let prompt = parts.isEmpty
                     ? "사용자는 받아쓰기 앱 ‘소리글’을 쓰고 있습니다. 소리글은 녹음·파일·YouTube를 글로 바꾸고 요약, 질문, 퀴즈, 슬라이드, 문서 번역을 합니다. 아직 찾을 수 있는 기록이 없습니다.\n\n[질문]\n\(q)\n\n짧고 친절하게 답하세요."
                     : Prompts.ask(q, parts) + (useWeb ? "\n기록에 없는 것은 웹에서 찾아 답해도 됩니다. 그때는 웹에서 찾았다고 적으세요." : "")
-                let got = try await AI.shared.ask(prompt, turns: before, web: useWeb, model: model) { part in await MainActor.run { live = part; stageText = "답을 쓰는 중…" } }
-                let (a, next) = Prompts.answer(got)
+                let show: @Sendable (String) async -> Void = { part in await MainActor.run { live = part; stageText = "답을 쓰는 중…" } }
+                let (a, next) = AI.place == .device && !parts.isEmpty ? try await Digest.answer(q, parts, before: before, live: show)
+                    : Prompts.answer(try await AI.shared.ask(prompt, turns: before, web: useWeb, model: model, live: show))
                 let steps = trail(texts.count, parts.map(\.0.title), useWeb)
                 let turn = Chat.Turn(q: q, a: a, at: Date().timeIntervalSince1970, next: next, steps: steps, refs: parts.map(\.0.id))
                 chat.turns.append(turn)
