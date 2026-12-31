@@ -51,6 +51,12 @@ enum Prompts {
         eq(p.lines.map { $0.text + $0.mark }, ["출시일을 다음 주 화요일에 정함 [01:20]"], "거르기"); eq(p.jobs.map(\.due), ["다음 주 화요일", ""], "지어낸 기한"); eq(p.topic, "출시 일정", "주제")
         eq(Digest.sift(.init(topic: "", lines: [], jobs: ["천막을 준비합니다.", "가격 정보를 확인해 주세요", "화분을 모두 옮겨야 한다.", "안내판 만들기", "자리를 추첨으로 정함"].map { .init(task: $0, due: "") }), "[00:10] 글", 0).jobs.map(\.task), ["천막 준비", "가격 정보 확인", "화분을 모두 옮겨야 함", "안내판 만들기", "자리를 추첨으로 정함"], "할 일의 말끝")
         eq(Digest.sift(.init(topic: "", lines: [.init(text: "새 방은 좁아 책장이 들어가지 않는다.", kind: "설명", from: 2), .init(text: "없는 문단에서 나왔다고 한 말", kind: "설명", from: 9)], jobs: []), "[00:10] Hi.\n\n[00:20] The room is narrow.", 0, foreign: true).lines.map { $0.text + $0.mark }, ["새 방은 좁아 책장이 들어가지 않음 [00:20]"], "외국어 글의 시각")
+        eq(Digest.sift(.init(topic: "", lines: [], jobs: ["24일부터 진행", "다음 주까지 마무리", "3월 2일까지 화분 옮기기"].map { Digest.Job(task: $0, due: "미정") }), "[00:01] 3월 2일까지 화분을 옮겨요.", 0).jobs.map(\.task), ["3월 2일까지 화분 옮기기"], "날짜뿐인 할 일")
+        // 할 일을 맡은 쪽: 글로 확인되는 이름만
+        let desk = "[00:10] 참석자 1: 화분은 총무팀에서 옮겨 주기로 했어요. 정원사이드 쪽은 나중에 봐요.\n\n[00:30] 참석자 2: 안내판 글씨는 제가 고쳐 볼게요.\n\n[00:40] 참석자 3: 천막 값이 많이 올랐네요.\n\n[00:50] 참석자 1: 하늘 님한테 포스터를 부탁했습니다."
+        for (who, task, want) in [("총무팀", "화분 옮기기", "총무팀"), ("참석자 2", "안내판 글씨 고치기", "참석자 2"), ("참석자 3", "천막 값 확인", ""), ("정원사", "정원 손질", ""), ("하늘님", "포스터 부탁", "하늘"), ("미정", "천막 주문", ""),
+                                  ("담당자", "천막 주문", ""), ("영업팀", "화분 옮기기", ""), ("참석자 2", "화분 옮기기", ""), ("총무팀, 하늘", "화분과 포스터", "총무팀, 하늘")] { eq(Digest.person(who, task, desk), want, "맡은 쪽 \(who)") }
+        eq([("", ""), ("총무팀", ""), ("", "다음 주"), ("총무팀", "다음 주")].map { Digest.tail(.init(task: "화분 옮기기", due: $0.1, who: $0.0)) }, ["미정", "총무팀", "기한: 다음 주", "총무팀, 기한: 다음 주"], "할 일의 끝")
         let cornell = Form(id: "cornell", what: "", how: "", heads: ["핵심 질문", "필기", "세 줄 요약"]), minutes = Form(id: "minutes", what: "", how: "", heads: ["안건", "논의 내용", "할 일"])
         eq(Digest.labels(cornell), nil, "고를 소제목이 하나뿐인 틀"); eq(Digest.labels(minutes), ["안건", "논의 내용"], "회의록 틀"); eq(Digest.labels(nil), nil, "틀 없음")
         let ids = Array(0..<30), g = Digest.groups(ids, ids.map { "[00:0\($0 % 10)] " + String(repeating: ["출시 일정 이야기 ", "예산 배정 문제 ", "채용 면접 후보 "][$0 / 10], count: 5) })

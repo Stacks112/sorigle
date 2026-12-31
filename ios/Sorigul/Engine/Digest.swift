@@ -7,7 +7,7 @@ import NaturalLanguage
 /// 작은 AI가 못하는 일(묶기, 고르기, 겹침 빼기, 시각 붙이기, 줄 세우기)은 모두 여기서 셈으로 한다.
 enum Digest {
     struct Line: Codable { var text: String, kind: String, mark = "", part = 0, from = 0 }
-    struct Job: Codable { var task: String, due: String, part = 0 }
+    struct Job: Codable { var task: String, due: String, who = "", part = 0 }
     struct Piece: Codable { var topic: String, lines: [Line], jobs: [Job] }
 
     static let kinds = ["결정", "설명", "미정", "잡담"]
@@ -77,7 +77,7 @@ enum Digest {
         let (title, core) = try await gist(heads, all, memo)
         var rows: [(String, String)] = [("# ", title)]       // 앞에 붙는 표시와 글
         func add(_ h: String, _ list: [(String, String)]) { rows.append(("## ", h)); rows += list.isEmpty ? [("- ", "없음")] : list }
-        func todo() -> [(String, String)] { jobs.enumerated().map { ("\($0.offset + 1). ", "\($0.element.task) (\($0.element.due.isEmpty ? "미정" : "기한: " + $0.element.due))") } }
+        func todo() -> [(String, String)] { jobs.enumerated().map { ("\($0.offset + 1). ", "\($0.element.task) (\(tail($0.element)))") } }
         if let form {
             let quiz = form.heads.contains(where: isQuiz) ? try await questions(spread(all, 24)) : []
             for h in form.heads {
@@ -93,6 +93,8 @@ enum Digest {
         return rows.map { ($0.0 == "## " ? "\n" : "") + $0.0 + $0.1 }.joined(separator: "\n")
     }
     static func row(_ l: Line) -> String { "- " + l.text + l.mark }
+    /// 할 일 끝의 괄호 안: 맡은 쪽과 기한. 둘 다 말하지 않았으면 미정
+    static func tail(_ j: Job) -> String { let l = [j.who, j.due.isEmpty ? "" : "기한: " + j.due].filter { !$0.isEmpty }; return l.isEmpty ? "미정" : l.joined(separator: ", ") }
 
     // MARK: AI에게 시키는 일
     /// 한 조각에서 주제, 요점, 할 일을 뽑는다.
@@ -104,7 +106,7 @@ enum Digest {
         let paras = foreign ? bare(part).components(separatedBy: "\n\n") : []
         let from: [S.Property] = foreign ? [.init(name: "paragraph", description: "이 내용이 나온 문단의 번호", schema: S(type: Int.self, guides: [.range(1...max(1, paras.count))]))] : []
         let line = S(name: "Point", properties: [.init(name: "kind", schema: S(name: "Kind", anyOf: names)), .init(name: "sentence", description: "'~함', '~임'으로 끝나는 한국어 한 문장", schema: text)] + from)
-        let job = S(name: "Task", properties: [.init(name: "task", description: "무엇을 어떻게 할지 드러나는 짧은 말", schema: text), .init(name: "due", description: "말한 기한, 말하지 않았으면 '미정'", schema: text)])
+        let job = S(name: "Task", properties: [.init(name: "task", description: "무엇을 어떻게 할지 드러나는 짧은 말", schema: text), .init(name: "who", description: "그 일을 하기로 했거나 부탁받은 사람 또는 팀의 이름, 글에 나오지 않으면 '미정'", schema: text), .init(name: "due", description: "말한 기한, 말하지 않았으면 '미정'", schema: text)])
         let root = S(name: "Notes", properties: [
             .init(name: "topic", description: "이 부분에서 다룬 주제 이름, 15자 안쪽", schema: text),
             .init(name: "points", description: "이 부분에서 나온 중요한 내용", schema: S(arrayOf: line, maximumElements: many ? 4 : 6)),
@@ -114,7 +116,7 @@ enum Digest {
         let c = try await ask("아래는 \(doc ? "문서" : "녹음을 받아쓴 글")의 한 부분입니다. \(what)여기에 나온 중요한 내용을, 읽지 않은 사람도 알 수 있게 무엇이 어떻게 되는지 풀어 쓰세요. 말투를 그대로 옮기지 말고, 인사와 농담, 자리 이야기는 '잡담'으로 고르세요.\(foreign ? " 외국어 글이지만 답은 모두 한국어로 쓰세요." : "")\(hint)\n\n[글]\n\(foreign ? paras.enumerated().map { "(\($0.offset + 1)) \($0.element)" }.joined(separator: "\n\n") : bare(part))\n[글 끝]", GenerationSchema(root: root, dependencies: []), 900)
         return Piece(topic: try c.value(String.self, forProperty: "topic"),
                      lines: try c.value([GeneratedContent].self, forProperty: "points").map { Line(text: try $0.value(String.self, forProperty: "sentence"), kind: try $0.value(String.self, forProperty: "kind"), from: foreign ? try $0.value(Int.self, forProperty: "paragraph") : 0) },
-                     jobs: try c.value([GeneratedContent].self, forProperty: "tasks").map { Job(task: try $0.value(String.self, forProperty: "task"), due: try $0.value(String.self, forProperty: "due")) })
+                     jobs: try c.value([GeneratedContent].self, forProperty: "tasks").map { Job(task: try $0.value(String.self, forProperty: "task"), due: try $0.value(String.self, forProperty: "due"), who: try $0.value(String.self, forProperty: "who")) })
     }
 
     private static func fields(_ p: String, _ list: [(String, String)], _ cap: Int) async throws -> [String] {
@@ -262,11 +264,30 @@ enum Digest {
             let when = hasDate(j.due) && !j.due.hasSuffix("부터") && (foreign || due.isSubset(of: own)) ? short(j.due).replacingOccurrences(of: "까지", with: "").trimmingCharacters(in: .whitespaces) : ""
             if !when.isEmpty { t = t.replacingOccurrences(of: when + "까지 ", with: "") }
             // ‘~있음’, ‘~됨’으로 끝나는 것은 할 일이 아니라 설명이다
-            guard t.count > 5, !["?", "있음", "없음", "됨", "임"].contains(where: t.hasSuffix) else { continue }
+            // 날짜를 빼면 남는 것이 없는 줄("24일부터 진행")은 무엇을 할지 알 수 없다
+            guard t.replacingOccurrences(of: "[0-9]+ ?[월일](부터|까지|에)?|(이번|다음) ?[주달](부터|까지|에)?", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).count > 4, t.count > 5, !["?", "있음", "없음", "됨", "임"].contains(where: t.hasSuffix) else { continue }
             t = t.replacingOccurrences(of: "([가-힣]{2})[을를] ([가-힣]{2})$", with: "$1 $2", options: .regularExpression)      // "방식을 검토" → "방식 검토"
-            out.jobs.append(Job(task: t, due: when, part: n))
+            out.jobs.append(Job(task: t, due: when, who: person(j.who, t, part), part: n))
         }
         return out
+    }
+    /// 맡은 쪽의 이름을 둘까지. 작은 AI는 그 문단에서 말한 사람을 그냥 적기도 하므로 글로 확인되는 것만 남긴다:
+    /// 말 속에 온전한 낱말로 나온 이름이거나, 그 일을 이야기한 문단에서 스스로 하겠다고 한 참석자.
+    static func person(_ s: String, _ task: String, _ part: String) -> String {
+        let vague: Set<String> = ["미정", "없음", "우리", "제가", "저희", "모두", "전체", "누군가", "담당자", "사람", "참석자", "본인", "사용자", "작성자", "상대", "상대방"]
+        let paras = bare(part).components(separatedBy: "\n\n").map { p -> (who: String, text: String) in
+            guard let c = p.range(of: ": "), p.distance(from: p.startIndex, to: c.lowerBound) <= 24 else { return ("", p) }
+            return (String(p[..<c.lowerBound]), String(p[c.upperBound...]))
+        }
+        let want = pairs(task), after = "(팀|측|쪽|파트)?(장|님|씨)*(이|가|은|는|을|를|의|에|도|만|과|와|랑|께|한테|에게|에서|하고|으로|로|부터|이랑|께서|이나|나)?(?![가-힣A-Za-z0-9])"
+        var out: [String] = []
+        for x in s.split(whereSeparator: { ",/·&()".contains($0) }) {
+            let t = x.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "(?<=[가-힣]{2}) ?님$", with: "", options: .regularExpression)
+            guard (2...12).contains(t.count), !vague.contains(t), !out.contains(t) else { continue }
+            let named = paras.contains { $0.text.range(of: "(?<![가-힣A-Za-z0-9])" + NSRegularExpression.escapedPattern(for: t) + after, options: .regularExpression) != nil }
+            if named || paras.contains(where: { $0.who == t && like(want, pairs($0.text)) > 0.3 && $0.text.range(of: "제가|저희가|내가|[할볼둘줄릴길올갈쓸들릴킬] ?게(요|\\b)|겠습니다|겠어요", options: .regularExpression) != nil }) { out.append(t) }
+        }
+        return out.prefix(2).joined(separator: ", ")
     }
     static func isOpen(_ l: Line) -> Bool { l.kind == "미정" || l.text.range(of: "미정|정하지 못|정해지지|결정되지|(확인|논의|검토|정리|고민)(이|가)? ?(더 )?필요", options: .regularExpression) != nil }
     /// 13월이나 98일처럼 없는 날짜는 잘못 들은 것이다. "10일 동안", "100일"처럼 날수를 센 말과도 가른다
@@ -302,7 +323,7 @@ enum Digest {
     static func pick(_ l: [Job]) -> [Job] {
         var out: [Job] = [], sets: [Set<String>] = []
         for x in l.sorted(by: { ($0.due.isEmpty ? 1 : 0, $0.part) < ($1.due.isEmpty ? 1 : 0, $1.part) }) { let s = pairs(x.task); if !sets.contains(where: { like($0, s) > 0.6 }) { out.append(x); sets.append(s) } }
-        let dated = Array(out.filter { !$0.due.isEmpty }.prefix(6)), sure = out.filter { $0.due.isEmpty && isDoing($0.task) }, rest = sure.count > 4 ? sure : out.filter(\.due.isEmpty)
+        let dated = Array(out.filter { !$0.due.isEmpty }.prefix(6)), sure = out.filter { $0.due.isEmpty && (isDoing($0.task) || !$0.who.isEmpty) }, rest = sure.count > 4 ? sure : out.filter(\.due.isEmpty)
         return (dated + spread(rest, 10 - dated.count)).enumerated().sorted { ($0.element.part, $0.offset) < ($1.element.part, $1.offset) }.map(\.element)
     }
 
