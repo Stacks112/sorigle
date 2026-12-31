@@ -269,7 +269,8 @@ enum Digest {
         return out
     }
     static func isOpen(_ l: Line) -> Bool { l.kind == "미정" || l.text.range(of: "미정|정하지 못|정해지지|결정되지|(확인|논의|검토|정리|고민)(이|가)? ?(더 )?필요", options: .regularExpression) != nil }
-    static func hasDate(_ s: String) -> Bool { s.range(of: "[0-9]+ ?(월|일)|요일|(이번|다음|지난) ?(주|달)|내일|모레|연말|월말", options: .regularExpression) != nil }
+    /// 13월이나 98일처럼 없는 날짜는 잘못 들은 것이다. "10일 동안", "100일"처럼 날수를 센 말과도 가른다
+    static func hasDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(0?[1-9]|1[0-2]) ?월|(?<![0-9])(0?[1-9]|[12][0-9]|3[01]) ?일(?! ?(동안|간|째))|요일|(이번|다음|지난) ?(주|달)|내일|모레|연말|월말", options: .regularExpression) != nil }
 
     /// 같은 말을 되풀이한 줄은 하나만 남긴다.
     static func once(_ l: [Line]) -> [Line] {

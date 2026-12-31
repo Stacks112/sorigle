@@ -43,6 +43,9 @@ enum Prompts {
         // 할 일로 보이는 것이 다섯이 넘으면 설명은 뺀다
         let todo = ["새 포스터를 정문에 붙일지 확인", "화분을 옮길 사람을 정리", "천막 두 개를 새로 주문", "안내판 글씨를 크게 수정", "간식 가게에 값을 문의"].map { Digest.Job(task: $0, due: "") }, tale = Digest.Job(task: "단추를 눌러 불을 켜는 기능 제공", due: "")
         eq(Digest.pick(todo + [tale]).map(\.task), todo.map(\.task), "설명 빼기"); eq(Digest.pick(Array(todo.prefix(2)) + [tale]).count, 3, "적으면 그대로")
+        // 날짜로 보는 말과 아닌 말
+        for t in ["6월", "28일까지", "3월 2일", "다음 주", "14 일부터"] where !Digest.hasDate(t) { eq(t, "날짜", "날짜 알아보기") }
+        for t in ["98일", "13월", "100일", "10일 동안", "3일간", "3개월", "0일"] where Digest.hasDate(t) { eq(t, "날짜 아님", "날짜 알아보기") }
         // 할 일과 기한
         let p = Digest.sift(.init(topic: "\"출시 일정\"", lines: [L("농담을 주고받음", "잡담", 0), L("출시일을 다음 주 화요일에 정합니다.", "결정", 0), L("언제 정할까요?", "미정", 0), L("우주선을 달로 쏘아 올림", "설명", 0)], jobs: [.init(task: "출시일 후보를 정리한다", due: "다음 주 화요일까지"), .init(task: "디자인 시안을 다시 만들기", due: "3월 5일"), .init(task: "정리", due: "미정")]), "[00:10] 안녕하세요\n\n[01:20] 출시일은 다음 주 화요일까지 후보를 정리해서 정합시다. 디자인 시안도 다시 만들어 주세요.", 0)
         eq(p.lines.map { $0.text + $0.mark }, ["출시일을 다음 주 화요일에 정함 [01:20]"], "거르기"); eq(p.jobs.map(\.due), ["다음 주 화요일", ""], "지어낸 기한"); eq(p.topic, "출시 일정", "주제")

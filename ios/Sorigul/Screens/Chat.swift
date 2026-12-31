@@ -33,7 +33,7 @@ enum Finder {
         VStack(spacing: 0) {
             Text("AI 기능 사용 동의").face(16, .semibold).frame(height: 24)
             Text(ours ? "답을 만들기 위해 적은 말과 답에 필요한\n받아쓴 글이, 소리글 서버를 거쳐 구글 AI로 가요." : "답을 만들기 위해 적은 말과 답에 필요한\n받아쓴 글이, 내가 넣은 키로 구글에 보내져요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
-            Text(ours ? "소리글 서버는 글을 저장하지 않아요. 비밀스러운 내용은 넣지 않게 주의해 주세요." : "무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 넣지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).padding(.top, 16)
+            Text.filled(ours ? "소리글 서버는 글을 저장하지 않아요. 비밀스러운 내용은 넣지 마세요." : "무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 넣지 마세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).padding(.top, 16)
             PillButton(title: "동의하고 계속", tone: .blue, height: 44) { stage.close { prefs.done("ai"); go() } }.padding(.top, 24)
             PillButton(title: "취소", tone: .gray, height: 44) { stage.close() }.padding(.top, 8)
         }
@@ -57,7 +57,7 @@ private struct SummaryBox: View {
         VStack(spacing: 0) {
             Text(ours ? "받아쓴 글을 보내 요약할까요?" : "받아쓴 글을 구글로 보낼까요?").face(16, .semibold).frame(minHeight: 24)
             Text(ours ? "요약을 만들려면 이 기록의 글과 메모,\n참고 자료가 소리글 서버를 거쳐 구글 AI로 가요.\n녹음은 보내지 않아요." : "요약을 만들려면 이 기록의 글과 메모,\n참고 자료가 내가 넣은 키로 구글에 보내져요.\n녹음은 보내지 않아요.").face(14).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.vertical, 14).frame(maxWidth: .infinity).background(Look.well, in: .rect(cornerRadius: 8)).padding(.top, 12)
-            Text(ours ? "소리글 서버는 글을 저장하지 않아요.\n\(Ours.left.line)" : "무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 보내지 않게 주의해 주세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+            Text.filled(ours ? "소리글 서버는 글을 저장하지 않아요.\n\(Ours.left.line)" : "무료 키로 보낸 글은 구글이 제품을 고치는 데 쓸 수 있어요. 비밀스러운 내용은 넣지 마세요.").face(14, .regular, Look.sub).multilineTextAlignment(.center).lineSpacing(3.3).fixedSize(horizontal: false, vertical: true).padding(.top, 16)
             Button { never.toggle() } label: {
                 HStack(spacing: 8) { Pic(never ? "checkmark.circle.fill" : "circle").face(18, .regular, never ? Look.blue : Look.faint); Text("다음부터 묻지 않기").face(14) }.frame(height: 44).contentShape(.rect)
             }
@@ -108,6 +108,8 @@ private struct Spinner: View {
 private struct TurnView: View {
     let turn: Chat.Turn
     let last: Bool
+    /// AI 채팅에서 묻고 답한 것
+    var room = false
     let ask: (String) -> Void
     let open: (Int, Double) -> Void
     @Environment(Stage.self) private var stage
@@ -115,29 +117,36 @@ private struct TurnView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Bubble(text: turn.q)
+            Bubble(text: turn.q, room: room)
             if !turn.steps.isEmpty {
                 Button { withAnimation(.easeInOut(duration: 0.2)) { steps.toggle() } } label: {
-                    HStack(spacing: 0) { Text("근거와 처리 과정 보기").face(15, .regular, Look.sub); Pic("chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(Look.sub).frame(width: 24).rotationEffect(.degrees(steps ? 90 : 0)); Spacer(minLength: 0) }.frame(height: 24).contentShape(.rect)
+                    HStack(spacing: 0) { Text("근거와 처리 과정 보기").face(15, .regular, Look.sub); Pic("chevron.right").font(.system(size: 16)).foregroundStyle(Look.sub).frame(width: 24).rotationEffect(.degrees(steps ? 90 : 0)); Spacer(minLength: 0) }.frame(height: 24).contentShape(.rect)
                 }
-                .buttonStyle(.plain).padding(.top, 33).accessibilityValue(steps ? "펼쳐짐" : "접힘")
+                .buttonStyle(.plain).padding(.top, 32).accessibilityValue(steps ? "펼쳐짐" : "접힘")
                 if steps { Steps(list: turn.steps).padding(.top, 8).padding(.bottom, 8).transition(.opacity) }
             }
-            Markdown(text: turn.a).textSelection(.enabled).padding(.top, turn.steps.isEmpty ? 33 : 8)
+            Markdown(text: turn.a, place: room ? .room : .talk).textSelection(.enabled).padding(.top, room ? 34 : turn.steps.isEmpty ? 32 : 8)
                 .environment(\.openURL, OpenURLAction { u in
                     guard u.scheme == "sorigul" else { return .systemAction }
                     open(Int(u.pathComponents.dropFirst().first ?? "0") ?? 0, Double(u.lastPathComponent) ?? 0); return .handled
                 })
-            IconButton("doc.on.doc", "복사", size: 16, color: Look.sub) { UIPasteboard.general.string = turn.a; stage.say("답을 복사했어요") }.frame(width: 44, height: 44)
+            IconButton("doc.on.doc", "복사", size: 16, color: Look.sub) { UIPasteboard.general.string = turn.a; stage.say("답을 복사했어요") }.frame(width: 44, height: 44).padding(.top, room ? 28 : 0)
             if last, !turn.next.isEmpty {
                 Text("연결 질문").face(18, .semibold).frame(height: 28).padding(.top, 32).padding(.bottom, 12)
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(turn.next, id: \.self) { n in
-                        Button { ask(n) } label: { HStack(spacing: 8) { Pic("arrow.turn.down.right").font(.system(size: 10)).foregroundStyle(Look.sub).frame(width: 14); Text(n).multilineTextAlignment(.leading) }.face(14).padding(.horizontal, 12).frame(minHeight: 36).hairline(.rect(cornerRadius: 18)) }.buttonStyle(Pressed())
+                        Button { ask(n) } label: { HStack(spacing: 8) { Corner().stroke(Look.sub, lineWidth: 1).frame(width: 7, height: 6.5).offset(x: 1, y: -2.7).frame(width: 14); Text(n).multilineTextAlignment(.leading) }.face(14).padding(.horizontal, 12).frame(minHeight: 36).hairline(.rect(cornerRadius: 18)) }.buttonStyle(Pressed())
                     }
                 }
             }
         }
+    }
+}
+
+/// 이어서 물을 말 앞의 꺾인 줄
+private struct Corner: Shape {
+    func path(in r: CGRect) -> Path {
+        Path { p in p.move(to: .init(x: 0.5, y: 0)); p.addLine(to: .init(x: 0.5, y: r.maxY - 2)); p.addQuadCurve(to: .init(x: 2, y: r.maxY - 0.5), control: .init(x: 0.5, y: r.maxY - 0.5)); p.addLine(to: .init(x: r.maxX, y: r.maxY - 0.5)) }
     }
 }
 
@@ -164,7 +173,8 @@ private struct Steps: View {
 
 private struct Bubble: View {
     let text: String
-    var body: some View { Text(text).face(15).lineSpacing(4).padding(.horizontal, 14).padding(.vertical, 10.5).background(Look.well, in: .rect(cornerRadius: 12)).padding(.leading, 48).frame(maxWidth: .infinity, alignment: .trailing) }
+    var room = false
+    var body: some View { Text(text).face(15).rows(15, room ? 18 : 22).padding(.horizontal, 14).padding(.vertical, 10).background(Look.well, in: .rect(cornerRadius: 12)).padding(.leading, 48).frame(maxWidth: .infinity, alignment: .trailing) }
 }
 
 // MARK: 소리챗 판
@@ -212,8 +222,8 @@ struct AskSheet: View {
         HStack(spacing: 0) {
             Spark(size: 22)
             Text("소리챗").face(18, .semibold).padding(.leading, 12)
-            Tip(record == nil ? "내 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요." : "이 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요.", size: 19).padding(.leading, 4)
-            Text("Beta").font(Look.font(11, .medium)).foregroundStyle(Look.blueText).padding(.horizontal, 6).frame(height: 18).background(Look.blue.opacity(0.14), in: .capsule).padding(.leading, 3)
+            Tip(record == nil ? "내 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요." : "이 기록에서 찾아 답해요. 답이 틀릴 수 있으니 시각 표시를 눌러 확인해 주세요.", size: 19, color: Look.faint).padding(.leading, 4)
+            Text("Beta").font(Look.font(11.5, .medium)).foregroundStyle(Look.blueText).frame(width: 35, height: 18).background(Look.pair(0x0D2851, 0xE0EAFE), in: .capsule).padding(.leading, 3)
             Spacer()
             if record == nil { IconButton("list.bullet", "최근 채팅") { typing = false; withAnimation(.easeInOut(duration: 0.3)) { history = true } } }
             IconButton("compose", "새 채팅") { fresh() }
@@ -240,7 +250,7 @@ struct AskSheet: View {
                                     .background(Look.well, in: .rect(cornerRadius: 12)).transition(.opacity)
                                 }
                             }
-                            if !live.isEmpty { Markdown(text: Prompts.answer(live).0) }
+                            if !live.isEmpty { Markdown(text: Prompts.answer(live).0, place: .talk) }
                         }
                     }
                     Color.clear.frame(height: 1).id("end")
@@ -455,18 +465,18 @@ struct ChatHistory: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, c in
-                        if i == 0 || day(list[i - 1]) != day(c) { Text(day(c)).face(14, .regular, Look.faint).frame(height: 24).padding(.horizontal, 24).padding(.top, i == 0 ? 20 : 12) }
+                        if i == 0 || day(list[i - 1]) != day(c) { Text(day(c)).face(14, .regular, Look.faint).frame(height: 24).padding(.horizontal, 24).padding(.top, i == 0 ? 18 : 10).padding(.bottom, 2) }
                         HStack(spacing: 0) {
                             Button { open(c) } label: {
                                 HStack(spacing: 8) {
-                                    Pic("bubble").face(17, .regular, Look.sub).frame(width: 24)
-                                    VStack(alignment: .leading, spacing: 0) { Text(c.title).face(15).lineLimit(1).frame(height: 22); Text(dayText(c.at)).face(14, .regular, Look.sub).frame(height: 20) }
+                                    Pic("tab.talk").face(16, .regular, Look.faint).frame(width: 24)
+                                    VStack(alignment: .leading, spacing: 2) { Text(c.title).face(14).lineLimit(1).frame(height: 20); Text(dayText(c.at)).face(13, .regular, Look.sub).frame(height: 20) }
                                     Spacer(minLength: 0)
                                 }
                                 .padding(.leading, 24).frame(height: 58).contentShape(.rect)
                             }
                             .buttonStyle(RowPressed())
-                            Button { stage.sheet { SheetRow(icon: "trash", title: "삭제", tint: Look.red) { library.chats.removeAll { $0.id == c.id }; stage.close() }.padding(.top, 8).padding(.bottom, 24) } } label: { Pic("more").face(18.6, .regular, Look.sub).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 18)
+                            Button { stage.sheet { SheetRow(icon: "trash", title: "삭제", tint: Look.red) { library.chats.removeAll { $0.id == c.id }; stage.close() }.padding(.top, 8).padding(.bottom, 24) } } label: { Pic("more").face(15, .regular, Look.faint).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("더보기").padding(.trailing, 18)
                         }
                     }
                 }
@@ -665,11 +675,11 @@ struct Room: View {
                 ScrollViewReader { scroll in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 28) {
-                            ForEach(Array(now.turns.enumerated()), id: \.offset) { _, t in TurnView(turn: t, last: false, ask: { _ in }, open: { _, _ in }) }
-                            if let asking { VStack(alignment: .leading, spacing: 18) { Bubble(text: asking); if live.isEmpty { HStack(spacing: 8) { Ring(); Text("답변 구성 중...").face(15, .regular, Look.sub) } } else { Markdown(text: live) } } }
+                            ForEach(Array(now.turns.enumerated()), id: \.offset) { _, t in TurnView(turn: t, last: false, room: true, ask: { _ in }, open: { _, _ in }) }
+                            if let asking { VStack(alignment: .leading, spacing: 18) { Bubble(text: asking, room: true); if live.isEmpty { HStack(spacing: 8) { Ring(); Text("답변 구성 중...").face(15, .regular, Look.sub) } } else { Markdown(text: live, place: .room) } } }
                             Color.clear.frame(height: 1).id("end")
                         }
-                        .padding(.horizontal, 20).padding(.vertical, 16)
+                        .padding(.horizontal, 18).padding(.vertical, 18)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear { scroll.scrollTo("end", anchor: .bottom) }

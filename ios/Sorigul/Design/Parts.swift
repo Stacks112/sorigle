@@ -189,14 +189,15 @@ struct Tip: View {
     @State private var open = false
     @State private var timer: Task<Void, Never>?
     let size: CGFloat
-    init(_ text: String, size: CGFloat = 16) { self.text = text; self.size = size }
+    let color: Color
+    init(_ text: String, size: CGFloat = 16, color: Color = Look.sub) { self.text = text; self.size = size; self.color = color }
 
     var body: some View {
         Button {
             timer?.cancel()
             withAnimation(.easeInOut(duration: 0.2)) { open.toggle() }
             timer = Task { try? await Task.sleep(for: .seconds(3)); if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { open = false } } }
-        } label: { Pic("info.circle").face(size, .regular, Look.sub).frame(width: size + 6, height: 32).contentShape(.rect) }
+        } label: { Pic("info.circle").face(size, .regular, color).frame(width: size + 6, height: 32).contentShape(.rect) }
         .buttonStyle(.plain).accessibilityLabel("설명").accessibilityHint(text)
         .overlay(alignment: .bottomLeading) {
             if open { Balloon(text: text).fixedSize().offset(x: -18, y: -30).transition(.opacity) }

@@ -301,18 +301,17 @@ extension Voices {
 
 // MARK: 받아쓴 낱말에 사람 붙이기
 extension Voices {
-    /// 낱말마다 말한 사람을 붙여 조각으로 묶는다. 문단은 사람이 바뀌거나 1분을 넘길 때 나뉜다.
+    /// 낱말마다 말한 사람을 붙여 조각으로 묶는다. 문단은 사람이 바뀔 때, 그리고 한 사람이 1분 넘게 이어 말하면 문장이 끝난 자리에서 나뉜다.
     static func lines(_ words: [Word], _ turns: [Turn]) -> [Segment] {
         let who = people(words, turns)
-        var order: [Int: Int] = [:], out: [Segment] = [], at = 0, from = 0.0
+        var order: [Int: Int] = [:], out: [Segment] = [], at = 0
         for var s in Hearing.lines(words, cut: { $0 > 0 && who[$0] != who[$0 - 1] }) {
             while at < words.count - 1, words[at].start < s.start { at += 1 }
             let w = who[at], k = order[w] ?? min(99, order.count + 1)
             order[w] = k; s.spk = k
-            if out.last?.spk != k || s.end - from > 60 { s.p = true; from = s.start }
             out.append(s)
         }
-        return out
+        return Cuts.cut(out)
     }
 
     static func people(_ words: [Word], _ turns: [Turn]) -> [Int] {

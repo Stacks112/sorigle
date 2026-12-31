@@ -352,6 +352,9 @@ struct Markdown: View {
     let text: String
     /// 할 일의 네모를 눌렀을 때. 몇 번째 줄인지 준다
     var tick: ((Int) -> Void)? = nil
+    /// 요약, 소리챗의 답(한 줄 22, 글자째 넘기고 일부만 골라 복사), AI 채팅의 답(한 줄 20)
+    enum Place { case doc, talk, room }
+    var place = Place.doc
     private struct Row { var kind: Int, depth: Int, text: AttributedString, gap: CGFloat, mark: String? = nil, at = 0, table: [[AttributedString]] = [] }
 
     var body: some View {
@@ -363,8 +366,8 @@ struct Markdown: View {
                 case 3: Text(r.text).face(20, .bold, Look.head).padding(.top, r.gap)
                 case 4: HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Group { if let m = r.mark { Text(m).face(15).fixedSize() } else { Circle().fill(Look.ink).frame(width: 4.5, height: 4.5).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 3.3 }.padding(.trailing, 3) } }.frame(width: 22, alignment: .trailing)
-                    Text(r.text).face(15)
-                }.padding(.leading, CGFloat(r.depth) * 18).padding(.top, r.gap)
+                    line(r.text)
+                }.offset(y: place == .talk ? -2 : 0).padding(.leading, CGFloat(r.depth) * 18).padding(.top, r.gap)
                 case 5: HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Button { tick?(r.at) } label: { CheckMark(on: r.mark != nil).frame(width: 18, height: 18).frame(width: 22, alignment: .trailing).contentShape(.rect.inset(by: -8)) }.buttonStyle(.plain).disabled(tick == nil).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3.5 }
                         .accessibilityLabel("할 일").accessibilityValue(r.mark != nil ? "끝냄" : "아직").accessibilityAddTraits(.isToggle)
@@ -374,11 +377,19 @@ struct Markdown: View {
                 case 7: Text(r.text).font(.system(size: 13, design: .monospaced)).foregroundStyle(Look.ink).padding(14).frame(maxWidth: .infinity, alignment: .leading).background(Look.note, in: .rect(cornerRadius: 12)).padding(.top, r.gap)
                 case 8: Text(r.text).face(15, .regular, Look.sub).padding(.leading, 14).overlay(alignment: .leading) { Rectangle().fill(Look.line).frame(width: 3) }.padding(.top, r.gap)
                 case 9: Text(r.text).face(17, .bold, Look.head).padding(.top, r.gap)
-                default: Text(r.text).face(15).padding(.top, r.gap)
+                default: line(r.text).offset(y: place == .talk ? -2 : 0).padding(.top, place == .talk ? min(r.gap, 8) : r.gap)
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func line(_ t: AttributedString) -> some View {
+        switch place {
+        case .doc: Text(t).face(15)
+        case .talk: Flowing(text: t)        // 한 줄을 22 로 늘리면 글이 아래로 붙으므로, 부르는 쪽에서 2 올린다
+        case .room: Text(t).face(15).rows(15, 20)
+        }
     }
 
     /// 칸이 넷까지는 폭에 맞추고, 더 많으면 옆으로 민다
@@ -475,6 +486,51 @@ struct Markdown: View {
             }
         }
         return out
+    }
+}
+
+/// 채팅 답의 한 문단. 글자째 줄을 넘기고 일부만 골라 복사할 수 있게 UITextView 로 그린다.
+private struct Flowing: UIViewRepresentable {
+    let text: AttributedString
+
+    func makeCoordinator() -> C { C() }
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView()
+        v.isEditable = false; v.isScrollEnabled = false; v.backgroundColor = .clear; v.textContainerInset = .zero; v.textContainer.lineFragmentPadding = 0
+        v.linkTextAttributes = [:]; v.delegate = context.coordinator
+        v.setContentHuggingPriority(.required, for: .vertical)
+        return v
+    }
+    func updateUIView(_ v: UITextView, context: Context) {
+        context.coordinator.open = context.environment.openURL
+        guard context.coordinator.text != text else { return }
+        context.coordinator.text = text; v.attributedText = drawn; v.invalidateIntrinsicContentSize()
+    }
+    func sizeThatFits(_ size: ProposedViewSize, uiView v: UITextView, context: Context) -> CGSize? {
+        let fit = v.sizeThatFits(CGSize(width: max(size.width ?? .greatestFiniteMagnitude, 24), height: .greatestFiniteMagnitude))
+        return CGSize(width: min(fit.width, size.width ?? fit.width), height: fit.height)
+    }
+    private var drawn: NSAttributedString {
+        func font(_ n: CGFloat, _ w: Font.Weight = .regular) -> UIFont { UIFont(name: Look.fontName(w), size: n) ?? .systemFont(ofSize: n) }
+        let p = NSMutableParagraphStyle(), out = NSMutableAttributedString()
+        p.minimumLineHeight = 22; p.maximumLineHeight = 22; p.lineBreakStrategy = []
+        for r in text.runs {
+            var how: [NSAttributedString.Key: Any] = [.font: font(15), .foregroundColor: UIColor(r.swiftUI.foregroundColor ?? Look.ink), .paragraphStyle: p]
+            if r.inlinePresentationIntent?.contains(.stronglyEmphasized) == true { how[.font] = font(15, .bold) }
+            if let f = r.swiftUI.font { how[.font] = f == Look.font(12) ? font(12) : UIFont.monospacedSystemFont(ofSize: 14, weight: .regular) }
+            if let u = r.link { how[.link] = u }
+            out.append(NSAttributedString(string: String(text[r.range].characters), attributes: how))
+        }
+        return out
+    }
+
+    final class C: NSObject, UITextViewDelegate {
+        var text: AttributedString?
+        var open: OpenURLAction?
+        func textView(_ v: UITextView, primaryActionFor item: UITextItem, defaultAction: UIAction) -> UIAction? {
+            guard case .link(let u) = item.content else { return defaultAction }
+            return UIAction { [open] _ in open?(u) }
+        }
     }
 }
 
@@ -592,7 +648,7 @@ private struct ScriptPane: View {
                     Spacer(minLength: 0)
                 }
                 .frame(height: 22)
-                Text(words).face(15).padding(.leading, p.page == nil ? 36 : 0).fixedSize(horizontal: false, vertical: true)
+                Text(words.filled).face(15).accessibilityLabel(p.text).padding(.leading, p.page == nil ? 36 : 0).fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 16).frame(maxWidth: .infinity, alignment: .leading)
         }

@@ -31,7 +31,7 @@ enum KeenEar {
                 buf.removeFirst(a); base += a
                 await step(min(0.99, Double(base) / 16000 / total), "받아쓰기 중..")
             }
-            return lang == "ko" ? calm(out) : out
+            return lang == "ko" ? Digits.write(calm(out)) : out
         }
     }
     /// 뜻 없이 끄는 소리(어, 음)를 뺀다. 그 말만으로 대답한 문장("음.")은 그대로 둔다.

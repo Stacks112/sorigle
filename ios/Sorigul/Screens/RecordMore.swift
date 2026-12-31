@@ -376,6 +376,52 @@ struct Rename: View {
     }
 }
 
+/// 한 문단을 고치는 칸. 스크립트처럼 글자째 줄을 넘기려고 UITextView 를 쓴다(SwiftUI 의 칸은 한글을 낱말째 넘긴다).
+private struct FillField: UIViewRepresentable {
+    @Binding var text: String
+    let on: Bool
+    let turn: (Bool) -> Void
+
+    func makeCoordinator() -> C { C(self) }
+    func makeUIView(context: Context) -> UITextView {
+        let v = UITextView(), p = NSMutableParagraphStyle()
+        p.minimumLineHeight = 20; p.maximumLineHeight = 20; p.lineBreakStrategy = []
+        v.typingAttributes = [.font: UIFont(name: Look.fontName(.regular), size: 15) ?? .systemFont(ofSize: 15), .foregroundColor: UIColor(Look.ink), .paragraphStyle: p]
+        v.attributedText = NSAttributedString(string: text, attributes: v.typingAttributes)
+        v.isScrollEnabled = false; v.backgroundColor = .clear; v.textContainerInset = .zero; v.textContainer.lineFragmentPadding = 0
+        v.returnKeyType = .done; v.delegate = context.coordinator
+        context.coordinator.look = v.typingAttributes
+        return v
+    }
+    func updateUIView(_ v: UITextView, context: Context) {
+        let c = context.coordinator; c.host = self
+        if v.text != text, v.markedTextRange == nil { v.attributedText = NSAttributedString(string: text, attributes: c.look); v.typingAttributes = c.look; v.invalidateIntrinsicContentSize() }
+        guard on != v.isFirstResponder else { return }
+        Task { @MainActor in if c.host.on { v.becomeFirstResponder() } else if v.isFirstResponder { v.resignFirstResponder() } }
+    }
+    func sizeThatFits(_ size: ProposedViewSize, uiView v: UITextView, context: Context) -> CGSize? {
+        guard let w = size.width, w > 0, w < .infinity else { return nil }
+        return CGSize(width: w, height: v.sizeThatFits(CGSize(width: w, height: .greatestFiniteMagnitude)).height)
+    }
+
+    final class C: NSObject, UITextViewDelegate {
+        var host: FillField
+        var look: [NSAttributedString.Key: Any] = [:]
+        init(_ h: FillField) { host = h }
+        func textViewDidChange(_ v: UITextView) { host.text = v.text }
+        func textViewDidBeginEditing(_ v: UITextView) { if !host.on { host.turn(true) } }
+        func textViewDidEndEditing(_ v: UITextView) { if host.on { host.turn(false) } }
+        /// 자판의 완료는 칸을 닫고, 붙여 넣은 글의 줄바꿈은 빈칸으로 바꾼다(한 문단은 한 줄로 이어진 글이다).
+        func textView(_ v: UITextView, shouldChangeTextIn r: NSRange, replacementText t: String) -> Bool {
+            if t == "\n" { v.resignFirstResponder(); return false }
+            guard t.contains(where: \.isNewline) else { return true }
+            let one = t.split(whereSeparator: \.isNewline).joined(separator: " ")
+            if let a = v.position(from: v.beginningOfDocument, offset: r.location), let b = v.position(from: a, offset: r.length), let span = v.textRange(from: a, to: b) { v.replace(span, withText: one); host.text = v.text }
+            return false
+        }
+    }
+}
+
 struct EditScript: View {
     let record: Record
     var start: Int?
@@ -387,7 +433,7 @@ struct EditScript: View {
     @State private var past: [[Int: String]] = []
     @State private var next: [[Int: String]] = []
     @State private var last = Date.distantPast
-    @FocusState private var at: Int?
+    @State private var at: Int?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -403,9 +449,9 @@ struct EditScript: View {
                         ForEach(record.paragraphs) { p in
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 0) { Face(spk: p.spk ?? 1).padding(.trailing, 12); if p.spk != nil { Text(record.name(p.spk)).face(15, .bold).padding(.trailing, 8) }; Text(clock(p.start)).face(13, .regular, Look.sub) }.frame(height: 24)
-                                TextField("", text: Binding { texts[p.id] ?? p.text } set: { put(p.id, $0, p.text) }, axis: .vertical).face(15).lineSpacing(1.5).focused($at, equals: p.id).submitLabel(.done).padding(.leading, 36)
+                                FillField(text: Binding { texts[p.id] ?? p.text } set: { put(p.id, $0, p.text) }, on: at == p.id) { if $0 { at = p.id } else if at == p.id { at = nil } }.padding(.leading, 36)
                             }
-                            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 14).background(at == p.id ? Look.write : .clear).contentShape(.rect).onTapGesture { at = p.id }.id(p.id)
+                            .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 15).background(at == p.id ? Look.write : .clear).contentShape(.rect).onTapGesture { at = p.id }.id(p.id)
                         }
                     }
                     .padding(.bottom, 80)
@@ -433,7 +479,6 @@ struct EditScript: View {
     }
     /// 잇달아 적는 동안은 한 번으로 묶어 되돌린다.
     private func put(_ id: Int, _ new: String, _ was: String) {
-        if new.contains("\n"), !(texts[id] ?? was).contains("\n") { at = nil; return }      // 자판의 완료
         guard new != (texts[id] ?? was) else { return }
         if Date.now.timeIntervalSince(last) > 0.8 { past.append(texts); if past.count > 100 { past.removeFirst() } }
         last = .now; next = []; texts[id] = new

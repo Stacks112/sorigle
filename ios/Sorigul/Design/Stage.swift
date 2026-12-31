@@ -170,7 +170,7 @@ private struct LayerView: View {
     @ViewBuilder private var content: some View {
         switch layer.kind {
         case .dialog:
-            layer.view.frame(maxWidth: layer.width).background(layer.fill, in: .rect(cornerRadius: 16)).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(.container).transition(.opacity)
+            layer.view.fixedSize(horizontal: false, vertical: true).frame(maxWidth: layer.width).background(layer.fill, in: .rect(cornerRadius: 16)).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea(.container).transition(.opacity)
         case .pop:
             GeometryReader { g in
                 let origin = g.frame(in: .global).origin

@@ -93,3 +93,28 @@ func clock(_ seconds: Double) -> String {
     let s = Int(max(0, seconds))
     return s >= 3600 ? String(format: "%02d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%02d:%02d", s / 60, s % 60)
 }
+
+/// 아이폰은 한글을 낱말째 다음 줄로 넘겨 오른쪽 끝이 들쭉날쭉하다. 길게 이어지는 말은 글자째 넘겨 끝까지 채운다.
+/// 줄을 넘겨도 되는 자리에 폭 없는 빈칸을 끼우므로 화면에 그릴 때만 쓴다(복사하거나 저장하는 글에는 쓰지 않는다).
+extension AttributedString {
+    var filled: AttributedString {
+        var out = AttributedString(), last: Character?
+        for r in runs {
+            var t = ""
+            for c in self[r.range].characters { if let l = last, Look.splits(l, c) { t.append("\u{200B}") }; t.append(c); last = c }
+            out += AttributedString(t, attributes: r.attributes)
+        }
+        return out
+    }
+}
+extension Look {
+    /// 두 글자 사이에서 줄을 넘겨도 되는가. 하나는 한글이고, 부호가 줄 앞에 오지 않아야 한다
+    static func splits(_ a: Character, _ b: Character) -> Bool {
+        func hangul(_ c: Character) -> Bool { c.unicodeScalars.first.map { (0xAC00...0xD7A3).contains($0.value) } ?? false }
+        return hangul(a) && (hangul(b) || b.isLetter || b.isNumber || b == "(") || hangul(b) && (a.isLetter || a.isNumber || a == ")")
+    }
+}
+extension Text {
+    /// 글자째 넘기는 글. 읽어 주기에는 원래 글을 준다
+    static func filled(_ s: String) -> some View { Text(AttributedString(s).filled).accessibilityLabel(s) }
+}

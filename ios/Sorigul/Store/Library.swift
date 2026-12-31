@@ -102,7 +102,9 @@ struct GoneFolder: Codable, Identifiable {
 
     func add(_ r: Record) { all.append(r); sort(); save(r, touch: false) }
 
+    /// 완전히 지운 기록은 쓰지 않는다. 화면을 닫거나 받아쓰기·요약이 끝나며 늦게 부른 저장이 지운 파일을 되살리지 않게 한다.
     func save(_ r: Record, touch: Bool = true) {
+        guard all.contains(where: { $0 === r }) else { return }
         if touch { r.updated = Date().timeIntervalSince1970 }
         write(r.json, path(r).lastPathComponent)
     }
