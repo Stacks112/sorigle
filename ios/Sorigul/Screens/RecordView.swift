@@ -20,6 +20,8 @@ struct RecordView: View {
     @State private var finding = false
     @State private var query = ""
     @State private var saveTask: Task<Void, Never>?
+    @State private var flow = false                // 요약 칸에서 시간순 요약을 보고 있는가
+    @State private var spot = 0.0                  // 소리가 없는 기록에서 찾아간 자리
     @State private var pull = 0                    // 늘어나면 스크립트가 지금 대목으로 옮겨 간다
     @State private var wide = false                 // 가로로 넓을 때만 두 칸으로 나눈다
     @FocusState private var typing: Bool
@@ -64,14 +66,14 @@ struct RecordView: View {
         }
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == "sorigul", let t = Double(url.lastPathComponent) else { return .systemAction }
-            jump(t, play: false); return .handled
+            jump(t, play: url.host() == "play"); return .handled
         })
     }
 
-    private var now: Double { record.kind == .youtube ? video.at : player.at }
+    private var now: Double { record.kind == .youtube ? video.at : player.ready ? player.at : spot }
     private func jump(_ t: Double, play: Bool) {
         if two { if left != .script { right = .script } } else { one = .script }
-        if record.kind == .youtube { video.seek(t) } else { player.seek(t, play: play) }
+        if record.kind == .youtube { video.seek(t) } else if player.ready { player.seek(t, play: play) } else { spot = t }
         pull += 1
     }
 
@@ -117,7 +119,7 @@ struct RecordView: View {
 
     @ViewBuilder private func pane(_ p: Pane) -> some View {
         switch p {
-        case .summary: SummaryPane(record: record)
+        case .summary: SummaryPane(record: record, flow: $flow)
         case .memo: MemoPad(text: $record.memo, kept: memo)
         case .script:
             VStack(spacing: 0) {
@@ -142,13 +144,13 @@ struct RecordView: View {
 }
 
 private struct SummaryMenu: View {
-    let form: String?
+    let form: String?, flow: Bool
     let pick: (Int) -> Void
     @Environment(Stage.self) private var stage
     var body: some View {
         VStack(spacing: 0) {
-            row(0, "맞춤 요약", ["", "meeting"].contains(form ?? "") ? "checkmark" : nil)
-            row(1, "짧은 요약", form == "simple" ? "checkmark" : nil)
+            row(0, "맞춤 요약", !flow && ["", "meeting"].contains(form ?? "") ? "checkmark" : nil)
+            row(1, "시간순 요약", flow ? "checkmark" : nil)
             Rectangle().fill(Look.edge).frame(height: 0.7).padding(.horizontal, 24).frame(height: 21)
             row(2, "요약 템플릿 선택", "template", 10)
         }
@@ -165,35 +167,40 @@ private struct SummaryMenu: View {
 // MARK: 요약
 private struct SummaryPane: View {
     let record: Record
+    @Binding var flow: Bool          // 시간순 요약을 보고 있는가
     @Environment(Stage.self) private var stage
     @Environment(Prefs.self) private var prefs
     @Environment(Nav.self) private var nav
     @Environment(Library.self) private var library
     @Environment(Work.self) private var work
-    @State private var basic = false
 
     var body: some View {
-        let live = work.writing[record.id], doc = record.docs["summary"]
+        let doc = record.docs[flow ? "flow" : "summary"], mine = work.flowing.contains(record.id) == flow
+        let live = mine || doc == nil ? work.writing[record.id] : nil      // 다른 요약을 쓰는 동안에는 다 쓴 것을 그대로 보여준다
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     AnchorButton { at in
-                        stage.pop(at) { SummaryMenu(form: doc?.form) { i in if i == 2 { nav.go(.forms(record)) } else { again(i == 0 ? nil : Prompts.forms[0]) } } }
+                        stage.pop(at) { SummaryMenu(form: record.docs["summary"]?.form, flow: flow) { i in if i == 2 { nav.go(.forms(record)) } else { choose(i == 1) } } }
                     } label: {
                         HStack(spacing: 6) {
-                            Text("일반").face(14, .regular, Look.blueText)
-                            Rectangle().fill(Look.line).frame(width: 1, height: 12)
-                            Text(doc?.formName.isEmpty == false ? doc!.formName : "맞춤 요약").face(14)
+                            if !flow {
+                                Text("일반").face(14, .regular, Look.blueText)
+                                Rectangle().fill(Look.line).frame(width: 1, height: 12)
+                            }
+                            Text(flow ? "시간순 요약" : doc?.formName.isEmpty == false ? doc!.formName : "맞춤 요약").face(14)
                             Pic("chevron.down").face(12, .regular).padding(.horizontal, -2.6)
                         }
                         .padding(.horizontal, 12).frame(height: 36).hairline(.capsule)
                     }
-                    Button { stage.sheet { RefSheet(record: record) } } label: { HStack(spacing: 8) { Pic("paperclip").font(.system(size: 13, weight: .light)).frame(width: 16); Text("파일 추가") }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed())
+                    if !flow { Button { stage.sheet { RefSheet(record: record) } } label: { HStack(spacing: 8) { Pic("paperclip").font(.system(size: 13, weight: .light)).frame(width: 16); Text("파일 추가") }.face(14).padding(.horizontal, 12).frame(height: 36).hairline(.capsule) }.buttonStyle(Pressed()) }
                 }
                 .padding(.bottom, 24)
                 if let live {
                     HStack(spacing: 8) { Ring(size: 14); Shimmer(text: live.isEmpty ? "내용을 읽고 있어요" : "요약하고 있어요"); Spacer(); Button("멈추기") { work.stopSummary(record) }.font(Look.font(13)).foregroundStyle(Look.sub) }.padding(.bottom, 18)
-                    Markdown(text: Work.tidy(live))
+                    if flow { FlowPage(record: record, flow: Flow(live)) } else { Markdown(text: Work.tidy(live)) }
+                } else if flow, let doc {
+                    FlowPage(record: record, flow: Flow(doc.text))
                 } else if let doc {
                     Markdown(text: doc.text) { n in record.docs["summary"]?.text = Markdown.ticked(doc.text, n); library.save(record) }.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
                         .onTapGesture { stage.sheet { SheetRow(icon: "doc.on.clipboard", title: "전체 복사") { UIPasteboard.general.string = doc.text; stage.close { stage.say("요약이 전체 복사되었어요") } }.padding(.bottom, 24) } }
@@ -202,13 +209,22 @@ private struct SummaryPane: View {
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 150).frame(maxWidth: .infinity, alignment: .leading)
         }
+        .onAppear { if record.docs["summary"] == nil, record.docs["flow"] != nil || work.flowing.contains(record.id) { flow = true } }
+        .onChange(of: work.busy.contains(record.id)) { _, on in if on { flow = work.flowing.contains(record.id) } }      // 틀을 골라 새로 요약하면 그것을 보여준다
     }
 
-    private func again(_ form: Form?) {
+    /// 만들어 둔 것이 있으면 그것을 보여주고, 보고 있는 것을 또 고르면 다시 만든다
+    private func choose(_ order: Bool) {
+        let other = order != flow, had = record.docs[order ? "flow" : "summary"] != nil
+        if other, had || work.busy.contains(record.id) { flow = order; return }
+        again(order)
+    }
+    private func again(_ order: Bool) {
         guard AI.place != .none else { nav.go(.ai); return }
         guard !record.segments.isEmpty else { stage.say("\(record.said)이 있어야 요약할 수 있어요"); return }
-        if record.docs["summary"] == nil { askSummary(stage, prefs) { work.summarize(record, form: form) }; return }
-        stage.dialog { AskBox(title: "다시 요약할까요?", message: "지금 요약은 새 요약으로 바뀌어요.", yes: "요약하기") { askSummary(stage, prefs) { work.summarize(record, form: form) } } }
+        let go = { askSummary(stage, prefs) { flow = order; work.summarize(record, form: nil, flow: order) } }
+        if record.docs[order ? "flow" : "summary"] == nil { go(); return }
+        stage.dialog { AskBox(title: "다시 요약할까요?", message: "지금 요약은 새 요약으로 바뀌어요.", yes: "요약하기") { go() } }
     }
 
     @ViewBuilder private var wait: some View {
@@ -218,7 +234,7 @@ private struct SummaryPane: View {
             else if record.isDoc, record.segments.isEmpty { Failed(record: record, text: "문서의 글이 없어요") }
             else if AI.place == .none {
                 Empty(icon: "sparkles", title: "요약에는 AI가 필요해요", detail: "구글의 무료 키를 넣으면 \(record.said)을 요약해요.\n요약할 때 \(record.said)이 구글로 나가요.", button: "AI 키 넣기") { nav.go(.ai) }
-            } else { Empty(icon: "sparkles", title: "아직 요약이 없어요", detail: "\(record.said)을 한눈에 보기 좋게 정리해요", button: "요약하기") { again(nil) } }
+            } else { Empty(icon: "sparkles", title: "아직 요약이 없어요", detail: "\(record.said)을 한눈에 보기 좋게 정리해요", button: "요약하기") { again(flow) } }
         }
         .frame(maxWidth: .infinity).padding(.top, 80)
     }
@@ -248,6 +264,54 @@ private struct SummaryPane: View {
             .padding(.leading, 20).padding(.trailing, 20).frame(height: 56).contentShape(.rect)
         }
         .buttonStyle(RowPressed())
+    }
+}
+
+/// 시간순 요약. 작은 대목을 누르면 그 대목의 스크립트를 보거나 듣거나 복사한다
+private struct FlowPage: View {
+    let record: Record, flow: Flow
+    @Environment(Stage.self) private var stage
+    @Environment(\.openURL) private var open
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(flow.chapters.enumerated()), id: \.offset) { c, chapter in
+                if !chapter.name.isEmpty {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) { Text(Flow.number(c)); Text(chapter.name) }.face(20, .bold, Look.head).rows(20, 30).padding(.top, c == 0 ? 0 : 34).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+                }
+                ForEach(Array(chapter.parts.enumerated()), id: \.offset) { p, part in
+                    Button { stage.sheet { sheet(c, p) } } label: { row(c, p, part) }.buttonStyle(RowPressed(inset: -8)).accessibilityElement(children: .combine).accessibilityHint("스크립트 보기, 듣기, 복사")
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    private func row(_ c: Int, _ p: Int, _ part: Flow.Part) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !part.name.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 4) { Text(Flow.number(c, p)); Text(part.name) }.face(15, .bold).rows(15, 22).padding(.bottom, 3) }
+            ForEach(Array(part.points.enumerated()), id: \.offset) { _, x in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Group {
+                        if x.star { Image(systemName: "star.fill").font(.system(size: 11)).foregroundStyle(Look.star).accessibilityLabel("중요") }
+                        else { Circle().strokeBorder(Look.sub, lineWidth: 1).frame(width: 6, height: 6).alignmentGuide(.firstTextBaseline) { $0[.bottom] + 2.5 }.accessibilityHidden(true) }
+                    }
+                    .frame(width: 14)
+                    Text(x.text).face(15, .regular, Look.sub).rows(15, 22)
+                }
+                .padding(.vertical, 2)
+            }
+        }
+        .multilineTextAlignment(.leading).padding(.leading, 12).padding(.vertical, 9).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+    }
+    private func sheet(_ c: Int, _ p: Int) -> some View {
+        VStack(spacing: 0) {
+            if let at = flow.chapters[c].parts[p].at, !record.isDoc {
+                SheetRow(icon: "text.alignleft", title: "스크립트에서 보기") { stage.close { open(URL(string: "sorigul://t/0/\(Int(at))")!) } }
+                if record.kind == .youtube || !record.audio.isEmpty { SheetRow(icon: "play", title: "여기부터 듣기") { stage.close { open(URL(string: "sorigul://play/0/\(Int(at))")!) } } }
+            }
+            SheetRow(icon: "doc.on.doc", title: "이 부분 복사") { UIPasteboard.general.string = flow.plain(c, p); stage.close { stage.say("고른 부분이 복사되었어요") } }
+            SheetRow(icon: "doc.on.clipboard", title: "전체 복사") { UIPasteboard.general.string = flow.plain; stage.close { stage.say("요약이 전체 복사되었어요") } }
+        }
+        .padding(.bottom, 24)
     }
 }
 

@@ -12,6 +12,7 @@
     cut   앞으로 몇 번 영상 받아쓰기를 도중에 끊을지 (MAX_TOKENS)
     drop  앞으로 몇 번 답을 보내다 연결을 끊을지
     block 앞으로 몇 번 안전 기준으로 막을지
+    slow  답을 한 토막 보낼 때마다 쉬는 시간(초). 쓰는 동안의 화면을 볼 때
     strict 거짓이면 소리만 읽히는 영상 선택지를 400 으로 거절한다
 받은 것은 GET /_log 로 본다(소리의 내용은 남기지 않는다).
 """
@@ -82,7 +83,7 @@ IN pa-IN pl-PL pt-BR pt-PT ro-RO ru-RU rup-BG sd-Arab-IN sk-SK sl-SI sr-RS sv-SE
 
 MODELS = [("gemini-4-carbon", 1), ("gemini-helium", 1), ("gemini-3.8-flash", 1), ("gemini-3.8-flash-tts", 1), ("gemini-3.8-live", 0), ("gemini-3.6-flash", 1), ("gemini-3.5-flash-lite", 1),
           ("gemini-3.1-flash-image", 1), ("gemini-3-flash-preview", 1), ("gemini-transcribe-1", 0), ("gemini-embedding-2", 0), ("gemini-2.5-pro", 1), ("gemini-flash-latest", 1)]
-mode = {"fail": [], "cut": 0, "drop": 0, "block": 0, "strict": True}
+mode = {"fail": [], "cut": 0, "drop": 0, "block": 0, "strict": True, "slow": 0.04}
 log, files, lock = [], {}, threading.Lock()
 def note(**k):
     with lock: log.append(k)
@@ -111,7 +112,11 @@ def write(prompt, sys_text, start, kinds):
         rows = re.findall(r"^(\d+)\) (.+)$", prompt.split("[옮길 줄]")[-1], re.M)
         return "\n".join(f"{a}) translated: {b}" for a, b in rows if len(rows) < 5 or int(a) % 11)   # 긴 글에서는 일부러 몇 줄 빠뜨린다
     if "제목" in prompt and len(prompt) < 200_000 and "한 줄" in prompt and "##" not in prompt: return "지어낸 회의 제목"
-    return "## 한눈에 보기\n가짜 구글이 지어낸 요약입니다.\n\n## 논의 내용\n- 첫째로 나눈 이야기입니다.\n- 둘째로 나눈 이야기입니다.\n\n## 할 일\n- [ ] 김하나: 자료를 다시 보내기\n- [ ] 이두리: 다음 회의 날짜 정하기"
+    if "차례 그대로 나눠" in prompt:       # 시간순 요약: 글에 있는 시각에서 골라 붙인다
+        at = re.findall(r"^\[([\d:]+)\] ", prompt, re.M) or ["00:00"]
+        pick = [at[i * len(at) // 4] for i in range(4)]
+        return "\n\n".join(f"## {c + 1}. 지어낸 큰 대목 {c + 1}\n" + "\n".join(f"### {c + 1}-{p + 1}. 지어낸 작은 대목 [{pick[c * 2 + p]}]\n- 가짜 구글이 지어낸 요점임\n- {'★ ' if p == 0 else ''}숫자 {c * 2 + p}개를 말함" for p in range(2)) for c in range(2))
+    return "# 지어낸 회의의 요약\n\n## 핵심 요약\n- 가짜 구글이 지어낸 요약임\n\n## 첫째 이야기\n- 첫째로 나눈 이야기임\n- 둘째로 나눈 이야기임\n\n## 할 일\n1. 자료 다시 보내기 (기한: 다음 주)\n2. 다음 회의 날짜 정하기 (미정)"
 
 def tones(path):
     """소리에 적힌 번호를 읽는다: 1초마다 두 높이의 소리로 번호를 적어 둔 시험 소리 (make_tones 로 만든다)"""
@@ -240,7 +245,7 @@ class H(BaseHTTPRequestHandler):
         out({"candidates": [{"content": {"parts": [{"text": "생각하는 중", "thought": True}], "role": "model"}, "index": 0}]})
         for i, c in enumerate(cuts):
             if drop and i == len(cuts) // 2: self.close_connection = True; self.connection.close(); return
-            out({"candidates": [{"content": {"parts": [{"text": c}], "role": "model"}, "index": 0}], "modelVersion": model}); time.sleep(0.04)
+            out({"candidates": [{"content": {"parts": [{"text": c}], "role": "model"}, "index": 0}], "modelVersion": model}); time.sleep(mode["slow"])
         out({"candidates": [{"content": {"parts": [{"text": ""}], "role": "model"}, "finishReason": end, "index": 0}], "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 20}})
         self.wfile.write(b"0\r\n\r\n")
 

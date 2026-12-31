@@ -1,6 +1,6 @@
 import Foundation
 // 이 기기의 AI로 하는 요약에서 셈으로 하는 부분(조각내기, 고르기, 겹침 빼기, 말끝, 시각, 할 일의 기한, 묶기)의 시험. 글은 모두 지어낸 것이다.
-// 맥에서: swiftc -parse-as-library -enable-bare-slash-regex ios/Sorigul/Engine/Digest.swift ios/tools/test_digest.swift -o /tmp/test_digest && /tmp/test_digest
+// 맥에서: swiftc -parse-as-library -enable-bare-slash-regex ios/Sorigul/Engine/Digest.swift ios/Sorigul/Engine/Flow.swift ios/tools/test_digest.swift -o /tmp/test_digest && /tmp/test_digest
 // 뒤에 받아쓴 글 파일(문단마다 "[12:40] 참석자 1: …", 사이는 빈 줄)을 주면 이 맥의 Apple Intelligence 로 앱과 똑같이 요약해 찍는다. 글은 밖으로 나가지 않는다.
 
 // 앱에서 쓰는 것 가운데 이 시험에 드는 만큼만
@@ -29,10 +29,24 @@ enum Prompts {
         eq(Digest.once([L("출시를 3월로 미룸", "결정", 0), L("출시를 3월로 미룸.", "설명", 1), L("예산은 따로 정함", "결정", 1)]).count, 2, "겹침")
         let many = (0..<4).flatMap { p in (0..<6).map { L("내용 \(p)", $0 == 5 ? "결정" : "설명", p) } }, b = Digest.best(many, 8)
         eq(b.count, 8, "고른 수"); eq(Dictionary(grouping: b, by: \.part).mapValues(\.count), [0: 2, 1: 2, 2: 2, 3: 2], "조각마다 고루"); eq(b.filter { $0.kind == "결정" }.count, 4, "정한 것 먼저")
+        // 핵심 요약의 첫 줄: 낱말을 이어 문장을 짠다
+        eq(Digest.covered("봄 축제 준비", ["부스 자리", "부스 자리 ", "봄 축제 준비", "전기", "음식 판매"]), "부스 자리, 전기, 음식 판매 등 봄 축제 준비를 다룸", "겹친 낱말"); eq(Digest.covered("이사 계획", ["짐", "날짜", "용달차"]), nil, "한 글자 낱말"); eq(Digest.covered("매장 개선안", ["진열대", "조명", "계산대"]), "진열대, 조명, 계산대 등 매장 개선안을 다룸", "받침")
+        // 시간순 요약: 차례 그대로, 빠짐없이, 둘에서 다섯씩, 이야기가 바뀌는 자리에서
+        let talk = (0..<12).map { "[\(String(format: "%02d", $0)):00] " + String(repeating: ["출시 일정 이야기 ", "예산 배정 문제 ", "채용 면접 후보 "][$0 / 4], count: 6) }
+        eq(Digest.chapters(Array(0..<12), talk), [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]], "큰 대목")
+        for n in [1, 2, 5, 6, 7, 9, 26, 61] { let c = Digest.chapters(Array(0..<n), (0..<n).map { "[00:01] 글 \($0 * 7919 % 31)" }); eq(c.flatMap { $0 }, Array(0..<n), "큰 대목 \(n)"); eq(c.allSatisfy { $0.count <= 5 && ($0.count > 1 || n == 1) }, true, "큰 대목의 크기 \(n)") }
+        eq(Digest.chapters([], []), [], "빈 대목")
+        // 시간순 요약의 글을 화면이 읽는 모양으로
+        let f = Flow("# 제목\n\n## 1. 부스\n### 1-1. **자리** [00:21]\n- 정문 옆으로 신청함\n- ★ 추첨은 3월 4일임 [00:30]\n### 1-2. 빈 대목 [00:40]\n\n## 7) 음식\n- 올해는 팔지 않음 [1:02:03, 1:02:09]\n말없이 적은 줄")
+        eq(f.chapters.map(\.name), ["부스", "음식"], "큰 대목 이름"); eq(f.chapters[0].parts, [.init(name: "자리", at: 21, points: [.init(text: "정문 옆으로 신청함"), .init(text: "추첨은 3월 4일임", star: true)])], "작은 대목"); eq(f.chapters[1].parts, [.init(name: "", at: 3723, points: [.init(text: "올해는 팔지 않음")])], "작은 대목이 없을 때")
+        eq(f.plain, "1. 부스\n1-1. 자리\n- 정문 옆으로 신청함\n- 추첨은 3월 4일임\n\n2. 음식\n- 올해는 팔지 않음", "복사할 글"); eq(Flow("### 1-1. 3월 계획 [p.3]\n- 가나다").chapters.first?.parts.first, .init(name: "3월 계획", at: nil, points: [.init(text: "가나다")]), "쪽 번호"); eq(Flow("받아쓴 글이 없습니다.").chapters.count, 0, "모양이 아닌 글")
+        // 할 일로 보이는 것이 다섯이 넘으면 설명은 뺀다
+        let todo = ["새 포스터를 정문에 붙일지 확인", "화분을 옮길 사람을 정리", "천막 두 개를 새로 주문", "안내판 글씨를 크게 수정", "간식 가게에 값을 문의"].map { Digest.Job(task: $0, due: "") }, tale = Digest.Job(task: "단추를 눌러 불을 켜는 기능 제공", due: "")
+        eq(Digest.pick(todo + [tale]).map(\.task), todo.map(\.task), "설명 빼기"); eq(Digest.pick(Array(todo.prefix(2)) + [tale]).count, 3, "적으면 그대로")
         // 할 일과 기한
         let p = Digest.sift(.init(topic: "\"출시 일정\"", lines: [L("농담을 주고받음", "잡담", 0), L("출시일을 다음 주 화요일에 정합니다.", "결정", 0), L("언제 정할까요?", "미정", 0), L("우주선을 달로 쏘아 올림", "설명", 0)], jobs: [.init(task: "출시일 후보를 정리한다", due: "다음 주 화요일까지"), .init(task: "디자인 시안을 다시 만들기", due: "3월 5일"), .init(task: "정리", due: "미정")]), "[00:10] 안녕하세요\n\n[01:20] 출시일은 다음 주 화요일까지 후보를 정리해서 정합시다. 디자인 시안도 다시 만들어 주세요.", 0)
         eq(p.lines.map { $0.text + $0.mark }, ["출시일을 다음 주 화요일에 정함 [01:20]"], "거르기"); eq(p.jobs.map(\.due), ["다음 주 화요일", ""], "지어낸 기한"); eq(p.topic, "출시 일정", "주제")
-        eq(Digest.sift(.init(topic: "", lines: [], jobs: ["천막을 준비합니다.", "가격 정보를 확인해 주세요", "화분을 모두 옮겨야 한다.", "안내판 만들기", "자리를 추첨으로 정함"].map { .init(task: $0, due: "") }), "[00:10] 글", 0).jobs.map(\.task), ["천막을 준비", "가격 정보를 확인", "화분을 모두 옮겨야 함", "안내판 만들기", "자리를 추첨으로 정함"], "할 일의 말끝")
+        eq(Digest.sift(.init(topic: "", lines: [], jobs: ["천막을 준비합니다.", "가격 정보를 확인해 주세요", "화분을 모두 옮겨야 한다.", "안내판 만들기", "자리를 추첨으로 정함"].map { .init(task: $0, due: "") }), "[00:10] 글", 0).jobs.map(\.task), ["천막 준비", "가격 정보 확인", "화분을 모두 옮겨야 함", "안내판 만들기", "자리를 추첨으로 정함"], "할 일의 말끝")
         eq(Digest.sift(.init(topic: "", lines: [.init(text: "새 방은 좁아 책장이 들어가지 않는다.", kind: "설명", from: 2), .init(text: "없는 문단에서 나왔다고 한 말", kind: "설명", from: 9)], jobs: []), "[00:10] Hi.\n\n[00:20] The room is narrow.", 0, foreign: true).lines.map { $0.text + $0.mark }, ["새 방은 좁아 책장이 들어가지 않음 [00:20]"], "외국어 글의 시각")
         let cornell = Form(id: "cornell", what: "", how: "", heads: ["핵심 질문", "필기", "세 줄 요약"]), minutes = Form(id: "minutes", what: "", how: "", heads: ["안건", "논의 내용", "할 일"])
         eq(Digest.labels(cornell), nil, "고를 소제목이 하나뿐인 틀"); eq(Digest.labels(minutes), ["안건", "논의 내용"], "회의록 틀"); eq(Digest.labels(nil), nil, "틀 없음")
@@ -42,7 +56,7 @@ enum Prompts {
         print(bad == 0 ? "모두 통과" : "\(bad)개 틀림")
         if CommandLine.arguments.count > 1, let text = try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8) {
             let t0 = Date()
-            do { let r = try await Digest.make(text, doc: false, form: nil, out: "ko"); print(r.text, "\n\n\(text.count)자, 빠진 조각 \(r.missed), \(Int(Date().timeIntervalSince(t0)))초") } catch { bad += 1; print("요약 실패", error) }
+            do { let r = try await Digest.make(text, doc: false, form: nil, out: "ko"); print(r.text, "\n\n----\n\n" + r.flow, "\n\n\(text.count)자, 빠진 조각 \(r.missed), \(Int(Date().timeIntervalSince(t0)))초") } catch { bad += 1; print("요약 실패", error) }
         }
         exit(bad == 0 ? 0 : 1)
     }

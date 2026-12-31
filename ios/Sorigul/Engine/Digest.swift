@@ -18,8 +18,9 @@ enum Digest {
     static func labels(_ f: Form?) -> [String]? { f.map { $0.heads.filter { !isCore($0) && !isJob($0) && !isQuiz($0) } }.flatMap { $0.count < 2 ? nil : $0 } }     // 하나뿐이면 고를 것이 없다
 
     // MARK: 전체
-    /// 요약한 글과, 이 기기의 AI가 읽지 못해 빠진 조각의 수를 돌려준다.
-    static func make(_ text: String, doc: Bool, memo: String = "", refs: String = "", form: Form?, out: String, live: (@Sendable (String) async -> Void)? = nil) async throws -> (text: String, missed: Int) {
+    /// 요약한 글과 시간순 요약, 이 기기의 AI가 읽지 못해 빠진 조각의 수를 돌려준다. 오래 걸리는 것은 읽기이므로 한 번 읽어 둘 다 만든다.
+    /// brief 가 거짓이면 시간순 요약만 만든다.
+    static func make(_ text: String, doc: Bool, memo: String = "", refs: String = "", form: Form?, out: String, brief: Bool = true, live: (@Sendable (String) async -> Void)? = nil) async throws -> (text: String, flow: String, missed: Int) {
         let parts = cut(text), foreign = tongue(text) != "ko"
         var got: [Piece] = [], missed = 0
         for (i, p) in parts.enumerated() {
@@ -34,8 +35,33 @@ enum Digest {
         }
         if missed == parts.count { throw Trouble("이 기기의 AI가 지금은 답하지 못해요. 잠시 뒤에 다시 하거나, 구글의 무료 키를 넣고 해 주세요.") }
         guard got.contains(where: { !$0.lines.isEmpty }) else { throw Trouble("요약할 만한 내용을 찾지 못했어요. 글이 너무 짧지 않은지 확인해 주세요.") }
-        return (try await write(got, parts, memo: memo, form: form, out: out), missed)
+        let text = brief ? try await write(got, parts, memo: memo, form: form, out: out) : ""
+        do { return (text, try await flow(got, parts, out: out), missed) }
+        catch let e where brief && !(e is CancellationError) { return (text, "", missed) }      // 시간순 요약이 안 되어도 다 쓴 요약은 살린다
     }
+
+    /// 이야기한 차례 그대로 적는 시간순 요약. 조각 하나가 작은 대목 하나이고, 이웃한 것끼리 묶어 큰 대목으로 삼는다. (모양은 Flow)
+    static func flow(_ got: [Piece], _ parts: [String], out: String) async throws -> String {
+        let all = once(got.flatMap(\.lines))
+        var rows: [(String, String)] = [], used: [String] = []
+        for (c, g) in chapters(got.indices.filter { i in all.contains { $0.part == i } }, parts).enumerated() {
+            try Task.checkCancellation()
+            let mine = all.filter { g.contains($0.part) }
+            var top = g.count > 1 ? (try? await name(spread(mine, 10))) ?? "" : ""
+            if top.isEmpty || used.contains(where: { like(pairs($0), pairs(top)) > 0.8 }) { top = got[g[0]].topic }      // 앞에 쓴 이름과 같으면 첫 작은 대목의 이름으로
+            used.append(top)
+            rows.append(("## \(Flow.number(c)) ", top))
+            let star = mine.max { weight($0) < weight($1) }.flatMap { weight($0) > 0 ? $0.text : nil }
+            for (k, i) in g.enumerated() {
+                rows.append(("### \(Flow.number(c, k)) ", got[i].topic + (parts[i].range(of: "^\\[(p\\.)?[0-9:]+\\]", options: .regularExpression).map { " " + parts[i][$0] } ?? "")))
+                rows += mine.filter { $0.part == i }.map { ($0.text == star ? "- ★ " : "- ", $0.text) }
+            }
+        }
+        if out != "ko" { rows = try await turned(rows, out) }
+        return rows.map { ($0.0.hasPrefix("## ") ? "\n" : "") + $0.0 + $0.1 }.joined(separator: "\n").trimmingCharacters(in: .newlines)
+    }
+    /// 정한 것, 날짜, 숫자, 남은 문제일수록 무겁다
+    static func weight(_ l: Line) -> Int { (l.kind == "결정" ? 1 : 0) + (hasDate(l.text) ? 2 : 0) + (l.text.contains(where: \.isNumber) ? 1 : 0) + (isOpen(l) ? 1 : 0) }
 
     /// 조각에서 뽑은 것으로 요약을 쓴다.
     static func write(_ got: [Piece], _ parts: [String], memo: String, form: Form?, out: String) async throws -> String {
@@ -113,16 +139,35 @@ enum Digest {
         let open = all.filter(isOpen), when = all.filter { hasDate($0.text) }
         func list(_ l: [Line], _ n: Int) -> String { spread(l, n).map { "- " + $0.text }.joined(separator: "\n") }
         var p = "[다룬 것]\n" + heads.filter { !$0.1.isEmpty }.map { "- \($0.0): " + spread($0.1, 2).map(\.text).joined(separator: " / ") }.joined(separator: "\n")
-        var want = [("covered", "[다룬 것]을 아울러 무엇을 이야기했는지 한 문장")]
+        // 주제가 많으면 AI는 소제목을 줄줄이 옮겨 적는다. 낱말만 고르게 하고 문장은 여기서 짠다
+        let wide = heads.count > 4 ? try? await scope(p) : nil
+        try Task.checkCancellation()
+        var want = wide == nil ? [("covered", "[다룬 것]을 아울러 무엇을 이야기했는지 한 문장")] : []
         // 하나뿐이면 다시 쓰게 하지 않고 그대로 쓴다(다시 쓰면 뜻이 바뀌기도 한다)
         if open.count > 1 { p += "\n\n[정하지 못한 것]\n" + list(open, 4); want.append(("unresolved", "[정하지 못한 것]에 무엇이 남았는지 한 문장")) }
         if when.count > 1 { p += "\n\n[날짜]\n" + list(when, 5); want.append(("schedule", "[날짜]에 적힌 일정을 모은 한 문장")) }
         if !memo.isEmpty { p += "\n\n[사용자가 적은 메모]\n\(memo.prefix(400))" }
-        var core = try await fields("아래는 이야기한 내용을 모은 것입니다. 읽지 않은 사람에게 핵심을 전하세요. 문장은 '~함', '~임'으로 끝내세요.\n\n" + p, want, 400).map(short)
+        var core = want.isEmpty ? [] : try await fields("아래는 이야기한 내용을 모은 것입니다. 읽지 않은 사람에게 핵심을 전하세요. 문장은 '~함', '~임'으로 끝내세요.\n\n" + p, want, 400).map(short)
+        if let wide { core.insert(wide, at: 0) }
         if open.count == 1 { core.insert(open[0].text, at: 1) }
         if when.count == 1, when[0].text != open.first?.text { core.append(when[0].text) }
         let title = try await fields("아래 내용에 어울리는 제목을 지으세요.\n\n" + (heads.count > 1 ? "" : core[0] + "\n") + heads.map { "- " + $0.0 }.joined(separator: "\n"), [("title", "무엇에 대한 이야기인지 알 수 있는 제목, 25자 안쪽")], 60)[0]
         return (clip(title, 40), core.filter { !$0.isEmpty })
+    }
+    /// 이야기한 것을 "가, 나, 다 등 무엇을 다룸"으로 적는다
+    private static func scope(_ p: String) async throws -> String? {
+        typealias S = DynamicGenerationSchema
+        let root = S(name: "Scope", properties: [.init(name: "whole", description: "이 자리에서 다룬 일 전체를 부르는 이름, 15자 안쪽의 명사", schema: S(type: String.self)), .init(name: "items", description: "그 안에서 살핀 서로 다른 것, 10자 안쪽의 명사", schema: S(arrayOf: S(type: String.self), minimumElements: 4, maximumElements: 5))])
+        let c = try await ask("아래는 한 자리에서 이야기한 내용입니다.\n\n" + p, GenerationSchema(root: root, dependencies: []), 200)
+        return covered(try c.value(String.self, forProperty: "whole"), try c.value([String].self, forProperty: "items"))
+    }
+    /// 겹치거나 전체 이름과 같은 것은 빼고 문장으로 잇는다. 셋이 안 되면 짜지 않는다
+    static func covered(_ whole: String, _ items: [String]) -> String? {
+        let w = clip(whole, 24)
+        var out: [String] = []
+        for x in items.map({ clip($0, 20) }) where x.count > 1 && !(out + [w]).contains(where: { like(pairs($0), pairs(x)) > 0.8 }) { out.append(x) }
+        guard out.count > 2, w.count > 1, let u = w.unicodeScalars.last?.value else { return nil }
+        return out.joined(separator: ", ") + " 등 " + w + ((0xAC00...0xD7A3).contains(u) && (u - 0xAC00) % 28 == 0 ? "를" : "을") + " 다룸"
     }
     /// 다 쓴 줄을 다른 말로 옮긴다. 시각 표시는 떼었다가 다시 붙인다.
     private static func turned(_ rows: [(String, String)], _ out: String) async throws -> [(String, String)] {
@@ -211,13 +256,14 @@ enum Digest {
             out.lines.append(Line(text: t, kind: l.kind, mark: " " + hit.mark, part: n))
         }
         for j in p.jobs {
-            var t = short(j.task); let due = pairs(j.due)
+            var t = short(j.task).replacingOccurrences(of: "([가-힣]{2})할 것$", with: "$1", options: .regularExpression); let due = pairs(j.due)
             if t.hasSuffix(" 필요") { t = String(t.dropLast(3)) } else if t.hasSuffix("함"), (t.split(separator: " ").last?.count ?? 0) > 2 { t = String(t.dropLast()) }      // "검토함" → "검토", "정함"은 그대로
             // 글에 없는 기한은 지어낸 것이다. ‘21일부터’는 기한이 아니다
             let when = hasDate(j.due) && !j.due.hasSuffix("부터") && (foreign || due.isSubset(of: own)) ? short(j.due).replacingOccurrences(of: "까지", with: "").trimmingCharacters(in: .whitespaces) : ""
             if !when.isEmpty { t = t.replacingOccurrences(of: when + "까지 ", with: "") }
             // ‘~있음’, ‘~됨’으로 끝나는 것은 할 일이 아니라 설명이다
             guard t.count > 5, !["?", "있음", "없음", "됨", "임"].contains(where: t.hasSuffix) else { continue }
+            t = t.replacingOccurrences(of: "([가-힣]{2})[을를] ([가-힣]{2})$", with: "$1 $2", options: .regularExpression)      // "방식을 검토" → "방식 검토"
             out.jobs.append(Job(task: t, due: when, part: n))
         }
         return out
@@ -247,11 +293,15 @@ enum Digest {
     }
     /// 목록에서 고르게 n개
     static func spread<T>(_ l: [T], _ n: Int) -> [T] { l.count <= n ? l : (0..<n).map { l[$0 * l.count / n] } }
-    /// 할 일은 기한을 말한 것을 먼저 챙기고, 나머지는 처음부터 끝까지 고루 열 개까지
+    /// 사람이 할 일로 보이는가. ‘무엇을 확인’, ‘무엇을 제작’처럼 끝나고, 무엇인지 알 만큼 길다. ("세트를 표현하는 기능 제공"은 기능의 설명이다)
+    static func isDoing(_ s: String) -> Bool {
+        s.count > 9 && s.range(of: "(확인|검토|정리|제작|준비|작업|작성|논의|요청|조사|문의|공유|전달|예약|구매|주문|신청|등록|수정|개선|추가|연락|보고|점검|발송|제출|결정|확정|시험|테스트|조정|섭외|답변|업로드|올림|보냄|정함|기)$", options: .regularExpression) != nil
+    }
+    /// 할 일은 기한을 말한 것을 먼저 챙기고, 나머지는 처음부터 끝까지 고루 열 개까지. 할 일로 보이는 것이 넉넉하면 그것만 남긴다
     static func pick(_ l: [Job]) -> [Job] {
         var out: [Job] = [], sets: [Set<String>] = []
         for x in l.sorted(by: { ($0.due.isEmpty ? 1 : 0, $0.part) < ($1.due.isEmpty ? 1 : 0, $1.part) }) { let s = pairs(x.task); if !sets.contains(where: { like($0, s) > 0.6 }) { out.append(x); sets.append(s) } }
-        let dated = Array(out.filter { !$0.due.isEmpty }.prefix(6)), rest = out.filter(\.due.isEmpty)
+        let dated = Array(out.filter { !$0.due.isEmpty }.prefix(6)), sure = out.filter { $0.due.isEmpty && isDoing($0.task) }, rest = sure.count > 4 ? sure : out.filter(\.due.isEmpty)
         return (dated + spread(rest, 10 - dated.count)).enumerated().sorted { ($0.element.part, $0.offset) < ($1.element.part, $1.offset) }.map(\.element)
     }
 
@@ -274,6 +324,31 @@ enum Digest {
             g[top.1] = (g[top.1] + g[top.2]).sorted(); g.remove(at: top.2)
         }
         return g.sorted { $0[0] < $1[0] }
+    }
+
+    /// 이웃한 조각을 차례 그대로 큰 대목으로 묶는다. 대목 하나는 조각 둘에서 다섯까지이고, 앞뒤 이야기가 가장 덜 닮은 자리에서 나눈다.
+    static func chapters(_ ids: [Int], _ parts: [String]) -> [[Int]] {
+        let n = ids.count, want = max(1, Int((Double(n) / 3.5).rounded()))
+        guard want > 1 else { return ids.isEmpty ? [] : [ids] }
+        let sets = ids.map { pairs(bare(parts[$0])) }, rare = rarity(sets)
+        func heft(_ s: Set<String>) -> Double { s.reduce(0) { $0 + (rare[$1] ?? 0) } }
+        func both(_ r: Range<Int>) -> Set<String> { sets[r].reduce(into: []) { $0.formUnion($1) } }
+        /// i 번째 앞에서 끊을 때 앞뒤 둘씩이 얼마나 닮았는가
+        let near = (0...n).map { i -> Double in
+            guard i > 0, i < n else { return 0 }
+            let a = both(max(0, i - 2)..<i), b = both(i..<min(n, i + 2))
+            return heft(a.intersection(b)) / sqrt(max(1, heft(a) * heft(b)))
+        }
+        // 처음 j 조각을 c 대목으로 나누는 가장 나은 길
+        var cost = [[Double]](repeating: .init(repeating: .infinity, count: n + 1), count: want + 1), from = [[Int]](repeating: .init(repeating: 0, count: n + 1), count: want + 1)
+        cost[0][0] = 0
+        for c in 1...want { for j in 2...n { for size in 2...5 where j >= size {
+            let v = cost[c - 1][j - size] + near[j - size]
+            if v < cost[c][j] { cost[c][j] = v; from[c][j] = j - size }
+        } } }
+        var out: [[Int]] = [], j = n
+        for c in stride(from: want, to: 0, by: -1) { out.insert(Array(ids[from[c][j]..<j]), at: 0); j = from[c][j] }
+        return out
     }
 
     /// 글자 두 개씩의 묶음. 빈칸과 부호는 뺀다

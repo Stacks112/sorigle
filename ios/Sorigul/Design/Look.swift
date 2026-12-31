@@ -35,6 +35,7 @@ enum Look {
     static let playing = pair(0x112A53, 0xE3EDFF)    // 지금 나오는 대목
     static let kept = pair(0x003D38, 0xD6F4F1)       // 북마크한 문단
     static let keep = Color(hex: 0x00C2B4)           // 북마크 표시
+    static let star = Color(hex: 0xF5A300)           // 중요한 요점의 별
 
     /// 묻기 단추와 묻는 칸의 무지개 테두리
     static let rainbow = LinearGradient(stops: [.init(color: Color(hex: 0xA1DBFB), location: 0.2), .init(color: Color(hex: 0x99D5FB), location: 0.26), .init(color: Color(hex: 0x6CB8F9), location: 0.32), .init(color: Color(hex: 0x529EF8), location: 0.385), .init(color: Color(hex: 0x377BF6), location: 0.48), .init(color: Color(hex: 0x4476F2), location: 0.51), .init(color: Color(hex: 0x786EEB), location: 0.57), .init(color: Color(hex: 0xBC67E5), location: 0.64), .init(color: Color(hex: 0xD982BE), location: 0.695), .init(color: Color(hex: 0xF09C9C), location: 0.755)], startPoint: .leading, endPoint: .trailing)

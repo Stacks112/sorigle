@@ -11,6 +11,7 @@ import UserNotifications
 
     let library: Library, prefs: Prefs
     private(set) var writing: [String: String] = [:]         // 기록마다 지금 쓰고 있는 요약
+    private(set) var flowing: Set<String> = []                // 쓰고 있는 것이 시간순 요약인 기록
     private(set) var busy: Set<String> = []
     @ObservationIgnored private var tasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var line: Task<Void, Never>?
@@ -215,28 +216,34 @@ import UserNotifications
     // MARK: 요약
     /// 받아쓴 뒤에 묻지 않고 요약하고 이름을 지어도 되는가. 글이 구글로 나가면 ‘다음부터 묻지 않기’를 고른 사람만 된다.
     private var free: Bool { switch AI.spot(nil, .sum) { case .device: true; case .google, .ours: !prefs.asksSummary; case .none: false } }
-    func summarize(_ r: Record, form: Form?, refs: String = "", lang: String = "ko") {
+    /// flow 면 시간순 요약을 만든다. 이 기기의 AI는 한 번 읽어 요약과 시간순 요약을 함께 만든다.
+    func summarize(_ r: Record, form: Form?, refs: String = "", lang: String = "ko", flow: Bool = false) {
         guard !busy.contains(r.id) else { return }
-        busy.insert(r.id); writing[r.id] = ""
+        busy.insert(r.id); writing[r.id] = ""; if flow { flowing.insert(r.id) }
         let t = RecordText(r), new = r.docs["summary"] == nil && r.kind != .pdf
         Shift.shared.begin("sum" + r.id, r.title) { (0, "요약하는 중") }
         tasks["sum" + r.id] = Task {
-            defer { Shift.shared.end("sum" + r.id); busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
+            defer { Shift.shared.end("sum" + r.id); busy.remove(r.id); writing[r.id] = nil; flowing.remove(r.id); tasks["sum" + r.id] = nil }
             do {
                 let by = AI.name(.sum), id = r.id
                 let live: @Sendable (String) async -> Void = { @MainActor [weak self] in self?.writing[id] = $0 }
-                let text: String
+                var text = "", order = ""
                 if AI.spot(nil, .sum) == .device {      // 작은 AI에는 나눠서 시킨다
-                    let got = try await Digest.make(t.text, doc: t.doc, memo: t.memo, refs: refs, form: form, out: lang, live: live)
-                    text = got.text
+                    let got = try await Digest.make(t.text, doc: t.doc, memo: t.memo, refs: refs, form: form, out: lang, brief: !flow, live: live)
+                    text = got.text; order = got.flow
                     if got.missed > 0 { trouble = "이 기기의 AI가 읽지 못한 부분이 있어, 그 부분은 요약에서 빠졌어요." }
+                } else if flow {
+                    order = Work.tidy(try await AI.shared.ask(Prompts.flow(t, source: try await Work.fit(t.text, .sum), out: lang), job: .sum, seconds: r.duration, live: live))
+                    if Flow(order).chapters.isEmpty { throw Trouble("시간순으로 정리하지 못했어요. 한 번 더 해 주세요.") }
                 } else {
                     text = try await AI.shared.ask(Prompts.summary(t, source: try await Work.fit(t.text, .sum), form: form, refs: refs, out: lang), job: .sum, seconds: r.duration, live: live)
                 }
-                r.docs["summary"] = Doc(text: Work.tidy(text), model: by, form: form?.id ?? "meeting", formName: form?.name ?? "")
+                if !flow { r.docs["summary"] = Doc(text: Work.tidy(text), model: by, form: form?.id ?? "meeting", formName: form?.name ?? "") }
+                // 덤으로 만든 시간순 요약이 다른 AI로 따로 만들어 둔 것을 덮지 않게 한다
+                if !order.isEmpty, flow || r.docs["flow"] == nil || r.docs["flow"]?.model == by { r.docs["flow"] = Doc(text: order, model: by) }
                 library.save(r)
                 tell(r.title, "요약이 끝났어요", r.id)
-                if new, prefs.autoTitle, ["", "auto"].contains(r.raw.str("title_by")) { await name(r) }
+                if new, !flow, prefs.autoTitle, ["", "auto"].contains(r.raw.str("title_by")) { await name(r) }
             } catch is CancellationError {} catch { r.failure = r.segments.isEmpty ? r.failure : nil; trouble = (error as? Trouble)?.text ?? "요약하지 못했어요. 잠시 뒤에 다시 해 주세요." }
         }
     }
