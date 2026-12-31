@@ -243,15 +243,15 @@ struct NewLesson: View {
                         TextField("", text: $l.name, prompt: Text("수업 이름을 입력해 주세요").foregroundStyle(Look.faint)).face(16).focused($naming)
                         if naming, !l.name.isEmpty { Button { l.name = "" } label: { Pic("xmark.circle.fill").face(16, .regular, Look.faint) }.buttonStyle(.plain).padding(.trailing, 4).accessibilityLabel("텍스트 지우기") }
                     }
-                    line { mark("alarm") } content: { Text("수업 1분 전 알림").face(16); Spacer(); Switch("수업 1분 전 알림", on: $l.remind, tint: Look.blue).padding(.trailing, -2) }
+                    line { mark("alarm") } content: { Text("수업 1분 전 알림").face(16); Spacer(); Switch("수업 1분 전 알림", on: $l.remind, tint: Look.blue).padding(.trailing, -1) }
                     ForEach(l.slots.indices, id: \.self) { i in
                         line {
                             if l.slots.count > 1 { Button { l.slots.remove(at: i) } label: { Pic("minus.circle.fill").font(.system(size: 19)).symbolRenderingMode(.palette).foregroundStyle(Look.page, Look.red).frame(width: 48, height: 48).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("삭제") }
                             else { mark("calendar") }
                         } content: {
-                            Button { naming = false; stage.sheet(grip: false) { DayWheel(day: $l.slots[i].day) } } label: { HStack(spacing: 7) { Text(days[l.slots[i].day] + "요일").face(16); Pic("chevron.down").face(13, .light, Look.sub) }.frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("요일").accessibilityValue(days[l.slots[i].day] + "요일")
+                            Button { naming = false; stage.sheet(grip: false) { DayWheel(day: $l.slots[i].day) } } label: { HStack(spacing: 7) { Text(days[l.slots[i].day] + "요일").face(16); Pic("chevron.down").face(12, .light, Look.faint) }.frame(height: 40).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("요일").accessibilityValue(days[l.slots[i].day] + "요일")
                             Spacer()
-                            HStack(spacing: 0) { time(i, true); Text("–").face(12, .regular, Look.off).frame(width: 12); time(i, false) }.padding(.trailing, -8)
+                            HStack(spacing: 0) { time(i, true); Rectangle().fill(Look.off).frame(width: 9.5, height: 1).offset(y: -1).frame(width: 12); time(i, false) }.padding(.trailing, -8)
                         }
                     }
                     line { mark("") } content: { Button { l.slots.append(.init(day: l.slots.last?.day ?? 0, start: -1, end: -1)) } label: { Text("시간 추가").face(16, .regular, Look.faint).frame(maxWidth: .infinity, minHeight: 40, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain) }

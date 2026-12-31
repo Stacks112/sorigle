@@ -306,7 +306,7 @@ struct QuizPlay: View {
                     ZStack(alignment: .leading) { Capsule().fill(Color(hex: 0x184DB7)); Capsule().fill(.white).frame(width: g.size.width * CGFloat(min(items.count, at + 1)) / CGFloat(max(1, items.count))).animation(.easeInOut(duration: 0.25), value: at) }
                 }
                 .frame(height: 12)
-                (Text("\(min(items.count, at + 1))").fontWeight(.semibold).foregroundStyle(.white) + Text(" / \(items.count)").foregroundStyle(.white.opacity(0.5))).font(Look.font(14)).monospacedDigit().fixedSize()
+                (Text("\(min(items.count, at + 1))").fontWeight(.semibold).kerning(1).foregroundStyle(.white) + Text("/").kerning(1.5).foregroundStyle(.white.opacity(0.55)) + Text("\(items.count)").foregroundStyle(.white.opacity(0.55))).font(Look.font(14)).monospacedDigit().fixedSize()
             }
             .padding(.leading, 24).padding(.trailing, 20).padding(.top, 3).frame(height: 56).accessibilityElement(children: .ignore).accessibilityLabel("\(items.count)개 중 \(min(items.count, at + 1))번째")
             Group { if over { result(items.count) } else if items.indices.contains(at) { question(items[at]) } else { Color.clear } }
@@ -336,7 +336,7 @@ struct QuizPlay: View {
                     if checked {
                         VStack(alignment: .leading, spacing: 0) {
                             if !q.short { Divide(side: 0).padding(.top, 48).padding(.bottom, 24) } else { Color.clear.frame(height: 32) }
-                            HStack(spacing: 8) { Pic(ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 24)).symbolRenderingMode(.palette).foregroundStyle(.white, ok ? Color(hex: 0x28C26C) : Color(hex: 0xEE4A3E)).frame(width: 28, height: 28); Text(ok ? "정답입니다" : "오답입니다").face(20, .semibold) }.frame(height: 28)
+                            HStack(spacing: 8) { Pic(ok ? "checkmark.circle.fill" : "xmark.circle.fill").font(.system(size: 26)).symbolRenderingMode(.palette).foregroundStyle(.white, ok ? Color(hex: 0x28C26C) : Color(hex: 0xEE4A3E)).frame(width: 28, height: 28); Text(ok ? "정답입니다" : "오답입니다").face(20, .semibold) }.frame(height: 28)
                             if q.short, !ok { Text("정답: \(q.word)").face(16, .semibold).frame(minHeight: 24).padding(.top, 12) }
                             if !q.why.isEmpty { Text(q.why).face(15).rows(15, 22).padding(.top, q.short && !ok ? 4 : 8) }
                         }

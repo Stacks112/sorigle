@@ -482,7 +482,7 @@ struct Search: View {
         VStack(spacing: 0) {
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
-                    Pic("magnifyingglass").face(20, .regular, Look.sub).frame(width: 24)
+                    Pic("magnifyingglass").face(19).frame(width: 24).offset(x: -2.5)
                     TextField("", text: $text, prompt: Text("검색어를 입력해 주세요").foregroundStyle(Look.faint)).face(18).focused($typing).submitLabel(.search).autocorrectionDisabled()
                         .onSubmit { seek(text) }
                     if !text.isEmpty { Button { text = ""; asked = "" } label: { Pic("xmark.circle.fill").face(17, .regular, Look.faint) }.buttonStyle(.plain).accessibilityLabel("텍스트 지우기") }
@@ -615,13 +615,13 @@ private struct DaySheet: View {
             }
             .padding(.horizontal, 2)
             HStack(spacing: 18) {
-                IconButton("chevron.left", "이전 달", size: 16) { month = cal.date(byAdding: .month, value: -1, to: month)! }
+                IconButton("chevron.left", "이전 달", size: 15) { month = cal.date(byAdding: .month, value: -1, to: month)! }
                 Button { let c = cal.dateComponents([.year, .month], from: month); year = c.year!; chosen = c.month!; picking = true } label: {
                     HStack(spacing: 13) { Text(month.formatted(.verbatim("\(year: .defaultDigits). \(month: .defaultDigits).", timeZone: .current, calendar: cal))).face(24, .bold); Down() }.frame(minWidth: 134.5, minHeight: 44, alignment: .leading).contentShape(.rect)
                 }
                 .buttonStyle(.plain).accessibilityLabel("월 선택")
                 let last = month >= cal.dateInterval(of: .month, for: today)!.start
-                IconButton("chevron.left", "다음 달", size: 16, color: last ? Look.faint : Look.ink) { month = cal.date(byAdding: .month, value: 1, to: month)! }.scaleEffect(x: -1).disabled(last)
+                IconButton("chevron.left", "다음 달", size: 15, color: last ? Look.sub : Look.ink) { month = cal.date(byAdding: .month, value: 1, to: month)! }.scaleEffect(x: -1).disabled(last)
             }
             .frame(height: 44).padding(.top, 24).padding(.bottom, 12)
             HStack(spacing: 0) { ForEach(["일", "월", "화", "수", "목", "금", "토"], id: \.self) { Text($0).face(13, .regular, Look.sub).frame(maxWidth: .infinity).frame(height: 28) } }.padding(.bottom, 9.8)
@@ -630,7 +630,7 @@ private struct DaySheet: View {
                     let off = d > today || !cal.isDate(d, equalTo: month, toGranularity: .month)
                     let end = d == a || d == b, mid = a != nil && b != nil && d > a! && d < b!
                     Button { pick(d) } label: {
-                        Text("\(cal.component(.day, from: d))").face(16, .regular, end ? .white : off ? Look.faint : Look.ink).frame(width: 44, height: 44)
+                        Text("\(cal.component(.day, from: d))").face(16, .regular, end ? .white : d > today ? Look.faint : off ? Look.sub : Look.ink).frame(width: 44, height: 44)
                             .background(end ? Look.blue : d == today ? Look.well : .clear, in: .circle).frame(maxWidth: .infinity).background(mid ? Look.mark : .clear)
                     }
                     .buttonStyle(.plain).disabled(d > today)
@@ -643,17 +643,17 @@ private struct DaySheet: View {
     private var months: some View {
         let now = cal.dateComponents([.year, .month], from: today)
         return VStack(spacing: 0) {
-            ZStack { Text("월 선택").face(16, .medium); HStack { IconButton("arrow.left", "뒤로", size: 17) { picking = false }; Spacer() }.padding(.leading, -14) }.frame(height: 48).padding(.bottom, 4)
+            ZStack { Text("월 선택").face(16, .semibold); HStack { IconButton("arrow.left", "뒤로", size: 19) { picking = false }; Spacer() }.padding(.leading, -14) }.frame(height: 48).padding(.bottom, 4)
             HStack(spacing: 18) {
-                IconButton("chevron.left", "이전 해", size: 16) { year -= 1 }
+                IconButton("chevron.left", "이전 해", size: 15) { year -= 1 }
                 Text(String(year)).face(24, .bold).fixedSize().frame(width: 62)
-                IconButton("chevron.left", "다음 해", size: 16, color: year >= now.year! ? Look.faint : Look.ink) { year += 1; if year == now.year! { chosen = min(chosen, now.month!) } }.scaleEffect(x: -1).disabled(year >= now.year!)
+                IconButton("chevron.left", "다음 해", size: 15, color: year >= now.year! ? Look.sub : Look.ink) { year += 1; if year == now.year! { chosen = min(chosen, now.month!) } }.scaleEffect(x: -1).disabled(year >= now.year!)
             }
             .frame(height: 44).padding(.bottom, 4)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 12) {
                 ForEach(1...12, id: \.self) { m in
                     let off = year == now.year! && m > now.month!, on = m == chosen
-                    Button { chosen = m } label: { Text("\(m)월").face(16, on ? .semibold : .regular, on ? Look.page : off ? Look.faint : Look.ink).frame(width: 56, height: 56).background(on ? Look.blueText : .clear, in: .circle).frame(maxWidth: .infinity).contentShape(.rect) }.buttonStyle(.plain).disabled(off).accessibilityAddTraits(on ? .isSelected : [])
+                    Button { chosen = m } label: { Text("\(m)월").face(16, on ? .bold : .regular, on ? Look.page : off ? Look.faint : Look.ink).frame(width: 56, height: 56).background(on ? Look.blueText : .clear, in: .circle).frame(maxWidth: .infinity).contentShape(.rect) }.buttonStyle(.plain).disabled(off).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             PillButton(title: "확인", height: 52) { month = cal.date(from: DateComponents(year: year, month: chosen, day: 1))!; picking = false }.padding(.top, 28)

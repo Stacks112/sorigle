@@ -167,7 +167,7 @@ struct SwitchRow: View {
             Spacer()
             Switch(title, on: $on)
         }
-        .padding(.leading, side).padding(.trailing, side - 2).frame(minHeight: height).contentShape(.rect)
+        .padding(.leading, side).padding(.trailing, side - 1).frame(minHeight: height).contentShape(.rect)
     }
 }
 
@@ -200,7 +200,7 @@ struct Tip: View {
         } label: { Pic("info.circle").face(size, .regular, color).frame(width: size + 6, height: 32).contentShape(.rect) }
         .buttonStyle(.plain).accessibilityLabel("설명").accessibilityHint(text)
         .overlay(alignment: .bottomLeading) {
-            if open { Balloon(text: text).fixedSize().offset(x: -18, y: -30).transition(.opacity) }
+            if open { Balloon(text: text).fixedSize().offset(x: size / 2 - 42, y: -26).transition(.opacity) }
         }
         .zIndex(10)
     }
@@ -208,12 +208,17 @@ struct Tip: View {
 
 struct Balloon: View {
     let text: String
+    /// 폭을 정해 주지 않으면 한 줄일 때의 높이로 자리를 잡아, 두 줄부터 아래로 밀린다
+    private var wide: CGFloat {
+        let font = UIFont(name: Look.fontName(.regular), size: 12) ?? .systemFont(ofSize: 12)
+        return min(155, text.split(separator: "\n").map { ceil((String($0) as NSString).size(withAttributes: [.font: font]).width) + 1 }.max() ?? 0)
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(text).face(13, .regular, Color(hex: 0x17181A)).frame(maxWidth: 260, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 12).padding(.vertical, 9).background(.white, in: .rect(cornerRadius: 6))
-            Path { p in p.move(to: .zero); p.addLine(to: CGPoint(x: 12, y: 0)); p.addLine(to: CGPoint(x: 6, y: 6)); p.closeSubpath() }
-                .fill(.white).frame(width: 12, height: 6).padding(.leading, 22)
+            Text(text).face(12, .regular, Color(hex: 0x333438)).rows(12, 18).frame(width: wide, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16).padding(.vertical, 12).background(.white, in: .rect(cornerRadius: 8))
+            Path { p in p.move(to: .zero); p.addLine(to: CGPoint(x: 20, y: 0)); p.addLine(to: CGPoint(x: 10, y: 8)); p.closeSubpath() }
+                .fill(.white).frame(width: 20, height: 8).padding(.leading, 35)
         }
         .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
     }
