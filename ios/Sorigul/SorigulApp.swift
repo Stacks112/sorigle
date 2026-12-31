@@ -29,7 +29,7 @@ struct SorigulApp: App {
                 .onContinueUserActivity(CSSearchableItemActionType) { a in if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { Tap.shared.press(Spot.head + id) } }
                 .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); Shop.shared.open(); Spot.shared.fill(library.alive); if Keen.able { if prefs.keen { Keen.shared.get() }; if prefs.crowd { Keen.crowd.get() } } }
                 .task { let n = await work.mend(); if n > 0 { stage.say(n == 1 ? "앱이 꺼지기 전까지의 녹음을 보드로 남겼어요" : "앱이 꺼지기 전까지의 녹음 \(n)개를 보드로 남겼어요") } }
-                .onChange(of: phase, initial: true) { wrist(); if phase == .active { Bell.agenda(on: prefs.notifyAgenda); Shares.shared.resume(library) } else if phase == .background { Spot.shared.flush() } }
+                .onChange(of: phase, initial: true) { wrist(); if phase == .active { nav.seen(); Bell.agenda(on: prefs.notifyAgenda); Shares.shared.resume(library) } else if phase == .background { Spot.shared.flush() } }
                 .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in Bell.agenda(on: prefs.notifyAgenda) }
         }
     }
@@ -47,7 +47,7 @@ struct SorigulApp: App {
         else if let m = Quick.maker(id) { Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work)(m) }
         else if id.hasPrefix("event-") { stage.cover { RecordScreen(name: Agenda.title(id)) } }
         else if id.hasPrefix("lesson-"), let l = library.lessons.first(where: { id.hasPrefix("lesson-\($0.id)-") }) { stage.cover { RecordScreen(name: l.name, folder: library.folders.contains(l.name) ? l.name : nil) } }
-        else if let r = library.alive.first(where: { id.hasSuffix($0.id) }) { nav.go(r.route) }
+        else if let r = library.alive.first(where: { id.hasSuffix($0.id) }), nav.path.last != r.route { nav.go(r.route) }
     }
 
     /// 다른 앱에서 보낸 파일: 소리글 기록이면 가져오고, PDF 면 열고, 소리나 영상이면 파일 받아쓰기에서 고른 것처럼 한다.
@@ -92,9 +92,12 @@ struct SorigulApp: App {
     var go: ((String) -> Void)? { didSet { if let w = waiting, let go { waiting = nil; go(w) } } }
     /// 앱이 아직 다 켜지지 않았으면 켜진 뒤에 한다
     func press(_ id: String) { if let go { go(id) } else { waiting = id } }
-    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+    // 둘 다 async 로 적지 않는다. 그러면 다 했다는 답(done)이 메인이 아닌 곳에서 나가, 알림을 누르는 순간 iOS 가 앱을 끈다.
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let id = r.notification.request.identifier
-        await press(id)
+        DispatchQueue.main.async { MainActor.assumeIsolated { self.press(id) }; done() }
     }
-    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list] }
+    nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { done([.banner, .list]) }
+    }
 }

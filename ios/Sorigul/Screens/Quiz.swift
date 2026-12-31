@@ -214,7 +214,7 @@ struct QuizPack: View {
 
     private func row(_ q: Quiz) -> some View {
         ZStack(alignment: .trailing) {
-            Button { if q.items.isEmpty { if !work.busy(record) { work.quiz(record, again: q.id) } } else { nav.go(.play(record, q.id)) } } label: {
+            Button { if q.items.isEmpty { if !work.busy(record) { consent(stage, prefs) { work.quiz(record, again: q.id) } } } else { nav.go(.play(record, q.id)) } } label: {
                 HStack(spacing: 14) {
                     if q.items.isEmpty, work.busy(record) { Ring(size: 22).frame(width: 32, height: 32) }
                     else { Text("Q").font(Look.font(22, .semibold)).foregroundStyle(Look.blue).frame(width: 32, height: 32).background(Color(hex: 0xEAF1FF), in: .circle) }

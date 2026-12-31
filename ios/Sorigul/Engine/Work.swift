@@ -1,7 +1,6 @@
 import AVFoundation
 import PDFKit
 import SwiftUI
-import UserNotifications
 
 /// 시간이 걸리는 일(받아쓰기, 요약, 퀴즈, 슬라이드, 번역)을 맡는다. 화면을 떠나도 이어진다.
 @MainActor @Observable final class Work {
@@ -25,6 +24,8 @@ import UserNotifications
             r.failure = "받아쓰기가 끝나기 전에 앱이 꺼졌어요. 다시 받아쓰기를 눌러 주세요."
             if r.kind != .youtube, !again.contains(r.id) { cut.append(r) }
         }
+        for r in library.alive where r.kind == .slides && r.slides.isEmpty && r.failure == nil { r.failure = "슬라이드를 다 만들기 전에 앱이 꺼졌어요. 다시 해 주세요." }
+        for r in library.alive where r.kind == .trans && r.segments.isEmpty && r.failure == nil { r.failure = "번역을 다 하기 전에 앱이 꺼졌어요. 문서를 다시 골라 번역해 주세요." }
     }
 
     // MARK: 끊긴 일
@@ -308,7 +309,15 @@ import UserNotifications
         let first = topic.split(separator: "\n").first.map(String.init) ?? list.first?.title ?? "새 슬라이드"
         let r = Record(title: String(first.prefix(60)), kind: .slides)
         r.from = list.map(\.id)
+        r.raw["app_ask"] = ["topic": topic, "lang": lang, "web": web] as [String: Any]
+        return slides(r)
+    }
+    /// 기록에 적어 둔 주제와 자료로 만든다. 그래서 앱을 껐다 켠 뒤에도 다시 할 수 있다.
+    @discardableResult private func slides(_ r: Record) -> Record {
+        let how = r.raw.dict("app_ask"), topic = how.str("topic"), lang = how["lang"] as? String ?? "ko", web = how["web"] as? Bool ?? false
         return make(r, "슬라이드를 만드는 중") { [weak self] in
+            let list = r.from.compactMap { self?.library.find($0) }
+            if list.isEmpty, topic.isEmpty { throw Trouble("슬라이드에 쓴 자료가 지워졌어요.") }
             let source = try await self?.settle(list) ?? ""
             r.slides = AI.place == .device ? try await Digest.slides(topic, source, summary: list.count == 1 ? list[0].docs["summary"]?.text ?? "" : "", lang: lang) : Prompts.readSlides(try await AI.shared.ask(Prompts.slides(topic, source.isEmpty ? "" : try await Work.fit(source), count: 12, lang: lang), system: "당신은 발표 자료를 만드는 사람입니다. 요청한 형식만 씁니다.", web: web && AI.place == .google))
             if r.slides.isEmpty { throw Trouble("슬라이드를 만들지 못했어요. 주제를 조금 더 자세히 적고 다시 해 주세요.") }
@@ -393,7 +402,13 @@ import UserNotifications
     }
 
     /// 멈추었거나 하지 못한 만들기를 처음부터 다시 하는 길. 앱을 껐다 켜면 고른 파일이 없으므로 사라진다.
-    private(set) var redo: [String: () -> Void] = [:]
+    private var redo: [String: () -> Void] = [:]
+    /// 이 기록을 다시 하는 길. 슬라이드는 앱을 껐다 켰어도 적어 둔 주제로 다시 만든다.
+    func retry(_ r: Record) -> (() -> Void)? {
+        if let go = redo[r.id] { return go }
+        guard r.kind == .slides, r.slides.isEmpty, !r.raw.dict("app_ask").isEmpty else { return nil }
+        return { [weak self] in guard r.progress == nil else { return }; r.failure = nil; self?.slides(r) }
+    }
 
     private func make(_ r: Record, _ stage: String, _ run: @escaping @MainActor () async throws -> Void) -> Record {
         r.progress = 0; r.stage = stage; redo[r.id] = nil
@@ -416,9 +431,7 @@ import UserNotifications
     private func done(_ r: Record) { r.ended = Date().timeIntervalSince1970; prefs.read.removeAll { $0 == r.id } }
 
     private func tell(_ title: String, _ body: String, _ id: String = "") {
-        guard prefs.notify, UIApplication.shared.applicationState != .active else { return }
-        let c = UNMutableNotificationContent()
-        c.title = title; c.body = body
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString + "/" + id, content: c, trigger: nil))
+        guard UIApplication.shared.applicationState != .active else { return Bell.clear(id) }
+        if prefs.notify { Bell.done(title, body, id) }
     }
 }

@@ -311,7 +311,7 @@ extension [String: Any] {
 
     /// 다른 기기로 옮기는 파일의 모양. 이 기기에만 뜻이 있는 칸은 뺀다.
     var exported: [String: Any] {
-        let drop: Set<String> = ["id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "fix_undo", "spk_undo", "trashed", "file", "failure", "made_from", "app_ended", "app_share"]
+        let drop: Set<String> = ["id", "audio", "updated", "spk_voices", "spk_auto", "digest", "notes", "fix_undo", "spk_undo", "trashed", "file", "failure", "made_from", "app_ended", "app_share", "app_ask"]
         return json.filter { !drop.contains($0.key) && !$0.key.contains("voice") && !$0.key.hasPrefix("todo_") }
     }
 }

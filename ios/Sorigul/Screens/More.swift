@@ -104,6 +104,12 @@ private struct CardSwitch: View {
         let n = UNMutableNotificationContent(); n.title = title; n.body = body; n.interruptionLevel = .active
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "recording", content: n, trigger: nil))
     }
+    /// 받아쓰기나 만들기가 끝났거나 안 된 것을 알린다. 한 기록의 알림은 하나만 두어, 다시 해서 된 뒤에 "끊겼어요"가 남지 않게 한다.
+    static func done(_ title: String, _ body: String, _ id: String) {
+        let n = UNMutableNotificationContent(); n.title = title; n.body = body
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "done/" + (id.isEmpty ? UUID().uuidString : id), content: n, trigger: nil))
+    }
+    static func clear(_ id: String) { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["done/" + id]) }
     static func hush() { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["recording"]) }
     /// 연결한 캘린더의 두 주 안 일정이 시작되기 1분 전에 알린다. 일정은 바뀌므로 앱을 열 때와 캘린더가 바뀔 때마다 다시 건다.
     static func agenda(on: Bool) {

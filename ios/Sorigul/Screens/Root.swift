@@ -18,7 +18,7 @@ enum BoardList: Hashable {
 @MainActor @Observable final class Nav {
     enum Tab: Int, CaseIterable { case home, work, chat, more }
     var tab = Tab.home
-    var paths: [Tab: [Route]] = [:] { didSet { if oldValue != paths { settle() } } }
+    var paths: [Tab: [Route]] = [:] { didSet { if oldValue != paths { settle(); seen() } } }
     struct Jump: Equatable { var id: String, at: Double }
     var jump: Jump?                 // 답의 시각 표시를 누르면 그 기록의 그 자리로 간다
     var picking = false             // 보드를 고르는 동안에는 탭 막대가 숨는다
@@ -45,6 +45,11 @@ enum BoardList: Hashable {
     /// 위에 쌓인 화면 몇 장을 걷고 새 화면을 연다.
     func swap(_ n: Int, _ r: Route) { var p = paths[tab] ?? []; p.removeLast(min(n, p.count)); p.append(r); paths[tab] = p }
     func home() { paths[tab] = [] }
+
+    /// 지금 보고 있는 기록의 "준비됐어요", "끊겼어요" 알림을 치운다
+    func seen() {
+        switch path.last { case .record(let r), .quiz(let r), .deck(let r), .translation(let r): Bell.clear(r.id); default: break }
+    }
 
     @ObservationIgnored private var stopping: Task<Void, Never>?
     private func settle() {

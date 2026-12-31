@@ -335,13 +335,14 @@ struct Failed: View {
     let text: String
     @Environment(Stage.self) private var stage
     @Environment(Work.self) private var work
+    @Environment(Prefs.self) private var prefs
     var body: some View {
         VStack(spacing: 14) {
             Pic("exclamationmark.circle").font(.system(size: 30)).foregroundStyle(Look.red)
             Text(text).face(15).multilineTextAlignment(.center).lineSpacing(4).padding(.horizontal, 24)
             if record.isBoard { PillButton(title: "다시 받아쓰기", tone: .main, height: 44, wide: false) { stage.sheet { AgainSheet(record: record) } } }
             else if record.isDoc, !record.file.isEmpty, record.segments.isEmpty { PillButton(title: "다시 읽기", tone: .main, height: 44, wide: false) { work.reread(record) } }
-            else if let redo = work.redo[record.id] { PillButton(title: "다시 하기", tone: .main, height: 44, wide: false, action: redo) }
+            else if let redo = work.retry(record) { PillButton(title: "다시 하기", tone: .main, height: 44, wide: false) { if record.kind == .slides { consent(stage, prefs, redo) } else { redo() } } }
         }
         .frame(maxWidth: .infinity)
     }
