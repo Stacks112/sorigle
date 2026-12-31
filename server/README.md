@@ -18,6 +18,12 @@
 
 소리글은 다른 서비스와 계정을 나눠 쓰지 않습니다. Cloudflare 계정, 구글 프로젝트와 결제, 키를 모두 소리글만의 것으로 만듭니다. 올리기 전에 `wrangler whoami` 로 소리글 계정인지 보고, `CLOUDFLARE_ACCOUNT_ID` 에 소리글 계정 번호를 넣어 올립니다(로그인된 다른 계정에 잘못 올라가지 않게).
 
+다른 서비스의 로그인과 섞이지 않게, 소리글만의 로그인 자리를 씁니다. 아래를 켜 둔 창에서 `wrangler login`, `whoami`, `deploy`, `secret put` 을 모두 합니다.
+
+    export XDG_CONFIG_HOME=$HOME/.config/sorigul-cloudflare
+
+Cloudflare 무료 요금제로 시작할 수 있습니다: Durable Objects 는 SQLite 방식만 무료로 되고(여기서 쓰는 방식), 한 번에 쓸 수 있는 계산 시간은 10ms 입니다. 맥에서 재면 등록은 0.3~2.2ms, 3만 자 안팎의 글을 요약에 보내는 일은 1.3~6.9ms 였습니다. 실제 서버에서는 아직 재지 않았습니다.
+
 비밀 값 `GEMINI_KEY`(결제가 켜진 구글 키), `SIGN_KEY`(아무 긴 글자), 그리고 `APP_ID`(팀 번호.번들 이름)를 `wrangler secret put` 으로 넣고 `wrangler deploy` 합니다. 저장소에는 적지 않습니다.
 
 ## 아직 하지 않은 것
