@@ -1,5 +1,6 @@
 // 녹음이 조용히 멈추거나 비지 않게 하는 것들의 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1): 녹음하는 동안 화면을 켜 두는지, 마이크가 조용해지면 알리고 돌아오면 거두는지
 // (저장하지 못한다는 알림과 겹칠 때도), 창이 잠들었던 동안을 시간에서 빼고 한 번 알리는지, 버린 녹음의 늦은 onstop 이 새 녹음을 끝내지 않는지,
+// 끝내기를 눌렀는데 녹음기가 답이 없어도 마치는지, 소리를 섞는 처리기가 쉬면 깨우고 알리는지, 섞을 때 마이크만 죽은 것도 알리는지, 녹음이 끝난 까닭을 다른 알림이 덮지 않는지,
 // 처음부터 끊겨 있는 마이크와 소리가 전혀 없는 마이크를 알리는지, 녹음기가 소리를 내놓지 않으면 거기까지로 마치는지(잠든 것과 가려서), 녹음기가 시작하지 못하면 모두 닫는지, 가려진 동안의 알림이 다시 보일 때 나오는지.
 // 마이크·화면 공유·녹음기·오디오 처리기·화면 켜 두기·시계(건너뛰기)는 모두 흉내 낸 것이다. 시험에 쓰는 이름과 글은 지어낸 것이다.
 // 쓰는 법: node uitest/run_steady.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-steady)
@@ -8,7 +9,9 @@ const GOOD = wav(8);
 const QUIET = "마이크 소리가 들어오지 않고 있어요. 전화나 다른 앱이 마이크를 쓰고 있는지 확인해 주세요.", BACK = "마이크 소리가 다시 들어와요.";
 const UNSAVED = "녹음을 저장해 두지 못하고 있어요. 녹음은 계속되지만, 창이 닫히면 사라질 수 있어요.";
 const FLAT = "마이크에서 소리가 전혀 들어오지 않아요. 마이크가 꺼져 있지 않은지, 다른 마이크를 골라야 하는지 확인해 주세요.";
+const REST = "녹음할 소리가 들어오지 않고 있어요. 화면을 한 번 눌러 주세요. 그래도 이 알림이 남아 있으면 끝내고 다시 녹음해 주세요.";
 const DEAD = "녹음이 멈춰서 여기까지로 마쳤어요. 녹음한 데까지 받아쓸게요.", UNPLUGGED = "마이크 연결이 끊겨서 녹음을 마쳤어요. 녹음한 데까지 받아쓸게요.";
+const WAITS = "아직 받아쓰지 않은 녹음이 있어요. ‘다시 받아쓰기’를 누르거나 파일로 저장해 주세요. ‘시작’을 누르면 이 녹음은 지워지고 새로 녹음해요.";
 const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이나 녹음기로 녹음한 뒤 ‘파일 받아쓰기’로 올려 주세요.";
 
 (async () => {
@@ -16,7 +19,7 @@ const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이�
 
   // 화면 하나. m: 흉내 낸 매체, lock: 화면 켜 두기를 어떻게 할지 ("ok", "refuse", "throw", "late", 없으면 기능 자체가 없다)
   async function open(lock) {
-    const P = await S.open({ yes: true, sound: () => GOOD }), w = P.w, m = P.m = { skew: 0, sent: [], locks: [], lag: 10, lock, sound: 0, mrs: [], bad: false, peak: 3, looks: 0, beats: 0, muted: false, tracks: [], ctxs: [] }, real = w.fetch, at = Date.now();
+    const P = await S.open({ yes: true, sound: () => GOOD }), w = P.w, m = P.m = { skew: 0, sent: [], locks: [], lag: 10, lock, sound: 0, mrs: [], bad: false, peak: 3, looks: 0, beats: 0, muted: false, tracks: [], ctxs: [], woke: 0 }, real = w.fetch, at = Date.now();
     w.Date.now = () => at + m.skew;      // 시계는 시험이 옮길 때만 간다
     P.parts = []; w.HTMLMediaElement.prototype.load = () => {};
     w.fetch = async (u, p) => {
@@ -29,17 +32,21 @@ const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이�
     const track = (kind, muted) => { const ls = {}, t = { kind, muted: !!muted, stopped: false, stop() { this.stopped = true; }, addEventListener(t, f) { (ls[t] = ls[t] || []).push(f); }, fire(t) { (ls[t] || []).forEach(f => f({ type: t })); } }; m.tracks.push(t); return t; };
     const stream = t => ({ getTracks: () => [t], getAudioTracks: () => [t], getVideoTracks: () => [], removeTrack() {} });
     Object.defineProperty(w.navigator, "mediaDevices", { configurable: true, value: { enumerateDevices: async () => [], addEventListener() {},
-      getUserMedia: async () => stream(m.mic = track("audio", m.muted)), getDisplayMedia: async () => stream(m.shared = track("audio", m.muted)) } });
+      getUserMedia: async () => { if (m.deny) throw Object.assign(new Error("no"), { name: "NotAllowedError" }); return m.micStream = stream(m.mic = track("audio", m.muted)); }, getDisplayMedia: async () => stream(m.shared = track("audio", m.muted)) } });
     if (lock) Object.defineProperty(w.navigator, "wakeLock", { configurable: true, value: { request(kind) {
       const l = { kind, released: false, async release() { this.released = true; } }; m.locks.push(l);
       if (m.lock === "throw") throw new TypeError("not here");
       if (m.lock === "refuse") return Promise.reject(Object.assign(new Error("no"), { name: "NotAllowedError" }));
       return m.lock === "late" ? new Promise(r => { m.grant = () => r(l); }) : Promise.resolve(l);
     } } });
-    w.AudioContext = class {      // sound: 오디오 처리기의 시계가 간 만큼(초). 창이 잠들면 함께 멈춘다. peak: 소리의 크기(한가운데 128 에서 벗어난 만큼. 진짜 마이크는 조용해도 0 이 아니다)
-      constructor() { this.closed = false; m.ctxs.push(this); }
+    // sound: 오디오 처리기의 시계가 간 만큼(초). 창이 잠들면 함께 멈춘다. peak: 소리의 크기(한가운데 128 에서 벗어난 만큼. 진짜 마이크는 조용해도 0 이 아니다). own: 마이크만의 크기(적지 않으면 peak 와 같다)
+    // state: 처리기의 상태(적지 않으면 돌고 있다), woke: 깨워 달라고 한 횟수, wakes: 깨우면 깨어나는지
+    w.AudioContext = class {
+      constructor() { this.closed = false; this.ls = []; m.ctxs.push(this); }
+      addEventListener(t, f) { if (t === "statechange") this.ls.push(f); }
+      async resume() { m.woke++; if (!m.wakes) throw Object.assign(new Error("no"), { name: "NotAllowedError" }); m.state = ""; this.ls.forEach(f => f({})); }
       get currentTime() { return m.sound; } get state() { return m.state || "running"; }
-      createMediaStreamSource() { return { connect() {} }; } createAnalyser() { return { connect() {}, getByteTimeDomainData(b) { m.looks++; b.fill(128); b[9] += m.peak; } }; }
+      createMediaStreamSource(s) { return { connect(to) { to.from = s; } }; } createAnalyser() { return { connect() {}, getByteTimeDomainData(b) { m.looks++; b.fill(128); b[9] += this.from === m.micStream && m.own !== undefined ? m.own : m.peak; } }; }
       createMediaStreamDestination() { return { stream: stream(track("audio")) }; } close() { this.closed = true; return Promise.resolve(); }
     };
     w.MediaRecorder = class {
@@ -262,7 +269,10 @@ const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이�
   m.broken = ""; P.w.sorigul.openRecorder(); P.radio("rec-src", "mic"); m.broken = "UnknownError"; P.$("btn-rec-start").click(); await until(() => msg(P) === CANT, 2000);
   m.broken = ""; P.$("btn-rec-start").click(); check("a second try on the same page works", await until(() => !P.$("btn-rec-stop").disabled && msg(P) === "", 3000) && m.mr.state === "recording", msg(P));
   P.run(2, "이번엔;"); m.refuse = true; P.$("btn-rec-stop").click(); check("(refused by the server: the sound waits on the page)", await until(() => P.vis("rec-save"), 4000), msg(P));
-  m.broken = "UnknownError"; P.$("btn-rec-start").click(); await until(() => msg(P) === CANT, 2000); m.broken = ""; m.refuse = false; P.w.sorigul.openRecorder();
+  for (const [name, off, say] of [["the recorder does not start", () => { m.broken = "UnknownError"; }, t => t === CANT + " " + WAITS], ["the microphone is not allowed", () => { m.deny = true; }, t => /^마이크를 쓸 수 없다고 나왔어요/.test(t) && t.endsWith(WAITS)]]) {
+    off(); P.$("btn-rec-start").click(); check("a new one that cannot start (" + name + "): said, and the one still waiting keeps its row right there", await until(() => say(msg(P)), 2000) && P.vis("rec-save") && P.vis("btn-rec-retry") && P.vis("btn-rec-download") && !P.$("btn-rec-start").disabled, [msg(P), P.vis("rec-save")]); m.broken = ""; m.deny = false;
+  }
+  m.refuse = false; P.w.sorigul.openRecorder();
   check("a new one that cannot start does not cost the one still waiting", P.vis("rec-save") && /아직 받아쓰지 않은 녹음이 있어요/.test(msg(P)), msg(P));
   P.$("btn-rec-retry").click(); check("which is transcribed", await P.over() && P.body === "이번엔;이번엔;끝;", P.body);
 
@@ -282,6 +292,63 @@ const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이�
   check("a new one while a kept one is shown: at once", /녹음되지 않았을 수/.test(showing()), showing()); check("and the kept one is shown again after it", await until(() => showing() === BACK, 2000) && P.toasts.length === 2, P.toasts);
   await until(() => showing() === "", 2000); P.hide(true); P.gone(100); m.mr.give("."); m.mic.fire("ended"); await sleep(150); P.toasts.length = 0; P.hide(false); await until(() => P.toasts.length === 2, 3000);
   check("a gap and an end while hidden: both are said, one after the other", P.toasts.length === 2 && /녹음되지 않았을 수/.test(P.toasts[0]) && P.toasts[1] === UNPLUGGED, P.toasts); P.w.setTimeout = slow_; await P.over();
+  P.close();
+
+  // ================================================================ 10. 끝내기를 눌렀는데 녹음기가 멈췄다고 하지 않는다
+  P = await open(); m = P.m; const off = id => P.$(id).disabled, sends = () => P.st.starts.length;
+  m.dumb = true; await P.begin(); P.run(3, "답없음;"); await sleep(80); P.$("btn-rec-mark").click(); let n0 = sends(); P.$("btn-rec-stop").click(); await P.ticks();
+  check("stop, no answer from the recorder: the buttons stay off while it waits", ["btn-rec-stop", "btn-rec-pause", "btn-rec-mark"].every(off) && P.vis("view-recorder") && P.$("btn-rec-pause").textContent === "잠깐 멈춤" && sends() === n0, ["btn-rec-stop", "btn-rec-pause", "btn-rec-mark"].map(off));
+  m.skew += 2000; P.d.dispatchEvent(new P.w.KeyboardEvent("keydown", { code: "KeyB", key: "b", ctrlKey: true })); await P.ticks(); check("and the timer and the bookmarks stand still", P.time() === "00:03" && P.text("rec-marks-text") === "책갈피 1개 · 마지막 00:03", [P.time(), P.text("rec-marks-text")]);
+  check("then it goes on with what there is", await until(() => sends() === n0 + 1, 6000) && P.body === "답없음;".repeat(3), P.body);
+  const mute_ = m.mr; mute_.give("늦은 것;"); mute_.onstop(); check("an answer that comes after all changes nothing", await P.over() && sends() === n0 + 1 && P.body === "답없음;".repeat(3) && P.toasts.length === 0, [sends() - n0, P.body, P.toasts]);
+  m.dumb = false; m.lag = 1500; await P.begin(); P.run(2, "느림;"); n0 = sends(); P.$("btn-rec-stop").click(); check("a slow answer: waited for, its last piece is in", await until(() => sends() === n0 + 1, 3000) && P.body === "느림;느림;끝;", P.body);
+  await sleep(2600); check("and finished once", sends() === n0 + 1 && await P.over()); m.lag = 10;
+  m.dumb = true; await P.begin(); P.run(2, "뽑힘;"); m.mic.fire("ended"); m.mic.fire("ended"); check("unplugged, no answer from the recorder: the same, and why", await until(() => P.toasts.includes(UNPLUGGED), 6000) && await P.over() && P.body === "뽑힘;뽑힘;", [P.body, P.toasts]);
+  await P.begin(); P.run(2, "버림;"); n0 = sends(); P.$("btn-rec-stop").click(); await P.leave(); await P.begin(); P.run(1, "새것;"); await sleep(3600);
+  check("stopped without an answer and then given up: nothing is sent, the next recording is left alone", sends() === n0 && m.mr.state === "recording" && !off("btn-rec-stop") && P.time() === "00:01", [sends() - n0, P.time()]); m.dumb = false; await P.leave();
+  // 끝내라고 하지 않았는데 onstop 만 왔다
+  for (const [name, state, why] of [["by itself", "live", DEAD], ["because the microphone is gone", "ended", UNPLUGGED]]) {
+    await P.begin(); P.run(12, "혼자;"); await sleep(80); m.mic.readyState = state; m.mr.state = "inactive"; m.mr.onstop();
+    check("the recorder stops " + name + ": says so, with the right length", await until(() => P.toasts.includes(why), 2000) && P.time() === "00:12" && await until(() => P.parts[P.parts.length - 1] === 12, 2000) && await P.over() && P.body === "혼자;".repeat(12), [P.toasts, P.time(), P.parts]);
+  }
+
+  await until(() => !P.$("toast").classList.contains("show"), 9000);
+
+  // ================================================================ 11. 마이크와 화면 소리를 섞는 처리기가 쉰다
+  const both = () => { P.w.sorigul.openRecorder(); P.radio("rec-src", "both"); }, going = () => m.mr.state === "recording" && !off("btn-rec-stop") && P.vis("view-recorder");
+  both(); m.state = "suspended"; m.woke = 0; await P.begin(); check("mixer asleep at the start: woken at once", m.woke > 0, m.woke);
+  await P.silent(3, 1); check("mixer asleep for three seconds: not yet a word", msg(P) === "", msg(P)); await P.silent(3, 1);
+  check("still asleep: said, and it goes on waiting", msg(P) === REST && going() && P.toasts.length === 0, msg(P)); await P.silent(60);
+  check("nothing was recorded yet: the timer stands at zero", P.time() === "00:00" && going() && msg(P) === REST, [P.time(), msg(P)]);
+  let w0 = m.woke; P.d.body.click(); P.d.dispatchEvent(new P.w.KeyboardEvent("keydown", { key: "Shift" })); check("a press or a key: tried again", m.woke === w0 + 2, m.woke - w0); await sleep(30); check("refused: the line stays", msg(P) === REST);
+  m.wakes = true; P.d.body.click(); await P.ticks(); check("and once it runs the line goes", msg(P) === "" && m.state === "" && going(), msg(P)); P.run(5); await P.ticks(); check("and the time goes from there", P.time() === "00:05" && P.toasts.length === 0, [P.time(), P.toasts]);
+  m.wakes = false; m.state = "interrupted"; w0 = m.woke; m.ctxs[m.ctxs.length - 1].ls.forEach(f => f({})); check("it stops in the middle: woken at once", m.woke === w0 + 1, m.woke - w0);
+  await P.silent(6, 1); check("in the middle: said", msg(P) === REST, msg(P)); await P.silent(60); check("a minute without a sound because of that is not a dead recorder", going() && msg(P) === REST && !P.toasts.includes(DEAD), [msg(P), P.toasts]);
+  m.mic.fire("mute"); check("a muted microphone as well: nothing at all comes in, so this one stays", msg(P) === REST); m.mic.fire("unmute"); P.toasts.length = 0;
+  w0 = m.woke; m.wakes = true; P.hide(true); check("hidden: not tried", m.woke === w0); P.hide(false); await P.ticks(); check("seen again: woken, and the line goes", m.woke === w0 + 1 && msg(P) === "", [m.woke - w0, msg(P)]);
+  m.mr.give("."); await P.ticks(); check("and what is missing is said", going() && P.lost().length === 1, P.toasts); P.run(2); m.wakes = false;
+  P.$("btn-rec-pause").click(); m.state = "suspended"; await P.silent(20, 2); check("paused: not judged", msg(P) === "", msg(P)); w0 = m.woke; P.$("btn-rec-pause").click(); check("going on: woken", m.woke > w0); await P.silent(6, 1); check("and said if it does not", msg(P) === REST);
+  P.toasts.length = 0; P.gone(300); m.state = ""; await P.ticks(); check("runs again: gone", msg(P) === "", msg(P)); m.state = "suspended"; await P.silent(2, 1); P.gone(300); await P.ticks(); check("asleep with the page: gets its seconds after waking", msg(P) === "", msg(P)); m.state = ""; m.mr.give(".");
+  m.dumb = false; P.$("btn-rec-stop").click(); check("ended: transcribed", await P.over() && msg(P) === "");
+  P.w.sorigul.openRecorder(); P.radio("rec-src", "mic"); m.state = "suspended"; w0 = m.woke; await P.begin(); await P.listen(8); await P.ticks(); check("microphone only: the recording does not need it, woken without a word", m.woke > w0 && msg(P) === "" && P.time() === "00:08", [m.woke - w0, msg(P), P.time()]); m.state = ""; await P.leave();
+
+  // ================================================================ 12. 섞을 때 화면 소리에 가려진 죽은 마이크
+  both(); await P.begin(); m.peak = 40; m.own = 0; await P.listen(14); check("mixed, the tab plays, nothing from the microphone for 14 seconds: not yet a word", msg(P) === "", msg(P));
+  await P.listen(3); check("for 15 seconds: said, the recording goes on", msg(P) === FLAT && going() && P.toasts.length === 0, msg(P)); check("the bar shows the sound of both", parseInt(P.$("rec-level").style.width, 10) === 50, P.$("rec-level").style.width);
+  m.own = -1; await P.listen(1); check("the faintest sound from it: gone", msg(P) === "", msg(P)); m.own = 3; m.peak = 3; await P.listen(30); check("a silent tab next to a quiet room is ordinary", msg(P) === "", msg(P));
+  await P.leave(); P.w.sorigul.openRecorder(); P.radio("rec-src", "mic"); m.own = undefined; m.peak = 3;
+
+  // ================================================================ 13. 녹음이 끝난 까닭을 다른 알림이 덮지 않는다
+  P.w.localStorage.setItem("sorigul.newOptions", JSON.stringify({ folder: "없는 폴더" })); const NOTE = "‘없는 폴더’ 폴더가 없어서 폴더 없이 넣어요.", now_ = () => P.$("toast").classList.contains("show") ? P.text("toast-text") : "";
+  await until(() => !now_(), 9000); await P.begin(); P.run(2); m.mic.fire("ended"); await until(() => sends() && now_() !== "", 2000); await sleep(400);
+  check("ended, and something to say about the settings: why it ended comes first", now_() === UNPLUGGED && P.toasts.join("|") === UNPLUGGED, P.toasts);
+  check("and the other one after it", await until(() => now_() === NOTE, 4000) && P.toasts.join("|") === UNPLUGGED + "|" + NOTE, P.toasts); await P.over();
+  await until(() => !now_(), 9000); await P.begin(); P.run(2); P.gone(120); m.mic.fire("ended"); await until(() => P.toasts.includes(NOTE), 9000);
+  check("a gap just before the end: all three are said, none is lost", P.toasts.lastIndexOf(UNPLUGGED) < P.toasts.map(t => /녹음되지 않았을 수/.test(t)).lastIndexOf(true) && P.toasts[P.toasts.length - 1] === NOTE && P.toasts.filter(t => t === UNPLUGGED).length === 1, P.toasts); await P.over();
+  await until(() => !now_(), 9000); await P.begin(); P.run(2); P.$("btn-rec-stop").click(); check("ended by hand: only the settings, at once", await until(() => now_() === NOTE, 2000) && P.toasts.join() === NOTE, P.toasts); await P.over();
+  P.w.localStorage.removeItem("sorigul.newOptions"); await until(() => !now_(), 9000); const quick = P.w.setTimeout; P.w.setTimeout = (f, ms, ...a) => quick(f, ms === 2600 ? 9000 : ms, ...a);      // 받아쓴 기록이 열릴 때까지 보이게
+  await P.begin(); P.run(1); m.mic.fire("ended"); await P.over(); P.w.setTimeout = (f, ms, ...a) => quick(f, ms === 2600 ? 260 : ms, ...a); star();
+  check("another one in the middle of it: at once, and why it ended comes back after it", now_() === STAR && await until(() => now_() === UNPLUGGED, 2000) && P.toasts.join("|") === [UNPLUGGED, STAR, UNPLUGGED].join("|"), P.toasts);
   P.close();
   S.end();
 })().catch(e => { console.log("FAIL crashed: " + (e.stack || e)); process.exit(1); });
