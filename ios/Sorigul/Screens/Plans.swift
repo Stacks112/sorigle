@@ -12,6 +12,7 @@ import SwiftUI
     /// 앱을 켤 때 한 번: 갱신·환불·승인된 거래를 받아 마무리한다.
     func open() {
         guard Ours.ready, watch == nil else { return }
+        Task { await Ours.shared.hello() }
         watch = Task { [weak self] in for await one in Transaction.updates { if case .verified(let t) = one { await t.finish() }; await self?.check() } }
         // 달이나 결제 기간이 바뀌었을 수 있으니, 한 번이라도 쓴 기기는 남은 것을 다시 묻는다
         Task { await check(); if UserDefaults.standard.string(forKey: "oursKey") != nil { _ = try? await Ours.shared.look() } }

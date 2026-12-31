@@ -35,7 +35,7 @@
 
 Cloudflare 무료 요금제로 시작할 수 있습니다: Durable Objects 는 SQLite 방식만 무료로 되고(여기서 쓰는 방식), 한 번에 쓸 수 있는 계산 시간은 10ms 입니다. 맥에서 재면 등록은 0.3~2.2ms, 3만 6천 자(1시간 30분 회의쯤)를 요약에 보내는 일은 1.0~7.2ms 였습니다. 실제 서버에서는 아직 재지 않았습니다.
 
-비밀 값 `GEMINI_KEY`(결제가 켜진 구글 키), `SIGN_KEY`(아무 긴 글자), 그리고 `APP_ID`(팀 번호.번들 이름)를 `wrangler secret put` 으로 넣고 `wrangler deploy` 합니다. 저장소에는 적지 않습니다.
+비밀 값 `GEMINI_KEY`(결제가 켜진 구글 키. 없으면 공유 페이지만 하고, 앱은 요약에 이 서버를 쓰지 않습니다), `SIGN_KEY`(아무 긴 글자), 그리고 `APP_ID`(팀 번호.번들 이름)를 `wrangler secret put` 으로 넣고 `wrangler deploy` 합니다. 저장소에는 적지 않습니다.
 
 ## 아직 하지 않은 것
 

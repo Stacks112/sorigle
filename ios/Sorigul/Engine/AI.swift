@@ -20,7 +20,7 @@ actor AI {
         if (model ?? UserDefaults.standard.string(forKey: "model")) == "device", hasDevice { return .device }
         if Key.read() != nil { return .google }
         // 무료로는 요약만 된다. 질문은 이 기기의 AI가 있으면 거기서 답한다.
-        if Ours.ready, job != .ask || !hasDevice || Ours.left.ask > 0 { return .ours }
+        if Ours.sums, job != .ask || !hasDevice || Ours.left.ask > 0 { return .ours }
         return hasDevice ? .device : .none
     }
     static var hasDevice: Bool { if case .available = SystemLanguageModel.default.availability { return true }; return false }

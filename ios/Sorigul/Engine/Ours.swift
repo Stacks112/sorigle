@@ -10,6 +10,8 @@ actor Ours {
     static let shared = Ours()
     static let host: String? = (Bundle.main.object(forInfoDictionaryKey: "SorigulServer") as? String).flatMap { $0.hasPrefix("https://") ? $0 : nil }
     static var ready: Bool { host != nil && DCAppAttestService.shared.isSupported }
+    /// 요약도 하는 서버인가. 구글 키 없이 공유 페이지만 켠 서버일 수 있어, 서버가 알려 준 대로 따른다
+    static var sums: Bool { ready && UserDefaults.standard.bool(forKey: "oursAI") }
     static let plans = ["io.github.stacks112.sorigul.plus.month"]
 
     enum Job: String { case sum, ask, name }
@@ -48,6 +50,9 @@ actor Ours {
             throw Ours.trouble(["error": "cut"], job)
         } catch let e as URLError { throw e.code == .cancelled ? CancellationError() : text(e) }
     }
+
+    /// 앱을 켤 때 한 번: 이 서버가 요약도 하는지 묻는다. 이 기기나 사람을 알리는 것은 보내지 않는다.
+    func hello() async { if Ours.ready { _ = try? await challenge() } }
 
     /// 얼마나 남았는지 서버에 묻는다.
     func look() async throws -> Left {
@@ -102,8 +107,9 @@ actor Ours {
     }
     private func challenge() async throws -> String {
         if let t = ticket, t.at > .now - 600 { return t.text }
-        let (data, resp) = try await URLSession.shared.data(for: request("GET", "/v1/challenge")), text = Ours.read(data).str("challenge")
+        let (data, resp) = try await URLSession.shared.data(for: request("GET", "/v1/challenge")), d = Ours.read(data), text = d.str("challenge")
         guard (resp as? HTTPURLResponse)?.statusCode == 200, !text.isEmpty else { throw Ours.trouble([:], .sum) }
+        UserDefaults.standard.set(d["ai"] as? Bool ?? true, forKey: "oursAI")
         ticket = (text, .now); return text
     }
 
@@ -144,6 +150,7 @@ actor Ours {
             if job == .ask { return Trouble(l.plus ? "이번 결제 기간의 질문을 다 썼어요. ‘AI 키와 모델’에 내 구글 키를 넣으면 계속 쓸 수 있어요." : "무료로는 요약만 할 수 있어요. ‘AI 키와 모델’에 내 구글 키를 넣으면 이 기능도 쓸 수 있어요.") }
             let rest = l.plus ? "이번 결제 기간의 요약" : "이번 달 무료 요약"
             return Trouble(l.sum < 60 ? "\(rest) 시간을 다 썼어요. ‘AI 키와 모델’에 내 구글 키를 넣으면 계속 쓸 수 있어요." : "\(rest) 시간이 \(Left.time(l.sum)) 남았는데, 이 기록은 \(Left.time(max(60, need)))이에요.")
+        case "off": UserDefaults.standard.set(false, forKey: "oursAI"); return Trouble(AI.needKey)
         case "rest": return Trouble("오늘은 소리글 AI를 쓰는 사람이 많아 잠시 쉬고 있어요. 내일 다시 해 주세요.")
         case "blocked": return Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.")
         case "long": return Trouble("글이 너무 길어 한 번에 보낼 수 없어요.")

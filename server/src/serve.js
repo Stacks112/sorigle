@@ -81,6 +81,7 @@ async function google(env, body, signal) {
 }
 
 async function write(request, env, on) {
+  if (!env.GEMINI_KEY) throw new Stop("off", 503);      // 구글 키 없이 공유 페이지만 켠 서버
   const raw = await read(request, MAX.body), d = parse(raw), me = await who(request, env, on, raw, d), w = shape(d);
   if (!(await on.total().room(me.plan, Number(env.DAY_LIMIT_USD) * 1e6))) throw new Stop("rest", 503);
   const got = await me.book.hold(me.plan, me.period, w.job.kind, w.n, w.print);
@@ -148,7 +149,7 @@ export async function handle(request, env, on) {
       return doc ? show(doc) : gone();
     }
     switch (path) {
-      case "GET /v1/challenge": return json({ challenge: challenge(env) });
+      case "GET /v1/challenge": return json({ challenge: challenge(env), ai: !!env.GEMINI_KEY });      // ai: 요약도 하는 서버인가
       case "POST /v1/device": {
         const d = parse(await read(request, 60_000)); if (!known(env, d.challenge)) throw new Stop("challenge", 401);
         const key = Buffer.from(String(d.key ?? ""), "base64"); if (key.length !== 32) throw new Stop("device", 401);

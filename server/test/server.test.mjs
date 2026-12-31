@@ -156,3 +156,11 @@ test("한 기기가 하루에 만들 수 있는 페이지에 끝이 있다", asy
   assert.equal(ok, 60); assert.equal(last.status, 429); assert.equal(last.error, "many");
   assert.equal((await share(env, on, phone, { ...first, doc: note({ title: "고침" }) })).ok, true);
 });
+
+test("구글 키가 없으면 공유 페이지만 한다", async () => {
+  const on = office(), env = base({ GEMINI_KEY: undefined, fetch: () => assert.fail("구글을 부르면 안 된다") }), { phone } = await joined(env, on);
+  const hello = async (e) => (await (await handle(new Request("https://x/v1/challenge"), e, on)).json()).ai;
+  assert.equal(await hello(env), false); assert.equal(await hello(base()), true);
+  const r = await call(env, on, phone, sum(1)); assert.equal(r.status, 503); assert.equal(r.error, "off");
+  assert.equal((await call(env, on, phone, {}, { path: "/v1/left" })).left.sum, 3600);
+});

@@ -218,7 +218,7 @@ private struct Banners: View {
     private static let keen = Item(tag: "추천", title: "받아쓰기 모델을 내려받으면\n더 정확하게 받아써요", icon: "waveform", from: 0xDFF3F6, to: 0xBFE3EA, dark: false, go: .sharp)
     private static let usual = [
         Item(tag: "안심", title: "녹음은 이 기기 안에만\n두고 받아써요", icon: "lock.shield.fill", from: 0xE4F4EA, to: 0xC9E9D6, dark: false, go: .privacy),
-        Ours.ready ? Item(tag: "시작", title: "한 달에 1시간까지\nAI 요약을 무료로 써 보세요", icon: "sparkles", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .plans)
+        Ours.sums ? Item(tag: "시작", title: "한 달에 1시간까지\nAI 요약을 무료로 써 보세요", icon: "sparkles", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .plans)
             : Item(tag: "시작", title: "구글의 무료 키를 넣고\n요약과 질문을 써 보세요", icon: "key.fill", from: 0xE3EDFF, to: 0xC5DBFF, dark: false, go: .ai),
         Item(tag: "도움", title: "자주 쓰는 말을 단어장에\n넣으면 더 정확해요", icon: "character.book.closed.fill", from: 0x20253A, to: 0x2B3560, dark: true, go: .words),
         Item(tag: "학습", title: "강의를 받아쓰고\n퀴즈로 복습해 보세요", icon: "checklist", from: 0xFBEADB, to: 0xF6D5B8, dark: false, go: .newQuiz),

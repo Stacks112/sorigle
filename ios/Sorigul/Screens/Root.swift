@@ -91,7 +91,7 @@ struct Root: View {
         .onAppear { dress(); stage.plans = { stage.close { nav.go(.plans) } } }
         .onChange(of: prefs.theme) { dress() }
         .onChange(of: library.saveError) { if let e = library.saveError { stage.say(e) } }
-        .onChange(of: work.trouble) { if let e = work.trouble { work.trouble = nil; stage.dialog { if Ours.ready, !prefs.hasKey, !Ours.left.plus, e.contains("구글 키를 넣으면") { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "요금제 보기") { nav.go(.plans) } } else { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "확인") {} } } } }
+        .onChange(of: work.trouble) { if let e = work.trouble { work.trouble = nil; stage.dialog { if Ours.sums, !prefs.hasKey, !Ours.left.plus, e.contains("구글 키를 넣으면") { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "요금제 보기") { nav.go(.plans) } } else { AskBox(title: "잠시만요", message: e, no: "닫기", yes: "확인") {} } } } }
     }
 
     private func dress() {
