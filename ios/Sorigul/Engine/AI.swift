@@ -34,7 +34,7 @@ actor AI {
     struct Turn { var q: String, a: String }
 
     /// prompt 에 답한다. live 는 답이 자라는 대로 지금까지의 글을 받는다.
-    func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, image: Data? = nil, model: String? = nil, job: Ours.Job = .ask, seconds: Double = 0, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
+    func ask(_ prompt: String, system: String = AI.system, turns: [Turn] = [], web: Bool = false, image: Data? = nil, model: String? = nil, job: Ours.Job = .ask, seconds: Double = 0, cap: Int = 2500, live: (@Sendable (String) async -> Void)? = nil) async throws -> String {
         switch AI.spot(model, job) {
         case .google:
             var talk: [[String: Any]] = turns.flatMap { [["role": "user", "parts": [["text": $0.q]]], ["role": "model", "parts": [["text": $0.a]]]] }
@@ -46,10 +46,11 @@ actor AI {
             return try await Ours.shared.write(job, prompt, system: system, turns: turns, image: image, seconds: seconds, live: live)
         case .device:
             let before = turns.suffix(3).map { "[앞 질문]\n\($0.q)\n[앞 답]\n\($0.a)\n\n" }.joined()
+            // 작은 모델은 숫자를 끝없이 세는 일이 있어 답의 길이(cap, 토큰)를 막아 둔다
             let chat = LanguageModelSession(instructions: system)
             do {
                 var last = ""
-                for try await part in chat.streamResponse(to: before + prompt) { last = part.content; await live?(last) }
+                for try await part in chat.streamResponse(to: before + prompt, options: GenerationOptions(maximumResponseTokens: cap)) { last = part.content; await live?(last) }
                 return last.trimmingCharacters(in: .whitespacesAndNewlines)
             } catch is CancellationError { throw CancellationError() } catch { throw Trouble("이 기기의 AI가 답을 만들지 못했어요. 글이 길면 구글의 무료 키를 넣고 다시 해 주세요.") }
         case .none: throw Trouble(AI.needKey)

@@ -246,7 +246,7 @@ import UserNotifications
             }
             if !cur.isEmpty { parts.append(cur) }
             var out: [String] = []
-            for p in parts { try Task.checkCancellation(); out.append(try await AI.shared.ask(Prompts.notes(String(p.prefix(AI.room * 2))))) }
+            for p in parts { try Task.checkCancellation(); out.append(try await AI.shared.ask(Prompts.notes(String(p.prefix(AI.room * 2))), cap: 700)) }
             notes = out.joined(separator: "\n")
         }
         return String(notes.prefix(AI.room * 2))
