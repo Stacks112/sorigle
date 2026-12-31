@@ -113,7 +113,9 @@ extension Digest {
             let x = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \"'-•")), me = pairs(x)
             if (6...45).contains(x.count), x.hasSuffix("?"), like(me, pairs(q)) < 0.8, like(me, pairs(text)) < 0.6, !out.contains(where: { like(pairs($0), me) > 0.6 }) { out.append(x) }
         }
-        for h in parts.flatMap({ outline($0.0.summary).0.map(\.0) }) where out.count < 3 && like(pairs(h), pairs(q + text)) < 0.7 && h.count < 26 { out.append("‘\(h)’에서는 무슨 이야기를 했나요?") }
+        // 여러 기록을 읽었으면 답이 나온 기록의 주제로만 채운다
+        let me = pairs(text), near = parts.max { me.intersection(pairs($0.1)).count < me.intersection(pairs($1.1)).count }
+        for h in outline(near?.0.summary ?? "").0.map(\.0) where out.count < 3 && like(pairs(h), pairs(q + text)) < 0.7 && h.count < 26 { out.append("‘\(h)’에서는 무슨 이야기를 했나요?") }
         return Array(out.prefix(3))
     }
     /// 기록에 없는 수를 말한 문장을 뺀다. "네 개"를 "4개"로 적은 것은 괜찮다. 모두 빠지면 그대로 둔다
