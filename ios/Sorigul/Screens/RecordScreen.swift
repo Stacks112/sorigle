@@ -47,6 +47,7 @@ struct RecordScreen: View {
             let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"
             title = name.map { $0 + " " + f.string(from: .now) } ?? f.string(from: .now) + " 녹음"; first = title
             setup = prefs.setup; setup.folder = folder ?? ""
+            rec.tell = { if prefs.notify { Bell.recording($0, $1) } }
             do { try await rec.start(); UIApplication.shared.isIdleTimerDisabled = true } catch {
                 stage.close { stage.dialog { AskBox(title: "녹음을 시작하지 못했어요", message: (error as? Trouble)?.text ?? "잠시 뒤에 다시 해 주세요.", no: "닫기", yes: "설정 열기") { UIApplication.shared.open(URL(string: UIApplication.openSettingsURLString)!) } } }
                 return
@@ -54,7 +55,7 @@ struct RecordScreen: View {
             if prefs.first("rec") { prefs.done("rec"); stage.sheet { RecordTip() } }
             while !Task.isCancelled, rec.state != .idle { rec.take?.note = slip; try? await Task.sleep(for: .seconds(3)) }
         }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Bell.hush() }
     }
 
     private var bottom: some View {

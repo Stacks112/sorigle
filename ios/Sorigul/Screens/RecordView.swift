@@ -54,7 +54,7 @@ struct RecordView: View {
             .background { GeometryReader { g in Color.clear.onChange(of: g.size, initial: true) { let s = Self.window ?? g.size; wide = s.width >= 700 && s.width > s.height } } }
             .onChange(of: two) { if two { left = one; right = one == .script ? .summary : .script } else { one = left } }
         .background(Look.page.ignoresSafeArea())
-        .onAppear { if !player.ready { player.open(library.audio(record)) }; if record.isDoc, record.docs["summary"] == nil, AI.place == .none { one = .script } }
+        .onAppear { if !player.ready { player.open(library.audio(record), record.title) }; if record.isDoc, record.docs["summary"] == nil, AI.place == .none { one = .script } }
         .task(id: nav.jump) {
             guard let j = nav.jump, j.id == record.id else { return }
             try? await Task.sleep(for: .milliseconds(350)); nav.jump = nil; jump(j.at, play: false)

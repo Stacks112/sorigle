@@ -97,6 +97,13 @@ private struct CardSwitch: View {
         stage.dialog { AskBox(title: "알림이 꺼져 있어요", message: "기기 설정에서 소리글의 알림을 켜 주세요.", yes: "기기 설정") { UIApplication.shared.open(URL(string: UIApplication.openNotificationSettingsURLString)!) } }
         return false
     }
+    /// 녹음이 저절로 멈추거나 이어진 것을 알린다. 소리는 녹음에 섞이므로 내지 않는다.
+    static func recording(_ title: String, _ body: String) {
+        guard UIApplication.shared.applicationState != .active else { return }
+        let n = UNMutableNotificationContent(); n.title = title; n.body = body; n.interruptionLevel = .active
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "recording", content: n, trigger: nil))
+    }
+    static func hush() { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["recording"]) }
     /// 연결한 캘린더의 두 주 안 일정이 시작되기 1분 전에 알린다. 일정은 바뀌므로 앱을 열 때와 캘린더가 바뀔 때마다 다시 건다.
     static func agenda(on: Bool) {
         let soon = on ? Agenda.events().filter { !$0.isAllDay && $0.status != .canceled && $0.startDate.timeIntervalSinceNow > 75 }.prefix(30) : []

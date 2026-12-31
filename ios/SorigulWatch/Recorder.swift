@@ -12,6 +12,8 @@ import WatchKit
     @ObservationIgnored private var rec: AVAudioRecorder?
     @ObservationIgnored private var kept = 0.0
     @ObservationIgnored private var asking = false
+    /// 전화 같은 다른 소리 때문에 멈췄는가. 그럴 때만 저절로 이어 간다.
+    @ObservationIgnored private var taken = false
 
     nonisolated static let home = URL.applicationSupportDirectory.appending(path: "takes", directoryHint: .isDirectory)
 
@@ -20,7 +22,11 @@ import WatchKit
         try? FileManager.default.createDirectory(at: Self.home, withIntermediateDirectories: true)
         NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] n in
             let kind = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            MainActor.assumeIsolated { if kind == .began { self?.pause() } }
+            let go = AVAudioSession.InterruptionOptions(rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume)
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if kind == .began, self.state == .on { self.pause(); self.taken = true } else if kind == .ended, go, self.taken { self.resume() }
+            }
         }
         WCSession.default.delegate = self
         WCSession.default.activate()
@@ -37,7 +43,7 @@ import WatchKit
             guard await AVAudioApplication.requestRecordPermission() else { trouble = "마이크를 쓸 수 없어요. 아이폰의 워치 앱에서 소리글의 마이크를 켜 주세요."; return }
             do {
                 let s = AVAudioSession.sharedInstance()
-                try s.setCategory(.record); try s.setActive(true)
+                try s.setCategory(.record); try? s.setPrefersNoInterruptionsFromSystemAlerts(true); try s.setActive(true)
                 guard let r = roll() else { throw CocoaError(.fileWriteUnknown) }
                 rec = r; kept = 0; state = .on; WKInterfaceDevice.current().play(.start)
             } catch { trouble = "녹음을 시작하지 못했어요. 잠시 뒤에 다시 해 주세요."; try? AVAudioSession.sharedInstance().setActive(false) }
@@ -56,6 +62,7 @@ import WatchKit
     func pause() { guard state == .on, let rec else { return }; kept = max(kept, rec.currentTime); rec.pause(); state = .paused; WKInterfaceDevice.current().play(.click) }
     func resume() {
         guard state == .paused, let rec else { return }
+        taken = false
         try? AVAudioSession.sharedInstance().setActive(true)
         if rec.record() { state = .on; WKInterfaceDevice.current().play(.click) } else { trouble = "이어서 녹음하지 못했어요. 끝내기를 누르면 여기까지의 소리를 보내요." }
     }
@@ -66,7 +73,7 @@ import WatchKit
         if long < 1 { try? FileManager.default.removeItem(at: u); trouble = "너무 짧아서 저장하지 않았어요." }
         send()
     }
-    private func done() { rec = nil; kept = 0; state = .idle; try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); WKInterfaceDevice.current().play(.stop) }
+    private func done() { rec = nil; kept = 0; state = .idle; taken = false; try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); WKInterfaceDevice.current().play(.stop) }
 
     private var files: [URL] {
         let all = (try? FileManager.default.contentsOfDirectory(at: Self.home, includingPropertiesForKeys: nil)) ?? []
