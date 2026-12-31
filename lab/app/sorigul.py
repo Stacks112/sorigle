@@ -1419,7 +1419,8 @@ def failed_view():
 # ----------------------------------------------------------------------------
 TAKES_DIR = RUNTIME_DIR / "takes"
 TAKE_BUSY = 30                  # 마지막 조각이 이보다 새것이면 아직 녹음하는 중이다 (초)
-TAKE_TEXTS = {"title": 200, "memo": 5000, "attend": 2000, "people": 500, "event": 64, "source": 10, "mime": 100}      # note.json 에 적는 글과 길이
+TAKE_TEXTS = {"title": 200, "memo": 5000, "attend": 2000, "people": 500, "event": 64, "source": 10, "mime": 100, "lock": 64}      # note.json 에 적는 글과 길이
+TAKE_SENT = "sent"              # 받아쓰기를 시작했던 녹음이라는 표시(빈 파일)
 _TAKE_ID_RE = re.compile(r"^[a-z0-9]{10,40}\Z")
 _TAKE_SEQ_RE = re.compile(r"^[1-9][0-9]{0,5}\Z")
 _TAKE_PART_RE = re.compile(r"^([0-9]{6})\.part\Z")
@@ -1482,7 +1483,7 @@ def save_take(d, seq, tmp):
 
 
 def takes_view():
-    """끝내지 못한 녹음, 새것부터. busy 는 지금 녹음하는 중인 것."""
+    """끝내지 못한 녹음, 새것부터. busy 는 지금 녹음하는 중인 것, sent 는 받아쓰기를 시작했지만 치우지 못한 것."""
     out = []
     try:
         dirs = [p for p in TAKES_DIR.iterdir() if _TAKE_ID_RE.match(p.name)]
@@ -1501,7 +1502,7 @@ def takes_view():
         item = {k: x[k] if isinstance(x.get(k), str) else "" for k in TAKE_TEXTS}
         item.update(id=d.name, marks=x["marks"] if isinstance(x.get("marks"), list) else [], sec=take_num(x.get("sec"), 1e7),
                     started=take_num(x.get("started"), 1e11) or parts[0][2], updated=at, parts=len(parts), bytes=sum(p[1] for p in parts),
-                    busy=abs(time.time() - at) < TAKE_BUSY)
+                    busy=abs(time.time() - at) < TAKE_BUSY, sent=(d / TAKE_SENT).exists())
         out.append(item)
     return sorted(out, key=lambda x: x["started"], reverse=True)
 
@@ -1517,6 +1518,24 @@ def drop_take(tid):
         except FileNotFoundError:
             return
         shutil.rmtree(gone, ignore_errors=True)
+
+
+def hand_take(tid, job):
+    """받아쓰기(job)를 시작했다: 녹음이 통째로 디스크에 있고 끝내지 못한 받아쓰기로 적혀 있으면, 곧 창이 닫혀도 두 번 묻지 않게 조각을 여기서 치운다.
+    아니면 표시만 해 둔다. 어느 쪽이든 화면도 치우라고 한다 (/api/rec/drop). 여기서 무엇이 안 되어도 받아쓰기는 그대로 한다."""
+    try:
+        d = take_dir(tid)
+        if not take_parts(d):
+            return
+        (d / TAKE_SENT).touch()
+        if any(x["id"] == job.id for x in load_unfinished()):
+            with open(job.path, "rb+") as f:
+                os.fsync(f.fileno())
+            drop_take(tid)
+    except KeyError:
+        pass
+    except Exception:
+        log("take not handed over:", traceback.format_exc())
 
 
 def clean_takes():
@@ -16531,6 +16550,8 @@ class Handler(BaseHTTPRequestHandler):
             "words=%d" % len(hotwords.split()) if hotwords else "", "terms=%d" % len(terms), "refs=%d" % len(job.refs) if job.refs else "",
             "level" if level == "1" else "", "resumed" if kept else "", "again " + again if again else "")
         note_unfinished(job, q)
+        if job.live and q.get("take"):
+            hand_take(q["take"], job)
         threading.Thread(target=run_job, args=(job,), daemon=True).start()
         return self._send(200, {"ok": True, "id": job.id})
 

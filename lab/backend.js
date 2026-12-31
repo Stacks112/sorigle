@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20261231a";
+  var V = "20261231b";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -1437,6 +1437,14 @@
       return takeDrop(id);
     });
   }
+  // 받아쓰기를 시작했습니다(/api/start 의 take): 그렇게 적어 두고, 화면이 치우라고 하기 전에 탭이 닫혀도 두 번 묻지 않게 여기서도 치웁니다. 소리를 넘겨받은 뒤에만 지우는 것은 takeOver 와 같습니다
+  function handTake(id) {
+    if (!L.takeOk(id)) return;
+    takeTx("readwrite", function (note) {
+      var rq = note.get(id);
+      rq.onsuccess = function () { if (rq.result) note.put(Object.assign(rq.result, { sent: true }), id); };
+    }).catch(function (e) { log("recording not marked:", e && (e.name + " " + e.message) || e); }).then(function () { return takeOver(id); }).catch(function (e) { log("recording not removed:", e && (e.name + " " + e.message) || e); });
+  }
   function takeRoute(method, name, path, body) {
     var asked = new URLSearchParams(path.split("?")[1] || ""), id = asked.get("id") || "", what = method + " " + name.slice(9);
     if (what === "POST part") return takePart(asked, body instanceof Blob ? body : body instanceof ArrayBuffer || ArrayBuffer.isView(body) ? new Blob([body]) : null);
@@ -1617,7 +1625,10 @@
       }
       var res = routeSync(method, path, b, ctype);
       if (name === "/api/folders/rename" && res.code === 200) { try { followFolder(JSON.parse(new TextDecoder().decode(b))); } catch (e) { log("folder rename not followed:", e); } }
-      if (staged && res.code === 200) { pending = staged; stashStart(path, staged, from); workStart(); }
+      if (staged && res.code === 200) {
+        pending = staged; stashStart(path, staged, from); workStart();
+        if (L.liveOf(path)) handTake(new URLSearchParams(path.split("?")[1] || "").get("take"));
+      }
       return new Response(res.data, { status: res.code, headers: { "Content-Type": res.ct } });
     });
   }
