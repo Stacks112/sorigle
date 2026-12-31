@@ -83,8 +83,19 @@ enum Hearing {
 
         let want = Lang.locale(lang)
         if SpeechTranscriber.isAvailable, let l = await SpeechTranscriber.supportedLocale(equivalentTo: want) {
-            let m = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [], attributeOptions: sure ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
-            return try await run(m, m.results, { $0.text }, { $0.range }, file, total, words, step)
+            // 한국어는 빠르기를 바꿔 두 번 더 듣고 합친다. 다른 언어에서 나아지는지는 재 보지 않아 한 번만 듣는다
+            let more = lang == "ko" && !sure ? Again.rates : [], share = 1 / Double(more.count + 1)
+            func once(_ rate: Double?, _ step: @escaping Step) async throws -> [Word] {
+                let m = SpeechTranscriber(locale: l, transcriptionOptions: [], reportingOptions: [], attributeOptions: sure || !more.isEmpty ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
+                return try await run(m, m.results, { $0.text }, { $0.range }, file, total, words, step, bent: rate.map { (sound, $0) })
+            }
+            var said = try await once(nil) { await step($0 * share, $1) }
+            if more.isEmpty { return said }
+            said = Again.plain(said)
+            for (i, rate) in more.enumerated() {
+                do { said = Again.join(said, Again.plain(try await once(rate) { await step((Double(i + 1) + $0) * share, $1) }, rate: rate)) } catch { if error is CancellationError || Task.isCancelled { throw CancellationError() } }   // 다시 듣지 못하면 먼저 들은 것으로 한다
+            }
+            return said
         }
         if let l = await DictationTranscriber.supportedLocale(equivalentTo: want) {
             let m = DictationTranscriber(locale: l, contentHints: [], transcriptionOptions: [.punctuation], reportingOptions: [], attributeOptions: sure ? [.audioTimeRange, .transcriptionConfidence] : [.audioTimeRange])
@@ -93,7 +104,7 @@ enum Hearing {
         throw Trouble("이 기기에서는 \(Lang.name(lang)) 받아쓰기를 할 수 없어요. 다른 언어를 골라 주세요.")
     }
 
-    private static func run<S: AsyncSequence & Sendable>(_ module: any SpeechModule, _ results: S, _ text: @escaping @Sendable (S.Element) -> AttributedString, _ range: @escaping @Sendable (S.Element) -> CMTimeRange, _ file: AVAudioFile, _ total: Double, _ words: [String], _ step: @escaping Step) async throws -> [Word] {
+    private static func run<S: AsyncSequence & Sendable>(_ module: any SpeechModule, _ results: S, _ text: @escaping @Sendable (S.Element) -> AttributedString, _ range: @escaping @Sendable (S.Element) -> CMTimeRange, _ file: AVAudioFile, _ total: Double, _ words: [String], _ step: @escaping Step, bent: (URL, Double)? = nil) async throws -> [Word] {
         do {
             if let need = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
                 await step(0, "받아쓰기에 필요한 언어를 내려받는 중")
@@ -112,12 +123,19 @@ enum Hearing {
             var out: [Word] = []
             for try await r in results {
                 out += split(text(r), range(r))
-                await step(min(0.99, range(r).end.seconds / total), "받아쓰기 중..")
+                await step(min(0.99, range(r).end.seconds * (bent?.1 ?? 1) / total), "받아쓰기 중..")
             }
             return out
         }
         do {
-            if let end = try await analyzer.analyzeSequence(from: file) { try await analyzer.finalizeAndFinish(through: end) } else { await analyzer.cancelAndFinishNow() }
+            let end: CMTime?
+            if let bent {
+                guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else { throw Trouble("이 소리를 받아쓸 수 없어요.") }
+                let src = try Bent(bent.0, bent.1, format)
+                end = try await analyzer.analyzeSequence(AsyncStream(unfolding: { src.next() }))
+                if let why = src.trouble { throw why }
+            } else { end = try await analyzer.analyzeSequence(from: file) }
+            if let end { try await analyzer.finalizeAndFinish(through: end) } else { await analyzer.cancelAndFinishNow() }
             let out = try await reader.value
             try Task.checkCancellation()
             return out
@@ -170,5 +188,35 @@ enum Hearing {
         let out = URL.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
         try await job.export(to: out, as: .m4a)
         return out
+    }
+}
+
+/// 녹음의 빠르기와 높낮이를 함께 바꿔 받아쓰기에 조금씩 건넨다. 소리의 1초에 든 값은 그대로 두고 1초의 길이만 다르게 적는 것과 같다.
+private final class Bent: @unchecked Sendable {
+    private let src: Sound16, from: AVAudioFormat, to: AVAudioFormat, conv: AVAudioConverter
+    private(set) var trouble: Error?
+    private var done = false
+
+    init(_ sound: URL, _ rate: Double, _ format: AVAudioFormat) throws {
+        src = try Sound16(sound); to = format
+        guard let f = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Double(Voices.rate) * rate, channels: 1, interleaved: false), let c = AVAudioConverter(from: f, to: format) else { throw Trouble("이 파일의 소리를 읽지 못했어요.") }
+        from = f; conv = c
+    }
+    func next() -> AnalyzerInput? {
+        guard !done, !Task.isCancelled, let buf = AVAudioPCMBuffer(pcmFormat: to, frameCapacity: AVAudioFrameCount(to.sampleRate)) else { return nil }
+        var wrong: NSError?
+        let state = conv.convert(to: buf, error: &wrong) { [self] n, status in
+            do {
+                let x = try src.read(max(Int(n), 4096))
+                guard !x.isEmpty, let part = AVAudioPCMBuffer(pcmFormat: from, frameCapacity: AVAudioFrameCount(x.count)) else { status.pointee = .endOfStream; return nil }
+                part.frameLength = part.frameCapacity
+                x.withUnsafeBufferPointer { part.floatChannelData![0].update(from: $0.baseAddress!, count: x.count) }
+                status.pointee = .haveData
+                return part
+            } catch { trouble = error; status.pointee = .endOfStream; return nil }
+        }
+        if state == .endOfStream || state == .error { done = true }
+        if let wrong { trouble = wrong }
+        return buf.frameLength > 0 ? AnalyzerInput(buffer: buf) : nil
     }
 }
