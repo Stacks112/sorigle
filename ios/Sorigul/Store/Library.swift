@@ -107,12 +107,15 @@ struct GoneFolder: Codable, Identifiable {
         guard all.contains(where: { $0 === r }) else { return }
         if touch { r.updated = Date().timeIntervalSince1970 }
         write(r.json, path(r).lastPathComponent)
+        noted(r, false)
     }
 
     func move(_ list: [Record], to folder: String) { for r in list { r.folder = folder; save(r) } }
 
     /// 버린 기록의 받아쓰기와 요약을 멈추게 한다 (Work 가 채운다)
     @ObservationIgnored var dropped: (Record) -> Void = { _ in }
+    /// 저장하거나 완전히 지운 기록을 아이폰의 검색에 알린다 (SorigulApp 이 채운다)
+    @ObservationIgnored var noted: (Record, Bool) -> Void = { _, _ in }
 
     func toTrash(_ list: [Record]) {
         for r in list {
@@ -137,6 +140,7 @@ struct GoneFolder: Codable, Identifiable {
         dropped(r)
         for u in [path(r), audio(r), attached(r)].compactMap({ $0 }) { try? FileManager.default.removeItem(at: u) }
         all.removeAll { $0.id == r.id }
+        noted(r, true)
     }
     func erase(_ g: GoneFolder) { inside(g).forEach(erase); gone.removeAll { $0.id == g.id } }
     func emptyTrash() { gone.forEach(erase); trash.forEach(erase) }

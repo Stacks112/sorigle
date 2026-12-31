@@ -11,6 +11,8 @@ import WatchKit
     var trouble: String?
     @ObservationIgnored private var rec: AVAudioRecorder?
     @ObservationIgnored private var kept = 0.0
+    /// 전화 같은 것으로 끊겨 먼저 닫은 조각들의 길이
+    @ObservationIgnored private var before = 0.0
     @ObservationIgnored private var asking = false
     /// 전화 같은 다른 소리 때문에 멈췄는가. 그럴 때만 저절로 이어 간다.
     @ObservationIgnored private var taken = false
@@ -25,7 +27,7 @@ import WatchKit
             let go = AVAudioSession.InterruptionOptions(rawValue: n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0).contains(.shouldResume)
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if kind == .began, self.state == .on { self.pause(); self.taken = true } else if kind == .ended, go, self.taken { self.resume() }
+                if kind == .began, self.state != .idle { if self.state == .on { self.pause(); self.taken = true }; self.part() } else if kind == .ended, go, self.taken { self.resume() }
             }
         }
         WCSession.default.delegate = self
@@ -33,7 +35,7 @@ import WatchKit
         count()
     }
 
-    var seconds: Double { state == .on ? max(kept, rec?.currentTime ?? 0) : kept }
+    var seconds: Double { state == .on ? max(kept, before + (rec?.currentTime ?? 0)) : kept }
 
     func start() {
         guard state == .idle, !asking else { return }
@@ -45,13 +47,15 @@ import WatchKit
                 let s = AVAudioSession.sharedInstance()
                 try s.setCategory(.record); try? s.setPrefersNoInterruptionsFromSystemAlerts(true); try s.setActive(true)
                 guard let r = roll() else { throw CocoaError(.fileWriteUnknown) }
-                rec = r; kept = 0; state = .on; WKInterfaceDevice.current().play(.start)
+                rec = r; kept = 0; before = 0; state = .on; WKInterfaceDevice.current().play(.start)
             } catch { trouble = "녹음을 시작하지 못했어요. 잠시 뒤에 다시 해 주세요."; try? AVAudioSession.sharedInstance().setActive(false) }
         }
     }
     /// 끊겨도 읽히는 형식으로 못 적는 워치면 m4a 로 적는다
     private func roll() -> AVAudioRecorder? {
-        let name = String(Int(Date().timeIntervalSince1970))
+        var at = Int(Date().timeIntervalSince1970)
+        while ["aac", "m4a"].contains(where: { FileManager.default.fileExists(atPath: Self.home.appending(path: "\(at).\($0)").path) }) { at += 1 }
+        let name = String(at)
         for kind in ["aac", "m4a"] {
             let u = Self.home.appending(path: name + "." + kind)
             if let r = try? AVAudioRecorder(url: u, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 24000, AVNumberOfChannelsKey: 1, AVEncoderBitRateKey: 48000]) { r.delegate = self; if r.record() { return r } }
@@ -59,21 +63,26 @@ import WatchKit
         }
         return nil
     }
-    func pause() { guard state == .on, let rec else { return }; kept = max(kept, rec.currentTime); rec.pause(); state = .paused; WKInterfaceDevice.current().play(.click) }
+    func pause() { guard state == .on, let rec else { return }; kept = max(kept, before + rec.currentTime); rec.pause(); state = .paused; WKInterfaceDevice.current().play(.click) }
+    /// 적던 파일을 닫아 먼저 보낸다. 끊긴 녹음기를 다시 켜면 앞의 소리를 덮을 수 있어, 이어서는 새 파일에 적는다. 아이폰에는 보드가 둘 생긴다.
+    private func part() { guard let r = rec else { return }; rec = nil; before = kept; r.stop(); send() }
     func resume() {
-        guard state == .paused, let rec else { return }
+        guard state == .paused else { return }
         taken = false
         try? AVAudioSession.sharedInstance().setActive(true)
-        if rec.record() { state = .on; WKInterfaceDevice.current().play(.click) } else { trouble = "이어서 녹음하지 못했어요. 끝내기를 누르면 여기까지의 소리를 보내요." }
+        if rec?.record() != true { part(); rec = roll() }
+        if rec != nil { state = .on; WKInterfaceDevice.current().play(.click) } else { trouble = "이어서 녹음하지 못했어요. 끝내기를 누르면 여기까지의 소리를 보내요." }
     }
     func stop() {
-        guard state != .idle, let r = rec else { return }
-        let long = seconds, u = r.url
-        r.stop(); done()
-        if long < 1 { try? FileManager.default.removeItem(at: u); trouble = "너무 짧아서 저장하지 않았어요." }
+        guard state != .idle else { return }
+        let long = seconds, r = rec, tail = long - before
+        r?.stop(); done()
+        // 길이를 잘못 알 수도 있으니 파일까지 작을 때만 버린다
+        if let r, tail < 1, (try? r.url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 < 8000 { try? FileManager.default.removeItem(at: r.url) }
+        if long < 1 { trouble = "너무 짧아서 저장하지 않았어요." }
         send()
     }
-    private func done() { rec = nil; kept = 0; state = .idle; taken = false; try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); WKInterfaceDevice.current().play(.stop) }
+    private func done() { rec = nil; kept = 0; before = 0; state = .idle; taken = false; try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); WKInterfaceDevice.current().play(.stop) }
 
     private var files: [URL] {
         let all = (try? FileManager.default.contentsOfDirectory(at: Self.home, includingPropertiesForKeys: nil)) ?? []

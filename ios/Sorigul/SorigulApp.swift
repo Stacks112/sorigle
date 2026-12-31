@@ -1,9 +1,11 @@
+import CoreSpotlight
 import EventKit
 import SwiftUI
 import UserNotifications
 
 @main
 struct SorigulApp: App {
+    @UIApplicationDelegateAdaptor(Porch.self) private var porch
     @State private var stage = Stage()
     @State private var nav = Nav()
     @State private var library: Library
@@ -16,6 +18,7 @@ struct SorigulApp: App {
         _library = State(initialValue: l); _prefs = State(initialValue: p); _work = State(initialValue: Work(library: l, prefs: p))
         UNUserNotificationCenter.current().delegate = Tap.shared
         Wrist.shared.open()
+        l.noted = Spot.shared.note
         SorigulApp.sweep()
     }
 
@@ -23,9 +26,10 @@ struct SorigulApp: App {
         WindowGroup {
             Root().environment(stage).environment(nav).environment(library).environment(prefs).environment(work)
                 .onOpenURL { url in open(url) }
-                .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); Shop.shared.open(); if Keen.able { if prefs.keen { Keen.shared.get() }; if prefs.crowd { Keen.crowd.get() } } }
+                .onContinueUserActivity(CSSearchableItemActionType) { a in if let id = a.userInfo?[CSSearchableItemActivityIdentifier] as? String { Tap.shared.press(Spot.head + id) } }
+                .onAppear { Tap.shared.go = tapped; Ears.shared.tidy(library.people); Shop.shared.open(); Spot.shared.fill(library.alive); if Keen.able { if prefs.keen { Keen.shared.get() }; if prefs.crowd { Keen.crowd.get() } } }
                 .task { let n = await work.mend(); if n > 0 { stage.say(n == 1 ? "앱이 꺼지기 전까지의 녹음을 보드로 남겼어요" : "앱이 꺼지기 전까지의 녹음 \(n)개를 보드로 남겼어요") } }
-                .onChange(of: phase, initial: true) { wrist(); if phase == .active { Bell.agenda(on: prefs.notifyAgenda) } }
+                .onChange(of: phase, initial: true) { wrist(); if phase == .active { Bell.agenda(on: prefs.notifyAgenda) } else if phase == .background { Spot.shared.flush() } }
                 .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in Bell.agenda(on: prefs.notifyAgenda) }
         }
     }
@@ -39,7 +43,8 @@ struct SorigulApp: App {
 
     /// 수업과 일정의 알림을 누르면 그 이름으로 녹음을 시작하고, 끝난 일의 알림을 누르면 그 기록을 연다.
     private func tapped(_ id: String) {
-        if Recorder.live != nil, id.hasPrefix("lesson-") || id.hasPrefix("event-") { stage.say("지금 녹음하고 있어요") }
+        if Recorder.live != nil, id.hasPrefix("lesson-") || id.hasPrefix("event-") || id.hasPrefix(Quick.head) || id.hasPrefix(Spot.head) { stage.say("지금 녹음하고 있어요") }
+        else if let m = Quick.maker(id) { Start(stage: stage, nav: nav, library: library, prefs: prefs, work: work)(m) }
         else if id.hasPrefix("event-") { stage.cover { RecordScreen(name: Agenda.title(id)) } }
         else if id.hasPrefix("lesson-"), let l = library.lessons.first(where: { id.hasPrefix("lesson-\($0.id)-") }) { stage.cover { RecordScreen(name: l.name, folder: library.folders.contains(l.name) ? l.name : nil) } }
         else if let r = library.alive.first(where: { id.hasSuffix($0.id) }) { nav.go(r.route) }
@@ -85,9 +90,11 @@ struct SorigulApp: App {
     static let shared = Tap()
     private var waiting: String?
     var go: ((String) -> Void)? { didSet { if let w = waiting, let go { waiting = nil; go(w) } } }
+    /// 앱이 아직 다 켜지지 않았으면 켜진 뒤에 한다
+    func press(_ id: String) { if let go { go(id) } else { waiting = id } }
     nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
         let id = r.notification.request.identifier
-        await MainActor.run { if let go { go(id) } else { waiting = id } }
+        await press(id)
     }
     nonisolated func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list] }
 }

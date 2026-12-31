@@ -19,6 +19,10 @@ import SwiftUI
     @ObservationIgnored private var watch: [NSObjectProtocol] = []
     /// 이용자가 아니라 전화나 다른 앱 때문에 멈췄는가. 그럴 때만 저절로 이어 간다.
     @ObservationIgnored private var taken = false
+    /// 저절로 멈춘 녹음을 마지막으로 이어 붙인 때
+    @ObservationIgnored private var rolled = Date.distantPast
+    /// 녹음기가 저절로 멈춘 것을 처음 본 때
+    @ObservationIgnored private var lost: Date?
     /// 저절로 멈추거나 이어진 것을 알린다. 화면을 보고 있지 않을 수 있다.
     @ObservationIgnored var tell: ((String, String) -> Void)?
 
@@ -27,12 +31,7 @@ import SwiftUI
             throw Trouble("마이크를 쓸 수 없어요. 설정 앱에서 소리글의 마이크를 켜 주세요.")
         }
         Player.live?.pause()                                // 듣던 소리가 녹음에 섞이지 않게
-        let s = AVAudioSession.sharedInstance()
-        // 이어폰이 되면 좋은 소리로 받고, 안 되면 통화 소리로 받는다
-        do { try s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .bluetoothHighQualityRecording, .defaultToSpeaker]) }
-        catch { try s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker]) }
-        try? s.setPrefersNoInterruptionsFromSystemAlerts(true)      // 전화벨에는 멈추지 않고, 받았을 때만 멈춘다
-        try s.setActive(true)
+        try open()
         let t = try Take()
         take = t; Recorder.live = t
         guard roll() else { drop(); throw Trouble("녹음을 시작하지 못했어요. 다른 앱이 마이크를 쓰고 있는지 확인해 주세요.") }
@@ -53,6 +52,16 @@ import SwiftUI
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
     }
 
+    /// 마이크를 연다
+    private func open() throws {
+        let s = AVAudioSession.sharedInstance()
+        // 이어폰이 되면 좋은 소리로 받고, 안 되면 통화 소리로 받는다
+        do { try s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .bluetoothHighQualityRecording, .defaultToSpeaker]) }
+        catch { try s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker]) }
+        try? s.setPrefersNoInterruptionsFromSystemAlerts(true)      // 전화벨에는 멈추지 않고, 받았을 때만 멈춘다
+        try s.setActive(true)
+    }
+
     /// 새 조각에 적기 시작한다. 끊겨도 읽히는 형식으로 못 적는 기기면 m4a 로 적는다.
     private func roll() -> Bool {
         guard let take else { return false }
@@ -70,9 +79,18 @@ import SwiftUI
     private func tick() {
         guard let rec, state == .on else { return }
         guard rec.isRecording else {
-            // 저장 공간이 찼거나 마이크를 잃어 저절로 멈췄다. 적은 데까지는 남아 있다
-            part(); state = .paused; levels = Array(repeating: 0, count: 5); taken = true
+            // 전화나 다른 앱이 가져간 것이면 곧 알림이 온다(hold). 그때는 도로 빼앗지 않는다
+            if lost == nil { lost = Date() }
+            guard Date().timeIntervalSince(lost!) > 0.4 else { return }
+            part()
             let room = (try? URL.applicationSupportDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity) ?? .max
+            // 이어폰을 빼거나 끼워 마이크가 바뀐 것이면 새 조각에 바로 이어 적는다. 곧바로 또 멈추면 되풀이하지 않는다
+            if room >= 50_000_000, Date().timeIntervalSince(rolled) > 5 {
+                rolled = Date()
+                if (try? open()) != nil, roll() { return }
+            }
+            // 저장 공간이 찼거나 마이크를 잃어 저절로 멈췄다. 적은 데까지는 남아 있다
+            state = .paused; levels = Array(repeating: 0, count: 5); taken = true
             note = room < 50_000_000 ? "저장 공간이 가득 차서 멈췄어요. 여기까지는 남아 있어요" : "녹음이 멈췄어요. 여기까지는 남아 있어요"
             tell?("녹음이 멈췄어요", "여기까지는 남아 있어요. 눌러서 확인해 주세요")
             return
@@ -84,11 +102,11 @@ import SwiftUI
     }
 
     /// 적던 조각을 닫는다. 이어서 녹음하면 다음 조각에 적는다.
-    private func part() { rec?.stop(); rec = nil; before = seconds }
+    private func part() { rec?.stop(); rec = nil; before = seconds; lost = nil }
 
     func pause() { rec?.pause(); state = .paused; levels = Array(repeating: 0, count: 5) }
     func resume() {
-        note = nil; try? AVAudioSession.sharedInstance().setActive(true)
+        note = nil; try? open()
         if rec?.record() == true { state = .on; taken = false; return }
         part()
         if roll() { state = .on; taken = false } else { note = "녹음을 다시 시작하지 못했어요" }
@@ -96,6 +114,8 @@ import SwiftUI
 
     /// 전화나 다른 앱이 소리를 가져갔다
     private func hold(_ why: String) {
+        // 이용자가 멈춰 둔 사이였으면 조각만 닫아 두고, 이어 갈 때는 이용자를 기다린다
+        if state == .paused, !taken { if rec != nil { part() }; return }
         guard state == .on || taken, note != why else { return }
         // 멈춘 조각은 닫고 새 조각에 이어 적는다. 끊긴 녹음기를 다시 켜면 앞의 소리를 덮을 수 있다
         if state == .on { part(); state = .paused; levels = Array(repeating: 0, count: 5) }
