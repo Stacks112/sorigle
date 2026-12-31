@@ -37,6 +37,7 @@ enum Digest {
         guard got.contains(where: { !$0.lines.isEmpty }) else { throw Trouble("요약할 만한 내용을 찾지 못했어요. 글이 너무 짧지 않은지 확인해 주세요.") }
         // 짧은 녹음은 할 일을 적어 두려는 것일 때가 많다. 말로 "~해야 돼"라고 한 것은 AI가 빠뜨려도 챙긴다
         if little, !doc, !foreign { for i in got.indices { got[i].jobs += duties(parts[i], beside: got[i].jobs, i) } }
+        if !doc, !foreign { for i in got.indices { for k in got[i].jobs.indices where got[i].jobs[k].who.isEmpty { got[i].jobs[k].who = taker(got[i].jobs[k].task, parts[i]) } } }
         let text = brief ? try await write(got, parts, memo: memo, form: form, out: out) : ""
         do { return (text, try await flow(got, parts, out: out), missed) }
         catch let e where brief && !(e is CancellationError) { return (text, "", missed) }      // 시간순 요약이 안 되어도 다 쓴 요약은 살린다
@@ -372,6 +373,7 @@ enum Digest {
         let shut = "가"..."힣" ~= end ? (Int(end.unicodeScalars.first!.value) - 0xAC00) % 28 > 0 : "013678".contains(end)
         return s.replacingOccurrences(of: "(^|[ ,])(제가|내가)(?= )", with: "$1\(who)\(shut ? "이" : "가")", options: .regularExpression)
             .replacingOccurrences(of: "(^|[ ,])(저는|나는)(?= )", with: "$1\(who)\(shut ? "은" : "는")", options: .regularExpression)
+            .replacingOccurrences(of: "^(내|제)(?= [가-힣])", with: "\(who)의", options: .regularExpression)
     }
     /// 맡은 쪽의 이름을 둘까지. 작은 AI는 그 문단에서 말한 사람을 그냥 적기도 하므로 글로 확인되는 것만 남긴다:
     /// 말 속에 온전한 낱말로 나온 이름이거나, 그 일을 이야기한 문단에서 스스로 하겠다고 한 참석자.
@@ -390,6 +392,28 @@ enum Digest {
             if (named && someone) || paras.contains(where: { $0.who == t && like(want, pairs($0.text)) > 0.3 && $0.text.range(of: "제가|저희가|내가|[할볼둘줄릴길올갈쓸들릴킬] ?게(요|\\b)|겠습니다|겠어요", options: .regularExpression) != nil }) { out.append(t) }
         }
         return out.prefix(2).joined(separator: ", ")
+    }
+    /// 맡겠다고 스스로 말한 참석자. "인터넷은 내가 할게", "제가 수레 빌려 올게요", 그리고 바로 앞 말을 받은 "그건 제가 할게요"만 본다
+    static func taker(_ task: String, _ part: String) -> String {
+        let flat = task.filter { !$0.isWhitespace }, want = pairs(task), all = voices(part), will = "([가-힣]*[할볼둘줄릴길올갈쓸들킬를살낼보낼맡을] ?[게께]요?|[가-힣]*겠습니다|[가-힣]*겠어요|[가-힣]*[할]래요?)(?![가-힣])"
+        func bared(_ w: String) -> String { w.count > 2 ? w.replacingOccurrences(of: "(은|는|도|을|를|이|가)$", with: "", options: .regularExpression) : w }
+        func hits(_ s: String, _ p: String) -> [[String]] {
+            guard let r = try? NSRegularExpression(pattern: p) else { return [] }
+            return r.matches(in: s, range: NSRange(s.startIndex..., in: s)).map { m in (1..<m.numberOfRanges).map { Range(m.range(at: $0), in: s).map { String(s[$0]) } ?? "" } }
+        }
+        for (i, v) in all.enumerated() where !v.who.isEmpty {
+            for h in hits(v.text, "([가-힣A-Za-z0-9]{2,}?)(?:은|는|도)? (?:제가|내가) (?:[가-힣]+ ){0,2}?" + will) where flat.contains(bared(h[0])) { return v.who }
+            for h in hits(v.text, "(?:제가|내가|저는|나는) ([가-힣A-Za-z0-9]{2,}) ((?:[가-힣A-Za-z0-9]+ ){0,2}?)" + will) {
+                // 같은 물건이라도 다른 일일 수 있으니 하는 일까지 본다: "빌려 올게요"와 "빌리기"는 첫 글자가 같다
+                let thing = bared(h[0]); guard let r = flat.range(of: thing) else { continue }
+                let deed = flat[r.upperBound...].drop { "을를은는도".contains($0) }.first
+                if like(want, pairs(h.joined(separator: " "))) > 0.3 || (h[1] + h[2]).split(separator: " ").contains(where: { $0.first == deed }) { return v.who }
+            }
+            // "네, 그건 제가 할게요": 바로 앞 사람의 마지막 말에 든 일이다
+            guard i > 0, all[i - 1].who != v.who, !hits(v.text, "^(?:(?:네|예|응|아|어|그럼|그러면|좋아요|좋아|알겠습니다|알겠어요|그건|그거|그거는|그것은|그것도|이건)[,.]? ?){0,3}((?:제가|내가)) ?(?:할|맡을|맡아서 할|처리할|챙길|준비할)[게께]요?(?![가-힣])").isEmpty, let last = sentences(all[i - 1].text).last else { continue }
+            if let head = task.split(separator: " ").first.map({ bared(String($0)) }), head.count > 1, last.contains(head) || like(want, pairs(last)) > 0.5 { return v.who }
+        }
+        return ""
     }
     static func isOpen(_ l: Line) -> Bool { l.kind == "미정" || l.text.range(of: "미정|정하지 못|정해지지|결정되지|(확인|논의|검토|정리|고민)(이|가)? ?(더 )?필요", options: .regularExpression) != nil }
     /// 13월이나 98일처럼 없는 날짜는 잘못 들은 것이다. "10일 동안", "100일"처럼 날수를 센 말과도 가른다
@@ -438,6 +462,11 @@ enum Digest {
     static func pick(_ l: [Job]) -> [Job] {
         var out: [Job] = [], sets: [Set<String>] = []
         for x in l.sorted(by: { ($0.due.isEmpty ? 1 : 0, $0.part) < ($1.due.isEmpty ? 1 : 0, $1.part) }) { let s = pairs(x.task); if !sets.contains(where: { like($0, s) > 0.6 }) { out.append(x); sets.append(s) } }
+        // 사기로 한 것의 값을 치르는 일은 따로 적지 않는다: "카메라 구매", "카메라 결제 진행"
+        out = out.filter { x in
+            guard let r = x.task.range(of: "(을|를)? ?(바로 )?결제( 진행)?(하기)?$", options: .regularExpression), r.lowerBound > x.task.startIndex else { return true }
+            let what = x.task[..<r.lowerBound]; return !out.contains { $0.task != x.task && $0.task.contains(what) && $0.task.range(of: "구매|구입|주문|사기", options: .regularExpression) != nil }
+        }
         let dated = Array(out.filter { !$0.due.isEmpty }.prefix(6)), sure = out.filter { $0.due.isEmpty && (isDoing($0.task) || !$0.who.isEmpty) }, rest = sure.count > 4 ? sure : out.filter(\.due.isEmpty)
         return (dated + spread(rest, 10 - dated.count)).enumerated().sorted { ($0.element.part, $0.offset) < ($1.element.part, $1.offset) }.map(\.element)
     }
