@@ -245,7 +245,7 @@ import UserNotifications
                 library.save(r)
                 tell(r.title, "요약이 끝났어요", r.id)
                 if new, !flow, prefs.autoTitle, ["", "auto"].contains(r.raw.str("title_by")) { await name(r) }
-            } catch is CancellationError {} catch { r.failure = r.segments.isEmpty ? r.failure : nil; trouble = (error as? Trouble)?.text ?? "요약하지 못했어요. 잠시 뒤에 다시 해 주세요." }
+            } catch is CancellationError {} catch { r.failure = r.segments.isEmpty ? r.failure : nil; trouble = (error as? Trouble)?.text ?? "요약하지 못했어요. 잠시 뒤에 다시 해 주세요."; tell(r.title, trouble ?? "", r.id) }
         }
     }
     func stopSummary(_ r: Record) { tasks["sum" + r.id]?.cancel() }
@@ -403,6 +403,7 @@ import UserNotifications
             defer { Shift.shared.end(r.id); r.progress = nil; tasks[r.id] = nil }
             do { try await run(); done(r) } catch {
                 r.failure = error is CancellationError ? "만들기를 멈췄어요." : (error as? Trouble)?.text ?? "만들지 못했어요. 잠시 뒤에 다시 해 주세요."
+                if !(error is CancellationError) { tell(r.title, r.failure ?? "", r.id) }      // 앱이 뒤에 있는 동안 조용히 멈춰 있지 않게
                 redo[r.id] = { [weak self] in guard r.progress == nil else { return }; r.failure = nil; _ = self?.make(r, stage, run) }
             }
             library.save(r)

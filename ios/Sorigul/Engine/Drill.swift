@@ -82,16 +82,23 @@ extension Digest {
         func bone(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
         var q = neat(q); let a = neat(answer), w = numbers(a, wrong.map(neat), fact), all = [a] + w
         guard q.count > 7, !bone(a).isEmpty, a.count < 36, !bone(q).contains(bone(a)), q.range(of: "무엇|무슨|뭐|어떤|어떻게|어느|어디|언제|누구|누가|왜|몇|얼마|까닭|이유", options: .regularExpression) != nil else { return nil }
-        if q.range(of: "[을를] ?(무엇|무슨 [가-힣]+|누구|어디|언제|얼마|몇 ?[가-힣]+)(인가|입니까|일까|이에요|예요)", options: .regularExpression) != nil { return nil }      // "기차표를 무엇인가요?"
+        if q.range(of: "[을를] ?(무엇|무슨 [가-힣]+|누구|어디|언제|얼마|몇 ?[가-힣]+)(인가|입니까|일까|이에요|예요)| (감|옴|봄|함|됨|임)했", options: .regularExpression) != nil { return nil }      // "기차표를 무엇인가요?", "여행을 감했나요?"
         if !"?？.。".contains(q.last!) { q += "?" }
+        q = q.replacingOccurrences(of: "는가\\?$", with: "나요?", options: .regularExpression).replacingOccurrences(of: "([인한된될할큰른])가\\?$", with: "$1가요?", options: .regularExpression)      // "하는가?" → "하나요?"
         let vague: Set<String> = ["논의", "확인", "검토", "필요", "예정", "가능", "개선", "진행", "결정", "추가", "변경", "사용", "표시", "정리", "의견", "방안", "판단"]
         if wrong.isEmpty { return a.count <= 20 && !vague.contains(a) && bone(fact).contains(bone(a)) ? QuizItem(q: q, word: a, accept: [], why: fact) : nil }
         guard Set(all.map(bone)).count == 4, !w.contains(where: { bone($0).isEmpty || bone(fact).contains(bone($0)) || bone(q).contains(bone($0)) }), like(pairs(a), pairs(fact)) > 0.5 else { return nil }
-        if a.count > 8, w.contains(where: { like(pairs($0), pairs(a)) > 0.8 }) { return nil }      // 맞는 답과 거의 같은 보기
+        // 맞는 답과 거의 같은 보기. 날짜나 수가 다르면 정당한 보기다
+        if a.count > 8, w.contains(where: { $0.filter(\.isNumber) == a.filter(\.isNumber) && like(pairs($0), pairs(a)) > 0.8 }) { return nil }
+        if bone(a).count > 2, w.contains(where: { bone($0).contains(bone(a)) }) { return nil }      // "챗 표"가 답인데 "챗 표 자료"
         // 틀린 보기가 물음을 되풀이하기만 하면 맞는 답이 눈에 띈다
         if w.filter({ $0.count > a.count + 8 && like(apart($0), pairs(q)) > 0.5 }).count > 1 { return nil }
         // 틀린 보기의 낱말이 모두 그 사실에 나오면 그것도 맞는 말일 수 있다
-        if w.contains(where: { x in let l = x.split(separator: " ").filter { $0.count > 1 }; return l.count > 2 && l.allSatisfy { bone(fact).contains(bone(String($0.prefix("않없있".contains($0.first!) ? 1 : 2)))) } }) { return nil }
+        func told(_ x: Substring) -> Bool {      // "11일"에 "1일"이 들어 있다고 보지 않는다
+            if let n = x.prefixMatch(of: /[0-9]+/) { return fact.range(of: "(?<![0-9])\(n.0)(?![0-9])", options: .regularExpression) != nil }
+            return bone(fact).contains(bone(String(x.prefix("않없있".contains(x.first!) ? 1 : 2))))
+        }
+        if w.contains(where: { x in let l: [Substring] = x.split(separator: " ").filter { $0.count > 1 }; return l.count > 2 && l.allSatisfy(told) }) { return nil }
         // "개선 사항, 개선 항목, 개선 계획"처럼 말만 바꾼 보기는 고를 수가 없다
         if let first = a.split(separator: " ").first, a.contains(" "), a.count < 12, w.filter({ $0.hasPrefix(first + " ") }).count > 1 { return nil }
         return QuizItem(q: q, choices: all, answer: 0, why: fact)
