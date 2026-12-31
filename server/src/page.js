@@ -17,13 +17,13 @@ export function sheet(d) {
 const safe = (s) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const heads = (nonce) => ({
   "content-type": "text/html; charset=utf-8", "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow, noarchive", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff",
-  "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+  "content-security-policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src data: 'self'; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
 });
-const shell = (title, nonce, body) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark light"><title>${safe(title)}</title><meta property="og:title" content="${safe(title)}"><meta property="og:description" content="소리글로 정리한 기록"><meta property="og:type" content="article"><style nonce="${nonce}">${CSS}</style></head><body>${body}</body></html>`;
+const shell = (title, nonce, body, home = "") => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="dark light"><title>${safe(title)}</title><meta property="og:title" content="${safe(title)}"><meta property="og:description" content="소리글로 정리한 기록"><meta property="og:type" content="article"><meta property="og:site_name" content="소리글">${home ? `<meta property="og:image" content="${safe(home)}/card.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">` : ""}<link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png"><style nonce="${nonce}">${CSS}</style></head><body>${body}</body></html>`;
 
-export function show(doc) {
+export function show(doc, home) {
   const nonce = randomBytes(12).toString("base64"), data = JSON.stringify(doc).replace(/</g, "\\u003c");
-  return new Response(shell(doc.title, nonce, `${BODY}<script type="application/json" id="data">${data}</script><script nonce="${nonce}">var __name=(f)=>f;(${run})()</script>`), { headers: heads(nonce) });
+  return new Response(shell(doc.title, nonce, `${BODY}<script type="application/json" id="data">${data}</script><script nonce="${nonce}">var __name=(f)=>f;(${run})()</script>`, home), { headers: heads(nonce) });
 }
 export function gone() {
   const nonce = randomBytes(12).toString("base64");

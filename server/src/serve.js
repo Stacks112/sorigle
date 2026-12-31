@@ -3,6 +3,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Bad, assertion, attestation, receipt, sha } from "./proof.js";
 import { SOUND, month, day } from "./ledger.js";
 import { gone, sheet, show } from "./page.js";
+import { pic } from "./pics.js";
 
 const GOOGLE = "https://generativelanguage.googleapis.com";
 const JOBS = { sum: { kind: "sum", out: 16384 }, ask: { kind: "ask", out: 8192 }, name: { kind: "name", out: 1024, chars: 8000 } };
@@ -187,8 +188,9 @@ export async function handle(request, env, on) {
       const [id, more] = path.slice(7).split("/"), page = /^[\w-]{22}$/.test(id) ? on.page(id) : null;
       if (page && more === "sound") return await play(request, page);
       const doc = page && more === undefined ? await page.read() : null;
-      return doc ? show(doc) : gone();
+      return doc ? show(doc, new URL(request.url).origin) : gone();
     }
+    if (path.startsWith("GET ")) { const p = pic(path.slice(4)); if (p) return p; }
     switch (path) {
       case "GET /v1/challenge": return json({ challenge: challenge(env), ai: !!env.GEMINI_KEY });      // ai: 요약도 하는 서버인가
       case "POST /v1/device": {

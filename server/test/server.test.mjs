@@ -125,6 +125,7 @@ test("링크로 공유하고, 고치고, 끈다", async () => {
   assert.equal((await open_(env, on, l.id)).status, 404);
   assert.equal((await share(env, on, phone, { ...l, doc: note() })).ok, true);
   let p = await open_(env, on, l.id); assert.equal(p.status, 200); assert.ok(p.text.includes("화분은 토요일에 옮겨요."));
+  assert.ok(p.text.includes('property="og:image" content="https://x/card.jpg"'));
   assert.match(p.h.get("x-robots-tag"), /noindex/); assert.equal(p.h.get("cache-control"), "private, no-store"); assert.match(p.h.get("content-security-policy"), /default-src 'none'/);
   assert.equal((await share(env, on, phone, { ...l, doc: note({ title: "화분 옮기는 날" }) })).ok, true);
   p = await open_(env, on, l.id); assert.ok(p.text.includes("<title>화분 옮기는 날</title>")); assert.equal(on.pages.size, 1);
@@ -157,6 +158,14 @@ test("한 기기가 하루에 만들 수 있는 페이지에 끝이 있다", asy
   assert.equal((await share(env, on, phone, { ...first, doc: note({ title: "고침" }) })).ok, true);
 });
 
+test("메신저에 붙인 링크의 그림과 아이콘", async () => {
+  const env = base(), on = office(), l = link();
+  for (const [path, type, head] of [["/card.jpg", "image/jpeg", "ffd8"], ["/icon.png", "image/png", "8950"], ["/favicon.ico", "image/png", "8950"]]) {
+    const r = await handle(new Request("https://x" + path), env, on); assert.equal(r.status, 200); assert.equal(r.headers.get("content-type"), type); assert.equal(Buffer.from(await r.arrayBuffer()).toString("hex", 0, 2), head);
+  }
+  assert.equal((await handle(new Request("https://x/card.png"), env, on)).status, 404);
+  const dead = await open_(env, on, l.id); assert.equal(dead.status, 404); assert.ok(!dead.text.includes("og:image"));      // 꺼진 링크에는 그림을 달지 않는다
+});
 test("구글 키가 없으면 공유 페이지만 한다", async () => {
   const on = office(), env = base({ GEMINI_KEY: undefined, fetch: () => assert.fail("구글을 부르면 안 된다") }), { phone } = await joined(env, on);
   const hello = async (e) => (await (await handle(new Request("https://x/v1/challenge"), e, on)).json()).ai;
