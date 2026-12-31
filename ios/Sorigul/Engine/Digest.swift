@@ -282,7 +282,7 @@ enum Digest {
         let me = Set(voices(part).filter { $0.text.range(of: "(^|[ ,.])(제가|내가|저는|나는)(?= )", options: .regularExpression) != nil }.map(\.who)), mine = me.count == 1 ? me.first! : ""
         var out = Piece(topic: clip(p.topic, 30), lines: [], jobs: [])
         for l in p.lines where l.kind != "잡담" {
-            let t = short(l.text), hit = foreign ? find.nth(l.from) : find.find(t)
+            let t = undated(short(l.text), part), hit = foreign ? find.nth(l.from) : find.find(t)
             guard !t.hasSuffix("?"), !badDate(t), t.count > 5, let hit, hit.share > 0.12 else { continue }
             out.lines.append(Line(text: named(t, by: mine), kind: l.kind, mark: " " + hit.mark, part: n))
         }
@@ -399,6 +399,12 @@ enum Digest {
         guard let d = due.firstMatch(of: /(?:[0-9]{1,2}월 ?)?[0-9]{1,2}일/).map({ String($0.0) }) else { return false }
         let day = "(?<![0-9])" + NSRegularExpression.escapedPattern(for: d)
         return part.range(of: day + " ?(이|도)? ?(됐|되었|이니까|이라서|인데|이잖아)", options: .regularExpression) != nil && part.range(of: day + " ?(까지|전에|안에)", options: .regularExpression) == nil
+    }
+    /// 까닭으로 말한 날짜를 일하는 날로 옮겨 적은 줄("3월 1일에 표 예약")에서 그 날짜를 뺀다
+    static func undated(_ s: String, _ part: String) -> String {
+        s.matches(of: /(?:[0-9]{1,2}월 ?)?[0-9]{1,2}일/).map { String($0.0) }.filter { passing($0, part) }.reduce(s) {
+            $0.replacingOccurrences(of: "(?<![0-9])" + NSRegularExpression.escapedPattern(for: $1) + "(에는|에)? (?=[^ ])", with: "", options: .regularExpression)
+        }
     }
     static func hasDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(0?[1-9]|1[0-2]) ?월|(?<![0-9])(0?[1-9]|[12][0-9]|3[01]) ?일(?! ?(동안|간|째))|요일|(이번|다음|지난) ?(주|달)|내일|모레|연말|월말", options: .regularExpression) != nil }
 

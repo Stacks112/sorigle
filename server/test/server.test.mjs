@@ -164,3 +164,61 @@ test("구글 키가 없으면 공유 페이지만 한다", async () => {
   const r = await call(env, on, phone, sum(1)); assert.equal(r.status, 503); assert.equal(r.error, "off");
   assert.equal((await call(env, on, phone, {}, { path: "/v1/left" })).left.sum, 3600);
 });
+
+// 공유한 녹음
+const PIECE = 1_000_000;
+const tape = (n, seed = 1) => { const b = Buffer.alloc(n); for (let i = 0; i < n; i++) b[i] = (i * 31 + seed * 7 + (i >> 11)) & 255; b.write("\0\0\0 ftypM4A ", 0, "latin1"); return b; };
+const mark = (c) => c.repeat(22);
+async function lay(env, on, phone, d, bytes = Buffer.alloc(0), swap) {
+  const head = Buffer.from(JSON.stringify({ challenge: challenge(env), ...d })), n = Buffer.alloc(4); n.writeUInt32BE(head.length); const body = Buffer.concat([n, head, bytes]);
+  const r = await handle(post("/v1/sound", swap ? swap(body) : body, { "x-key": phone.id.toString("base64"), "x-proof": phone.prove(body).toString("base64") }), env, on); return { status: r.status, ...(await r.json()) };
+}
+async function record(env, on, phone, l, m, b) { let r = await lay(env, on, phone, { ...l, mark: m, size: b.length }); while (r.status === 200 && !r.done) r = await lay(env, on, phone, { ...l, mark: m, size: b.length, i: r.next }, b.subarray(r.next * PIECE, (r.next + 1) * PIECE)); return r; }
+const listen = async (env, on, id, range, more = {}) => { const r = await handle(new Request(`https://x/s/${id}/sound`, { headers: { ...(range ? { range } : {}), ...more } }), env, on); return { status: r.status, h: r.headers, b: Buffer.from(await r.arrayBuffer()) }; };
+
+test("공유한 녹음을 조각으로 받아 들려주고, 끄면 지운다", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on), l = link(), b = tape(2_300_000);
+  assert.equal((await lay(env, on, phone, { ...l, mark: mark("a"), size: b.length })).status, 404);      // 켜지 않은 기록의 녹음은 받지 않는다
+  await share(env, on, phone, { ...l, doc: note({ sound: true }) });
+  assert.ok(!(await open_(env, on, l.id)).text.includes('"sound":true')); assert.equal((await listen(env, on, l.id)).status, 404);
+  assert.equal((await lay(env, on, phone, { ...l, mark: mark("a"), size: b.length, i: 0 }, b.subarray(0, PIECE))).next, 1);
+  assert.equal((await lay(env, on, phone, { ...l, mark: mark("a"), size: b.length, i: 0 }, b.subarray(0, PIECE))).next, 1);      // 끊겨 다시 보내도 둘이 되지 않는다
+  assert.equal((await lay(env, on, phone, { ...l, mark: mark("a"), size: b.length, i: 2 }, b.subarray(2 * PIECE))).next, 1);     // 건너뛴 조각은 받지 않는다
+  assert.equal((await listen(env, on, l.id)).status, 404);                                               // 다 모이기 전에는 들려주지 않는다
+  assert.equal((await lay(env, on, phone, { ...l, mark: mark("a"), size: b.length })).next, 1);
+  assert.equal((await record(env, on, phone, l, mark("a"), b)).done, true);
+  const page = await open_(env, on, l.id); assert.ok(page.text.includes('"sound":true')); assert.match(page.h.get("content-security-policy"), /media-src 'self'/);
+  const all = await listen(env, on, l.id); assert.equal(all.status, 200); assert.ok(all.b.equals(b)); assert.equal(all.h.get("content-type"), "audio/mp4"); assert.equal(all.h.get("cache-control"), "private, no-store");
+  // 필요한 데만: 처음 두 바이트, 가운데, 끝, 넘치는 끝
+  for (const [ask, from, to] of [["bytes=0-1", 0, 1], ["bytes=999990-1000009", 999_990, 1_000_009], ["bytes=-5", 2_299_995, 2_299_999], ["bytes=2299999-9999999", 2_299_999, 2_299_999], ["bytes=0-", 0, 1_999_999], ["bytes=1500000-", 1_500_000, 2_299_999]]) {
+    const r = await listen(env, on, l.id, ask); assert.equal(r.status, 206, ask); assert.equal(r.h.get("content-range"), `bytes ${from}-${to}/2300000`); assert.ok(r.b.equals(b.subarray(from, to + 1)), ask);
+  }
+  const over = await listen(env, on, l.id, "bytes=2300000-"); assert.equal(over.status, 416); assert.equal(over.h.get("content-range"), "bytes */2300000");
+  assert.equal((await listen(env, on, l.id, "bytes=0-1", { "if-range": '"다른 것"'.replace(/[^"]+/, "x") })).status, 200);
+  // 글을 고쳐도 녹음은 그대로, 녹음을 바꾸면 다 모인 뒤에 새것으로
+  await share(env, on, phone, { ...l, doc: note({ title: "고침" }) }); assert.ok((await listen(env, on, l.id)).b.equals(b));
+  const c = tape(1_200_000, 5); await lay(env, on, phone, { ...l, mark: mark("c"), size: c.length, i: 0 }, c.subarray(0, PIECE)); assert.ok((await listen(env, on, l.id)).b.equals(b));
+  await record(env, on, phone, l, mark("c"), c); assert.ok((await listen(env, on, l.id)).b.equals(c));
+  const store = on.page(l.id).store; for (let i = 0; i < 3; i++) assert.equal(await store.get(`s:${mark("a")}:${i}`), undefined);      // 예전 녹음은 남지 않는다
+  assert.equal((await lay(env, on, phone, { ...l, off: true })).ok, true); assert.equal((await listen(env, on, l.id)).status, 404); assert.equal((await open_(env, on, l.id)).status, 200);
+  await record(env, on, phone, l, mark("c"), c); await share(env, on, phone, { ...l, off: true });
+  assert.equal((await listen(env, on, l.id, "bytes=0-1")).status, 404); assert.equal(await store.get(`s:${mark("c")}:0`), undefined);
+  assert.equal((await lay(env, on, phone, { ...l, mark: mark("c"), size: c.length, i: 0 }, c.subarray(0, PIECE))).status, 404);      // 끈 뒤에 늦게 온 조각은 버린다
+});
+test("남의 페이지, 가짜 앱, 이상한 녹음은 받지 않는다", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on), { phone: other } = await joined(env, on), l = link(), b = tape(PIECE + 50), ok = { mark: mark("a"), size: b.length };
+  await share(env, on, phone, { ...l, doc: note() });
+  assert.equal((await lay(env, on, other, { ...l, pass: link().pass, ...ok })).status, 404); assert.equal((await lay(env, on, other, { ...l, pass: link().pass, off: true })).status, 404);
+  assert.equal((await lay(env, on, new Phone(APP, apple), { ...l, ...ok })).status, 401);
+  assert.equal((await lay(env, on, phone, { ...l, ...ok, i: 0 }, b.subarray(0, PIECE), (x) => { const y = Buffer.from(x); y[y.length - 1] ^= 1; return y; })).status, 401);      // 가는 길에 바뀐 조각
+  for (const [d, x] of [[{ ...ok, mark: "짧음" }], [{ ...ok, size: 1.5 }], [{ ...ok, size: -1 }], [{ ...ok, i: 0 }, b.subarray(0, 100)], [{ ...ok, i: 1 }, b.subarray(0, PIECE)], [{ ...ok, i: 2 }, b.subarray(PIECE)], [{ ...ok, i: 0 }, Buffer.alloc(PIECE, 60)]]) assert.equal((await lay(env, on, phone, { ...l, ...d }, x)).status, 400);
+  assert.equal((await lay(env, on, phone, { ...l, ...ok, size: 150_000_001 })).status, 413);
+  assert.equal((await handle(post("/v1/sound", Buffer.from([0, 0, 255, 255, 1, 2, 3, 4]), {}), env, on)).status, 400);
+  for (const id of ["x/sound", l.id + "/other", l.id + "/sound/x"]) assert.equal((await open_(env, on, id)).status, 404);
+});
+test("한 기기가 올려 둘 수 있는 녹음의 크기", async () => {
+  const env = base(), on = office(), { phone } = await joined(env, on), size = 150_000_000, ls = Array.from({ length: 14 }, link); let last;
+  for (const l of ls) { await share(env, on, phone, { ...l, doc: note() }); last = await lay(env, on, phone, { ...l, mark: mark("a"), size }); }
+  assert.equal(last.status, 429); assert.equal(last.error, "many");
+  await share(env, on, phone, { ...ls[0], off: true }); assert.equal((await lay(env, on, phone, { ...ls[13], mark: mark("a"), size })).status, 200);      // 하나를 끄면 자리가 난다
+});

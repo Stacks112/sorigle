@@ -203,6 +203,8 @@ extension [String: Any] {
     var shared: Link?
     /// 공유 페이지에 마지막으로 올린 글의 지문
     @ObservationIgnored var sharedPrint = ""
+    /// 공유 페이지에 올린 녹음의 지문(Shares.face). 아직 다 올리지 않았으면 비어 있다
+    var sharedSound = ""
     /// 받아쓰는 중이면 얼마나 했는지(0~1). 파일에는 적지 않는다. failure 는 잘못된 까닭이고, 다시 켜도 보이게 적어 둔다.
     var progress: Double?
     var stage = ""
@@ -243,7 +245,7 @@ extension [String: Any] {
         slides = d.dict("slides").list("items").compactMap(Slide.init)
         trans = d.dict("trans"); from = d["made_from"] as? [String] ?? []
         failure = d["failure"] as? String
-        let l = d.dict("app_share"); if !l.str("id").isEmpty { shared = Link(id: l.str("id"), pass: l.str("pass")); sharedPrint = l.str("print") }
+        let l = d.dict("app_share"); if !l.str("id").isEmpty { shared = Link(id: l.str("id"), pass: l.str("pass")); sharedPrint = l.str("print"); sharedSound = l.str("sound") }
         raw = d
         segments = segs.compactMap(Segment.init)
         paragraphs = Paragraph.build(segments)
@@ -297,7 +299,7 @@ extension [String: Any] {
         func put(_ k: String, _ v: Any, _ empty: Bool) { if empty { d.removeValue(forKey: k) } else { d[k] = v } }
         put("spk_names", names, names.isEmpty); put("marks", marks, marks.isEmpty); put("asks", asks.map(\.json), asks.isEmpty)
         put("link", link, link.isEmpty); put("file", file, file.isEmpty); put("trans", trans, trans.isEmpty); put("made_from", from, from.isEmpty)
-        put("app_share", ["id": shared?.id ?? "", "pass": shared?.pass ?? "", "print": sharedPrint], shared == nil)
+        put("app_share", ["id": shared?.id ?? "", "pass": shared?.pass ?? "", "print": sharedPrint, "sound": sharedSound], shared == nil)
         put("failure", failure ?? "", failure == nil); put("trashed", trashed ?? 0, trashed == nil)
         let first = quizzes.first { !$0.items.isEmpty }     // 다른 소리글은 'quiz' 한 칸만 읽는다
         put("quiz", d.dict("quiz").merging(["items": first?.items.map(\.json) ?? [], "level": first?.level ?? "normal", "made": d.dict("quiz")["made"] ?? updated]) { $1 }, first == nil)

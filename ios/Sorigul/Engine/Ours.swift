@@ -4,7 +4,7 @@ import Foundation
 import StoreKit
 
 /// 소리글 서버(저장소의 server/). 구글 키가 없는 사람의 글을 받아 구글 AI 의 답을 돌려준다.
-/// 녹음은 보내지 않는다. 앱에 서버 주소(Info.plist 의 SorigulServer)가 없으면 이 기능은 아예 보이지 않는다.
+/// 요약할 때 녹음은 보내지 않는다. 녹음은 이용자가 ‘링크로 공유’를 켠 기록의 것만 올린다. 앱에 서버 주소(Info.plist 의 SorigulServer)가 없으면 이 기능은 아예 보이지 않는다.
 /// 서버는 사람을 묻지 않는다: 진짜 소리글 앱인지는 App Attest 로, 구독했는지는 App Store 가 서명한 거래로만 안다.
 actor Ours {
     static let shared = Ours()
@@ -78,17 +78,51 @@ actor Ours {
         }
     }
 
+    /// 녹음 한 조각의 크기. 서버의 SOUND.piece 와 같다
+    static let piece = 1_000_000
+    /// 공유 페이지에 들려줄 녹음(m4a)을 조각으로 올린다. 끊겼다가 다시 하면 받은 데서 이어 간다. 셀룰러로 보낼지는 ‘모바일 네트워크’ 설정을 따른다.
+    func sound(_ l: Record.Link, _ file: URL, step: @escaping @MainActor (Double) -> Void) async throws {
+        let h = try FileHandle(forReadingFrom: file); defer { try? h.close() }
+        var sha = SHA256(), size = 0
+        while let b = try h.read(upToCount: Ours.piece), !b.isEmpty { sha.update(data: b); size += b.count }
+        let mark = Data(Data(sha.finalize()).prefix(16)).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+        var d: [String: Any] = ["id": l.id, "pass": l.pass, "mark": mark, "size": size], tail = Data(), last = -1, same = 0
+        while true {
+            let r = try await tell("/v1/sound", d, tail)
+            if r["done"] != nil { await step(1); return }
+            guard let i = r["next"] as? Int, i >= 0, i * Ours.piece < size else { throw Trouble("녹음을 올리지 못했어요.") }
+            same = i == last ? same + 1 : 0; last = i; if same > 3 { throw Trouble("녹음을 올리지 못했어요.") }
+            await step(Double(i * Ours.piece) / Double(size))
+            try h.seek(toOffset: UInt64(i * Ours.piece)); tail = try h.read(upToCount: Ours.piece) ?? Data(); d["i"] = i
+        }
+    }
+    /// 공유 페이지에서 녹음만 지운다
+    func mute(_ l: Record.Link) async throws { _ = try await tell("/v1/sound", ["id": l.id, "pass": l.pass, "off": true], Data()) }
+    private func tell(_ path: String, _ d: [String: Any], _ tail: Data) async throws -> [String: Any] {
+        let (bytes, code) = try await send(path, d, tail: tail)
+        var all = Data(); for try await b in bytes { all.append(b); if all.count > 20_000 { break } }
+        let r = Ours.read(all); if code == 200 { return r }
+        switch r.str("error") {
+        case "none": throw Shares.Lost()
+        case "many", "long": throw Shares.Big()
+        default: throw Trouble("녹음을 올리지 못했어요.")
+        }
+    }
+
     // MARK: 보내기
-    private func send(_ path: String, _ d: [String: Any]) async throws -> (URLSession.AsyncBytes, Int) {
+    /// tail 이 있으면 글 뒤에 그대로 붙여 보낸다(앞 네 바이트는 글의 길이)
+    private func send(_ path: String, _ d: [String: Any], tail: Data? = nil) async throws -> (URLSession.AsyncBytes, Int) {
         var body = d
-        if let r = await Ours.receipt() { body["receipt"] = r }
+        if tail == nil, let r = await Ours.receipt() { body["receipt"] = r }
         for go in 0..<3 {
             try Task.checkCancellation()
             do {
                 body["challenge"] = try await challenge()
-                let key = try await device(), data = try JSONSerialization.data(withJSONObject: body)
+                let key = try await device(); var data = try JSONSerialization.data(withJSONObject: body)
+                if let tail { data = withUnsafeBytes(of: UInt32(data.count).bigEndian) { Data($0) } + data + tail }
                 let proof = try await DCAppAttestService.shared.generateAssertion(key, clientDataHash: Data(SHA256.hash(data: data)))
                 var r = try request("POST", path); r.httpBody = data
+                if tail != nil { r.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type"); r.allowsCellularAccess = UserDefaults.standard.bool(forKey: "cellular") }
                 r.setValue(key, forHTTPHeaderField: "x-key"); r.setValue(proof.base64EncodedString(), forHTTPHeaderField: "x-proof")
                 let (bytes, resp) = try await URLSession.shared.bytes(for: r), code = (resp as? HTTPURLResponse)?.statusCode ?? 0
                 guard code == 401, go < 2 else { return (bytes, code) }
@@ -96,7 +130,10 @@ actor Ours {
                 ticket = nil; if Ours.read(all).str("error") == "device" { forget(key) }
             } catch let e as DCError where e.code == .invalidKey && go < 2 { forget(UserDefaults.standard.string(forKey: "oursKey") ?? "") }
             catch let e as DCError { throw Trouble(e.code == .serverUnavailable ? "애플 서버에서 이 앱을 확인하지 못했어요. 잠시 뒤에 다시 해 주세요." : "이 기기에서 소리글 앱인지 확인하지 못했어요. 앱을 새 판으로 바꾸고 다시 해 주세요.") }
-            catch let e as URLError { throw e.code == .cancelled ? CancellationError() : text(e) }
+            catch let e as URLError {
+                if tail != nil, e.networkUnavailableReason == .cellular { throw Shares.Wait() }
+                throw e.code == .cancelled ? CancellationError() : text(e)
+            }
         }
         throw Ours.trouble([:], .sum)
     }

@@ -85,6 +85,7 @@ enum Prompts {
         for (x, y) in [("교실으로 옮깁니다.", "교실로 옮김"), ("책상을 창가으로 옮겼습니다", "책상을 창가로 옮겼음"), ("집으로 보냄", "집으로 보냄"), ("모양이 자연스럽습니다.", "모양이 자연스러움"), ("길이 좁습니다", "길이 좁음"), ("줄이 줄어듭니다.", "줄이 줄어듦"), ("시간이 없습니다", "시간이 없음")] { eq(Digest.short(x), y, "토씨와 말끝") }
         let moving = "[00:00] 참석자 1: 3월 2일 됐으니까 화분을 옮겨야 돼. 책장은 5일까지 옮겨야 돼.\n\n[00:09] 참석자 2: 물뿌리개는 내가 살게. 흙 버리는 것도 전화해야 하잖아."
         eq(Digest.sift(.init(topic: "", lines: [.init(text: "물뿌리개는 내가 사기로 했습니다.", kind: "결정", from: 0)], jobs: [.init(task: "화분 옮기기", due: "3월 2일"), .init(task: "책장 옮기기", due: "5일")]), moving, 0, little: true).jobs.map(\.due), ["", "5일"], "까닭으로 말한 날짜는 기한이 아니다")
+        for (x, y) in [("3월 2일에 화분 옮기기", "화분 옮기기"), ("3월 2일이 되어 화분을 옮겨야 함", "3월 2일이 되어 화분을 옮겨야 함"), ("5일까지 책장 옮김", "5일까지 책장 옮김")] { eq(Digest.undated(x, moving), y, "본문에서도 까닭으로 말한 날짜 빼기") }
         eq(Digest.sift(.init(topic: "", lines: [.init(text: "물뿌리개는 내가 사기로 했습니다.", kind: "결정", from: 0)], jobs: []), moving, 0, little: true).lines.map(\.text), ["물뿌리개는 참석자 2가 사기로 했음"], "요약의 ‘내가’를 말한 사람으로")
         eq(Digest.duties(moving, beside: [.init(task: "화분 옮기기", due: ""), .init(task: "책장 옮기기", due: ""), .init(task: "물뿌리개 구매", due: ""), .init(task: "흙 버리기는 전화로 문의하기", due: "")], 0).map(\.task), [], "‘것’으로 말한 일이 이미 있으면 다시 적지 않는다")
         eq(Digest.topics([], []).count, 0, "빈 묶음"); eq(Digest.tongue("[00:01] We agreed to ship the new version next week and test it."), "en", "영어"); eq(Digest.tongue("[00:01] 다음 주에 새 판을 냅니다"), "ko", "한국어")

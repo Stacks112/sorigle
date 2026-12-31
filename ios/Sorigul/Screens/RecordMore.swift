@@ -270,7 +270,7 @@ struct ShareSheet: View {
         if !Shares.ready { ShareText(record: record) } else {
             VStack(alignment: .leading, spacing: 0) {
                 Text("공유하기").face(17, .semibold).padding(.horizontal, 24).padding(.vertical, 12)
-                SwitchRow(title: "링크로 공유", detail: record.shared == nil ? "켜면 요약과 스크립트를 소리글 서버에 올려 링크로 볼 수 있게 해요. 녹음과 메모는 올리지 않아요." : "링크를 아는 사람은 누구나 볼 수 있어요. 고친 것도 페이지에 이어서 반영돼요.", height: 64, on: Binding { record.shared != nil } set: { $0 ? ask() : off() })
+                SwitchRow(title: "링크로 공유", detail: record.shared == nil ? "켜면 요약, 스크립트, 녹음을 소리글 서버에 올려 링크로 보고 들을 수 있게 해요. 메모는 올리지 않아요." : "링크를 아는 사람은 누구나 볼 수 있어요. 고친 것도 페이지에 이어서 반영돼요.", height: 64, on: Binding { record.shared != nil } set: { $0 ? ask() : off() })
                     .disabled(busy || !record.made).opacity(record.made ? 1 : 0.4)
                 if let l = record.shared {
                     Text(Shares.url(l)).face(14, .regular, Look.sub).lineLimit(1).truncationMode(.middle).padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).background(Look.well, in: .rect(cornerRadius: 12)).padding(.horizontal, 24).padding(.top, 12)
@@ -279,16 +279,27 @@ struct ShareSheet: View {
                         PillButton(title: "링크 복사") { UIPasteboard.general.string = Shares.url(l); stage.close { stage.say("링크를 복사했어요") } }
                     }
                     .padding(.horizontal, 24).padding(.top, 12)
+                    if let t = Shares.shared.tunes[record.id] {
+                        HStack(spacing: 8) { if case .going = t { ProgressView() }; Text(ShareSheet.line(t)).face(14, .regular, Look.sub).monospacedDigit() }.frame(maxWidth: .infinity, minHeight: 44).padding(.horizontal, 24).padding(.top, 4)
+                    }
                 } else if busy { HStack(spacing: 8) { ProgressView(); Text("링크를 만들고 있어요").face(14, .regular, Look.sub) }.frame(maxWidth: .infinity, minHeight: 48) }
                 LinkRow(title: "글로 보내기", last: true) { stage.close { stage.sheet { ShareText(record: record) } } }.padding(.horizontal, 8).padding(.top, 12)
             }
             .padding(.bottom, 24)
         }
     }
+    private static func line(_ t: Shares.Tune) -> String {
+        switch t {
+        case .going(let p): "녹음을 올리고 있어요" + (p > 0 ? " \(Int(p * 100))%" : "")
+        case .wifi: "녹음은 와이파이에 연결한 뒤 앱을 열면 올려요"
+        case .later: "녹음은 인터넷에 연결된 뒤 앱을 열면 마저 올려요"
+        case .big: "녹음이 커서 글만 공유했어요"
+        }
+    }
     /// 처음 한 번은 무엇이 나가는지 묻는다
     private func ask() {
-        guard prefs.first("share") else { on(); return }
-        stage.dialog { AskBox(title: "링크로 공유할까요?", message: "이 기록의 요약, 스크립트, 참석자 이름이\n소리글 서버에 올라가요.\n링크를 아는 사람은 누구나 볼 수 있어요.\n공유를 끄면 서버에서 바로 지워요.", yes: "공유하기") { prefs.done("share"); on() } }
+        guard prefs.first("shareSound") else { on(); return }
+        stage.dialog { AskBox(title: "링크로 공유할까요?", message: "이 기록의 요약, 스크립트, 참석자 이름과\n녹음이 소리글 서버에 올라가요.\n링크를 아는 사람은 누구나 보고 들을 수 있어요.\n공유를 끄면 서버에서 바로 지워요.", yes: "공유하기") { prefs.done("shareSound"); on() } }
     }
     private func on() {
         busy = true

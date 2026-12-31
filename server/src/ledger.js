@@ -1,10 +1,12 @@
 // 한 사람이 이번 달에 얼마나 썼는지 센다. 요약과 질문의 글은 남기지 않는다(같은 글인지 가릴 짧은 지문만 하루 둔다).
-// 글을 두는 곳은 맨 아래의 공유 페이지(Sheet)뿐이고, 이용자가 ‘링크로 공유’를 켠 기록만이다.
+// 글과 녹음을 두는 곳은 맨 아래의 공유 페이지(Sheet)뿐이고, 이용자가 ‘링크로 공유’를 켠 기록만이다.
 export const LIMITS = {
   free: { sum: 3600, ask: 0, name: 60 },          // 요약 한 달 1시간
   plus: { sum: 108_000, ask: 60, name: 1000 },    // 요약 한 달 30시간, 질문 60번
 };
 export const PAGES = { live: 500, day: 60 };
+/** 공유한 녹음: 한 조각의 크기, 녹음 하나의 크기, 한 기기가 올려 둘 수 있는 크기(바이트) */
+export const SOUND = { piece: 1_000_000, one: 150_000_000, all: 2_000_000_000 };
 const DAY = 86_400_000, HOLD = 600_000, AGAIN = 3;
 
 /** 한국 시각의 달. 무료 한도는 매달 1일에 새로 찬다. */
@@ -67,7 +69,14 @@ export class Ledger extends Line {
     if (p.ids.length >= PAGES.live || p.n >= PAGES.day) return false;
     p.ids.push(id); p.n++; await this.store.put("pages", p); return true;
   }); }
-  unshare(id) { return this.turn(async () => { const p = await this.store.get("pages"); if (p?.ids.includes(id)) { p.ids = p.ids.filter((x) => x !== id); await this.store.put("pages", p); } }); }
+  unshare(id) { return this.turn(async () => { const p = await this.store.get("pages"); if (p?.ids.includes(id) || p?.sizes?.[id]) { p.ids = p.ids.filter((x) => x !== id); delete p.sizes?.[id]; await this.store.put("pages", p); } }); }
+  /** 그 페이지에 올리는 녹음의 크기를 적어 둔다(0이면 뺀다). 한 기기의 몫을 넘으면 false */
+  sound(id, size) { return this.turn(async () => {
+    const p = (await this.store.get("pages")) ?? { ids: [], day: "", n: 0 }, all = (p.sizes ??= {});
+    if ((all[id] ?? 0) === size) return true;
+    if (size) { if (Object.entries(all).reduce((n, [k, v]) => n + (k === id ? 0 : v), size) > SOUND.all) return false; all[id] = size; } else delete all[id];
+    await this.store.put("pages", p); return true;
+  }); }
 
   /** 끝났다. 답을 한 글자라도 보냈으면 센다. */
   settle(plan, period, id, sent, now = Date.now()) { return this.turn(() => this.#settle(plan, period, id, sent, now)); }
@@ -89,11 +98,30 @@ export class Till extends Line {
   async room(plan, limit, now = Date.now()) { return (await this.spent(now)) < limit * (plan === "free" ? 0.6 : 1); }
 }
 
-/** 공유 페이지 하나. 끄면 글까지 통째로 지운다. */
+/** 공유 페이지 하나. 글과 녹음(조각으로)을 둔다. 끄면 통째로 지운다. */
 export class Sheet extends Line {
-  async read() { return (await this.store.get("page"))?.doc ?? null; }
+  async read() { const p = await this.store.get("page"); return p ? { ...p.doc, ...(p.sound ? { sound: true } : {}) } : null; }
+  /** 들려줄 녹음의 이름과 크기. 아직 다 받지 못했으면 null */
+  async tune() { return (await this.store.get("page"))?.sound ?? null; }
+  async pieces(mark, from, n) { const out = []; for (let i = from; i < from + n; i++) { const b = await this.store.get(`s:${mark}:${i}`); if (!b) return null; out.push(b); } return out; }
   /** 없으면 만들고, 있으면 암호가 맞을 때만 고친다 */
-  keep(doc, pass, by) { return this.turn(async () => { const p = await this.store.get("page"); if (p && p.pass !== pass) return false; await this.store.put("page", { doc, pass, by: p?.by ?? by }); return true; }); }
+  keep(doc, pass, by) { return this.turn(async () => { const p = await this.store.get("page"); if (p && p.pass !== pass) return false; await this.store.put("page", { ...p, doc, pass, by: p?.by ?? by }); return true; }); }
+  /** 녹음 조각을 차례대로 받는다(bytes 가 없으면 어디까지 받았는지만). 다음에 받을 조각의 번호를 돌려주고, 다 모이면 그때부터 새 녹음을 들려준다. */
+  lay(pass, s, i, bytes) { return this.turn(async () => {
+    const p = await this.store.get("page"); if (!p || p.pass !== pass) return false;
+    if (p.sound?.mark === s.mark && p.sound.size === s.size) return { done: true };
+    let c = await this.store.get("coming");
+    if (c?.mark !== s.mark || c.size !== s.size) { await this.#wipe(c); c = { ...s, got: 0 }; await this.store.put("coming", c); }
+    if (bytes && i === c.got) { await this.store.put(`s:${s.mark}:${i}`, bytes); c.got++; await this.store.put("coming", c); }
+    if (c.got < c.n) return { next: c.got };
+    await this.store.put("page", { ...p, sound: s }); await this.store.delete("coming"); await this.#wipe(p.sound); return { done: true };
+  }); }
+  /** 녹음만 지운다 */
+  hush(pass) { return this.turn(async () => {
+    const p = await this.store.get("page"); if (!p || p.pass !== pass) return false;
+    const { sound, ...rest } = p; await this.store.put("page", rest); await this.#wipe(await this.store.get("coming")); await this.store.delete("coming"); await this.#wipe(sound); return true;
+  }); }
+  async #wipe(s) { for (let i = 0; i < (s?.n ?? 0); i++) await this.store.delete(`s:${s.mark}:${i}`); }
   /** 지운 페이지를 만든 기기를 돌려준다. 이미 없으면 null, 암호가 틀리면 false */
   drop(pass) { return this.turn(async () => { const p = await this.store.get("page"); if (!p) return null; if (p.pass !== pass) return false; await this.store.deleteAll(); return p.by; }); }
 }

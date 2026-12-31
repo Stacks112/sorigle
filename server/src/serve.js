@@ -1,7 +1,7 @@
 // 요청 하나를 다룬다. 클라우드플레어에 매이지 않게 따로 두어 시험에서 그대로 부른다.
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { Bad, assertion, attestation, receipt, sha } from "./proof.js";
-import { month, day } from "./ledger.js";
+import { SOUND, month, day } from "./ledger.js";
 import { gone, sheet, show } from "./page.js";
 
 const GOOGLE = "https://generativelanguage.googleapis.com";
@@ -141,11 +141,52 @@ async function share(request, env, on) {
   return json({ ok: true });
 }
 
+/** 공유 페이지에 녹음을 올린다(off 면 녹음만 지운다). 한 번에 한 조각: 앞 네 바이트는 글의 길이, 그다음 글(JSON), 나머지가 조각. 답의 next 부터 이어 보내면 된다. */
+async function sound(request, env, on) {
+  const raw = await read(request, SOUND.piece + 20_000), n = raw.length > 6 ? raw.readUInt32BE(0) : 0; if (n < 2 || n > Math.min(16_000, raw.length - 4)) throw new Stop("bad", 400);
+  const d = parse(raw.subarray(4, 4 + n)), bytes = raw.subarray(4 + n), me = await who(request, env, on, raw, d);
+  if (!/^[\w-]{22}$/.test(d.id ?? "") || !/^[\w-]{43}$/.test(d.pass ?? "")) throw new Stop("bad", 400);
+  const page = on.page(d.id), pass = sha(d.pass).toString("base64url"), mine = on.person(me.own);
+  if (d.off === true) { if (!(await page.hush(pass))) throw new Stop("none", 404); await mine.sound(d.id, 0); return json({ ok: true }); }
+  if (!/^[\w-]{22}$/.test(d.mark ?? "") || !Number.isSafeInteger(d.size) || d.size < 12) throw new Stop("bad", 400);
+  if (d.size > SOUND.one) throw new Stop("long", 413);
+  const all = Math.ceil(d.size / SOUND.piece);
+  // 크기가 맞는 조각만, 첫 조각은 m4a 인 것만 받는다
+  if (bytes.length && (!Number.isInteger(d.i) || d.i < 0 || d.i >= all || bytes.length !== Math.min(SOUND.piece, d.size - d.i * SOUND.piece) || d.i === 0 && bytes.toString("latin1", 4, 8) !== "ftyp")) throw new Stop("bad", 400);
+  if (!(await mine.sound(d.id, d.size))) throw new Stop("many", 429);
+  const got = await page.lay(pass, { mark: d.mark, size: d.size, n: all }, d.i, bytes.length ? new Uint8Array(bytes) : null);
+  if (!got) { await mine.sound(d.id, 0); throw new Stop("none", 404); }
+  return json(got);
+}
+
+/** 공유 페이지의 녹음을 들려준다. 브라우저는 필요한 데만 달라고 하고(Range), 많이 달라고 하면 앞부분만 준다: 이어서 다시 달라고 한다. */
+async function play(request, page) {
+  const s = await page.tune(); if (!s) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+  const tag = `"${s.mark}"`, m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? ""), same = request.headers.get("if-range") ?? tag, P = SOUND.piece;
+  const headers = { "content-type": "audio/mp4", "accept-ranges": "bytes", etag: tag, "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow", "x-content-type-options": "nosniff", "cross-origin-resource-policy": "same-origin", "content-security-policy": "default-src 'none'; sandbox" };
+  if (m && (m[1] || m[2]) && same === tag) {
+    const a = m[1] ? Number(m[1]) : Math.max(0, s.size - Number(m[2])), end = m[1] && m[2] ? Math.min(s.size - 1, Number(m[2])) : s.size - 1;
+    if (a > end) return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${s.size}` } });
+    const from = Math.floor(a / P), b = Math.min(end, (from + 2) * P - 1), got = await page.pieces(s.mark, from, Math.floor(b / P) - from + 1);
+    if (!got) return new Response(null, { status: 404, headers: { "cache-control": "no-store" } });
+    return new Response(Buffer.concat(got).subarray(a - from * P, b - from * P + 1), { status: 206, headers: { ...headers, "content-range": `bytes ${a}-${b}/${s.size}` } });
+  }
+  // 통째로 달라고 하면 이어서 흘려보낸다. 한 요청에서 부를 수 있는 횟수(무료 50번)를 넘지 않게 묶어 읽는다
+  let i = 0; const step = Math.max(1, Math.ceil(s.n / 40));
+  return new Response(new ReadableStream({ async pull(c) {
+    if (i >= s.n) return c.close();
+    const got = await page.pieces(s.mark, i, Math.min(step, s.n - i)); if (!got) return c.error(new Error("꺼짐"));
+    i += got.length; for (const g of got) c.enqueue(new Uint8Array(g));
+  } }), { headers });
+}
+
 export async function handle(request, env, on) {
   const path = request.method + " " + new URL(request.url).pathname;
   try {
     if (path.startsWith("GET /s/")) {
-      const id = path.slice(7), doc = /^[\w-]{22}$/.test(id) ? await on.page(id).read() : null;
+      const [id, more] = path.slice(7).split("/"), page = /^[\w-]{22}$/.test(id) ? on.page(id) : null;
+      if (page && more === "sound") return await play(request, page);
+      const doc = page && more === undefined ? await page.read() : null;
       return doc ? show(doc) : gone();
     }
     switch (path) {
@@ -158,6 +199,7 @@ export async function handle(request, env, on) {
       }
       case "POST /v1/left": { const raw = await read(request, 60_000), me = await who(request, env, on, raw, parse(raw)); return json({ plan: me.plan, left: await me.book.look(me.plan, me.period) }); }
       case "POST /v1/share": return await share(request, env, on);
+      case "POST /v1/sound": return await sound(request, env, on);
       case "POST /v1/write": return await write(request, env, on);
       default: return json({ error: "none" }, 404);
     }

@@ -43,7 +43,7 @@ export function sale(by, d, { extra = [["1.2.840.113635.100.6.11.1", Buffer.from
   const head = b(JSON.stringify({ alg: "ES256", x5c: [leaf, by.midCert].map((c) => c.toString("base64")) })), body = b(JSON.stringify(d));
   return `${head}.${body}.${sign("sha256", Buffer.from(head + "." + body), { key: key.privateKey, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
 }
-export function shelf() { const m = new Map(); return { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)), deleteAll: async () => m.clear() }; }
+export function shelf() { const m = new Map(); return { get: async (k) => structuredClone(m.get(k)), put: async (k, v) => void m.set(k, structuredClone(v)), delete: async (k) => m.delete(k), deleteAll: async () => m.clear() }; }
 export function office() {
   const people = new Map(), pages = new Map(), till = new Till(shelf()), wait = [];
   return { wait, till, people, pages, page: (id) => pages.get(id) ?? pages.set(id, new Sheet(shelf())).get(id), person: (n) => people.get(n) ?? people.set(n, new Ledger(shelf())).get(n), total: () => till, later: (p) => wait.push(p) };
