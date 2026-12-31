@@ -163,7 +163,10 @@ import UserNotifications
 
     private func name(_ r: Record) async {
         let t = RecordText(r)
-        guard let s = try? await AI.shared.ask(Prompts.title(t, t.text), job: .name) else { return }
+        // 이 기기의 AI는 글의 앞부분만 보고 이름을 지으므로, 요약이 있으면 거기서 지은 제목을 쓴다
+        var got = AI.spot(nil, .name) == .device && t.summary.hasPrefix("# ") ? String(t.summary.prefix { $0 != "\n" }) : nil
+        if got == nil { got = try? await AI.shared.ask(Prompts.title(t, t.text), job: .name) }
+        guard let s = got else { return }
         let clean = s.split(separator: "\n").first.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”#*.")) } ?? ""
         if !clean.isEmpty, clean.count <= 60 { let head = r.raw.str("title_head"); r.title = head.isEmpty ? clean : "[\(head)] \(clean)"; r.raw["title_by"] = "ai"; library.save(r) }
     }
@@ -220,9 +223,16 @@ import UserNotifications
         tasks["sum" + r.id] = Task {
             defer { Shift.shared.end("sum" + r.id); busy.remove(r.id); writing[r.id] = nil; tasks["sum" + r.id] = nil }
             do {
-                let source = try await Work.fit(t.text, .sum), by = AI.name(.sum)
-                let id = r.id
-                let text = try await AI.shared.ask(Prompts.summary(t, source: source, form: form, refs: refs, out: lang), job: .sum, seconds: r.duration) { @MainActor [weak self] in self?.writing[id] = $0 }
+                let by = AI.name(.sum), id = r.id
+                let live: @Sendable (String) async -> Void = { @MainActor [weak self] in self?.writing[id] = $0 }
+                let text: String
+                if AI.spot(nil, .sum) == .device {      // 작은 AI에는 나눠서 시킨다
+                    let got = try await Digest.make(t.text, doc: t.doc, memo: t.memo, refs: refs, form: form, out: lang, live: live)
+                    text = got.text
+                    if got.missed > 0 { trouble = "이 기기의 AI가 읽지 못한 부분이 있어, 그 부분은 요약에서 빠졌어요." }
+                } else {
+                    text = try await AI.shared.ask(Prompts.summary(t, source: try await Work.fit(t.text, .sum), form: form, refs: refs, out: lang), job: .sum, seconds: r.duration, live: live)
+                }
                 r.docs["summary"] = Doc(text: Work.tidy(text), model: by, form: form?.id ?? "meeting", formName: form?.name ?? "")
                 library.save(r)
                 tell(r.title, "요약이 끝났어요", r.id)
