@@ -130,9 +130,9 @@ enum Digest {
                      jobs: try c.value([GeneratedContent].self, forProperty: "tasks").map { Job(task: try $0.value(String.self, forProperty: "task"), due: try $0.value(String.self, forProperty: "due"), who: try $0.value(String.self, forProperty: "who")) })
     }
 
-    static func fields(_ p: String, _ list: [(String, String)], _ cap: Int) async throws -> [String] {
+    static func fields(_ p: String, _ list: [(String, String)], _ cap: Int, as role: String = AI.system) async throws -> [String] {
         let root = DynamicGenerationSchema(name: "Answer", properties: list.map { .init(name: $0.0, description: $0.1, schema: DynamicGenerationSchema(type: String.self)) })
-        let c = try await ask(p, GenerationSchema(root: root, dependencies: []), cap)
+        let c = try await ask(p, GenerationSchema(root: root, dependencies: []), cap, as: role)
         return try list.map { try c.value(String.self, forProperty: $0.0) }
     }
     /// 어느 이야기에나 붙는 말. 이것만으로 된 이름은 무엇에 대한 것인지 알려 주지 못한다
@@ -174,7 +174,14 @@ enum Digest {
         if let wide { core.insert(wide, at: 0) }
         if open.count == 1 { core.insert(open[0].text, at: 1) }
         if when.count == 1, when[0].text != open.first?.text { core.append(when[0].text) }
-        let title = try await fields("아래 내용에 어울리는 제목을 지으세요.\n\n" + (heads.count > 1 ? "" : core[0] + "\n") + heads.map { "- " + $0.0 }.joined(separator: "\n"), [("title", "무엇에 대한 이야기인지 알 수 있는 제목, 25자 안쪽")], 60)[0]
+        let often = often(all), names = heads.map(\.0)
+        var title = ""
+        for _ in 0..<2 where title.isEmpty {
+            let t = try await fields("아래 내용에 어울리는 제목을 지으세요.\n\n" + (heads.count > 1 ? "" : core[0] + "\n") + names.map { "- " + $0 }.joined(separator: "\n") + (often.count > 1 ? "\n\n[자주 나온 말]\n" + often.joined(separator: ", ") : ""), [("title", "무엇에 대한 이야기인지 알 수 있는 제목, 25자 안쪽")], 60, as: namer)[0]
+                .replacingOccurrences(of: "^(회의록|회의|제목|요약) ?[:：] ?", with: "", options: .regularExpression)
+            if about(t, names, all) { title = t }
+        }
+        if title.isEmpty { title = heads.sorted { $0.1.count > $1.1.count }.prefix(2).map(\.0).joined(separator: ", ") }
         return (clip(title, 40), once(core.filter { !$0.isEmpty }))
     }
     /// 핵심 요약에서 거의 같은 말을 되풀이한 문장은 자세한 쪽 하나만 남긴다
@@ -189,15 +196,32 @@ enum Digest {
     private static func scope(_ p: String) async throws -> String? {
         typealias S = DynamicGenerationSchema
         let root = S(name: "Scope", properties: [.init(name: "whole", description: "이 자리에서 다룬 일 전체를 부르는 이름, 15자 안쪽의 명사", schema: S(type: String.self)), .init(name: "items", description: "그 안에서 살핀 서로 다른 것, 10자 안쪽의 명사", schema: S(arrayOf: S(type: String.self), minimumElements: 4, maximumElements: 5))])
-        let c = try await ask("아래는 한 자리에서 이야기한 내용입니다.\n\n" + p, GenerationSchema(root: root, dependencies: []), 200)
-        return covered(try c.value(String.self, forProperty: "whole"), try c.value([String].self, forProperty: "items"))
+        let c = try await ask("아래는 한 자리에서 이야기한 내용입니다.\n\n" + p, GenerationSchema(root: root, dependencies: []), 200, as: namer), whole = try c.value(String.self, forProperty: "whole")
+        return covered(like(apart(whole), pairs(p)) > 0.6 ? whole : "", try c.value([String].self, forProperty: "items"))
     }
+    /// 요점 여럿에 나온 낱말. 이야기의 중심을 놓치지 않게 제목을 지을 때 함께 준다
+    static func often(_ l: [Line]) -> [String] {
+        var n: [String: Int] = [:]
+        for x in l {
+            n.merge(Set(x.text.components(separatedBy: CharacterSet.letters.inverted).map { $0.count > 2 ? $0.replacingOccurrences(of: "(에서|에게|으로|은|는|이|가|을|를|의|에|로|과|와|도|만)$", with: "", options: .regularExpression) : $0 }
+                .filter { $0.count > 1 && $0.range(of: "^(\(vague)|기존|현재|새로|이번|다음|경우|추가|표시|확인|필요|예정|통해|위해|대한|관한|있음|없음)$|(함|됨|임|음|할|한|된|될|하는|되는|있는|하고|되고|하여|되어|하며|되며|해야|하기)$", options: .regularExpression) == nil }).map { ($0, 1) }, uniquingKeysWith: +)
+        }
+        return n.filter { $0.value > max(2, l.count / 12) }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.prefix(5).map(\.key)
+    }
+    /// 제목이 이야기한 내용에 나온 말로 되어 있는가. 낱말만 늘어놓은 것도 제목이 아니다
+    static func about(_ s: String, _ heads: [String], _ l: [Line]) -> Bool {
+        let own = apart(s.replacingOccurrences(of: vague, with: " ", options: .regularExpression))
+        return !own.isEmpty && s.filter({ $0 == "," }).count < 2 && like(own, (heads + l.map(\.text)).reduce(into: []) { $0.formUnion(pairs($1)) }) > 0.6
+    }
+    /// 낱말마다 따로 본 글자 짝. 낱말 사이를 붙이면 새로 지은 이름이 내용에 없는 것처럼 보인다
+    private static func apart(_ s: String) -> Set<String> { s.split(separator: " ").reduce(into: []) { $0.formUnion(pairs(String($1))) } }
     /// 겹치거나 전체 이름과 같은 것은 빼고 문장으로 잇는다. 셋이 안 되면 짜지 않는다
     static func covered(_ whole: String, _ items: [String]) -> String? {
         let w = clip(whole, 24)
         var out: [String] = []
         for x in items.map({ clip($0, 20) }) where x.count > 1 && !(out + [w]).contains(where: { like(pairs($0), pairs(x)) > 0.8 }) { out.append(x) }
-        guard out.count > 2, w.count > 1, let u = w.unicodeScalars.last?.value else { return nil }
+        guard out.count > 2 else { return nil }
+        guard w.count > 1, let u = w.unicodeScalars.last?.value else { return out.joined(separator: ", ") + " 등을 다룸" }
         return out.joined(separator: ", ") + " 등 " + w + ((0xAC00...0xD7A3).contains(u) && (u - 0xAC00) % 28 == 0 ? "를" : "을") + " 다룸"
     }
     /// 다 쓴 줄을 다른 말로 옮긴다. 시각 표시는 떼었다가 다시 붙인다.
@@ -212,8 +236,10 @@ enum Digest {
         return done
     }
 
-    static func ask(_ p: String, _ schema: GenerationSchema, _ cap: Int) async throws -> GeneratedContent {
-        try await patient { try await LanguageModelSession(instructions: AI.system).respond(to: p, schema: schema, options: GenerationOptions(maximumResponseTokens: cap)).content }
+    /// 이름을 지을 때의 지시문. 여느 지시문의 "회의나 통화 녹음"은 이야기한 내용이 아닌데도 제목으로 새어 나온다
+    static let namer = "당신은 글의 이름을 짓는 한국어 편집자입니다. 글에 나온 말로 짓고, 글에 없는 말은 쓰지 않습니다."
+    static func ask(_ p: String, _ schema: GenerationSchema, _ cap: Int, as role: String = AI.system) async throws -> GeneratedContent {
+        try await patient { try await LanguageModelSession(instructions: role).respond(to: p, schema: schema, options: GenerationOptions(maximumResponseTokens: cap)).content }
     }
     private static func say(_ p: String, _ cap: Int) async throws -> String {
         try await patient { try await LanguageModelSession(instructions: AI.system).respond(to: p, options: GenerationOptions(maximumResponseTokens: cap)).content }

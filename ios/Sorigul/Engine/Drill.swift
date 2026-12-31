@@ -115,11 +115,11 @@ extension Digest {
             heads = spread(heads, 7)
         }
         let wish = topic.isEmpty ? "" : "[발표 주제와 요구 사항]\n\(topic.prefix(600))\n\n", stuff = heads.isEmpty ? "" : "[다룰 내용]\n" + heads.map { "- \($0.0)" }.joined(separator: "\n") + "\n\n"
-        let top = try await fields("\(wish)\(stuff)발표 자료의 표지를 지으세요.", [("title", "발표 제목, 20자 안쪽"), ("subtitle", "무엇을 이야기하는지 알려 주는 부제목, 30자 안쪽"), ("audience", "이 발표를 들을 사람, 10자 안쪽의 명사")], 120).map { clip($0, 40) }
+        let top = try await fields("\(wish)\(stuff)발표 자료의 표지를 지으세요.", [("title", "발표 제목, 20자 안쪽"), ("subtitle", "무엇을 이야기하는지 알려 주는 부제목, 30자 안쪽"), ("audience", "이 발표를 들을 사람, 10자 안쪽의 명사")], 120, as: namer).map { clip($0, 40) }
         if heads.isEmpty {
             typealias S = DynamicGenerationSchema
             let root = S(name: "Plan", properties: [.init(name: "sections", description: "발표에서 차례로 다룰 서로 다른 내용, 15자 안쪽의 명사", schema: S(arrayOf: S(type: String.self), minimumElements: 4, maximumElements: 6))])
-            heads = try await ask("\(wish)발표의 차례를 짜세요. 인사와 목차, 정리는 넣지 마세요.", GenerationSchema(root: root, dependencies: []), 160).value([String].self, forProperty: "sections").map { (clip($0, 24), []) }
+            heads = try await ask("\(wish)발표의 차례를 짜세요. 인사와 목차, 정리는 넣지 마세요.", GenerationSchema(root: root, dependencies: []), 160, as: namer).value([String].self, forProperty: "sections").map { (clip($0, 24), []) }
         }
         var out = [Slide(title: top[0], bullets: [top[1], top[2]], look: "표지"), Slide(title: "목차", bullets: heads.map(\.0), look: "목차")], told: [String] = []
         for (h, l) in heads {
