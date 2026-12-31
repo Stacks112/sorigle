@@ -11,7 +11,7 @@ import { Phone, authority, sale } from "./fake.mjs";
 const APP = "TEAM123456.io.github.stacks112.sorigul", apple = authority(), store = authority([["1.2.840.113635.100.6.2.1", Buffer.from([5, 0])]]), port = 8799;
 let asked = 0;
 const fake = createServer((q, s) => { let b = ""; q.on("data", (c) => b += c).on("end", async () => { asked++; s.writeHead(200, { "content-type": "text/event-stream" });
-  for (let i = 0; i < 5; i++) { s.write("data: " + JSON.stringify({ candidates: [{ content: { parts: [{ text: "조각" + i + " " }] } }], ...(i === 4 ? { usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 } } : {}) }) + "\r\n\r\n"); await new Promise((r) => setTimeout(r, 200)); } s.end(); }); });
+  for (let i = 0; i < 5; i++) { s.write("data: " + JSON.stringify({ candidates: [{ content: { parts: [{ text: "조각" + i + " " }] }, ...(i === 4 ? { finishReason: "STOP" } : {}) }], ...(i === 4 ? { usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 10 } } : {}) }) + "\r\n\r\n"); await new Promise((r) => setTimeout(r, 200)); } s.end(); }); });
 await new Promise((r) => fake.listen(8798, "127.0.0.1", r));
 const dir = process.argv[2] ?? mkdtempSync(join(tmpdir(), "sorigul-")), vars = join(dir, "vars.env");
 writeFileSync(vars, Object.entries({ APP_ID: APP, SIGN_KEY: "local", GEMINI_KEY: "local", GOOGLE: "http://127.0.0.1:8798", ATTEST_ROOT: apple.root, STORE_ROOT: store.root }).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join("\n"));

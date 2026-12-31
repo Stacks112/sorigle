@@ -92,9 +92,9 @@ actor AI {
         return first + ids.filter { !first.contains($0) }
     }
 
-    /// spare: 구글이 앞의 모양을 받아 주지 않을 때 대신 보낼 말. 돌려주는 cut 은 글이 길어 도중에 끊겼는지
-    private func google(_ talk: [[String: Any]], spare: [[String: Any]]? = nil, system: String, web: Bool = false, pick: String? = nil, wait: Double = 300, live: (@Sendable (String) async -> Void)?) async throws -> (text: String, cut: Bool) {
-        var talk = talk, spare = spare
+    /// spare: 구글이 앞의 모양을 받아 주지 않을 때 대신 보낼 말. part: 끊긴 반쪽도 쓸 수 있는지(이어서 시킬 때). 돌려주는 cut 은 글이 도중에 끊겼는지
+    private func google(_ talk: [[String: Any]], spare: [[String: Any]]? = nil, system: String, web: Bool = false, pick: String? = nil, wait: Double = 300, part: Bool = false, live: (@Sendable (String) async -> Void)?) async throws -> (text: String, cut: Bool) {
+        var talk = talk, spare = spare, torn = 0
         if models == nil, let (code, d) = try? await call("GET", "/v1beta/models?pageSize=1000"), code == 200 { models = AI.rank(d.list("models")) }
         let fixed = pick ?? UserDefaults.standard.string(forKey: "model") ?? "auto"
         var list = (["auto", "fast", "device"].contains(fixed) ? [] : [fixed]) + (models ?? [AI.fallback])
@@ -114,8 +114,13 @@ actor AI {
                 if web { body["tools"] = [["google_search": [String: Any]()]] }
                 let (code, text, error, end) = try await stream(model, body, wait, live)
                 if code == 200 {
-                    // 끝났다는 표시 없이 그치면 도중에 끊긴 것이라 한 번 더 시킨다
-                    if end.isEmpty, go == 0 { why = "구글에서 답을 받다가 끊겼어요. 다시 해 주세요."; continue }
+                    // 끝났다는 표시 없이 그치면 도중에 끊긴 것이다. 다시 시키고, 세 번째도 끊기면 반쪽을 다 된 것처럼 내놓지 않고 알린다
+                    if end.isEmpty {
+                        torn += 1; why = "구글에서 답을 받다가 끊겼어요. 다시 해 주세요."
+                        if part, torn > 1, !text.isEmpty { return (text, true) }
+                        if torn > 2 { throw Trouble(why) }
+                        continue
+                    }
                     if !text.isEmpty { return (text, end == "MAX_TOKENS") }
                     if ["SAFETY", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "RECITATION"].contains(end) { throw Trouble("구글의 안전 기준에 걸려 답을 받지 못했어요.") }
                     why = "구글의 AI가 빈 답을 돌려줬어요. 다시 해 주세요."; break
@@ -187,7 +192,7 @@ actor AI {
             let start: [String: Any] = from > 0 ? ["start_offset": "\(Int(from))s"] : [:]
             let more: [Segment], cut: Bool
             do {
-                let got = try await google(talk(start.merging(["content_layers": ["AUDIO"]]) { a, _ in a }), spare: talk(from > 0 ? start : nil), system: "당신은 영상의 말을 그대로 받아쓰는 사람입니다.", wait: 900) { text in
+                let got = try await google(talk(start.merging(["content_layers": ["AUDIO"]]) { a, _ in a }), spare: talk(from > 0 ? start : nil), system: "당신은 영상의 말을 그대로 받아쓰는 사람입니다.", wait: 900, part: true) { text in
                     if let last = AI.moved(Prompts.readVideo(text), from).last { await step(0, "영상을 받아쓰는 중 \(clock(last.start))") }
                 }
                 more = AI.moved(Prompts.readVideo(got.text), from); cut = got.cut

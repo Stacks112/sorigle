@@ -48,14 +48,14 @@ export function office() {
   const people = new Map(), pages = new Map(), till = new Till(shelf()), wait = [];
   return { wait, till, people, pages, page: (id) => pages.get(id) ?? pages.set(id, new Sheet(shelf())).get(id), person: (n) => people.get(n) ?? people.set(n, new Ledger(shelf())).get(n), total: () => till, later: (p) => wait.push(p) };
 }
-/** 구글처럼 조금씩 답한다 */
-export function gemini(parts, { status = 200, usage = { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 50 }, cut = false } = {}) {
+/** 구글처럼 조금씩 답한다. cut 은 도중에 오류로 끊기, end 를 비우면 끝 표시 없이 조용히 그치기 */
+export function gemini(parts, { status = 200, usage = { promptTokenCount: 1000, candidatesTokenCount: 200, thoughtsTokenCount: 50 }, cut = false, end = "STOP" } = {}) {
   const calls = [];
   const f = async (url, o) => {
     calls.push({ url, body: JSON.parse(o.body), key: o.headers["x-goog-api-key"] });
     const s = Array.isArray(status) ? status[Math.min(calls.length - 1, status.length - 1)] : status;
     if (s !== 200) return new Response("{}", { status: s });
-    const all = parts.map((p, i) => "data: " + JSON.stringify({ candidates: [{ content: { parts: typeof p === "string" ? [{ text: p }] : p } }], ...(i === parts.length - 1 ? { usageMetadata: usage } : {}) }) + "\r\n\r\n").join("");
+    const all = parts.map((p, i) => "data: " + JSON.stringify({ candidates: [{ content: { parts: typeof p === "string" ? [{ text: p }] : p }, ...(end && i === parts.length - 1 ? { finishReason: end } : {}) }], ...(i === parts.length - 1 ? { usageMetadata: usage } : {}) }) + "\r\n\r\n").join("");
     const bytes = new TextEncoder().encode(all); let i = 0;
     return new Response(new ReadableStream({ pull(c) { if (cut && i > bytes.length / 2) return c.error(new Error("끊김")); if (i >= bytes.length) return c.close(); c.enqueue(bytes.slice(i, i += 37)); } }));
   };

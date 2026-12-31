@@ -91,7 +91,7 @@ async function write(request, env, on) {
   let from;
   try { from = await google(env, w.body, stop.signal); } catch (e) { await me.book.settle(me.plan, me.period, got.id, false); throw e instanceof Stop ? e : new Stop("busy", 503); }
 
-  let sent = false, used = null, over = null, rest = "", why = "";
+  let sent = false, used = null, over = null, rest = "", why = "", ended = false;
   const enc = new TextEncoder(), dec = new TextDecoder(), reader = from.body.getReader();
   const line = (d) => enc.encode("data: " + JSON.stringify(d) + "\n\n");
   const close = () => over ??= (async () => {
@@ -106,6 +106,7 @@ async function write(request, env, on) {
       let e; try { e = JSON.parse(l.slice(5)); } catch { continue; }
       if (e.usageMetadata) used = e.usageMetadata;
       if (e.promptFeedback?.blockReason) why = "blocked"; else if (e.error) why = "busy";
+      if (e.candidates?.[0]?.finishReason) ended = true;
       for (const p of e.candidates?.[0]?.content?.parts ?? []) if (p.text && !p.thought) out += p.text;
     }
     return out;
@@ -116,7 +117,8 @@ async function write(request, env, on) {
         for (;;) {
           const { done, value } = await reader.read(), t = pick(done ? dec.decode() + "\n" : dec.decode(value, { stream: true }));
           if (t) { sent = true; c.enqueue(line({ t })); }
-          if (done) { if (!sent) why ||= "empty"; const left = await close(); c.enqueue(line(why ? { error: why, left } : { done: true, plan: me.plan, left })); c.close(); return; }
+          // 구글이 끝났다는 표시 없이 그치면 도중에 끊긴 것이다. 반쪽을 다 된 답이라고 하지 않는다
+          if (done) { why ||= !sent ? "empty" : ended ? "" : "cut"; const left = await close(); c.enqueue(line(why ? { error: why, left } : { done: true, plan: me.plan, left })); c.close(); return; }
           if (t) return;
         }
       } catch { c.enqueue(line({ error: "cut", left: await close() })); c.close(); }
