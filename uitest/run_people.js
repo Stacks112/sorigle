@@ -99,8 +99,8 @@ const KW_TALK = { script: KW_LINES.map((x, i) => "[00:" + String(i * 5).padStart
   check("person added", await until(() => $("people-rows").children.length === 1, 3000) && /이하늘\(초록상사\)sky@test\.invalid · 기록 0개/.test($("people-rows").textContent) && $("person-name").value === "", $("people-rows").textContent);
   type("person-name", "이하늘"); key($("person-name"), "Enter");
   check("same name refused", await until(() => /이미 목록에 있어요/.test($("people-error").textContent), 3000));
-  $("people-rows").querySelectorAll("button")[0].click();
-  check("edit fills the form", $("person-org").value === "초록상사" && $("person-save").textContent === "저장" && vis("person-cancel"));
+  $("people-rows").querySelectorAll("button")[0].click();      // 적던 이름이 남아 있어서 먼저 묻는다 (답은 answerSure)
+  check("edit fills the form", await until(() => $("person-org").value === "초록상사", 1000) && $("person-save").textContent === "저장" && vis("person-cancel"));
   type("person-note", "금요일에 바쁨"); $("person-save").click();
   check("edited", await until(() => /금요일에 바쁨/.test($("people-rows").textContent), 3000) && $("person-save").textContent === "추가");
   $("people-back").click(); check("the arrow leads back to the settings it was opened from", !vis("dlg-people") && vis("dlg-settings") && vis("nav-people"));

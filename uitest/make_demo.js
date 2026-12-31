@@ -209,13 +209,13 @@ const MOCK = `
     }
     if (p === "/api/records/zip") return json({ error: "데모 화면이라 파일을 만들지 않아요." }, 409);
     if (p === "/api/folders" && m === "GET") return json({ folders: folders });
-    if (p === "/api/folders") { folders = body.folders || folders; recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
+    if (p === "/api/folders") { folders = body.add ? folders.slice(0, "at" in body ? body.at : folders.length).concat([body.add], "at" in body ? folders.slice(body.at) : []) : folders.filter(function (f) { return f !== body.remove; }); recs.forEach(function (r) { if (folders.indexOf(r.folder) < 0) r.folder = ""; }); return json({ folders: folders }); }
     if (p === "/api/folders/rename") { folders = folders.map(function (f) { return f === body.from ? body.to : f; }); recs.forEach(function (r) { if (r.folder === body.from) r.folder = body.to; }); return json({ folders: folders }); }
     if (p === "/api/vocab" && m === "GET") return json({ words: vocab, max: 50 });
-    if (p === "/api/vocab") { var bad = (body.words || []).filter(function (w) { w = w.trim(); return w.length < 2 || w.length > 24; })[0];
-      if (bad !== undefined) return json({ error: "'" + bad + "' — 단어는 2자에서 24자 사이로 적어 주세요." }, 400);
-      vocab = body.words; return json({ words: vocab, max: 50 }); }
-    if (p === "/api/settings") { if (m === "POST") Object.keys(body).forEach(function (k) { settings[k] = body[k]; }); return json(settings); }
+    if (p === "/api/vocab") { var word = (body.add || "").trim();
+      if (body.add && (word.length < 2 || word.length > 24)) return json({ error: "'" + word + "' — 단어는 2자에서 24자 사이로 적어 주세요." }, 400);
+      vocab = body.add ? vocab.concat([word]) : vocab.filter(function (w) { return w !== body.remove; }); return json({ words: vocab, max: 50 }); }
+    if (p === "/api/settings") { if (m === "POST") Object.keys(body).forEach(function (k) { if (k !== "known") settings[k] = body[k]; }); return json(settings); }
     if (p === "/api/forms/save") {
       var fo = forms.filter(function (x) { return x.id === body.id; })[0], isNew = !fo;
       if (forms.concat(builtForms).some(function (x) { return x !== fo && x.name === body.name; })) return json({ error: "같은 이름의 틀이 이미 있어요." }, 400);
@@ -230,7 +230,7 @@ const MOCK = `
     var r = find(q.get("id") || (p.indexOf("/api/record/line-speaker") === 0 && body.id) || "");
     if (p === "/api/record") return r ? json(r) : json({ error: "기록을 찾지 못했어요." }, 404);
     if (p === "/api/record/save" && r) {
-      Object.keys(body).forEach(function (k) { if (k === "docs") Object.keys(body.docs).forEach(function (d) { r.docs[d] = { text: body.docs[d] }; }); else r[k] = body[k]; });
+      Object.keys(body).forEach(function (k) { if (k === "docs") Object.keys(body.docs).forEach(function (d) { r.docs[d] = { text: body.docs[d] }; }); else if (k !== "known") r[k] = body[k]; });
       return json({ ok: true, brief: brief(r) });
     }
     if (p === "/api/record/speaker-name" && r) {
@@ -276,7 +276,7 @@ const MOCK = `
       if (p === "/api/people/delete") { people = people.filter(function (x) { return x.id !== body.id; }); return json({ ok: true }); }
       var pp = people.filter(function (x) { return x.id === body.id; })[0];
       if (!pp) { pp = { id: "p" + Date.now(), name: "", org: "", email: "", note: "", used: 0 }; people.push(pp); }
-      Object.keys(body).forEach(function (k) { pp[k] = body[k]; }); return json({ ok: true, person: pp });
+      Object.keys(body).forEach(function (k) { if (k !== "known") pp[k] = body[k]; }); return json({ ok: true, person: pp });
     }
     if (p === "/api/record/people" && r) {
       r.attendees = people.filter(function (x) { return body.ids.indexOf(x.id) >= 0; }).map(function (x) { return { id: x.id, name: x.name, org: x.org }; });

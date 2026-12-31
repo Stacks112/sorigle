@@ -160,7 +160,8 @@ venv/bin/python -I t/test_templates.py                # 만든 요약 틀: 만�
 venv/bin/python -I t/test_refs.py                     # 참고 자료: 파일에서 글 꺼내기와 한도, 보일 대목 고르기, 자료가 없을 때 예전과 같은 부탁, 긴 녹음은 마지막에만, 클라우드, API (25개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_docx.py                     # 워드 파일: 꾸러미와 XML, 글과 차례가 그대로인지, 목록·표·머리말, 번역본과 글꼴, 주소 (13개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_kept_recording.py           # 받아쓰지 못한 녹음: 남는지, 다시 받아쓰기, 저장, 버리기, 여럿 모두, 껐다 켠 뒤, 디스크가 가득 찼을 때 (15개, api_test2.sh 안에서도 돎)
-venv/bin/python -I t/test_rec_parts.py                # 녹음하는 동안 맡아 두기: 조각의 차례, 또 보낸 것과 건너뛴 것, 이상한 번호, 껐다 켠 뒤, 디스크가 가득 찼을 때, 잘 끝나면 남지 않는지 (11개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_rec_parts.py                # 녹음하는 동안 맡아 두기: 조각의 차례, 또 보낸 것과 건너뛴 것, 이상한 번호, 껐다 켠 뒤, 디스크가 가득 찼을 때, 잘 끝나면 남지 않는지 (14개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_two_windows.py              # 창 둘이 같은 기록이나 목록을 고칠 때, 날짜가 갑자기 뛴 PC의 휴지통, 오래되어 지워진 답 알리기 (api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_export_leaks.py             # 기록 하나를 내보낸 파일에 다른 기록의 것이 없는지 (5개, api_test2.sh 안에서도 돎)
 node uitest/run_rec_parts.js                          # 녹음하는 동안 맡아 두기의 화면: 3초마다·멈출 때·가려질 때, 저장하지 못할 때의 알림, 홈과 내 기록에서 돌려주기, 마이크가 뽑혔을 때(마이크와 시계는 흉내): 136개
 node uitest/run_steady.js                             # 녹음하는 동안 화면 켜 두기, 마이크가 조용해졌을 때의 알림, 창이 잠들었던 동안 빼기, 버린 녹음의 늦은 onstop, 소리가 전혀 없을 때, 녹음기가 멈추거나 시작하지 못했을 때, 가려진 동안의 알림(마이크·시계·화면 켜 두기는 흉내): 153개

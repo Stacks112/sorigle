@@ -87,11 +87,27 @@ records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may st
   `{"script"|"memo"|"summary"|"minutes"|"tasks": {"at": <0-based line>, "of": <lines in the text the page knew>, "was": [str], "new": [str]}}`, lines split at `\n`. The lines `was` from `at` on become `new`;
   then everything goes as if the whole text had been sent. When the stored text has another number of lines or other lines there: 400 `{"error":"그사이 글이 바뀌어서 고친 것을 넣지 못했어요."}` and nothing of the request is stored
   (except when it already is what the cut would make: 200). Any other shape: 400 `"저장할 내용이 올바르지 않아요."`.
+- NEW `known`: what the page knew when the edit began, so that two windows on one record do not undo each other (see "Two windows" below):
+  `{"script"|"memo"|"summary"|"minutes"|"tasks": [<text_sig>, ...], "title": [str, ...], "people": str, "terms": [str, ...]}`. Any other shape: 400 `"저장할 내용이 올바르지 않아요."`. Without it (a page from before) everything is stored as sent, as before.
+  A text or title whose stored value is neither one of its `known` nor the new value is not stored and is named in the answer: `"changed": ["script", ...]` (the rest of the request is stored; nothing is written when nothing is left). A title made by the AI gives way to the user's.
+  `people` and `terms` are merged instead (what this window added is added, what it removed is removed) and the answer has the result: `"people": {"people", "people_ids", "attendees", "people_extra"}`, `"terms": [...]`.
+
+### Two windows on the same thing (both builds) — 2027-01-01
+Two windows of the installed app, or two tabs of the web version, each keep their own copy of what they show. The rule: a save changes only what this window changed, and it never replaces what another window stored without either window saying so.
+- `text_sig(text)` = `"c<UTF-16 length>.<CRC-32 of the UTF-16LE bytes, 8 hex digits>"`; the page computes the same (`textSig`). `known` lists every value the server may hold if nobody else changed the field (the loaded one and what this window has sent since).
+- The page sends only the fields that were edited here (`edits`, `editKnown`). On `changed` it reads the record again and settles each field (`editsRun`, `editsSettle`): for the long texts it tries `textMerge(base, mine, theirs)` by lines (edits in different places are both kept: `"다른 창에서 고친 것과 합쳐서 저장했어요."`);
+  where both changed the same place the other window's text stays, and this window's edit is offered as a text file (`editsAsk`), also at the next start until it was taken.
+- Short fields that are a choice (star, folder, date, writing language) are sent only by the window that changed them; when both changed the same one, the last choice wins.
+- Lists take one change at a time: `{"add"}` / `{"remove"}` for folders and words, `known` for attendees, terms, people, summary forms, slides and the sample minutes, `was` for a speaker's name (each described at its route). A clash answers 409 with a sentence, and the page then knows the new value, so pressing again stores it.
+- `"again": true` on a list change: sent by the next window for one that closed before it heard the answer. If it is already so, the answer is 200 and nothing changes.
+- `localStorage` `sorigul.posts.<window>` (`keepPost`, `postsTake`): list and settings changes that are not known to be stored yet, `{"at": ms, "list": [{"url", "body"}]}`, handled like `sorigul.edits.<window>` below. Only the routes in `POSTS_OK` are ever sent again; the cloud key is never written there.
+- Web: requests that change something run one tab at a time under the Web Lock `sorigul-web-post` (`oneByOne`): read what others stored, change, store. The answer does not wait for the store. A tab that does not let go is waited for 2 s; without Web Locks as before.
 
 ### Edits that are not saved yet (the page; both builds) — 2027-01-01
 Title, date, folder, star, people, writing language, memo, script and the three documents are saved 0.9 s after the last change (`markDirty`, `flushSave`), a line of the script and a tab that is hidden at once. One request at a time, in order.
 - Until the server has answered (web: until `stored(id)` says that IndexedDB has it) an edit stays in the page (`edits`). On `pagehide` and when the page is hidden, what is left is written to `localStorage` `sorigul.edits.<window>` (`editsKeep`):
-  `{"at": ms, "recs": {<record id>: {"title", "keys": {<field>: {"now": <value>, "was": [<fingerprint>...]}}}}}`; `was`: what the server may hold if nobody else changed it. It goes when the answer comes.
+  `{"at": ms, "recs": {<record id>: {"title", "keys": {<field>: {"now": <value>, "was": [<fingerprint>...], "base"?}}}}}`; `was`: what the server may hold if nobody else changed it; `base` (attendees): the value the edit began from. It goes when the answer comes.
+  `mark:<second>` as a field is a bookmark (`true` or `false`) that was pressed and not answered yet. An edit that waits for the user to take it as a file has a note of its own, `sorigul.edits.<window>~<n>`, so that editing the same field again does not replace it.
 - On `pagehide` it is also sent with `sendBeacon` (`editsLast`, `editsMail`). A browser takes at most 64 KB of such bodies in total, so the whole of it only when that fits (`KEEP_MAX` = 60000, shared with the parts of a recording, which go first);
   otherwise the short fields together and of each long text only its `cuts`. Nobody hears the answer. Web: the page's own Python takes it whatever its size, but what it was writing to IndexedDB is undone when the tab goes, so there the note is what counts.
 - Any window of the same browser that opens later (or is open: `storage` event, 3 s later) reads the notes of windows that are gone (their Web Lock of the same name is free; `editsTake`) and compares each field with `GET /api/record`: already there: the note is
@@ -99,6 +115,7 @@ Title, date, folder, star, people, writing language, memo, script and the three 
   A record that is not there (404: it may be in the trash) keeps its note for 30 days (`EDITS_GONE`).
 - A save that failed (no answer, 5xx) is tried again after 5 s, then every 15 s, by the same comparison (`editsAgain`). `#save-state` says `저장하지 못했어요` as long as any field of the record is not saved, also when another one just was. A 400 for several fields is sent again one by one, so that one refused field does not hold back the others.
 - When neither the note can be written (localStorage full or blocked) nor everything sent, closing the page asks first (`editsSafe`).
+- Text typed in a dialog that has its own 저장 (a person, a summary form, the sample minutes in the settings) is not a note: closing the dialog (Esc, ×, 닫기, another entry of the list) asks `"적던 것을 저장하지 않을까요?"` first (`dlgTyped`, `typedIn`, `sureLeave`), and closing the window while such a dialog is open asks as well (`beforeunload`).
 
 ### POST /api/record/mark?id=&t=<seconds>&on=1|0   (after 1.4.1: bookmarks on script lines, 책갈피)
 Sets (`on=1`) or clears (`on=0`) a bookmark on the script line that starts at `t` seconds (the line's time stamp; the page
@@ -148,7 +165,9 @@ Setting off -> nothing kept, `has_audio` false.
 
 ## Folders  (stored in `기록/_folders.json`)
 ### GET /api/folders -> `{"folders": ["회사", "집", ...]}` (user's order)
-### POST /api/folders  body `{"folders": [...]}` = full replace
+### POST /api/folders  body `{"add": name, "at"?: <place>, "again"?}` or `{"remove": name}` (2027-01-01) = one change to the list as it is stored now
+- `at`: where a folder that was deleted goes back to (undo); then it may be there again already. A name that is not in the list any more is removed without an error. The page uses only these two (`folderPost`); answers and errors as below.
+### POST /api/folders  body `{"folders": [...]}` = full replace (pages from before)
 - Each name trimmed; 1–30 chars; no control characters; no duplicates (compared case-insensitively); max 30.
 - Records whose folder is no longer in the list get folder "".
 - 200 `{"folders": [...saved list...]}`.
@@ -159,7 +178,7 @@ Setting off -> nothing kept, `has_audio` false.
   - `"폴더 이름에 쓸 수 없는 글자가 있어요."`
   - `"같은 이름의 폴더가 이미 있어요."`
   - `"폴더는 30개까지 만들 수 있어요."`
-### POST /api/folders/rename  body `{"from": "회사", "to": "회사 일"}`
+### POST /api/folders/rename  body `{"from": "회사", "to": "회사 일", "again"?}`
 - Renames in place (keeps position) and moves records of `from` to `to` (trashed ones too). Whatever else names the folder follows: the recording being
   transcribed, unfinished transcriptions, and the scopes of conversations and of single questions in `_askall.json`.
 - The page follows by itself (`followFolder`): `folder`/`docFolder` in `sorigul.newOptions`, `own.folder` in `sorigul.recOptions`, the picked list, waiting
@@ -168,11 +187,12 @@ Setting off -> nothing kept, `has_audio` false.
 - 200 `{"folders": [...]}`. `from == to` -> 200 no change.
 - 400 `"그런 폴더가 없어요."` (from unknown), plus the name errors above for `to`
   (duplicate of another folder -> `"같은 이름의 폴더가 이미 있어요."`), `"폴더 목록이 올바르지 않아요."` for a bad body.
-- Deleting a folder = POST /api/folders without it (its records keep existing with folder "").
+- Deleting a folder = `{"remove": name}`, or POST /api/folders without it (its records keep existing with folder "").
 
 ## Word list 단어장  (stored in `기록/_vocab.json`)
 ### GET /api/vocab -> `{"words": [...], "max": 50}`
-### POST /api/vocab  body `{"words": [...]}` = full replace
+### POST /api/vocab  body `{"add": word, "again"?}` or `{"remove": word}` (2027-01-01) = one change to the list as it is stored now (`saveVocab`)
+### POST /api/vocab  body `{"words": [...]}` = full replace (pages from before)
 - Each word trimmed; empty strings are dropped silently; 2–24 chars; no control characters;
   no duplicates (case-insensitive); max 50.
 - 200 `{"words": [...saved...], "max": 50}`.
@@ -192,6 +212,7 @@ speaker already shows -> 1.4.1: **409** `{"error": "‘<name>’은(는) 이미 
 re-labelled, `spk_names` entry of `n` dropped, paragraph prefixes in `script` rewritten). Cannot be undone.
 Names are stored in the record as `spk_names` (`{"2": "박준호"}`; giving the default name removes the entry). In
 `script` only the paragraph-start prefix `<old name>: ` is replaced, so the user's edits are kept.
+2027-01-01 `&was=<the name the page shows now>`: when another window has given that speaker another name since, 409 `{"error": "그사이 다른 창에서 이 사람의 이름을 ‘…’(으)로 바꿨어요. 그래도 바꾸려면 한 번 더 눌러 주세요.", "now": <the full record>}`.
 
 ### POST /api/record/line-speaker   (after 1.7.0: the speaker of one line only, 이 줄만)
 JSON `{"id", "line": <0-based index in script.split("\n")>, "text": <that whole line as the page has it>, "n": <existing speaker>}`, or
@@ -370,6 +391,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
   `"예전 회의록은 6000자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요."`. `""` switches it off. The prompt gets only a
   skeleton of it (`style_skeleton`: first ~1000 chars, long lines cut to their first and last words) between
   `[예전 회의록 보기]` and `[예전 회의록 보기 끝]`, with rules to copy the structure and tone but none of its content.
+  2027-01-01 `"known": {"minutes_style": <what the page had>}`: 409 `{"error": "그사이 다른 창에서 넣어 둔 회의록이 바뀌었어요. 그래도 지금 이대로 바꾸려면 한 번 더 눌러 주세요.", "now": <the stored one>}` when it is another one by now; nothing of the request is stored.
 
 - `summary_heads`: the user's own 요약 headings for the `custom` form. A list of strings (a string with one heading
   per line is also taken). Each entry is trimmed and loses leading `#`, `-`, `*`, `•`; empty entries are dropped.
@@ -473,7 +495,8 @@ A sound made with the page's own recorder exists nowhere else, so it survives a 
 - `POST /api/unfinished/drop?id=` throws that one away; the answer then also has `"recs"`. 500 `"지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."` when the file could not be removed (it is still listed). The sound goes first, so this works on a full disk too.
 - Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). Not counted in the five of the cut-off ones.
 - `"lost_sound": true` on a `done` job: 녹음 파일 함께 보관 is on, but the sound could not be moved next to its record (installed; the web version has its own notice). One from the recorder is then kept and listed here (`"kept": true`), for an uploaded file the page only says so.
-- Web (`backend.js`, same addresses): the tab's mark `job_inflight:<slot>` in localStorage gets `failed`, the sound stays under `__inflight__:<slot>`, the tab takes a new slot. Also listed:
+- Web (`backend.js`, same addresses): the tab's mark `kept:<slot>` in localStorage gets `failed`, the sound stays under `kept:<slot>`, the tab takes a new slot. Until build `20270101a` the names were `job_inflight:<slot>` and `__inflight__:<slot>` (still used for uploaded files);
+  a tab that still runs a build up to `20261231c` keeps only the newest failed one there and removes the others, so what it leaves is read and moved to the new names (`moveKept`: at the start, and as soon as an open tab hears of it). Also listed:
   a `live` recording whose tab closed while transcribing (its slot lock is free), including after a reload of the same tab; a tab that was put to sleep still restarts by itself.
   With no room for the sound (or for its mark) it is listed in that tab only, with `"rest": true`, closing the tab asks, and it is stored as soon as something else is thrown away (`keptAgain`); nothing older is removed to make room.
   If transcription succeeded but the sound could not be stored with the record, the recording stays listed too. The stored sound carries the query (`q`), so one whose mark is missing is found again by the next tab after six hours (`sweepSlots`).
@@ -597,7 +620,7 @@ question is being answered.
 
 ### Record
 `GET /api/record` adds `"asks": [{"id", "q", "a", "at" (unix s), "next": [str, ...], "after"?, "thread", "chat"?}, ...]` (`next` is `[]` for older entries; `id` is the id of the job that wrote the answer), oldest first, at most `ASK_KEEP` = 30 (the newest are kept;
-entries that belong to a conversation of the ask panel, i.e. with `chat`, are counted apart, at most `CHAT_REC_KEEP` = 100).
+entries that belong to a conversation of the ask panel, i.e. with `chat`, are counted apart, at most `CHAT_REC_KEEP` = 100; `asks_cut` in the record counts how many of those were dropped for that, see `full` in `GET /api/ask/chats`).
 Stored on disk under the same key; records without it give `[]`; malformed entries are skipped.
 
 ### How an answer is made (`run_ask_job`)
@@ -716,12 +739,13 @@ was put to sleep while answering never restarts documents or re-asks the questio
 
 ### GET /api/forms
 `{"built": [{"id", "name", "heads"}], "forms": [<own form>], "max": 10}`.
-### POST /api/forms/save   `{"id"?, "name", "heads", "ask"}`   (no `id`: a new form)
+### POST /api/forms/save   `{"id"?, "name", "heads", "ask", "known"?, "again"?}`   (no `id`: a new form)
 ### POST /api/forms/delete   `{"id"}`
 ### POST /api/forms/restore   the `removed` object of a delete (puts the form back with the same id in the same place)
 All three answer 200 with the `GET` view plus `"ok": true` and `"form"` (save, restore) or `"removed": {<own form>, "at": <place>}` (delete). 400 with a Korean text
 (name missing/too long/taken, nothing filled in, too many, bad headings, `ask` too long, bad JSON), 404 `"그 틀을 찾지 못했어요. 이미 지웠을 수 있어요."`. Bodies up to 64 KB.
 Summaries already made are not touched by any of them.
+`known` (2027-01-01): `{"name", "heads", "ask"}` as the page had them when the edit began: only the fields that differ from it are changed; one that another window changed to something else -> 409 `{"error": "그사이 다른 창에서 소제목을 먼저 바꿨어요(지금은 ‘…’). 그래도 적은 것으로 바꾸려면 한 번 더 저장해 주세요.", "now": <own form>}`.
 
 ### How the instructions (`ask`) are used
 - `form_wish(ask)`: a block `[모양에 대한 부탁]` … `[모양에 대한 부탁 끝]` after the summary request (before `[쓰는 언어]`), followed by rules: it is about the shape of the text only, it is not
@@ -1024,12 +1048,13 @@ source text>, "edited": <time, only after a save>}`. `GET /api/record` adds `"sl
 "stale"}` or `null`. `stale` is true when the source text changed since (for `of: "summary"` also when the summary itself is no
 longer fresh). Saving edits does not change `src`, so it does not make the draft stale.
 
-### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...], "notes"?: "..."}]}`)
+### POST /api/record/slides/save?id=  (JSON body `{"items": [{"title": "...", "bullets": ["...", ...], "notes"?: "..."}], "known"?: [<item>, ...]}`)
 Replaces the items of the existing draft (white space in each title/bullet collapsed, empty bullet lines dropped) and sets `edited`.
 -> 200 `{"ok": true, "slides": <as in GET /api/record>}`. Checks (400, Korean): not JSON / wrong shape `"슬라이드 내용이 올바르지 않아요."`;
 not 1–20 slides `"슬라이드는 1장에서 20장까지 둘 수 있어요."`; empty title `"N번 슬라이드의 제목을 적어 주세요."`; title over 80 chars,
 more than 8 bullets, a bullet over 200 chars, notes over 1000 chars (each names the slide number). `notes` missing or empty removes them. 404 unknown id; 409 `"고칠 슬라이드 초안이 없어요. 먼저 만들어
-주세요."` when the record has no draft; 409 while a draft for that record is being made.
+주세요."` when the record has no draft; 409 while a draft for that record is being made. `known` (2027-01-01): the slides as the page had them: slides that only one window changed are all kept; when both changed the same slide,
+or the number of slides differs, 409 `{"error", "slides": <the stored ones>}` and nothing is stored.
 
 ### POST /api/record/slides/clear?id=
 -> 200 `{"ok": true, "slides": null}` (clearing when there is none is fine). 404 unknown id; 409 while a draft for that record is
@@ -1274,6 +1299,8 @@ migration step: nothing is rewritten on reading. Entries get `chat` written into
   `{"kind": "all"}` | `{"kind": "none"}`, each with `"exists"` (is the record, folder or person still there; `ids` only lists records that are). It is what the user chose last, else that of the last
   question (`ids` of an old item = the records its answer read, because old items only kept their number).
 - `pin`: the user chose the scope by hand, so the page does not move it to the record that is opened next.
+- `"full"` (2027-01-01), beside `chats`: `{<record id> | "" (every other question): {"n": <answers kept>, "max": 100 | 300, "cut": <dropped so far>}}`, only for places that are at least nine tenths full. When a place is full, the oldest answer goes with every new one (`ask_trim`);
+  the panel says so above the answers (`#askp-full`). `cut` is `asks_cut` in the record or in `_askall.json`, and is forgotten when all answers of the place are cleared.
 
 ### GET /api/ask/chat?id=
 -> `{"chat": <as above>, "items": [{"id", "q", "a", "made", "scope", "sources", "next"?, "after"?, "thread", "chat"?, "rid"?, "stale"?}]}`, oldest first, from both places. Entries of a record have `rid`,
@@ -1433,13 +1460,13 @@ from the list but still in the record keeps the old name).
 ### GET /api/people[?counts=0]
 `{"people": [{...stored fields, "records": <records with this person, trash not counted>}], "max": 500}`, by name. `counts=0` leaves out
 `records` (which reads every record file).
-### POST /api/people/save   `{"id"?, "name", "org"?, "email"?, "note"?}`
+### POST /api/people/save   `{"id"?, "name", "org"?, "email"?, "note"?, "known"?}`
 Without `id` creates, with `id` updates (missing keys are kept). 200 `{"ok": true, "person": {...}}`; 409 `{"error", "same_id"}` when the
-name exists; 404 unknown `id`; 400 empty name, too long, bad address, list full.
+name exists; 404 unknown `id`; 400 empty name, too long, bad address, list full. `known` (2027-01-01): the four fields as the page had them: only the ones that differ are changed; a clash -> 409 `{"error", "now": <the person>}`.
 ### POST /api/people/delete   `{"id"}` -> `{"ok": true}`; 404 unknown.
-### POST /api/record/people?id=   `{"ids": [...], "extra": "..."}`
+### POST /api/record/people?id=   `{"ids": [...], "extra": "...", "known"?: {"ids", "extra"}}`
 Sets the attendees and composes `people` (at most 500 characters, else 400). 400 for an id that is neither in the list nor already in the
-record. 200 `{"ok": true, "people", "people_ids", "people_extra", "attendees", "rewrites"}`.
+record. 200 `{"ok": true, "people", "people_ids", "people_extra", "attendees", "rewrites"}`. `known` (2027-01-01): the attendees as the page had them; when others are stored by now, only the people (and the comma-separated parts of `extra`) this window added or removed are moved over (`merge_people`).
 `POST /api/record/save` with `people` still works as before; a text different from the stored one unlinks the chosen people.
 ### POST /api/start: two more parameters
 `attend=<id,id,...>` (unknown ids are skipped) and `people=<free text>`; together over 500 characters -> 400. The new record gets them.
@@ -1463,6 +1490,9 @@ every record route answers 404. Renaming a folder renames it in trashed records 
   `POST /api/folders` and `/api/records/batch`). What cannot be undone is asked in the page's own dialog (`sure()`, `#dlg-sure`: `#sure-yes`, `#sure-no`,
   `#sure-close`; Esc and × mean no); the browser's `confirm()` is not used anywhere.
 - Records older than `TRASH_DAYS` = 30 days are destroyed when `GET /api/trash` or `GET /api/records` is answered (no timer).
+  Since 2027-01-01 the clock alone is not enough, because a PC with a wrong date would empty the trash at once: `기록/_trash_days.json` `{"days": [<date ordinal>, ...]}` (the last 400) notes the days on which the app was used while something was in the trash,
+  and `trash_age` counts from the day of deletion along those days, a gap counting for at most `TRASH_GAP` = 3 days. Both the clock and that count must reach 30; `days_left` is the larger of the two rests. So a jump of the clock shortens the wait by at most 3 days, and the trash of a PC that is used
+  once a week is kept about ten weeks. A file that is missing or cannot be written only makes it later. Emptying the trash by hand is not affected.
 - Web: the empty placeholder audio file stays with a trashed record, so `audio_ids()` still names it and the sound in IndexedDB is kept.
   `backend.js` frees sounds without a placeholder after `/api/record/delete` and `/api/trash/empty`, and after a purge (`bridge.trashPurged`).
 
