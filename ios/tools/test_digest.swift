@@ -80,6 +80,7 @@ enum Prompts {
         eq(duty("저는 마이크 빌려 올게요."), ["마이크 빌려 오기"], "하겠다고 한 것"); eq(duty("의자는 제가 주문할게요."), ["의자 주문"], "하겠다고 한 것 둘")
         eq(Digest.duties("[00:00] 참석자 2: 제가 마이크 빌려 올게요.", beside: [], 0).first?.who, "참석자 2", "하겠다고 한 사람")
         eq(Digest.sift(.init(topic: "", lines: [], jobs: [.init(task: "펜션 예약", due: "4월 2일부터 5일까지")]), "[00:00] 4월 2일부터 5일까지 펜션 예약", 0, little: true).jobs.map { $0.task + "|" + $0.due }, ["펜션 예약|"], "짧은 할 일과 기간")
+        eq(Digest.sift(.init(topic: "", lines: [], jobs: ["강릉 여행을 다녀옴", "기차표를 샀음", "카메라 챙기기"].map { .init(task: $0, due: "") }), "[00:00] 강릉 여행을 다녀왔고 기차표를 샀어요. 카메라를 챙겨요.", 0, little: true).jobs.map(\.task), ["카메라 챙기기"], "지난 일은 할 일이 아니다")
         eq(Digest.topics([], []).count, 0, "빈 묶음"); eq(Digest.tongue("[00:01] We agreed to ship the new version next week and test it."), "en", "영어"); eq(Digest.tongue("[00:01] 다음 주에 새 판을 냅니다"), "ko", "한국어")
         print(bad == 0 ? "모두 통과" : "\(bad)개 틀림")
         if CommandLine.arguments.count > 1, let text = try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8) {

@@ -284,7 +284,7 @@ enum Digest {
             if !when.isEmpty { t = t.replacingOccurrences(of: when + "까지 ", with: "") }
             // ‘~있음’, ‘~됨’으로 끝나는 것은 할 일이 아니라 설명이다
             // 날짜를 빼면 남는 것이 없는 줄("24일부터 진행")은 무엇을 할지 알 수 없다
-            guard t.replacingOccurrences(of: "[0-9]+ ?[월일](부터|까지|에)?|(이번|다음) ?[주달](부터|까지|에)?", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).count > (little ? 3 : 4), t.count > (little ? 3 : 5), !["?", "있음", "없음", "됨", "임"].contains(where: t.hasSuffix) else { continue }
+            guard t.replacingOccurrences(of: "[0-9]+ ?[월일](부터|까지|에)?|(이번|다음) ?[주달](부터|까지|에)?", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).count > (little ? 3 : 4), t.count > (little ? 3 : 5), !["?", "있음", "없음", "됨", "임", "다녀옴"].contains(where: t.hasSuffix), t.range(of: "[았었였했갔왔됐샀렸졌났]음$", options: .regularExpression) == nil else { continue }      // "표를 샀음"처럼 지난 일도 할 일이 아니다
             t = t.replacingOccurrences(of: "([가-힣]{2})[을를] ([가-힣]{2})$", with: "$1 $2", options: .regularExpression)      // "방식을 검토" → "방식 검토"
             out.jobs.append(Job(task: t, due: when, who: person(j.who, t, part), part: n))
         }
