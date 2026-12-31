@@ -48,7 +48,7 @@ extension Digest {
     }
     /// 문제와 슬라이드의 바탕이 될 사실. 요약에 넉넉히 있으면 그것을, 모자라면 글의 곳곳을 읽어 뽑는다.
     static func facts(_ text: String, _ summary: String, _ n: Int) async throws -> [String] {
-        let (heads, _, jobs) = outline(summary), have = heads.flatMap(\.1).filter { $0.count > 12 }
+        let (heads, _, jobs) = outline(summary), have = heads.flatMap(\.1).filter { $0.count > 12 && !isOpen(Line(text: $0, kind: "")) }
         if have.count >= n / 2 { return spread(have, n) }
         let (got, _) = try await skim(text, n / 4 + 2)
         let more = once(got.flatMap(\.lines)).filter { !isOpen($0) }.map(\.text).filter { $0.count > 8 }
@@ -84,12 +84,15 @@ extension Digest {
         guard q.count > 7, !bone(a).isEmpty, a.count < 36, !bone(q).contains(bone(a)), q.range(of: "무엇|무슨|뭐|어떤|어떻게|어느|어디|언제|누구|누가|왜|몇|얼마|까닭|이유", options: .regularExpression) != nil else { return nil }
         if q.range(of: "[을를] ?(무엇|무슨 [가-힣]+|누구|어디|언제|얼마|몇 ?[가-힣]+)(인가|입니까|일까|이에요|예요)| (감|옴|봄|함|됨|임)했", options: .regularExpression) != nil { return nil }      // "기차표를 무엇인가요?", "여행을 감했나요?"
         if !"?？.。".contains(q.last!) { q += "?" }
-        q = q.replacingOccurrences(of: "는가\\?$", with: "나요?", options: .regularExpression).replacingOccurrences(of: "([인한된될할큰른])가\\?$", with: "$1가요?", options: .regularExpression)      // "하는가?" → "하나요?"
+        q = q.replacingOccurrences(of: "는가요?\\?$", with: "나요?", options: .regularExpression).replacingOccurrences(of: "([인한된될할큰른])가\\?$", with: "$1가요?", options: .regularExpression)      // "하는가?" → "하나요?"
         let vague: Set<String> = ["논의", "확인", "검토", "필요", "예정", "가능", "개선", "진행", "결정", "추가", "변경", "사용", "표시", "정리", "의견", "방안", "판단"]
         if wrong.isEmpty { return a.count <= 20 && !vague.contains(a) && bone(fact).contains(bone(a)) ? QuizItem(q: q, word: a, accept: [], why: fact) : nil }
         guard Set(all.map(bone)).count == 4, !w.contains(where: { bone($0).isEmpty || bone(fact).contains(bone($0)) || bone(q).contains(bone($0)) }), like(pairs(a), pairs(fact)) > 0.5 else { return nil }
         // 맞는 답과 거의 같은 보기. 날짜나 수가 다르면 정당한 보기다
         if a.count > 8, w.contains(where: { $0.filter(\.isNumber) == a.filter(\.isNumber) && like(pairs($0), pairs(a)) > 0.8 }) { return nil }
+        if w.contains(where: badDate) { return nil }      // "30일부터 35일까지"
+        // "제거, 삭제, 없어짐"처럼 뜻이 같은 보기가 섞이면 고를 수가 없다
+        if ["제거|삭제|없어|없앰|지움|지워", "구매|구입", "종료|끝남|끝냄|완료", "취소|철회", "빠르|신속"].contains(where: { same in all.filter { $0.range(of: same, options: .regularExpression) != nil }.count > 1 }) { return nil }
         if bone(a).count > 2, w.contains(where: { bone($0).contains(bone(a)) }) { return nil }      // "챗 표"가 답인데 "챗 표 자료"
         // 틀린 보기가 물음을 되풀이하기만 하면 맞는 답이 눈에 띈다
         if w.filter({ $0.count > a.count + 8 && like(apart($0), pairs(q)) > 0.5 }).count > 1 { return nil }
