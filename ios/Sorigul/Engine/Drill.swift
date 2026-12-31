@@ -115,16 +115,17 @@ extension Digest {
             heads = spread(heads, 7)
         }
         let wish = topic.isEmpty ? "" : "[발표 주제와 요구 사항]\n\(topic.prefix(600))\n\n", stuff = heads.isEmpty ? "" : "[다룰 내용]\n" + heads.map { "- \($0.0)" }.joined(separator: "\n") + "\n\n"
-        let top = try await fields("\(wish)\(stuff)발표 자료의 표지를 지으세요.", [("title", "발표 제목, 20자 안쪽"), ("subtitle", "무엇을 이야기하는지 알려 주는 부제목, 30자 안쪽"), ("audience", "이 발표를 들을 사람, 10자 안쪽의 명사")], 120, as: namer).map { clip($0, 40) }
+        let top = try await fields("\(wish)\(stuff)발표 자료의 표지를 지으세요.", [("title", "발표 제목, 20자 안쪽"), ("subtitle", "무엇을 이야기하는지 알려 주는 부제목, 30자 안쪽"), ("audience", "이 발표를 들을 사람, 10자 안쪽의 명사")], 120, as: maker).map { clip($0, 40) }
         if heads.isEmpty {
             typealias S = DynamicGenerationSchema
             let root = S(name: "Plan", properties: [.init(name: "sections", description: "발표에서 차례로 다룰 서로 다른 내용, 15자 안쪽의 명사", schema: S(arrayOf: S(type: String.self), minimumElements: 4, maximumElements: 6))])
-            heads = try await ask("\(wish)발표의 차례를 짜세요. 인사와 목차, 정리는 넣지 마세요.", GenerationSchema(root: root, dependencies: []), 160, as: namer).value([String].self, forProperty: "sections").map { (clip($0, 24), []) }
+            heads = try await ask("\(wish)발표의 차례를 짜세요. 인사와 목차, 정리는 넣지 마세요.", GenerationSchema(root: root, dependencies: []), 160, as: maker).value([String].self, forProperty: "sections").map { (clip($0, 24), []) }
         }
         var out = [Slide(title: top[0], bullets: [top[1], top[2]], look: "표지"), Slide(title: "목차", bullets: heads.map(\.0), look: "목차")], told: [String] = []
         for (h, l) in heads {
             try Task.checkCancellation()
-            guard let (rows, note) = try? await points(h, l, wish), !rows.isEmpty else { continue }
+            guard let (all, note) = try? await points(h, l, wish, l.isEmpty ? told : []), !all.isEmpty else { continue }
+            let rows = l.isEmpty ? unsaid(all, told) : all
             out.append(Slide(title: h, bullets: rows, notes: note, look: "요점")); told += rows
         }
         if out.count == 2 { throw Trouble("이 기기의 AI가 지금은 답하지 못해요. 잠시 뒤에 다시 하거나, 구글의 무료 키를 넣고 해 주세요.") }
@@ -153,14 +154,16 @@ extension Digest {
         }
         return (heads.filter { !$0.1.isEmpty }, core, jobs)
     }
+    /// 슬라이드를 만들 때의 지시문. 여느 지시문을 쓰면 표지에 "회의 녹음 정리"라고 적는다
+    private static let maker = "당신은 발표 자료를 만드는 한국어 편집자입니다. 다룰 내용을 받으면 그 안의 말로만 쓰고, 지어내지 않습니다."
     /// 한 장의 내용: "머리말: 설명" 두 줄에서 네 줄과 말할 내용
-    private static func points(_ head: String, _ lines: [String], _ wish: String) async throws -> ([String], String) {
+    private static func points(_ head: String, _ lines: [String], _ wish: String, _ told: [String]) async throws -> ([String], String) {
         typealias S = DynamicGenerationSchema
         let word = S(type: String.self)
         let one = S(name: "Row", properties: [.init(name: "label", description: "그 줄을 한눈에 알려 주는 명사, 10자 안쪽", schema: word), .init(name: "text", description: "설명, 45자 안쪽", schema: word)])
         let root = S(name: "Page", properties: [.init(name: "rows", schema: S(arrayOf: one, minimumElements: 2, maximumElements: 4)), .init(name: "speech", description: "발표자가 듣는 사람에게 할 말, 줄의 내용을 이어서 풀어 주는 두 문장", schema: word)])
         let from = lines.isEmpty ? "널리 알려진 확실한 것만 쓰고, 지어낸 숫자나 이름은 쓰지 마세요." : "아래 내용만으로 쓰세요."
-        let c = try await ask("\(wish)발표 자료의 한 장을 쓰세요. 이 장의 제목은 '\(head)'입니다. \(from) 줄마다 서로 다른 것을 말하세요.\(lines.isEmpty ? "" : "\n\n" + spread(lines, 8).map { "- " + $0 }.joined(separator: "\n"))", GenerationSchema(root: root, dependencies: []), 420)
+        let c = try await ask("\(wish)발표 자료의 한 장을 쓰세요. 이 장의 제목은 '\(head)'입니다. \(from) 줄마다 서로 다른 것을 말하세요.\(told.isEmpty ? "" : " 아래는 앞 장에서 이미 한 말이니 되풀이하지 마세요.\n\n[앞에서 한 말]\n" + told.suffix(12).map { "- " + $0 }.joined(separator: "\n"))\(lines.isEmpty ? "" : "\n\n" + spread(lines, 8).map { "- " + $0 }.joined(separator: "\n"))", GenerationSchema(root: root, dependencies: []), 420, as: maker)
         return (rowed(try c.value([GeneratedContent].self, forProperty: "rows").map { (try $0.value(String.self, forProperty: "label"), try $0.value(String.self, forProperty: "text")) }, lines), said(try c.value(String.self, forProperty: "speech"), head))
     }
     /// 머리말과 설명을 한 줄로 잇는다. 같은 말을 되풀이한 줄과, 자료에 없는 숫자나 자료에 없는 말로 된 줄은 뺀다. 그래서 두 줄이 안 되면 자료의 줄을 그대로 쓴다
@@ -180,6 +183,12 @@ extension Digest {
             let s = pairs(t); if !sets.contains(where: { like($0, s) > 0.5 }) { out.append(t); sets.append(s) }
         }
         return out
+    }
+    /// 앞 장에서 한 말을 되풀이한 줄은 뺀다. 다 빼면 장이 비므로 두 줄은 남긴다
+    static func unsaid(_ rows: [String], _ told: [String]) -> [String] {
+        func label(_ s: String) -> String { String(s.prefix { $0 != ":" }).filter { !$0.isWhitespace } }
+        let new = rows.filter { r in !told.contains { label($0) == label(r) || like(pairs($0), pairs(r)) > 0.6 } }
+        return new.count > 1 ? new : Array((new + rows.filter { !new.contains($0) }).prefix(2))
     }
     /// 말할 내용이 제목을 되풀이한 것뿐이면 비워 둔다
     static func said(_ s: String, _ head: String) -> String { let t = s.trimmingCharacters(in: .whitespacesAndNewlines); return t.count < 15 || like(pairs(t), pairs(head)) > 0.7 && t.count < head.count + 12 ? "" : t }
@@ -213,6 +222,6 @@ extension Digest {
     private static func recap(_ l: [String]) async throws -> [String] {
         typealias S = DynamicGenerationSchema
         let root = S(name: "Recap", properties: [.init(name: "lines", description: "꼭 기억할 것 하나, 35자 안쪽의 한 문장", schema: S(arrayOf: S(type: String.self), minimumElements: 3, maximumElements: 4))])
-        return try await ask("발표를 마치며 보여 줄 정리를 쓰세요. 아래 내용만으로, 서로 다른 것을 쓰세요.\n\n" + spread(l, 10).map { "- " + $0 }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220).value([String].self, forProperty: "lines").map(short).filter { $0.count > 5 }
+        return try await ask("발표를 마치며 보여 줄 정리를 쓰세요. 아래 내용만으로, 서로 다른 것을 쓰세요.\n\n" + spread(l, 10).map { "- " + $0 }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220, as: maker).value([String].self, forProperty: "lines").map(short).filter { $0.count > 5 }
     }
 }
