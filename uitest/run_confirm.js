@@ -72,6 +72,9 @@ const record = (id, title, more) => Object.assign({ id, title, filename: "가.m4
   await until(() => vis("ai-ready") && !$("btn-make").disabled, 15000);
   $("btn-make").click();
   check("make again: asks, naming what is replaced", /글을 새로 만들까요\?.*요약/.test(asks()), asks());
+  check("make again: says nothing about edits when there are none", !/고친/.test(asks()), asks());
+  $("sure-no").click(); $("btn-doc-edit").click(); P.type("doc", "- 화분은 창가로"); $("btn-doc-edit").click(); $("btn-make").click();
+  check("make again: says that what was edited by hand goes too", /직접 고친 내용도 사라져요\./.test(asks()), asks());
   $("sure-no").click(); await sleep(200);
   check("make again: no keeps the summary", !vis("ai-run") && (await S.rec(A)).docs.summary.text === "- 화분은 창가로");
   // 묻는 사이에 다른 기록이 열리면 그 기록에 하지 않는다

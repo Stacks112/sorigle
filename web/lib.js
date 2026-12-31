@@ -1229,7 +1229,7 @@
   function liveOf(q) { return /(^|[?&])live=1(&|$)/.test(String(q || "")); }
   /**
    * 화면에 보일 받아쓰지 못한 녹음들, 새것부터. marks: [{ id: 칸(탭의 번호), mark: { q, name, t, failed: 까닭 } }], state: 지금 쥐어진 잠금들(모르면 null), mine: 이 탭의 번호.
-   * 까닭이 적힌 것(하나뿐)과, 받아쓰다가 탭이 닫힌 것. 어느 탭이 아직 받아쓰고 있는 것은 뺀다 (잠금을 모르면 까닭이 적힌 것만).
+   * 까닭이 적힌 것과, 받아쓰다가 탭이 닫힌 것. 어느 탭이 아직 받아쓰고 있는 것은 뺀다 (잠금을 모르면 까닭이 적힌 것만).
    */
   function keptList(marks, state, mine) {
     return marks.filter(function (x) {

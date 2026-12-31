@@ -249,6 +249,23 @@ class Parts(unittest.TestCase):
         self.part(ONE, 3, PARTS[4])
         self.assertEqual(self.sound(ONE)[1], PARTS[0] + PARTS[1] + PARTS[4])
 
+    def test_a_folder_that_cannot_be_read_at_the_start(self):
+        """켤 때 녹음의 폴더를 읽지 못했으면(윈도우에서 다른 곳이 잠깐 쥐고 있다) 빈 것으로 알고 지우지 않는다. 정말 빈 것과 받다 만 조각은 치운다."""
+        self.part(ONE, 1, PARTS[0])
+        self.down()
+        (TAKES / TWO).mkdir()
+        (TAKES / ONE / "x.tmp").write_bytes(b"x")
+        code = ("import os, sys\nsys.path.insert(0, sys.argv[1])\nimport sorigul as s\nreal, scan = os.listdir, os.scandir\n"
+                "def no(p):\n    raise PermissionError(13, 'in use')\n"
+                "os.listdir = lambda p='.': no(p) if str(p).endswith(sys.argv[2]) else real(p)\n"
+                "os.scandir = lambda p='.': no(p) if str(p).endswith(sys.argv[2]) else scan(p)\n"
+                "s.TAKES_DIR.__class__.iterdir = lambda d: iter([d / n for n in real(d)])\ns.clean_takes()")
+        subprocess.run([sys.executable, "-B", "-c", code, str(APP), ONE], check=True, stdout=subprocess.DEVNULL)
+        self.assertEqual(sorted(p.name for p in (TAKES / ONE).iterdir()), ["000001.part", "note.json", "x.tmp"])
+        self.assertFalse((TAKES / TWO).exists())
+        self.up()
+        self.assertEqual((self.sound(ONE)[1], sorted(p.name for p in (TAKES / ONE).iterdir())), (PARTS[0], ["000001.part", "note.json"]))
+
     def test_no_room(self):
         """적지 못하면 507 과 까닭. 자리가 나면 같은 조각을 다시 보내면 된다."""
         self.part(ONE, 1, PARTS[0])

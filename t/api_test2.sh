@@ -386,6 +386,11 @@ TKR=$($PY -I -B "$ROOT/t/test_kept_recording.py" 2>&1)
 echo "$TKR" | grep '^RESULT:'
 check "test_kept_recording.py all passed" "$(echo "$TKR" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== only the changed lines of a long text (t/test_cuts.py)"
+TCU=$($PY -I -B "$ROOT/t/test_cuts.py" 2>&1)
+echo "$TCU" | grep '^RESULT:'
+check "test_cuts.py all passed" "$(echo "$TCU" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== recordings saved in parts while they are made (t/test_rec_parts.py, server killed and started again)"
 TRP=$($PY -I -B "$ROOT/t/test_rec_parts.py" 2>&1)
 echo "$TRP" | grep '^RESULT:'

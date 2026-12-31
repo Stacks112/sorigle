@@ -1126,6 +1126,7 @@ class Job:
         self.id = uuid.uuid4().hex
         self.live = live          # 마이크로 녹음한 것인가: 그 소리는 다른 데 없으므로, 받아쓰지 못하거나 멈춰도 지우지 않는다 (keep_failed)
         self.kept = False         # 그래서 녹음을 맡아 두었는가
+        self.lost_sound = False   # 다 받아썼지만 녹음을 기록에 딸려 두지 못했는가 (디스크가 가득 찬 때 등). 마이크로 녹음한 것이면 맡아 둔다(kept)
         self.asked = {}           # /api/start 로 받은 선택지 (다시 받아쓸 때 그대로 쓴다)
         self.again = again        # 이미 있는 기록을 다시 받아쓰는 일이면 그 기록의 id. 이때 path 는 기록이 보관한 녹음이라 지우거나 옮기지 않는다
         self.engine_note = engine_note      # 고른 방식이 그 말을 받아쓰지 못해 다른 방식으로 바꾼 까닭 (화면에 한 줄로)
@@ -1207,6 +1208,7 @@ class Job:
                 "spk_count": self.spk_count, "spk_error": self.spk_error,
                 "terms": len(self.terms), "level": bool(self.level),
                 "again": self.again, "engine_note": self.engine_note, "note": self.note, "kept": self.kept,
+                "lost_sound": self.lost_sound,
             }
             if FAKE:
                 view["hotwords"] = self.hotwords
@@ -1230,30 +1232,41 @@ def decode(path):
 # ----------------------------------------------------------------------------
 # 끝내지 못한 받아쓰기: 받아쓰는 동안 기록/_unfinished.json 에 적어 두고, 일이 끝나면(잘 됐든 아니든, 멈췄든) 지운다.
 # 그 사이에 프로그램이나 PC 가 꺼지면 적어 둔 것과 올린 녹음(runtime/work)이 남고, 다음에 켰을 때 홈에서 이어 할지 묻는다.
-# 스스로 다시 시작하지는 않는다. 같은 파일(이름과 크기)은 마지막 것 하나만 둔다.
+# 스스로 다시 시작하지는 않는다. 파일로 넣은 것은 같은 파일(이름과 크기)이면 마지막 것 하나만, 모두 UNFINISHED_MAX 개까지만 둔다(사용자에게 파일이 있다).
+# 마이크로 녹음한 것(live)은 소리가 다른 데 없으므로 수를 가리지 않고 모두 둔다: 잘 받아쓰거나 사용자가 버리기 전에는 저절로 지우지 않는다.
 # ----------------------------------------------------------------------------
 UNFINISHED_PATH = RECORDS_DIR / "_unfinished.json"
-UNFINISHED_MAX = 5              # 녹음을 함께 맡아 두므로 많이 쌓지 않는다
+UNFINISHED_MAX = 5              # 파일로 넣은 것도 함께 맡아 두므로 많이 쌓지 않는다
 KEEP_UNFINISHED = True          # 웹판은 끈다 (탭이 잠들었을 때 다시 시작하는 일은 web/backend.js 가 한다)
 START_KEYS = ("lang", "quality", "folder", "vocab", "auto", "memo", "title", "titled", "speakers", "terms", "attend", "people",
               "form", "doc_lang", "event", "level", "marks", "again", "refs", "live")      # /api/start 의 선택지 가운데 적어 두었다가 그대로 다시 쓰는 것
-_UNFINISHED_FILE_RE = re.compile(r"^[0-9a-f]{32}(\.[A-Za-z0-9]{1,8})?\Z")
+LIVE_TAG = ".live"               # 마이크로 녹음한 것을 맡아 둔 파일의 이름에 넣는다 (<32자>.live.webm): 적어 둔 것(_unfinished.json)이 없어도 녹음인 줄 알고 지우지 않는다 (lost_live)
+_UNFINISHED_FILE_RE = re.compile(r"^[0-9a-f]{32}(\.live)?(\.[A-Za-z0-9]{1,8})?\Z")
 _unfinished_lock = threading.RLock()
-_failed_mem = []                # 받아쓰지 못한 녹음인데 적어 두지 못한 것 (디스크가 가득 찬 때 등). 켜 둔 동안만 안다. 많아야 하나
+_failed_mem = []                # 받아쓰지 못한 녹음인데 적어 두지 못한 것들 (디스크가 가득 찬 때 등). 켜 둔 동안만 여기에 있고, 다음에 켜면 파일의 이름으로 찾는다
 
 
-def _read_unfinished(path=UNFINISHED_PATH):
+def _read_unfinished(path=UNFINISHED_PATH, bad=None):
+    """적어 둔 것들. 읽지 못했으면 빈 목록이고, bad(목록)를 주면 거기에 표시한다: 없는 것과 읽지 못한 것은 다르다."""
     with _unfinished_lock:
         mem = list(_failed_mem) if path == UNFINISHED_PATH else []
         try:
-            with open(path, "r", encoding="utf-8") as f:
+            with file_retry(open, path, "r", -1, "utf-8") as f:
                 items = [x for x in json.load(f)["jobs"] if isinstance(x, dict)]
         except FileNotFoundError:
             items = []
         except Exception:
             log("unfinished note unreadable:", traceback.format_exc())
             items = []
+            if bad is not None:
+                bad.append(path)
         return [x for x in items if x.get("id") not in [m["id"] for m in mem]] + mem
+
+
+def is_live(x):
+    """마이크로 녹음한 것을 맡아 둔 것인가: 저절로 치우지 않는다. 이미 있는 기록을 다시 받아쓰던 일은 녹음이 기록의 것이라 아니다."""
+    q = _in_dict(x.get("q"))
+    return not q.get("again") and (q.get("live") == "1" or "why" in x)
 
 
 def unfinished_sound(x):
@@ -1304,8 +1317,7 @@ def note_unfinished(job, q):
             return (x["q"].get("again") or (x["name"], x["size"])) == (job.again or (new["name"], new["size"]))
         with _unfinished_lock:
             old = [x for x in load_unfinished() if not new["file"] or x["file"] != new["file"]]
-            left = [x for x in old if not same(x)]
-            keep = [x for x in left if "why" not in x][:UNFINISHED_MAX - 1] + [x for x in left if "why" in x][:1]      # 받아쓰지 못한 녹음(keep_failed)은 따로 하나
+            keep = [x for x in old if is_live(x)] + [x for x in old if not is_live(x) and not same(x)][:UNFINISHED_MAX - 1]      # 마이크로 녹음한 것은 이름과 크기가 같아도 다른 녹음이다
             _save_unfinished([new] + keep)
             for x in old:
                 if x not in keep:
@@ -1317,48 +1329,38 @@ def note_unfinished(job, q):
 
 def keep_failed(job, why):
     """마이크로 녹음한 것을 받아쓰지 못했거나 멈췄을 때: 적어 둔 것에 까닭(why)을 더하고 녹음을 그대로 둔다. 맡아 두었으면 True.
-    화면은 바로 다시 받아쓰거나 파일로 저장하거나 버리게 하고, 다음에 켰을 때도 홈에서 묻는다. 하나만 둔다: 새로 안 된 것이 생기면 앞의 것은 치운다."""
-    if not KEEP_UNFINISHED or not job.live or job.again:
+    화면은 바로 다시 받아쓰거나 파일로 저장하거나 버리게 하고, 다음에 켰을 때도 홈에서 묻는다. 앞서 안 된 것들도 그대로 둔다."""
+    if not KEEP_UNFINISHED or not job.live or job.again or not job.path.is_file():      # 뒤의 것: 녹음이 이미 기록으로 옮겨졌다
         return False
-    try:
-        with _unfinished_lock:
-            if not job.path.is_file():      # 녹음이 이미 기록으로 옮겨졌다
-                return False
+    mine = {"id": job.id, "name": job.filename, "file": job.path.name, "size": job.path.stat().st_size, "created": job.created, "q": job.asked, "why": why}
+    with _unfinished_lock:
+        try:
             items = _read_unfinished()
-            mine = next((x for x in items if x.get("id") == job.id), None)
-            if mine is None:                # 시작할 때 적어 두지 못했다
-                mine = {"id": job.id, "name": job.filename, "file": job.path.name, "size": job.path.stat().st_size, "created": job.created, "q": job.asked}
-            for x in items:
-                if x.get("id") != job.id and "why" in x:
-                    drop_work_file(x.get("file"))
-                    drop_staged(_in_dict(x.get("q")).get("refs"))
-            mine = dict(mine, why=why)
-            try:
-                _save_unfinished([mine] + [x for x in items if x.get("id") != job.id and "why" not in x])
-            except OSError:
-                log("failed recording kept for this session only:", traceback.format_exc())
-                _failed_mem[:] = [mine]
-        job.kept = True
-        return True
-    except Exception:
-        log("failed recording not kept:", traceback.format_exc())
-        return False
+            mine = dict(next((x for x in items if x.get("id") == job.id), mine), why=why)      # 시작할 때 적어 두지 못했으면 여기서 처음 적는다
+            _save_unfinished([mine] + [x for x in items if x.get("id") != job.id])
+        except Exception:
+            log("failed recording kept for this session only:", traceback.format_exc())
+            _failed_mem[:] = [mine] + [x for x in _failed_mem if x["id"] != job.id]
+    job.kept = True
+    return True
 
 
 def forget_unfinished(jid, audio=False):
-    """적어 둔 것을 지운다. audio 면 맡아 둔 녹음도 지운다. 그런 것이 없으면 False."""
+    """적어 둔 것을 지운다. audio 면 맡아 둔 녹음도 지운다: 녹음부터 지워야 디스크가 가득 찼을 때 자리가 난다(녹음이 없는 것은 어차피 보이지 않는다).
+    녹음을 지우지 못했으면 적어 둔 것도 둔다. 그런 것이 없으면 False."""
     if not KEEP_UNFINISHED:
         return False
     try:
         with _unfinished_lock:
             gone = [x for x in load_unfinished() if x["id"] == jid]
+            for x in gone if audio else ():
+                if not drop_work_file(x["file"]):
+                    return False
+                drop_staged(x["q"].get("refs"))
             items = _read_unfinished()      # 녹음을 이미 기록으로 옮긴 것도 지운다
             rest = [x for x in items if x.get("id") != jid]
             if len(rest) < len(items):
                 _save_unfinished(rest)
-            for x in gone if audio else ():
-                drop_work_file(x["file"])
-                drop_staged(x["q"].get("refs"))
         return bool(gone)
     except Exception:
         log("unfinished note not removed:", traceback.format_exc())
@@ -1377,12 +1379,16 @@ def unfinished_rename_folder(old, new):
 
 
 def drop_work_file(name):
-    if not name:        # 이미 있는 기록을 다시 받아쓰던 일: 녹음은 기록의 것이라 그대로 둔다
-        return
-    try:
-        os.remove(WORK_DIR / name)
-    except OSError:
-        pass
+    """맡아 둔 파일을 지운다. 남아 있으면 False."""
+    if name:            # 이미 있는 기록을 다시 받아쓰던 일이면 "": 녹음은 기록의 것이라 그대로 둔다
+        try:
+            file_retry(os.remove, WORK_DIR / name)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            log("work file not removed:", traceback.format_exc())
+            return False
+    return True
 
 
 def unfinished_cloud(x):
@@ -1407,9 +1413,9 @@ def unfinished_view():
 
 # ----------------------------------------------------------------------------
 def failed_view():
-    """받아쓰지 못한 녹음 (keep_failed). 화면이 다시 받아쓰기, 저장, 버리기를 보인다."""
-    return [dict({"id": x["id"], "name": x["name"], "created": x["created"], "why": str(x["why"])}, **unfinished_cloud(x))
-            for x in load_unfinished() if "why" in x][:1]
+    """받아쓰지 못한 녹음들 (keep_failed), 새것부터. 화면이 하나하나에 다시 받아쓰기, 저장, 버리기를 보인다. size 는 맡아 둔 녹음의 바이트."""
+    return [dict({"id": x["id"], "name": x["name"], "created": x["created"], "size": x["size"], "why": str(x["why"])}, **unfinished_cloud(x))
+            for x in load_unfinished() if "why" in x]
 
 
 # ----------------------------------------------------------------------------
@@ -1528,10 +1534,10 @@ def hand_take(tid, job):
         d = take_dir(tid)
         if not take_parts(d):
             return
+        with open(job.path, "rb+") as f:
+            os.fsync(f.fileno())
         (d / TAKE_SENT).touch()
         if any(x["id"] == job.id for x in load_unfinished()):
-            with open(job.path, "rb+") as f:
-                os.fsync(f.fileno())
             drop_take(tid)
     except KeyError:
         pass
@@ -1540,16 +1546,22 @@ def hand_take(tid, job):
 
 
 def clean_takes():
-    """켤 때: 지우다 만 것, 조각이 하나도 없는 것, 받다 만 조각을 치운다."""
+    """켤 때: 지우다 만 것, 조각이 하나도 없는 것, 받다 만 조각을 치운다. 읽지 못한 것(윈도우에서 다른 곳이 잠깐 쥐고 있다)을 빈 것으로 알고 지우지 않는다."""
     try:
-        for d in TAKES_DIR.iterdir():
-            if not _TAKE_ID_RE.match(d.name) or not take_parts(d):
-                shutil.rmtree(d, ignore_errors=True)
-            else:
-                for p in d.glob("*.tmp"):
-                    p.unlink()
+        dirs = list(TAKES_DIR.iterdir())
     except OSError:
-        pass
+        return
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+            if not _TAKE_ID_RE.match(d.name) or not any(_TAKE_PART_RE.match(n) for n in names):
+                shutil.rmtree(d, ignore_errors=True)
+                continue
+            for n in names:
+                if n.endswith(".tmp"):
+                    (d / n).unlink()
+        except OSError:
+            log("take not looked at:", d.name)
 
 
 # 끝내지 못한 글 만들기 (요약·회의록·할 일): 위와 같은 방법으로 기록/_unfinished_docs.json 에 적어 둔다. 웹판도 함께 쓴다.
@@ -1752,14 +1764,20 @@ def run_job(job):
                 job.set(spk_error="말한 사람은 나누지 못했어요. 글은 그대로 받아썼어요.")
         del audio
 
-        RESULT_DIR.mkdir(parents=True, exist_ok=True)
         out = unique_path(RESULT_DIR, safe_stem(job.filename) + "_받아쓰기", ".txt")
         rec = replace_transcript(job) if job.again else new_record(job)
-        forget_unfinished(job.id)
-        # 글 파일에도 목소리로 알아본 이름을 쓴다 (기록을 먼저 만든다)
-        out.write_text(to_text(job.segments, names=rec.get("spk_names")), encoding="utf-8-sig")
+        job.lost_sound = not job.again and not rec["audio"] and get_settings()["keep_audio"]
+        if not (job.lost_sound and keep_failed(job, "받아쓴 글은 저장했지만, 녹음 소리는 기록에 넣지 못했어요.")):
+            forget_unfinished(job.id)
+        # 글 파일에도 목소리로 알아본 이름을 쓴다 (기록을 먼저 만든다). 글 파일은 덤이다: 적지 못해도 기록은 다 됐다
+        try:
+            RESULT_DIR.mkdir(parents=True, exist_ok=True)
+            out.write_text(to_text(job.segments, names=rec.get("spk_names")), encoding="utf-8-sig")
+        except OSError:
+            log("text file not written:", traceback.format_exc())
+            out = None
         auto_ai(job, rec)  # '받아쓴 뒤 자동으로' - 끝났다고 알리기 전에 AI 일을 걸어 둔다
-        job.set(progress=1.0, status="done", t_end=time.time(), result_file=out.name, record_id=rec["id"])
+        job.set(progress=1.0, status="done", t_end=time.time(), result_file=out.name if out else "", record_id=rec["id"])
         log("job done:", job.filename, job.quality, "%.0fs audio" % duration, "in %.0fs" % (job.t_end - job.t_start))
     except Cancelled:
         job_failed(job, "cancelled")
@@ -1775,10 +1793,7 @@ def run_job(job):
         if not job.kept:
             drop_staged(job.refs_token)
         if not job.again and not job.kept:
-            try:
-                os.remove(job.path)
-            except OSError:
-                pass
+            drop_work_file(job.path.name)
 
 
 # ----------------------------------------------------------------------------
@@ -1821,6 +1836,29 @@ def write_json(path, data):
         except OSError:
             pass
         raise
+
+
+CUT_KEYS = ("script", "memo") + DOC_KINDS      # /api/record/save 의 cuts 로 고칠 수 있는 글
+
+
+def text_cut(old, cut):
+    """글의 한 군데만 바꾼다. 창이 닫힐 때는 64KB 까지만 보낼 수 있어서, 긴 글이면 화면이 바뀐 줄만 보낸다: at 번째 줄부터의 was 줄들을 new 로.
+    닫히기 전에 보내던 것이 먼저 닿아 이미 그렇게 바뀌어 있으면 그대로 둔다. 그 밖에 글이 화면이 알던 것이 아니면(모두 of 줄이 아니거나 그 자리의 줄이
+    다르다) 엉뚱한 곳을 고치지 않게 UserError."""
+    lines = old.split("\n")
+    at, was, new = cut["at"], cut["was"], cut["new"]
+    if len(lines) == cut["of"] and lines[at:at + len(was)] == was:
+        return "\n".join(lines[:at] + new + lines[at + len(was):])
+    if len(lines) == cut["of"] - len(was) + len(new) and lines[at:at + len(new)] == new:
+        return old
+    raise UserError("그사이 글이 바뀌어서 고친 것을 넣지 못했어요.")
+
+
+def cuts_ok(cuts):
+    def lines(v):
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
+    return isinstance(cuts, dict) and all(k in CUT_KEYS and isinstance(c, dict) and type(c.get("at")) is int and c["at"] >= 0 and type(c.get("of")) is int
+                                          and lines(c.get("was")) and lines(c.get("new")) for k, c in cuts.items())
 
 
 def rec_path(rid):
@@ -1904,7 +1942,7 @@ def audio_path(rec):
 def move_file(src, dst):
     """파일을 옮긴다. 윈도우에서 바로 옮기지 못하면 복사한 뒤 원래 파일을 지운다."""
     try:
-        os.replace(src, dst)
+        file_retry(os.replace, src, dst)
         return
     except OSError:
         log("move failed, copy instead:", traceback.format_exc())
@@ -2964,18 +3002,39 @@ CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 _meta_lock = threading.RLock()  # 순서: _meta_lock 다음에 _rec_lock
 
 
-def _read_list(path, key):
+def read_json(path):
+    """사용자의 자료 파일 하나(폴더, 단어장, 사람, 일정, 목소리, 설정, 물어본 것)를 읽는다. 없거나 읽지 못하면 {}.
+    윈도우에서 다른 곳이 잠깐 쥐고 있으면 다시 읽어 보고, 내용이 망가졌으면 <이름>.broken 으로 옆에 남겨 둔다:
+    빈 것으로 알고 그 위에 새것만 적으면 있던 것이 모두 사라진다."""
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with file_retry(open, path, "r", -1, "utf-8") as f:
             d = json.load(f)
-        items = d.get(key) if isinstance(d, dict) else None
-        if isinstance(items, list):
-            return [x for x in items if isinstance(x, str)]
     except FileNotFoundError:
-        pass
-    except Exception:
+        return {}
+    except ValueError:              # JSON 이 아니거나 글자가 깨졌다
+        log("unreadable, put aside:", path.name)
+        try:
+            file_retry(os.replace, path, path.with_name(path.name + ".broken"))
+        except OSError:
+            pass
+        return {}
+    except OSError:
         log("unreadable:", path.name, traceback.format_exc())
-    return []
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def drop_broken(path):
+    """옆에 남겨 둔 망가진 파일(read_json)도 지운다: 사용자가 그 내용을 지우라고 했을 때."""
+    try:
+        file_retry(os.remove, path.with_name(path.name + ".broken"))
+    except OSError:
+        pass
+
+
+def _read_list(path, key):
+    items = read_json(path).get(key)
+    return [x for x in items if isinstance(x, str)] if isinstance(items, list) else []
 
 
 def _write_meta(path, data):
@@ -3776,28 +3835,26 @@ def get_settings():
             "cloud": cloud_view(d)}     # 키는 절대 넣지 않는다: 있는지만 알린다
 
 
-def update_settings(change):
+def update_settings(change, must=False):
     """설정 파일의 다른 값(AI 모델 등)은 그대로 두고 일부만 바꾼다."""
     with _settings_lock:
         d = load_settings()
         d.update(change)
-        save_settings(d)
+        save_settings(d, must)
 
 
 def load_settings():
-    try:
-        with open(SETTINGS_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-            return d if isinstance(d, dict) else {}
-    except Exception:
-        return {}
+    return read_json(SETTINGS_PATH)
 
 
-def save_settings(d):
+def save_settings(d, must=False):
+    """must: 사용자가 바꾼 것이다. 적지 못했으면 저장한 것처럼 넘어가지 않고 알린다 (UserError)."""
     try:
         write_json(SETTINGS_PATH, d)
     except Exception:
         log("settings save failed:", traceback.format_exc())
+        if must:
+            raise UserError("저장하지 못했어요. 남은 저장 공간이 있는지 확인하고 다시 해 주세요.")
 
 
 # ----------------------------------------------------------------------------
@@ -4100,7 +4157,8 @@ def save_cloud_key(key):
         else:
             for k in ("cloud_key", "cloud_default", "cloud_tasks", "cloud_model", "cloud_models"):
                 d.pop(k, None)
-        save_settings(d)
+            drop_broken(SETTINGS_PATH)
+        save_settings(d, must=True)
     cloud_forget()
 
 
@@ -6501,7 +6559,7 @@ def load_forms(d=None):
 def _store_forms(items):
     heads = next((x["heads"] for x in items if x["id"] == "custom"), [])
     update_settings({"summary_heads": heads,
-                     "summary_forms": [{k: x[k] for k in ("id", "name", "ask") + (() if x["id"] == "custom" else ("heads",))} for x in items]})
+                     "summary_forms": [{k: x[k] for k in ("id", "name", "ask") + (() if x["id"] == "custom" else ("heads",))} for x in items]}, must=True)
 
 
 def find_form(form):
@@ -9290,16 +9348,8 @@ def askall_source(src):
 
 
 def _askall_file():
-    """_askall.json 의 내용. 없거나 읽지 못하면 {}. 윈도우에서 다른 곳이 잠깐 쥐고 있으면 다시 읽어 본다: 빈 것으로 알고 새 답만 적으면 예전 답이 모두 사라진다."""
-    try:
-        with file_retry(open, ASKALL_PATH, "r", -1, "utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        return {}
-    except Exception:
-        log("unreadable:", ASKALL_PATH.name)
-        return {}
-    return d if isinstance(d, dict) else {}
+    """_askall.json 의 내용. 없거나 읽지 못하면 {} (read_json)."""
+    return read_json(ASKALL_PATH)
 
 
 def _askall_write(**change):
@@ -9332,6 +9382,7 @@ def clear_askall(eid=None):
         if eid is None:         # 모두 지웠다: 답이 하나도 남지 않은 대화의 이름과, 방금 지운 대화도 함께 지운다
             by = chat_entries()
             _askall_write(chats=[c for c in load_chats() if c["id"] in by], undo=None)
+            drop_broken(ASKALL_PATH)
 
 
 def askall_view():
@@ -12171,15 +12222,7 @@ class SamePerson(UserError):
 
 def load_people():
     """사람 목록 (이름 차례). 모양이 이상한 것은 뺀다."""
-    try:
-        with open(PEOPLE_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        return []
-    except Exception:
-        log("unreadable:", PEOPLE_PATH.name)
-        return []
-    items = d.get("people") if isinstance(d, dict) else None
+    items = read_json(PEOPLE_PATH).get("people")
     out = [x for x in items if isinstance(x, dict) and isinstance(x.get("id"), str) and x["id"]
            and all(isinstance(x.get(k), str) for k in PEOPLE_LIMITS) and x["name"]] if isinstance(items, list) else []
     return sorted(out, key=lambda x: (x["name"].casefold(), x["id"]))
@@ -13245,15 +13288,7 @@ def _ev_far(ev, today):
 
 def load_events():
     """가져온 일정 (이른 것부터). 모양이 이상한 것은 뺀다."""
-    try:
-        with open(EVENTS_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        return []
-    except Exception:
-        log("unreadable:", EVENTS_PATH.name)
-        return []
-    items = d.get("events") if isinstance(d, dict) else None
+    items = read_json(EVENTS_PATH).get("events")
     out = []
     for x in items if isinstance(items, list) else []:
         if (isinstance(x, dict) and all(isinstance(x.get(k), str) for k in ("id", "uid", "title", "start", "end", "place", "note"))
@@ -14305,16 +14340,8 @@ def record_auto_names(rec):
 
 def load_voices():
     """기억한 목소리: [{"name", "model", "vec", "updated", "count", "recs"}]. 이상한 항목은 버린다."""
-    try:
-        with open(VOICES_PATH, "r", encoding="utf-8") as f:
-            d = json.load(f)
-    except FileNotFoundError:
-        return []
-    except Exception:
-        log("unreadable:", VOICES_PATH.name)
-        return []
     out = []
-    for x in (d.get("voices") if isinstance(d, dict) else None) or []:
+    for x in read_json(VOICES_PATH).get("voices") or []:
         if not isinstance(x, dict):
             continue
         name = clean_spk_name(x.get("name"))
@@ -14391,6 +14418,7 @@ def forget_voice(name):
 def forget_all_voices():
     with _voice_lock:
         _save_voices([])
+        drop_broken(VOICES_PATH)
 
 
 def match_voices(vecs, model, items=None, on=None):
@@ -15076,7 +15104,7 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         if q.get("on") not in ("0", "1"):
                             return self._send(400, {"error": "설정이 올바르지 않아요."})
-                        update_settings({"voice_match": q.get("on") == "1"})
+                        update_settings({"voice_match": q.get("on") == "1"}, must=True)
                 except UserError as e:
                     return self._send(400, {"error": str(e)})
                 return self._send(200, voices_view())
@@ -15241,7 +15269,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"error": "설정이 올바르지 않아요."})
                 change["cloud_model"] = mid
             if change:
-                update_settings(change)
+                try:
+                    update_settings(change, must=True)
+                except UserError as e:
+                    return self._send(500, {"error": str(e)})
             if "cloud_model" in change:
                 cloud_forget()
             return self._send(200, get_settings())
@@ -15344,8 +15375,20 @@ class Handler(BaseHTTPRequestHandler):
 
         if "doc_lang" in data and doc_lang(data["doc_lang"]) != data["doc_lang"]:
             return self._send(400, {"error": "쓰는 언어를 다시 골라 주세요."})
+        cuts, skipped = data.pop("cuts", {}), []
+        if not cuts_ok(cuts):
+            return self._send(400, {"error": "저장할 내용이 올바르지 않아요."})
 
         def change(rec):
+            for key, cut in cuts.items():       # 바뀐 줄만 온 글: 통째로 온 것처럼 만들어 아래에서 똑같이 한다
+                doc = key in DOC_KINDS
+                text = text_cut(((rec.get("docs") or {}).get(key) or {}).get("text") or "" if doc else rec.get(key) or "", cut)
+                if doc:
+                    data["docs"] = dict(_in_dict(data.get("docs")), **{key: text})
+                else:
+                    data[key] = text
+            if isinstance(data.get("memo"), str) and len(data["memo"]) > 20000:
+                raise UserError("메모가 너무 길어요. 20000자까지 쓸 수 있어요.")
             if "doc_lang" in data:
                 rec["doc_lang"] = data["doc_lang"]
             if terms is not None:
@@ -15376,7 +15419,9 @@ class Handler(BaseHTTPRequestHandler):
             docs = data.get("docs")
             if isinstance(docs, dict):
                 for kind in DOC_KINDS:
-                    if isinstance(docs.get(kind), str) and kind not in writing:
+                    if isinstance(docs.get(kind), str) and kind in writing:
+                        skipped.append(kind)
+                    elif isinstance(docs.get(kind), str):
                         doc = dict((rec.setdefault("docs", {}).get(kind) or {}))
                         doc["text"] = docs[kind]
                         doc["edited"] = time.time()
@@ -15391,6 +15436,8 @@ class Handler(BaseHTTPRequestHandler):
         if "doc_lang" in data:
             update_settings({"doc_lang": data["doc_lang"]})     # 마지막에 고른 언어가 새 기록의 기본이 된다
         out = {"ok": True, "brief": record_brief(rec)}
+        if skipped:
+            out["skipped"] = skipped            # AI가 지금 쓰고 있는 글이라 저장하지 않았다
         if isinstance(data.get("script"), str):
             out["script_edited_loose"] = script_loose(rec)
         return self._send(200, out)
@@ -16411,6 +16458,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409, {"error": "지금 받아쓰는 중이에요."})
         if path == "/api/unfinished/drop":
             forget_unfinished(jid, audio=True)
+            if any(x["id"] == jid for x in load_unfinished()):
+                return self._send(500, {"error": "지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."})
             return self._send(200, dict({"ok": True, "jobs": unfinished_view()}, **({"recs": failed_view()} if kept is not None and "why" in kept else {})))
         if kept is None:
             return self._send(404, {"error": "맡아 둔 녹음을 찾지 못했어요. 파일을 다시 넣어 주세요."})
@@ -16521,7 +16570,7 @@ class Handler(BaseHTTPRequestHandler):
                 busy = False
                 ext = re.sub(r"[^A-Za-z0-9]", "", Path(name).suffix)[:8]
                 WORK_DIR.mkdir(parents=True, exist_ok=True)
-                tmp = sound or WORK_DIR / (kept["file"] if kept else uuid.uuid4().hex + ("." + ext if ext else ""))
+                tmp = sound or WORK_DIR / (kept["file"] if kept else uuid.uuid4().hex + (LIVE_TAG if q.get("live") == "1" else "") + ("." + ext if ext else ""))
                 job = Job(name, tmp, lang, quality, folder=folder, memo=memo, vocab=vocab == "1",
                           auto=auto, hotwords=hotwords, speakers=speakers, terms=terms, form=form, titled=q.get("titled") == "1" or bool(title),
                           title=title, event=(q.get("event") or "")[:64],
@@ -16537,18 +16586,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409, {"error": "지금 다른 파일을 받아쓰는 중이에요."})
         try:
             remaining = 0 if kept or again else length
-            with open(tmp, "rb" if kept or again else "wb") as f:
+            part = tmp if kept or again else tmp.with_name(tmp.name + ".tmp")      # 다 받은 뒤에 제 이름을 준다: 받다 만 것이 온전한 녹음으로 보이지 않게
+            with open(part, "rb" if part is tmp else "wb") as f:
                 while remaining > 0:
                     chunk = self.rfile.read(min(remaining, 1 << 20))
                     if not chunk:
                         raise ConnectionError("upload interrupted")
                     f.write(chunk)
                     remaining -= len(chunk)
+            if part is not tmp:
+                file_retry(os.replace, part, tmp)
         except Exception:
             log("upload failed:", traceback.format_exc())
             job.set(status="error", error="파일을 여는 중에 문제가 생겼어요. 다시 시도해 주세요.")
             if kept is None and not again:
-                drop_work_file(tmp.name)
+                drop_work_file(tmp.name + ".tmp")
             return self._send(500, {"error": job.error})
         if lang_to:
             update_settings({"doc_lang": lang_to})
@@ -16607,16 +16659,35 @@ def already_running(port):
         return False
 
 
+def lost_live(known, every):
+    """적어 둔 것(known: 파일 이름들)에 없는데 남아 있는 마이크 녹음들을 받아쓰지 못한 녹음으로 적을 모양으로: 디스크가 가득 차서 적지 못한 채 꺼졌거나,
+    적어 둔 것이 망가졌다. every 면 이름에 표시(LIVE_TAG)가 없는 것도 (무엇인지 모르므로 지우지 않고 보인다). 고른 설정과 이름은 알 수 없다."""
+    out = []
+    for p in WORK_DIR.iterdir():
+        m = _UNFINISHED_FILE_RE.match(p.name)
+        if m and p.name not in known and (m.group(1) or every) and p.is_file():
+            st = p.stat()
+            if st.st_size:
+                out.append({"id": uuid.uuid4().hex, "name": time.strftime("%Y-%m-%d 녹음", time.localtime(st.st_mtime)) + p.suffix, "file": p.name,
+                            "size": st.st_size, "created": st.st_mtime, "q": {"live": "1"}, "why": "받아쓰는 중에 소리글이 꺼졌어요."})
+    return out
+
+
 def clean_work_dir():
     """지난번에 남은 작업 파일을 치운다. 끝내지 못한 받아쓰기의 녹음은 남긴다."""
     try:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
         with _unfinished_lock:
+            bad = []
+            _read_unfinished(bad=bad)
             items = load_unfinished()
+            lost = lost_live({x["file"] for x in items}, bool(bad))
+            items += lost
             try:
                 _save_unfinished(items)     # 녹음이 없어진 것은 여기서 지워진다
             except OSError:
                 log("unfinished note not cleaned:", traceback.format_exc())
+                _failed_mem[:] = lost
         keep = {x["file"] for x in items}
         for p in WORK_DIR.iterdir():
             if p.is_file() and p.name not in keep:

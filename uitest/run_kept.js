@@ -71,8 +71,32 @@ function mic(w) {
   body = BROKEN; P.$("btn-rec-start").click(); await until(() => !P.$("btn-rec-stop").disabled, 3000);
   check("a new recording: the old one is out of the way but not lost", !P.vis("rec-kept") && (await recs()).length === 1);
   const old = (await recs())[0].id; P.$("btn-rec-stop").click();
-  check("a new one that fails too: only that one is offered", await until(async () => { const r = await recs(); return r.length === 1 && r[0].id !== old; }, 15000) && await until(() => P.vis("rec-kept"), 4000) && P.kept("rec-kept").length === 3);
+  const rows = id => Array.from(P.$(id).querySelectorAll(".unf-row")), says = id => rows(id).map(r => r.querySelector(".note").textContent);
+  check("a new one that fails too: both are offered, the newest first, each with its own buttons", await until(async () => (await recs()).length === 2, 15000) && await until(() => P.vis("rec-kept") && rows("rec-kept").length === 2, 4000) &&
+    (await recs())[1].id === old && P.kept("rec-kept").join() === "다시 받아쓰기,녹음 파일 저장,녹음 버리기,다시 받아쓰기,녹음 파일 저장,녹음 버리기", P.kept("rec-kept"));
+  check("both: how big each one is, and its own reason", / · 125KB · 이 파일에서 소리를 읽지 못했어요/.test(says("rec-kept")[0]) && / · 2\.4MB · 받아쓰기를 멈췄어요/.test(says("rec-kept")[1]), says("rec-kept"));
+  P.w.sorigul.home(); check("both: on the home card", await until(() => P.vis("kept-rec") && rows("kept-rec").length === 2, 4000));
+  P.w.sorigul.records(); const item = () => Array.from(P.d.querySelectorAll("#view-records button")).find(b => /받아쓰지 못한 것/.test(b.textContent));
+  await until(() => !!item(), 4000); check("both: counted and listed in 받아쓰지 못한 것", /2/.test(item().textContent) && (item().click(), rows("unf-box").length === 2), item().textContent);
+  let n = P.st.saved.length; rows("unf-box")[1].querySelector(".js-kept-save").click();
+  check("both: the older one is saved with its own sound", await until(() => P.st.saved.length === n + 1, 4000) && Buffer.from(await P.st.saved[n].blob.arrayBuffer()).equals(LONG));
+  rows("unf-box")[1].querySelector(".js-kept-retry").click();
+  check("both: while the older one is being transcribed the other is still there", await until(() => P.st.posts.some(x => x[0] === "/api/unfinished/resume?id=" + old || x[0] === "/api/unfinished/resume"), 3000) && await until(() => rows("kept-rec").length === 1, 4000) && /125KB/.test(says("kept-rec")[0]) && (await recs()).length === 1, says("kept-rec"));
+  await until(async () => ((await S.get("/api/state")).job || {}).status === "transcribing", 8000); P.$("btn-cancel").click();
+  check("both: stopped again, both are there", await until(() => P.vis("rec-kept") && rows("rec-kept").length === 2, 10000) && (await recs()).length === 2 && /2\.4MB/.test(says("rec-kept")[0]), says("rec-kept"));
+  rows("rec-kept")[1].querySelector(".js-kept-drop").click();
+  check("both: throwing one away leaves the other", await until(() => rows("rec-kept").length === 1, 4000) && (await recs()).length === 1 && /2\.4MB/.test(says("rec-kept")[0]) && fs.readdirSync(work).length === 1, says("rec-kept"));
   await S.post("/api/unfinished/drop?id=" + (await recs())[0].id);
+
+  // ================================================================ 다 받아썼는데 소리를 기록에 넣지 못했을 때 (서버의 답을 바꿔 흉내 낸다)
+  const fetch0 = P.w.fetch, twist = kept => { P.w.fetch = async (u, o) => { const r = await fetch0(u, o); if (!/^\/api\/state/.test(u)) return r; const j = await r.json(); if (j.job && j.job.status === "done") Object.assign(j.job, { lost_sound: true, kept }); return new Response(JSON.stringify(j)); }; };
+  body = GOOD;
+  for (const [kept, want] of [[true, "녹음 소리는 기록에 넣지 못했어요. 홈의 ‘받아쓰지 못한 녹음’에 남아 있어요"], [false, "녹음 소리는 기록에 넣지 못했어요"]]) {
+    twist(kept); await P.record(); await until(() => P.vis("view-rec") && P.text("saved-note") !== "", 20000);
+    check("no room for the sound (" + (kept ? "kept" : "a file") + "): said with the new record", P.text("saved-note").split(" · ").indexOf(want) > 0, P.text("saved-note"));
+    P.$("saved-note").textContent = "";
+  }
+  P.w.fetch = fetch0;
 
   // ================================================================ 클라우드 AI: 나가는 것에 참고 자료도
   P.w.sorigul.openSettings();
