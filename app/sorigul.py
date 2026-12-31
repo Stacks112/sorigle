@@ -38,6 +38,7 @@ import urllib.request
 import uuid
 import webbrowser
 import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -1861,6 +1862,53 @@ def cuts_ok(cuts):
                                           and lines(c.get("was")) and lines(c.get("new")) for k, c in cuts.items())
 
 
+# ----------------------------------------------------------------------------
+# 창 둘(웹판은 탭 둘)이 같은 것을 저마다 고칠 때. 화면은 고친 것과 함께, 고치기 시작할 때 알던 것(known)을 보낸다.
+#   글(스크립트, 메모, 요약·회의록·할 일)과 제목: 저장된 것이 known 이 아니면 넣지 않고 그렇다고 답한다. 화면이 새 글을 받아 합치거나, 고친 것을 파일로 받게 한다.
+#   목록(폴더, 단어장, 자료 낱말, 참석자): 이 창이 더하고 뺀 것만 지금 저장된 목록에 옮긴다. 칸이 여럿인 것(사람, 요약 틀)은 이 창이 고친 칸만 바꾼다.
+# known 이 없으면(이 약속을 모르는 예전 화면) 예전처럼 온 것을 그대로 넣는다.
+# 목록을 바꾸는 요청의 again: 닫힌 창이 저장됐다는 답을 듣지 못한 것을 다음 창이 다시 보냈다 (화면의 keepPost). 이미 그렇게 되어 있으면 그대로 두고 잘된 것으로 답한다.
+# ----------------------------------------------------------------------------
+def text_sig(text):
+    """글의 지문: UTF-16 으로 센 길이와 CRC-32. 화면(index.html)의 textSig 와 같은 값이어야 한다."""
+    b = text.encode("utf-16-le", "surrogatepass")
+    return "c%d.%08x" % (len(b) // 2, zlib.crc32(b))
+
+
+def known_ok(known):
+    """화면이 보낸 known 의 모양: 글과 제목은 [글의 지문이나 제목, ..](이 가운데 하나면 된다), people 은 글, terms 는 낱말 목록."""
+    def texts(v):
+        return isinstance(v, list) and all(isinstance(x, str) for x in v)
+    return isinstance(known, dict) and all(isinstance(v, str) if k == "people" else k in CUT_KEYS + ("title", "terms") and texts(v) for k, v in known.items())
+
+
+def merge_list(now, known, new):
+    """known 을 보고 new 로 고친 것을, 지금 저장된 now 에 옮긴다: 더한 것은 더하고 뺀 것만 뺀다. 그사이 바뀌지 않았으면 new 그대로(차례까지)."""
+    if now == known:
+        return new
+    return [x for x in now if x in new or x not in known] + [x for x in new if x not in known and x not in now]
+
+
+class Elsewhere(UserError):
+    """같은 칸을 다른 창이 먼저 다르게 고쳤다. now: 지금 저장된 것"""
+    def __init__(self, what, value, now):
+        value = " ".join(value.split())
+        UserError.__init__(self, "그사이 다른 창에서 %s 먼저 바꿨어요(지금은 %s). 그래도 적은 것으로 바꾸려면 한 번 더 저장해 주세요." % (
+            what, "‘%s’" % (value if len(value) <= 60 else value[:59] + "…") if value else "빈칸"))
+        self.now = now
+
+
+def merge_fields(old, known, new, names):
+    """칸이 여럿인 것 하나: 지금 저장된 old 에서 이 창이 고친 칸만 new 로 바꾼 것. names: 칸 -> 화면에서 부르는 이름(조사까지)."""
+    out = dict(new)
+    for k, name in names.items():
+        if k in new and k in known and old[k] != known[k] and old[k] != new[k]:
+            if new[k] != known[k]:
+                raise Elsewhere(name, " · ".join(old[k]) if isinstance(old[k], list) else old[k], old)
+            out[k] = old[k]
+    return out
+
+
 def rec_path(rid):
     if not REC_ID_RE.match(rid or ""):
         raise KeyError(rid)
@@ -3115,12 +3163,33 @@ def save_folders(items):
         return names
 
 
-def rename_folder(old, new):
+def add_folder(name, at=None):
+    """폴더 하나를 더한다. 지금 저장된 목록에 더하므로, 다른 창이 그사이 만든 폴더가 사라지지 않는다.
+    at: 지웠던 것을 되돌릴 자리. 이때는 그사이 다시 생겨 있어도 괜찮다 (again 이면 맨 뒤를 뜻하는 -1 로 부른다)."""
+    with _meta_lock:
+        names, name = load_folders(), clean_folder_name(name)
+        if at is not None and name in names:
+            return names
+        names.insert(len(names) if at is None or at < 0 else at, name)
+        names = clean_folders(names)
+        _write_list(FOLDERS_PATH, "folders", names)
+        return names
+
+
+def remove_folder(name):
+    """폴더 하나를 지운다. 이미 없으면 그대로."""
+    with _meta_lock:
+        return save_folders([x for x in load_folders() if x != name])
+
+
+def rename_folder(old, new, again=False):
     with _meta_lock:
         names = load_folders()
         if not isinstance(old, str) or not isinstance(new, str):
             raise UserError("폴더 목록이 올바르지 않아요.")
         old = old.strip()
+        if again and old not in names and new.strip() in names:
+            return names
         if old not in names:
             raise UserError("그런 폴더가 없어요.")
         new = clean_folder_name(new)
@@ -3172,6 +3241,17 @@ def save_vocab(items):
         words = clean_vocab(items)
         _write_list(VOCAB_PATH, "words", words)
         return words
+
+
+def change_vocab(add=None, remove=None, again=False):
+    """단어 하나를 지금 저장된 단어장에 더하거나 뺀다 (폴더의 add_folder 와 같은 까닭)."""
+    with _meta_lock:
+        words = load_vocab()
+        if add is None:
+            return save_vocab([w for w in words if w != remove])
+        if again and isinstance(add, str) and add.strip().casefold() in [w.casefold() for w in words]:
+            return words
+        return save_vocab(words + [add])
 
 
 # ----------------------------------------------------------------------------
@@ -6596,12 +6676,24 @@ def save_form(data):
     """틀을 새로 만들거나(id 없음) 고친다. 그 틀을 돌려준다. 고칠 틀이 없으면 KeyError."""
     with _settings_lock:
         items, fid = load_forms(), data.get("id") or ""
+        if not fid and data.get("again") is True:
+            new = read_form(data, [])
+            same = next((x for x in items if all(x[k] == v for k, v in new.items())), None)
+            if same:
+                return same
         if not fid and len(items) >= FORMS_MAX:
             raise UserError(FORM_FULL)
         old = next((x for x in items if x["id"] == fid), None) if fid else {"id": "t" + uuid.uuid4().hex[:8]}
         if old is None:
             raise KeyError(fid)
-        old.update(read_form(data, items, fid))
+        new, known = read_form(data, items, fid), data.get("known")
+        if fid and isinstance(known, dict):
+            try:
+                known = {"name": _flat(CTRL_RE.sub(" ", known["name"])), "heads": clean_heads(known["heads"]), "ask": clean_form_ask(known["ask"])}
+            except (KeyError, TypeError, UserError):
+                raise UserError(FORM_BAD)
+            new = read_form(merge_fields(old, known, new, {"name": "틀의 이름을", "heads": "소제목을", "ask": "모양에 대한 부탁을"}), items, fid)
+        old.update(new)
         if not fid:
             items.append(old)
         _store_forms(items)
@@ -6627,7 +6719,10 @@ def restore_form(data):
         raise UserError(FORM_BAD)
     with _settings_lock:
         items = load_forms()
-        if any(x["id"] == fid for x in items):
+        same = next((x for x in items if x["id"] == fid), None)
+        if same and data.get("again") is True:
+            return same
+        if same:
             raise UserError("그 틀은 이미 있어요.")
         if len(items) >= FORMS_MAX:
             raise UserError(FORM_FULL)
@@ -8530,6 +8625,12 @@ def ask_trim(items, keep, chat_keep):
     return out[::-1]
 
 
+def ask_cut(before, after):
+    """새 답을 넣느라 지워진 오래된 답의 수 (묻기 판의 대화에 든 것만. 예전에 한 번 묻고 만 것은 이제 새로 생기지 않는다)."""
+    left = {x["id"] for x in after}
+    return sum(1 for x in before if "chat" in x and x["id"] not in left)
+
+
 def ask_after(data, items):
     """요청의 after 가 가리키는 앞의 질문. 이어서 묻는 것이 아니면 None, 모양이 이상하면 UserError, 목록에 없으면 KeyError."""
     after = data.get("after")
@@ -8708,8 +8809,18 @@ def add_ask(rid, q, a, at=None, aid=None, after="", thread="", chat=""):
     entry = ask_link({"id": aid or uuid.uuid4().hex, "q": q, "a": a, "at": at, "next": []}, {"after": after, "thread": thread, "chat": chat})
 
     def change(rec):
-        rec["asks"] = ask_trim(record_asks(rec) + [entry], ASK_KEEP, CHAT_REC_KEEP)
+        items = record_asks(rec) + [entry]
+        rec["asks"] = ask_trim(items, ASK_KEEP, CHAT_REC_KEEP)
+        cut = ask_cut(items, rec["asks"])
+        if cut:
+            rec["asks_cut"] = asks_cut(rec) + cut       # 오래된 답을 말없이 지우지 않는다: 묻기 판이 알린다 (asks_full)
     return update_record(rid, change)
+
+
+def asks_cut(d):
+    """오래되어 저절로 지워진 답의 수 (기록이나 _askall.json 에 적어 둔 것)."""
+    n = d.get("asks_cut")
+    return n if type(n) is int and n > 0 else 0
 
 
 def set_ask_next(rid, q, at, nxt):
@@ -8794,7 +8905,11 @@ def drop_answer(items, eid):
 
 def clear_asks(rid, aid=None):
     """기록에 남은 질문과 답을 하나(aid) 또는 모두 지운다. 그런 기록이나 답이 없으면 KeyError."""
-    return update_record(rid, lambda rec: rec.__setitem__("asks", drop_answer(record_asks(rec), aid) if aid is not None else []))
+    def change(rec):
+        rec["asks"] = drop_answer(record_asks(rec), aid) if aid is not None else []
+        if aid is None:
+            rec.pop("asks_cut", None)
+    return update_record(rid, change)
 
 
 def ask_job_thread(job, prev, items, chat=None):
@@ -9353,9 +9468,9 @@ def _askall_file():
 
 
 def _askall_write(**change):
-    """바꿀 칸만 바꿔 쓴다: items(질문과 답), chats(묻기 판의 대화), undo(방금 지운 대화). 비어 있는 칸은 적지 않는다."""
+    """바꿀 칸만 바꿔 쓴다: items(질문과 답), chats(묻기 판의 대화), undo(방금 지운 대화), asks_cut(저절로 지워진 답의 수). 비어 있는 칸은 적지 않는다."""
     d = dict(_askall_file(), **change)
-    _write_meta(ASKALL_PATH, dict({"items": d.get("items") or []}, **{k: d[k] for k in ("chats", "undo") if d.get(k)}))
+    _write_meta(ASKALL_PATH, dict({"items": d.get("items") or []}, **{k: d[k] for k in ("chats", "undo", "asks_cut") if d.get(k)}))
 
 
 def load_askall():
@@ -9372,7 +9487,9 @@ def load_askall():
 
 def add_askall(entry):
     with _askall_lock:
-        _askall_write(items=ask_trim(load_askall()[::-1] + [entry], ASKALL_KEEP, CHAT_KEEP)[::-1])
+        items = load_askall()[::-1] + [entry]
+        left = ask_trim(items, ASKALL_KEEP, CHAT_KEEP)
+        _askall_write(items=left[::-1], asks_cut=asks_cut(_askall_file()) + ask_cut(items, left))
 
 
 def clear_askall(eid=None):
@@ -9381,7 +9498,7 @@ def clear_askall(eid=None):
         _askall_write(items=drop_answer(load_askall(), eid) if eid is not None else [])
         if eid is None:         # 모두 지웠다: 답이 하나도 남지 않은 대화의 이름과, 방금 지운 대화도 함께 지운다
             by = chat_entries()
-            _askall_write(chats=[c for c in load_chats() if c["id"] in by], undo=None)
+            _askall_write(chats=[c for c in load_chats() if c["id"] in by], undo=None, asks_cut=0)
             drop_broken(ASKALL_PATH)
 
 
@@ -9412,7 +9529,7 @@ def ask_entry(rec):
     text = rec.get("people") if isinstance(rec.get("people"), str) else ""
     names = [re.sub(r"\([^()]*\)\s*$", "", x).strip() for x in re.split(r"[,，、;\n]", text)] + [x["name"] for x in speaker_names(rec)]
     asks = record_asks(rec)
-    return {"title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "asks": asks, "old": {a["id"] for a in asks if doc_stale(rec, a)},
+    return {"title": rec.get("title") or ("문서" if is_doc(rec) else "녹음"), "asks": asks, "cut": asks_cut(rec), "old": {a["id"] for a in asks if doc_stale(rec, a)},
             "pids": set(record_people_ids(rec)), "names": {x.casefold() for x in names if x}}
 
 
@@ -9516,6 +9633,17 @@ def chats_view():
                     "named": bool(c and c["name"]), "scope": chat_scope_view(chat_scope(c, items), titles, folders, people),
                     "pin": bool(c and c["pin"]), "used": items[-1]["made"], "count": len(items)})
     return sorted(out, key=lambda c: c["used"], reverse=True)
+
+
+def asks_full():
+    """답을 둘 자리가 거의 찬 곳: 기록 id(여러 기록에 묻거나 기록 없이 물은 것은 "") -> {"n": 남은 답, "max", "cut": 저절로 지워진 답}.
+    묻기 판이 답 위에 한 줄로 알린다. 자리가 넉넉하고 지워진 것도 없으면 넣지 않는다."""
+    def room(items, top, cut):
+        n = sum(1 for x in items if "chat" in x)
+        return {"n": n, "max": top, "cut": cut} if n >= top * 0.9 else None
+    out = {rid: room(e["asks"], CHAT_REC_KEEP, e["cut"]) for rid, e in refresh_index(_ask_index, ask_entry)}
+    out[""] = room(load_askall(), CHAT_KEEP, asks_cut(_askall_file()))
+    return {k: v for k, v in out.items() if v}
 
 
 def chat_view(cid):
@@ -11006,12 +11134,28 @@ def check_slides(data):
     return out
 
 
-def save_slides(rid, items):
+def _slide_key(it):
+    return " ".join(it["title"].split()), [" ".join(b.split()) for b in it["bullets"] if b.strip()], "\n".join(" ".join(x.split()) for x in it.get("notes", "").splitlines()).strip()
+
+
+def merge_slides(now, known, new):
+    """두 창이 저마다 다른 장을 고쳤으면 모두 남긴다. 같은 장을 먼저 다르게 고쳤거나 초안을 새로 만들었으면 Elsewhere."""
+    a, b, c = ([_slide_key(x) for x in v] for v in (now, known, new))
+    if a == b:
+        return new
+    if len(a) != len(b) or len(b) != len(c) or any(x != y and x != z and y != z for x, y, z in zip(a, b, c)):
+        i = next((i for i, (x, y, z) in enumerate(zip(a, b, c)) if x != y and x != z and y != z), 0)
+        raise Elsewhere("슬라이드를", now[i]["title"], None)
+    return [new[i] if y != z else now[i] for i, (y, z) in enumerate(zip(b, c))]
+
+
+def save_slides(rid, items, known=None):
     def change(rec):
         z = rec.get("slides")
-        if not isinstance(z, dict) or not _slide_items(z.get("items")):
+        now = _slide_items(z.get("items")) if isinstance(z, dict) else []
+        if not now:
             raise UserError("고칠 슬라이드 초안이 없어요. 먼저 만들어 주세요.")
-        z["items"] = items
+        z["items"] = items if known is None else merge_slides(now, known, items)
         z["edited"] = time.time()
     return update_record(rid, change)
 
@@ -12253,6 +12397,9 @@ def save_person(data):
             raise KeyError(pid)
         if p is None:
             p = dict({k: "" for k in PEOPLE_LIMITS}, id=uuid.uuid4().hex[:12], made=time.time(), used=0)
+        elif isinstance(data.get("known"), dict):
+            got = merge_fields(p, {k: v for k, v in data["known"].items() if isinstance(v, str)}, got,
+                               {"name": "이 사람의 이름을", "org": "이 사람의 소속을", "email": "이 사람의 메일을", "note": "이 사람의 메모를"})
         p = dict(p, **got)
         if not p["name"]:
             raise UserError("이름을 적어 주세요.")
@@ -12343,6 +12490,18 @@ def set_people(rec, ids, extra, fit=False):
         unlink_people(rec)
 
 
+def merge_people(rec, data):
+    """기록의 참석자를 정한다 (set_people). 화면이 알던 것(known)이 지금 저장된 것과 다르면, 이 창이 더하고 뺀 사람만 옮긴다."""
+    ids, extra, known = data.get("ids"), data.get("extra", ""), data.get("known")
+    if isinstance(known, dict) and isinstance(known.get("ids"), list) and isinstance(known.get("extra"), str) and isinstance(ids, list) and isinstance(extra, str):
+        now = people_view(rec)
+        texts = [" ".join(CTRL_RE.sub(" ", x).split()) for x in (now["people_extra"], known["extra"], extra)]
+        if texts[0] != texts[1]:
+            extra = ", ".join(merge_list(*[[x.strip() for x in re.split("[,，、]", t) if x.strip()] for t in texts]))
+        ids = merge_list(now["people_ids"], known["ids"], ids)
+    set_people(rec, ids, extra)
+
+
 def unlink_people(rec):
     """참석자를 글로만 둔다 (예전 기록과 같은 모양)."""
     for k in ("people_ids", "people_was", "people_extra"):
@@ -12375,9 +12534,14 @@ def mail_to_line(rec):
 # 휴지통: 지운 기록은 <id>.json 을 <id>.trash.json 으로 바꿔 두고 "trashed"(지운 때)를 적는다. 녹음 파일은 제자리에 둔다.
 # 이름이 기록 파일 모양이 아니어서 목록, 찾기, 달력, 모든 기록에 묻기, 일정의 '기록 보기'에서 저절로 빠진다.
 # TRASH_DAYS 가 지난 것은 목록을 볼 때 아주 지운다 (따로 도는 시계는 없다).
+# PC 의 시계만 믿지 않는다: 날짜가 잘못 맞춰지면(전지가 다 된 PC 등) 휴지통에 있던 것이 한꺼번에 사라진다. 휴지통에 무언가 있을 때 소리글을 쓴 날들을
+# 기록/_trash_days.json 에 적어 두고, 지운 날부터 그 날들을 따라가며 센 날수(trash_age)도 TRASH_DAYS 가 되어야 지운다. 소리글을 쓰지 않아 건너뛴 날은
+# 이어서 TRASH_GAP 일까지만 센다. 시계가 한 번 크게 뛰어도 TRASH_GAP 일만 앞당겨지고, 가끔 쓰는 사람의 휴지통은 그만큼 더 오래 남는다.
 # ----------------------------------------------------------------------------
 TRASH_DAYS = 30
+TRASH_GAP = 3
 TRASH_SUFFIX = ".trash.json"
+TRASH_DAYS_PATH = RECORDS_DIR / "_trash_days.json"
 
 
 def trash_path(rid):
@@ -12467,9 +12631,48 @@ def trash_purged():
     """기한이 지난 기록을 저절로 지운 뒤에 부른다. 설치판은 할 것이 없고, 웹판은 여기서 따로 둔 녹음 소리를 치운다."""
 
 
+_trash_days = (None, [])        # (파일의 시각과 크기, 읽어 둔 날들): 목록을 물을 때마다 다시 읽지 않는다
+
+
+def trash_seen(now):
+    """휴지통에 무언가 있을 때 소리글을 쓴 날들 (이른 것부터, 날의 번호). 오늘이 없으면 적는다. 적지 못하면 다음에 (그만큼 늦게 지울 뿐이다)."""
+    global _trash_days
+    def mark():
+        try:
+            st = TRASH_DAYS_PATH.stat()
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return None
+    today, sig = datetime.date.fromtimestamp(now).toordinal(), mark()
+    if sig is None or sig != _trash_days[0]:
+        days = read_json(TRASH_DAYS_PATH).get("days") if sig else []
+        _trash_days = sig, sorted({d for d in days if type(d) is int}) if isinstance(days, list) else []
+    days = _trash_days[1]
+    if today not in days:
+        days = sorted(days + [today])[-400:]
+        try:
+            write_json(TRASH_DAYS_PATH, {"days": days})
+            _trash_days = mark(), days
+        except OSError:
+            log("trash days not written:", traceback.format_exc())
+    return days
+
+
+def trash_age(at, now, days):
+    """지운 때(at)부터 믿을 수 있게 센 날수. days: trash_seen 의 것"""
+    try:
+        day, end, n = datetime.date.fromtimestamp(at).toordinal(), datetime.date.fromtimestamp(now).toordinal(), 0
+    except (OSError, OverflowError, ValueError):       # 적힌 때가 날짜로 바꿀 수 없는 수다: 지우지 않는다
+        return 0
+    for d in days:
+        if day < d <= end:
+            n, day = n + min(d - day, TRASH_GAP), d
+    return n
+
+
 def list_trash():
-    """휴지통 목록 (늦게 지운 것부터). 기한이 지난 것은 여기서 아주 지운다."""
-    now, out, gone = time.time(), [], 0
+    """휴지통 목록 (늦게 지운 것부터). 기한이 지난 것은 여기서 아주 지운다: PC 의 시계로도, 소리글을 쓴 날로도 (trash_age)."""
+    now, out, gone, days = time.time(), [], 0, None
     with _rec_lock:
         seen = dict(refresh_index(_trash_index, brief_entry, TRASH_SUFFIX))
         for p in trash_files():
@@ -12478,12 +12681,13 @@ def list_trash():
             try:
                 if isinstance(at, bool) or not isinstance(at, (int, float)):
                     at = p.stat().st_mtime
-                left = at + TRASH_DAYS * 86400 - now
-                if left <= 0:
+                days = trash_seen(now) if days is None else days
+                left, more = at + TRASH_DAYS * 86400 - now, TRASH_DAYS - trash_age(at, now, days)
+                if left <= 0 and more <= 0:
                     destroy_record(rid)
                     gone += 1
                 elif brief:
-                    out.append(dict(brief_view(brief, sound), trashed=at, days_left=min(TRASH_DAYS, int(left // 86400) + 1)))
+                    out.append(dict(brief_view(brief, sound), trashed=at, days_left=min(TRASH_DAYS, max(int(left // 86400) + 1, more, 1))))
             except OSError:
                 log("trash purge failed:", traceback.format_exc())
     if gone:
@@ -14841,7 +15045,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, askall_view())
             if path == "/api/ask/chats":
                 touch()
-                return self._send(200, {"chats": chats_view()})
+                return self._send(200, {"chats": chats_view(), "full": asks_full()})
             if path == "/api/ask/chat":
                 touch()
                 try:
@@ -15064,6 +15268,11 @@ class Handler(BaseHTTPRequestHandler):
                 except ValueError:
                     return self._send(400, {"error": "그 참석자를 찾지 못했어요."})
                 try:
+                    if q.get("was"):        # 화면이 알던 이름. 그사이 다른 창이 다른 이름을 적었으면 모르고 덮지 않는다
+                        rec = load_record(q.get("id", ""))
+                        now = next((x["name"] for x in speaker_names(rec) if x["n"] == n), q["was"])
+                        if now not in (q["was"], name):
+                            return self._send(409, {"error": "그사이 다른 창에서 이 사람의 이름을 ‘%s’(으)로 바꿨어요. 그래도 바꾸려면 한 번 더 눌러 주세요." % now, "now": record_view(rec)})
                     rec = rename_speaker(q.get("id", ""), n, name, merge=q.get("merge") == "1")
                 except KeyError:
                     return self._send(404, {"error": "기록을 찾지 못했어요."})
@@ -15205,6 +15414,8 @@ class Handler(BaseHTTPRequestHandler):
             out = {"/api/forms/save": save_form, "/api/forms/restore": restore_form}.get(path, lambda d: delete_form(d.get("id")))(data)
         except KeyError:
             return self._send(404, {"error": "그 틀을 찾지 못했어요. 이미 지웠을 수 있어요."})
+        except Elsewhere as e:
+            return self._send(409, {"error": str(e), "now": e.now})
         except UserError as e:
             return self._send(400, {"error": str(e)})
         return self._send(200, dict(forms_view(), ok=True, **{"removed" if path.endswith("delete") else "form": out}))
@@ -15234,6 +15445,9 @@ class Handler(BaseHTTPRequestHandler):
                 style = style.replace("\r\n", "\n").replace("\r", "\n").strip()
                 if len(style) > MINUTES_STYLE_MAX:
                     return self._send(400, {"error": "예전 회의록은 %d자까지 넣을 수 있어요. 한 번 쓴 회의록 하나만 넣어 주세요." % MINUTES_STYLE_MAX})
+                known, now = _in_dict(data.get("known")).get("minutes_style"), get_settings()["minutes_style"]
+                if isinstance(known, str) and now not in (known.strip(), style):
+                    return self._send(409, {"error": "그사이 다른 창에서 넣어 둔 회의록이 바뀌었어요. 그래도 지금 이대로 바꾸려면 한 번 더 눌러 주세요.", "now": now})
                 change["minutes_style"] = style
             if "ai_speed" in data:
                 if data["ai_speed"] not in AI_SPEEDS:
@@ -15281,7 +15495,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return None
             try:
-                words = save_vocab(data.get("words"))
+                words = change_vocab(data.get("add"), data.get("remove"), data.get("again") is True) if "add" in data or "remove" in data else save_vocab(data.get("words"))
             except UserError as e:
                 return self._send(400, {"error": str(e)})
             return self._send(200, {"words": words, "max": MAX_WORDS})
@@ -15290,7 +15504,11 @@ class Handler(BaseHTTPRequestHandler):
             return None
         try:
             if path == "/api/folders/rename":
-                names = rename_folder(data.get("from"), data.get("to"))
+                names = rename_folder(data.get("from"), data.get("to"), data.get("again") is True)
+            elif "add" in data:
+                names = add_folder(data["add"], data["at"] if type(data.get("at")) is int else -1 if data.get("again") is True else None)
+            elif "remove" in data:
+                names = remove_folder(data["remove"])
             else:
                 names = save_folders(data.get("folders"))
         except UserError as e:
@@ -15375,11 +15593,35 @@ class Handler(BaseHTTPRequestHandler):
 
         if "doc_lang" in data and doc_lang(data["doc_lang"]) != data["doc_lang"]:
             return self._send(400, {"error": "쓰는 언어를 다시 골라 주세요."})
-        cuts, skipped = data.pop("cuts", {}), []
-        if not cuts_ok(cuts):
+        cuts, skipped, known, changed, merged = data.pop("cuts", {}), [], data.pop("known", {}), [], {}
+        if not cuts_ok(cuts) or not known_ok(known):
             return self._send(400, {"error": "저장할 내용이 올바르지 않아요."})
 
+        class Refused(Exception):
+            """온 것 모두를 다른 창이 먼저 바꿔서 저장할 것이 없다"""
+
+        def other(rec):     # 다른 창이 그사이 바꾼 것은 온 것에서 뺀다. 같은 것으로 바꿔 놓았으면 그대로 넣어도 된다
+            for key in [k for k in known if k in data and k in ("script", "memo") and isinstance(data[k], str)]:
+                now = rec.get(key) or ""
+                if now != data[key] and text_sig(now) not in known[key]:
+                    changed.append(key)
+                    del data[key]
+            docs = data.get("docs")
+            for key in [k for k in DOC_KINDS if k in known and isinstance(docs, dict) and isinstance(docs.get(k), str) and k not in writing]:
+                now = _in_dict(_in_dict(rec.get("docs")).get(key)).get("text") or ""
+                if now != docs[key] and text_sig(now) not in known[key]:
+                    changed.append(key)
+                    del docs[key]
+            if "title" in known and isinstance(data.get("title"), str) and rec.get("title_by") != "ai":     # AI가 지은 제목은 사용자가 적은 것에 자리를 내준다
+                now = rec.get("title") or ""
+                if now != data["title"].strip()[:200] and now not in [x.strip()[:200] for x in known["title"]]:
+                    changed.append("title")
+                    del data["title"]
+            if changed and not cuts and not [k for k in data if k != "docs" or data[k]]:
+                raise Refused()
+
         def change(rec):
+            other(rec)
             for key, cut in cuts.items():       # 바뀐 줄만 온 글: 통째로 온 것처럼 만들어 아래에서 똑같이 한다
                 doc = key in DOC_KINDS
                 text = text_cut(((rec.get("docs") or {}).get(key) or {}).get("text") or "" if doc else rec.get(key) or "", cut)
@@ -15392,7 +15634,7 @@ class Handler(BaseHTTPRequestHandler):
             if "doc_lang" in data:
                 rec["doc_lang"] = data["doc_lang"]
             if terms is not None:
-                rec["terms"] = terms
+                rec["terms"] = clean_terms(merge_list(record_terms(rec), known["terms"], terms)) if "terms" in known else terms
             if isinstance(data.get("folder"), str):
                 folder = data["folder"].strip()
                 if folder and folder not in load_folders():
@@ -15405,7 +15647,11 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(data.get("title"), str) and data["title"].strip()[:200] != (rec.get("title") or ""):
                 title_by_user(rec)
             if isinstance(data.get("people"), str) and data["people"].strip()[:500] != (rec.get("people") or ""):
-                unlink_people(rec)      # 참석자를 글로 다시 적었다: 목록에서 고른 것과는 떼어 놓는다
+                if known.get("people", rec.get("people") or "").strip()[:500] != (rec.get("people") or ""):     # 다른 창이 그사이 참석자를 바꿨다
+                    merge_people(rec, {"ids": [], "extra": data.pop("people"), "known": {"ids": [], "extra": known["people"]}})
+                    merged["people"] = dict(people_view(rec), people=rec["people"])
+                else:
+                    unlink_people(rec)      # 참석자를 글로 다시 적었다: 목록에서 고른 것과는 떼어 놓는다
             for key, limit in (("title", 200), ("people", 500), ("date", 40)):
                 if isinstance(data.get(key), str):
                     rec[key] = data[key].strip()[:limit]
@@ -15431,6 +15677,8 @@ class Handler(BaseHTTPRequestHandler):
                 rec = update_record(q.get("id", ""), change)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except Refused:
+            return self._send(200, {"ok": True, "brief": record_brief(load_record(q.get("id", ""))), "changed": changed})
         except UserError as e:
             return self._send(400, {"error": str(e)})
         if "doc_lang" in data:
@@ -15438,6 +15686,11 @@ class Handler(BaseHTTPRequestHandler):
         out = {"ok": True, "brief": record_brief(rec)}
         if skipped:
             out["skipped"] = skipped            # AI가 지금 쓰고 있는 글이라 저장하지 않았다
+        if changed:
+            out["changed"] = changed            # 다른 창이 그사이 바꾼 글이라 저장하지 않았다 (known)
+        if terms is not None and "terms" in known:
+            merged["terms"] = rec["terms"]      # 다른 창이 더한 낱말까지
+        out.update(merged)
         if isinstance(data.get("script"), str):
             out["script_edited_loose"] = script_loose(rec)
         return self._send(200, out)
@@ -15650,13 +15903,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "목록에서 그 사람을 찾지 못했어요."})
         except SamePerson as e:
             return self._send(409, {"error": str(e), "same_id": e.pid})
+        except Elsewhere as e:
+            return self._send(409, {"error": str(e), "now": e.now})
         except UserError as e:
             return self._send(400, {"error": str(e)})
         old = []
 
         def change(rec):
             old.extend(record_people_ids(rec))
-            set_people(rec, data.get("ids"), data.get("extra", ""))
+            merge_people(rec, data)
         try:
             rec = update_record(q.get("id", ""), change)
         except KeyError:
@@ -16140,9 +16395,11 @@ class Handler(BaseHTTPRequestHandler):
             if self._slides_busy(rid):
                 return self._send(409, {"error": "슬라이드를 만드는 중이에요. 끝난 뒤에 고쳐 주세요."})
             try:
-                rec = save_slides(rid, items)
+                rec = save_slides(rid, items, _slide_items(data["known"]) if isinstance(data.get("known"), list) else None)
             except KeyError:
                 return self._send(404, {"error": "기록을 찾지 못했어요."})
+            except Elsewhere as e:
+                return self._send(409, {"error": str(e), "slides": record_slides(load_record(rid))})
             except UserError as e:
                 return self._send(409, {"error": str(e)})
         return self._send(200, {"ok": True, "slides": record_slides(rec)})
