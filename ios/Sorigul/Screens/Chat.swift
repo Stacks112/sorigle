@@ -61,15 +61,17 @@ private struct SendButton: View {
     }
 }
 
-/// 생각하는 동안 화면 아래에서 숨 쉬는 푸른 빛
+/// 생각하는 동안 화면 아래에서 숨 쉬는 푸른 빛. 폰보다 넓은 동그라미여서 덧그리기만 한다(그대로 두면 옆의 화면까지 그 너비로 늘어난다).
 private struct Glow: View {
     var body: some View {
-        TimelineView(.animation) { now in
-            let w = (sin(now.date.timeIntervalSinceReferenceDate * 2.4) + 1) / 2
-            Circle().fill(RadialGradient(colors: [Look.blue.opacity(0.15), Look.blue.opacity(0)], center: .center, startRadius: 0, endRadius: 335))
-                .frame(width: 670, height: 670).scaleEffect(0.96 + 0.1 * w).opacity(0.8 + 0.2 * w).offset(y: 250)
+        Color.clear.overlay(alignment: .bottom) {
+            TimelineView(.animation) { now in
+                let w = (sin(now.date.timeIntervalSinceReferenceDate * 2.4) + 1) / 2
+                Circle().fill(RadialGradient(colors: [Look.blue.opacity(0.15), Look.blue.opacity(0)], center: .center, startRadius: 0, endRadius: 335))
+                    .frame(width: 670, height: 670).scaleEffect(0.96 + 0.1 * w).opacity(0.8 + 0.2 * w).offset(y: 250)
+            }
         }
-        .frame(maxWidth: .infinity).allowsHitTesting(false).accessibilityHidden(true)
+        .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
