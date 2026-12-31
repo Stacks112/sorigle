@@ -42,6 +42,8 @@ struct RecordText { var id = ""; var title: String; var date = ""; var text: Str
         var done = rec; done.summary = "# 봄 축제\n## 핵심 요약\n- 부스와 음식을 정함\n\n## 천막\n- 네 개까지 빌림 [41:00]\n\n## 할 일\n1. 포스터 붙이기 (기한: 3월 24일)"
         eq(top("세 줄로 요약해 줘", done).contains("부스와 음식을 정함") && top("세 줄로 요약해 줘", done).contains("(요약) 천막"), true, "전체를 물으면 요약"); eq(top("할 일이 뭐야?", done).contains("포스터 붙이기"), true, "할 일을 물으면 할 일")
         eq(Seek.isWhole("세 줄로 정리해 줘"), true, "전체 물음"); eq(Seek.isWhole("천막은 몇 개야?"), false, "한 대목 물음")
+        for t in ["지난주 회의에서 정한 것은 뭐야?", "오늘 뭘 결정했어?", "12월 3일 회의에서 결정된 사항은?"] { eq(Seek.isWhole(t), true, t) }
+        for t in ["천막에 대해 정한 것은 뭐야?", "포스터는 언제 붙이기로 정했어?"] { eq(Seek.isWhole(t), false, t) }
         // 여러 기록: 짧으면 전부, 길면 맞는 기록에서
         let other = RecordText(title: "독서 모임", text: rows.prefix(30).joined(separator: "\n\n"))
         eq(Seek.parts("천막은 몇 개까지 빌려?", [other, rec], room: 2400).map(\.0.title), ["봄 축제 준비"], "맞는 기록"); eq(Seek.parts("뭐든", [.init(title: "가", text: "[00:01] 짧은 글"), .init(title: "나", text: "")], room: 2400).count, 1, "짧으면 전부")
@@ -76,6 +78,13 @@ struct RecordText { var id = ""; var title: String; var date = ""; var text: Str
         eq(Seek.proves("천막은 모두 열두 개를 빌리기로 회장님이 말씀하셨어요", "천막은 몇 개까지 빌릴 수 있어?", rec.text), false, "글에 없는 근거"); eq(Seek.proves("포스터는 3월 24일까지 다 붙이는 걸로 할게요", "포스터는 언제까지 붙여?", rec.text), true, "날짜 근거"); eq(Seek.proves(said, "천막은 왜 빌려?", rec.text), false, "수나 날짜를 묻지 않음")
         // 없는 수
         eq(Digest.honest("천막은 4개까지 빌려요\n의자는 14개를 빌려요\n24일까지 붙여요", rec.text), "천막은 4개까지 빌려요\n24일까지 붙여요", "지어낸 수"); eq(Digest.honest("의자는 14개예요", rec.text), "", "모두 빠지면 빈 글"); eq(Digest.honest("한 번 더 모이기로 했어요", "다시 모이죠"), "한 번 더 모이기로 했어요", "한 번은 수로 따지지 않는다"); eq(Digest.honest("의자는 다섯 개예요", "의자를 놓자"), "", "글자로 적은 지어낸 수"); eq(Digest.honest("3초 뒤에 사라져요", "삼 초 정도 나오고"), "3초 뒤에 사라져요", "삼 초와 3초"); eq(Digest.honest("1. 천막을 빌려요\n2. 의자를 놓아요", "글"), "1. 천막을 빌려요\n2. 의자를 놓아요", "줄 번호는 수가 아니다"); eq(Digest.honest("모두 1,200명이에요", "1200명 정도"), "모두 1,200명이에요", "천 단위 쉼표")
+        // 누가 한 말인지: "제가"를 그 말을 한 사람의 이름으로
+        let trip = RecordText(title: "소풍", text: "[00:01] 참석자 1: 소풍은 4월 12일에 가기로 해요.\n\n[00:40] 참석자 2: 버스는 제가 이번 주까지 알아볼게요.\n\n[00:52] 하늘: 도시락은 제가 맡을게요.\n\n[01:03] 서준: 저는 돗자리를 챙길게요.", summary: "")
+        eq(Digest.marked("버스는 제가 이번 주까지 알아봐요.", [(trip, "")]), "버스는 참석자 2가 이번 주까지 알아봐요. [00:40]", "말한 사람 이름"); eq(Digest.marked("도시락은 제가 맡아요.", [(trip, "")]), "도시락은 하늘이 맡아요. [00:52]", "받침 있는 이름")
+        eq(Digest.marked("저는 돗자리를 챙겨요.", [(trip, "")]), "서준은 돗자리를 챙겨요. [01:03]", "저는"); eq(Digest.marked("소풍은 4월 12일에 가요.", [(trip, "")]), "소풍은 4월 12일에 가요. [00:01]", "이름이 필요 없는 답")
+        // 같은 말을 되풀이한 문장
+        eq(Digest.lean("버스는 제가 알아봐요. 저는 버스를 알아봐요. 이번 주까지 알아봐요."), "버스는 제가 알아봐요. 이번 주까지 알아봐요.", "되풀이한 문장"); eq(Digest.lean("천막은 네 개예요.\n천막은 네 개예요.\n의자는 열 개예요."), "천막은 네 개예요.\n의자는 열 개예요.", "되풀이한 줄")
+        eq(Digest.lean("돌아가기는 하지 않아요. 다만 새로 나오면 바뀌어요."), "돌아가기는 하지 않아요. 다만 새로 나오면 바뀌어요.", "다른 말은 그대로")
         // 이어서 물어볼 질문
         eq(Digest.follow(["천막은 몇 개까지 빌리나요?", "포스터를 붙임", "음식은 무엇을 파나요?", "음식은 무엇을 팔까요?"], "천막은 몇 개까지 빌려?", "네 개까지 빌려요", [(done, "")]), ["음식은 무엇을 파나요?"], "질문 고르기")
         done.summary += "\n## 음식 판매\n- 떡볶이를 팖"; eq(Digest.follow([], "천막은?", "네 개", [(done, "")]).last, "‘음식 판매’에서는 무슨 이야기를 했나요?", "모자라면 다른 주제로")

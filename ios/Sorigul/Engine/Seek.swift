@@ -57,7 +57,12 @@ enum Seek {
         return out
     }
     /// 한 대목이 아니라 기록 전체를 두고 묻는가
-    static func isWhole(_ q: String) -> Bool { q.range(of: "요약|정리해|핵심|전체|(무슨|어떤) ?(이야기|얘기|내용|회의)|뭐에 ?대|줄로|결론", options: .regularExpression) != nil }
+    static func isWhole(_ q: String) -> Bool { q.range(of: "요약|정리해|핵심|전체|(무슨|어떤) ?(이야기|얘기|내용|회의)|뭐에 ?대|줄로|결론", options: .regularExpression) != nil || isDecided(q) }
+    /// "지난 회의에서 정한 것은 뭐야?"처럼, 무엇에 대해서인지 말하지 않고 정한 것을 모두 물었는가
+    static func isDecided(_ q: String) -> Bool {
+        let any: Set<String> = ["지난", "이번", "오늘", "어제", "그제", "그저", "최근", "마지", "방금", "가장", "제일", "우리", "모두", "전부", "회의", "녹음", "기록", "수업", "통화", "미팅", "정한", "정했", "정해", "결정", "합의", "사항", "내용"]
+        return q.range(of: "정한|정했|정해진|결정|합의", options: .regularExpression) != nil && stems(q).allSatisfy { any.contains($0) || "것거게".contains($0.first!) || $0.first!.isNumber }
+    }
     /// "몇 초"를 물었으면 "3초", "삼 초"를 찾는 글자 모양
     static func sized(_ q: String) -> String? {
         let same = ["개": "(개|가지|종)", "가": "(개|가지|종)", "명": "(명|사람|분|인)", "분": "(분|명|사람|시간)", "사": "(명|사람|분|인)", "번": "(번|회|차례)", "회": "(번|회|차례)", "시": "(시|분)", "일": "(일|주)", "주": "(주|일)", "달": "(달|개월|월)"]
@@ -147,7 +152,7 @@ extension Digest {
     static func answer(_ q: String, _ parts: [(RecordText, String)], before: [AI.Turn] = [], live: (@Sendable (String) async -> Void)? = nil) async throws -> (String, [String]) {
         typealias S = DynamicGenerationSchema
         let word = S(type: String.self)
-        let rows = q.firstMatch(of: /(\d+|두|세|네|다섯|여섯|일곱) ?(줄|가지|문장)/).flatMap { m in Int(m.1) ?? ["두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7][String(m.1)] } ?? 1
+        let rows = q.firstMatch(of: /(\d+|두|세|네|다섯|여섯|일곱) ?(줄|가지|문장)/).flatMap { m in Int(m.1) ?? ["두": 2, "세": 3, "네": 4, "다섯": 5, "여섯": 6, "일곱": 7][String(m.1)] } ?? (Seek.isDecided(q) ? 3 : 1)
         let root = S(name: "Reply", properties: [.init(name: "evidence", description: "기록에서 [질문]의 답이 들어 있는 부분을 그대로 옮긴 것, 80자 안쪽", schema: word), .init(name: "answer", description: "물음에 바로 답하는 말, 존댓말로 \(rows > 1 ? "\(rows)줄, 줄마다 서로 다른 내용" : "한 문장에서 세 문장, 여럿이면 한 줄에 하나씩")", schema: word),
                                                  .init(name: "next", description: "이 답을 듣고 더 물어볼 만한 짧은 질문, 30자 안쪽", schema: S(arrayOf: word, minimumElements: 3, maximumElements: 3))])
         let past = before.suffix(1).map { "[앞 질문]\n\($0.q)\n[앞 답]\n\($0.a.prefix(300))\n\n" }.joined()
@@ -190,7 +195,7 @@ extension Digest {
             }
         }
         let next = follow(got.next, q, got.text, parts)
-        if !got.text.isEmpty { return (marked(got.text, parts), next) }
+        if !got.text.isEmpty { return (marked(lean(got.text), parts), next) }
         let near = Seek.near(q, parts.map(\.0))
         return (Prompts.notFound + (near.isEmpty ? "" : " 비슷한 이야기는 여기에 나와요. " + near.joined(separator: " ")), next)
     }
@@ -234,6 +239,30 @@ extension Digest {
         for m in t.matches(of: /(?:^|[^가-힣])(일|이|삼|사|오|육|칠|팔|구|십) ?(?:초|분|월|년|개월|주일|층|단계|퍼센트)/) { out.insert(theirs[String(m.1)]!) }
         return out
     }
+    /// 받아쓴 말을 옮긴 "제가 알아볼게요"는 누구의 말인지 알 수 없으니, 그 자리에서 말한 사람의 이름으로 바꾼다
+    static func named(_ one: String, _ text: String, _ mark: String) -> String {
+        guard one.range(of: "(^|[ ,])(제가|내가|저는|나는)(?= )", options: .regularExpression) != nil, let at = text.range(of: mark + " "),
+              let who = text[at.upperBound...].prefix(24).firstMatch(of: #/^([^:\n\[\]]{1,20}): /#).map({ String($0.1) }), let end = who.last else { return one }
+        // 받침이 있으면 이·은, 없으면 가·는. 숫자는 읽는 소리로 가린다(영 일 삼 육 칠 팔)
+        let shut = "가"..."힣" ~= end ? (Int(end.unicodeScalars.first!.value) - 0xAC00) % 28 > 0 : "013678".contains(end)
+        return one.replacingOccurrences(of: "(^|[ ,])(제가|내가)(?= )", with: "$1\(who)\(shut ? "이" : "가")", options: .regularExpression)
+            .replacingOccurrences(of: "(^|[ ,])(저는|나는)(?= )", with: "$1\(who)\(shut ? "은" : "는")", options: .regularExpression)
+    }
+    /// 앞 문장들에 나온 낱말만으로 된 문장, 곧 같은 말을 되풀이한 문장을 뺀다
+    static func lean(_ text: String) -> String {
+        let filler: Set<String> = ["제가", "내가", "저는", "나는", "해요", "했어요", "합니다", "했습니다", "입니다", "있습니다", "됩니다"]
+        var seen = Set<String>()
+        return text.components(separatedBy: "\n").compactMap { (line: String) -> String? in
+            let all = sentences(line)
+            let kept = all.filter { (s: String) -> Bool in
+                let words = s.split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count > 1 && !filler.contains($0) }
+                let me = Set(words.map { String($0.prefix(2)) })
+                defer { seen.formUnion(me) }
+                return me.isEmpty || !me.isSubset(of: seen)
+            }
+            return kept.isEmpty && !all.isEmpty ? nil : kept.joined().trimmingCharacters(in: .whitespaces)
+        }.joined(separator: "\n")
+    }
     /// 답의 문장마다 그 말이 나온 자리를 붙인다. 뚜렷한 자리가 없으면 붙이지 않고, 앞 문장과 같은 자리는 되풀이하지 않는다.
     static func marked(_ text: String, _ parts: [(RecordText, String)]) -> String {
         let finds = parts.map { Digest.Finder($0.0.text) }
@@ -243,10 +272,13 @@ extension Digest {
             var out = "", rest = line[...]
             while !rest.isEmpty {
                 let end = rest.range(of: "(?<=[다요음함됨임까])[.!?]+( +|$)|(?<=[.!?]) +", options: .regularExpression)?.upperBound ?? rest.endIndex
-                let one = String(rest[..<end]).trimmingCharacters(in: .whitespaces); rest = rest[end...]
+                var one = String(rest[..<end]).trimmingCharacters(in: .whitespaces); rest = rest[end...]
                 let hits = finds.indices.compactMap { i in finds[i].find(one).map { (i, $0.mark, $0.share) } }.filter { $0.2 > 0.25 }
                 var tag = ""
-                if let h = hits.max(by: { $0.2 < $1.2 }) { tag = parts.count > 1 ? "[기록 \(h.0 + 1) \(h.1.dropFirst())" : h.1 }
+                if let h = hits.max(by: { $0.2 < $1.2 }) {
+                    tag = parts.count > 1 ? "[기록 \(h.0 + 1) \(h.1.dropFirst())" : h.1
+                    one = named(one, parts[h.0].0.text, h.1)
+                }
                 out += (out.isEmpty ? "" : " ") + one + (tag.isEmpty || tag == last ? "" : " " + tag)
                 if !tag.isEmpty { last = tag }
             }

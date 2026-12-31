@@ -241,7 +241,7 @@ enum Digest {
         }
         return cur.isEmpty ? out : out + [mark + cur]
     }
-    private static func sentences(_ s: String) -> [String] {
+    static func sentences(_ s: String) -> [String] {
         let t = NLTokenizer(unit: .sentence); t.string = s
         return t.tokens(for: s.startIndex..<s.endIndex).map { String(s[$0]) }
     }
