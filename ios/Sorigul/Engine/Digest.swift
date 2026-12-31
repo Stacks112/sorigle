@@ -214,7 +214,7 @@ enum Digest {
         return !own.isEmpty && s.filter({ $0 == "," }).count < 2 && like(own, (heads + l.map(\.text)).reduce(into: []) { $0.formUnion(pairs($1)) }) > 0.6
     }
     /// 낱말마다 따로 본 글자 짝. 낱말 사이를 붙이면 새로 지은 이름이 내용에 없는 것처럼 보인다
-    private static func apart(_ s: String) -> Set<String> { s.split(separator: " ").reduce(into: []) { $0.formUnion(pairs(String($1))) } }
+    static func apart(_ s: String) -> Set<String> { s.split(separator: " ").reduce(into: []) { $0.formUnion(pairs(String($1))) } }
     /// 겹치거나 전체 이름과 같은 것은 빼고 문장으로 잇는다. 셋이 안 되면 짜지 않는다
     static func covered(_ whole: String, _ items: [String]) -> String? {
         let w = clip(whole, 24)

@@ -163,15 +163,21 @@ extension Digest {
         let c = try await ask("\(wish)발표 자료의 한 장을 쓰세요. 이 장의 제목은 '\(head)'입니다. \(from) 줄마다 서로 다른 것을 말하세요.\(lines.isEmpty ? "" : "\n\n" + spread(lines, 8).map { "- " + $0 }.joined(separator: "\n"))", GenerationSchema(root: root, dependencies: []), 420)
         return (rowed(try c.value([GeneratedContent].self, forProperty: "rows").map { (try $0.value(String.self, forProperty: "label"), try $0.value(String.self, forProperty: "text")) }, lines), said(try c.value(String.self, forProperty: "speech"), head))
     }
-    /// 머리말과 설명을 한 줄로 잇는다. 같은 말을 되풀이한 줄과, 자료에 없는 숫자가 들어간 줄은 뺀다
+    /// 머리말과 설명을 한 줄로 잇는다. 같은 말을 되풀이한 줄과, 자료에 없는 숫자나 자료에 없는 말로 된 줄은 뺀다. 그래서 두 줄이 안 되면 자료의 줄을 그대로 쓴다
     static func rowed(_ l: [(String, String)], _ from: [String]) -> [String] {
-        let known = Set(from.joined(separator: " ").split { !$0.isNumber }.map(String.init))
+        let known = Set(from.joined(separator: " ").split { !$0.isNumber }.map(String.init)), words = from.reduce(into: Set<String>()) { $0.formUnion(pairs($1)) }
         var out: [String] = [], sets: [Set<String>] = []
         for (a, b) in l {
             let h = clip(a.replacingOccurrences(of: ":", with: " "), 16), t = short(b), s = pairs(t)
             guard !h.isEmpty, t.count > 5, !sets.contains(where: { like($0, s) > 0.7 }) else { continue }
             if !from.isEmpty, !Set((h + " " + t).split { !$0.isNumber }.map(String.init)).isSubset(of: known) { continue }
-            out.append(h + ": " + t); sets.append(s)
+            if !from.isEmpty, like(apart(t), words) < 0.5 { continue }
+            // 머리말도 자료에 없는 말이면 떼고 설명만 둔다
+            let own = apart(h.replacingOccurrences(of: vague, with: " ", options: .regularExpression)), odd = !from.isEmpty && !own.isEmpty && like(own, words) < 0.5
+            out.append(odd ? t : h + ": " + t); sets.append(s)
+        }
+        for t in from where out.count < 2 {
+            let s = pairs(t); if !sets.contains(where: { like($0, s) > 0.5 }) { out.append(t); sets.append(s) }
         }
         return out
     }
@@ -179,7 +185,7 @@ extension Digest {
     static func said(_ s: String, _ head: String) -> String { let t = s.trimmingCharacters(in: .whitespacesAndNewlines); return t.count < 15 || like(pairs(t), pairs(head)) > 0.7 && t.count < head.count + 12 ? "" : t }
     /// 숫자로 보여 줄 만한 것: "숫자와 단위: 그 숫자의 뜻". 숫자가 들어간 줄에서만 뽑고, 그 줄에 없는 숫자는 뺀다
     private static func figures(_ l: [String]) async throws -> [String] {
-        let some = l.filter { $0.range(of: "[0-9]+ ?(개|명|원|만|억|천|%|퍼센트|배|분|시간|초|번|회|건|점|권|대|곳|년|달|kg|km)", options: .regularExpression) != nil }
+        let some = l.filter { $0.range(of: "[0-9]+ ?(\(units))", options: .regularExpression) != nil }
         guard some.count > 1 else { return [] }
         typealias S = DynamicGenerationSchema
         let one = S(name: "Figure", properties: [.init(name: "number", description: "숫자와 단위만, 8자 안쪽", schema: S(type: String.self)), .init(name: "meaning", description: "그 숫자가 무엇인지, 30자 안쪽", schema: S(type: String.self))])
@@ -187,11 +193,18 @@ extension Digest {
         return figured(try await ask("아래 내용에서 크게 보여 줄 만한 숫자를 고르세요. 날짜는 빼세요.\n\n" + spread(some, 8).map { "- " + $0 }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220)
             .value([GeneratedContent].self, forProperty: "figures").map { (try $0.value(String.self, forProperty: "number"), try $0.value(String.self, forProperty: "meaning")) }, some)
     }
+    private static let units = "개|명|원|만|억|천|%|퍼센트|배|분|시간|초|번|회|건|점|권|대|곳|년|달|kg|km"
     static func figured(_ l: [(String, String)], _ from: [String]) -> [String] {
         let flat = from.map { $0.filter { !$0.isWhitespace } }
         var out: [String] = [], seen: Set<String> = []
         for (a, b) in l {
-            let n = a.trimmingCharacters(in: .whitespaces), t = short(b)
+            var n = a.trimmingCharacters(in: .whitespaces); let t = short(b)
+            // 숫자만 적었으면 자료에서 단위를 찾아 붙인다. 단위가 없거나("10버튼") "3개 반"처럼 잘린 것은 뺀다
+            if n.allSatisfy(\.isNumber) {
+                guard let r = from.lazy.compactMap({ s in s.range(of: "(?<![0-9.,])\(n) ?(\(units))(?! ?반)", options: .regularExpression).map { String(s[$0]) } }).first else { continue }
+                n = r
+            }
+            guard like(apart(t), from.reduce(into: []) { $0.formUnion(pairs($1)) }) >= 0.5 else { continue }
             guard n.contains(where: \.isNumber), n.count <= 10, !hasDate(n), t.count > 4, seen.insert(n).inserted, flat.contains(where: { $0.contains(n.filter { !$0.isWhitespace }) }) else { continue }
             out.append(n + ": " + t)
         }
