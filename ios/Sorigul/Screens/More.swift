@@ -522,7 +522,7 @@ struct AISetup: View {
             } else {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(alone ? "구글 AI도 쓰기" : Ours.ready ? "내 구글 키 넣기" : "구글의 무료 키 넣기").face(16, .semibold)
-                    step(1, "구글에 로그인하고 키를 복사해요") { PillButton(title: "구글 열기", tone: .line, height: 36, wide: false) { UIApplication.shared.open(URL(string: "https://aistudio.google.com/apikey")!) } }
+                    step(1, "구글에서 키를 복사해요") { PillButton(title: "구글 열기", tone: .line, height: 36, wide: false) { UIApplication.shared.open(URL(string: "https://aistudio.google.com/apikey")!) } }
                     step(2, "돌아와서 붙여 넣으면 끝나요") {
                         if busy { ProgressView().tint(Look.sub).frame(width: 60, height: 36) } else {
                             PasteButton(payloadType: String.self) { all in Task { @MainActor in key = all.first ?? ""; save() } }.labelStyle(.titleOnly).buttonBorderShape(.capsule).tint(Look.blue)

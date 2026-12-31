@@ -71,6 +71,15 @@ enum Prompts {
         eq(pure >= 22, true, "다른 이야기는 섞이지 않음 \(pure)/24")
         eq(Digest.fits("화분 옮기는 날", [.init(text: "화분을 옮기는 날은 토요일임", kind: "결정")], []), true, "쓸 만한 제목")
         for (h, used) in [("기능 개선 방안", []), ("천막 값", []), ("화분, 토요일", []), ("화분 옮기는 날", ["화분 옮기는 날"])] as [(String, [String])] { eq(Digest.fits(h, [.init(text: "화분을 옮기는 날은 토요일임", kind: "결정")], used), false, "못 쓸 제목 \(h)") }
+        // 해야 한다고 말한 것, 하겠다고 한 것은 AI가 빠뜨려도 챙긴다
+        func duty(_ t: String, _ have: [String] = []) -> [String] { Digest.duties("[00:00] 참석자 1: " + t, beside: have.map { .init(task: $0, due: "") }, 0).map { $0.task } }
+        eq(duty("강릉 가는 기차표 끊어야 되고 그리고 펜션도 예약해야 되거든."), ["강릉 가는 기차표 끊기", "펜션 예약"], "해야 할 일 둘")
+        eq(duty("강릉 가는 기차표 끊어야 되고 그리고 펜션도 예약해야 되거든.", ["기차표 예매"]), ["펜션 예약"], "이미 적은 것은 빼기")
+        eq(duty("카메라도 사야 돼. 내 거 작은 걸로 바로 사야 돼."), ["카메라 구매"], "되풀이한 말")
+        for t in ["이거 꼭 사야 하나?", "그 방은 쓰지 말아야 돼.", "오늘 해야 될 게 뭐냐면", "의자를 사야 할지 모르겠어.", "그럼 시작할게요.", "짧게 이야기할게요."] { eq(duty(t), [], "할 일이 아닌 말: " + t) }
+        eq(duty("저는 마이크 빌려 올게요."), ["마이크 빌려 오기"], "하겠다고 한 것"); eq(duty("의자는 제가 주문할게요."), ["의자 주문"], "하겠다고 한 것 둘")
+        eq(Digest.duties("[00:00] 참석자 2: 제가 마이크 빌려 올게요.", beside: [], 0).first?.who, "참석자 2", "하겠다고 한 사람")
+        eq(Digest.sift(.init(topic: "", lines: [], jobs: [.init(task: "펜션 예약", due: "4월 2일부터 5일까지")]), "[00:00] 4월 2일부터 5일까지 펜션 예약", 0, little: true).jobs.map { $0.task + "|" + $0.due }, ["펜션 예약|"], "짧은 할 일과 기간")
         eq(Digest.topics([], []).count, 0, "빈 묶음"); eq(Digest.tongue("[00:01] We agreed to ship the new version next week and test it."), "en", "영어"); eq(Digest.tongue("[00:01] 다음 주에 새 판을 냅니다"), "ko", "한국어")
         print(bad == 0 ? "모두 통과" : "\(bad)개 틀림")
         if CommandLine.arguments.count > 1, let text = try? String(contentsOfFile: CommandLine.arguments[1], encoding: .utf8) {

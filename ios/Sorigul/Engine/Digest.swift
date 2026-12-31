@@ -21,11 +21,11 @@ enum Digest {
     /// 요약한 글과 시간순 요약, 이 기기의 AI가 읽지 못해 빠진 조각의 수를 돌려준다. 오래 걸리는 것은 읽기이므로 한 번 읽어 둘 다 만든다.
     /// brief 가 거짓이면 시간순 요약만 만든다.
     static func make(_ text: String, doc: Bool, memo: String = "", refs: String = "", form: Form?, out: String, brief: Bool = true, live: (@Sendable (String) async -> Void)? = nil) async throws -> (text: String, flow: String, missed: Int) {
-        let parts = cut(text), foreign = tongue(text) != "ko"
+        let parts = cut(text), foreign = tongue(text) != "ko", little = parts.count < 3
         var got: [Piece] = [], missed = 0
         for (i, p) in parts.enumerated() {
             try Task.checkCancellation()
-            do { got.append(sift(try await read(p, many: parts.count > 4, foreign: foreign, doc: doc, refs: refs, form: form), p, i, foreign: foreign)) }
+            do { got.append(sift(try await read(p, many: parts.count > 4, little: little, foreign: foreign, doc: doc, refs: refs, form: form), p, i, little: little, foreign: foreign)) }
             catch is CancellationError { throw CancellationError() }
             catch {
                 missed += 1; got.append(Piece(topic: "", lines: [], jobs: []))
@@ -35,6 +35,8 @@ enum Digest {
         }
         if missed == parts.count { throw Trouble("이 기기의 AI가 지금은 답하지 못해요. 잠시 뒤에 다시 하거나, 구글의 무료 키를 넣고 해 주세요.") }
         guard got.contains(where: { !$0.lines.isEmpty }) else { throw Trouble("요약할 만한 내용을 찾지 못했어요. 글이 너무 짧지 않은지 확인해 주세요.") }
+        // 짧은 녹음은 할 일을 적어 두려는 것일 때가 많다. 말로 "~해야 돼"라고 한 것은 AI가 빠뜨려도 챙긴다
+        if little, !doc, !foreign { for i in got.indices { got[i].jobs += duties(parts[i], beside: got[i].jobs, i) } }
         let text = brief ? try await write(got, parts, memo: memo, form: form, out: out) : ""
         do { return (text, try await flow(got, parts, out: out), missed) }
         catch let e where brief && !(e is CancellationError) { return (text, "", missed) }      // 시간순 요약이 안 되어도 다 쓴 요약은 살린다
@@ -83,6 +85,7 @@ enum Digest {
         } else {
             add("핵심 요약", core.map { ("- ", $0) })
             for (h, l) in heads { add(h, l.map { ("- ", $0.text + $0.mark) }) }
+            if parts.count < 3, jobs.count > 1 { rows.insert(("- ", "할 일 \(jobs.count)가지: " + jobs.prefix(5).map { bareJob($0.task) }.joined(separator: ", ") + (jobs.count > 5 ? " 등" : "")), at: 2 + core.count) }
             if !jobs.isEmpty { add("할 일", todo()) }
         }
         if out != "ko" { rows = try await turned(rows, out) }
@@ -94,7 +97,7 @@ enum Digest {
         for g in topics(all, parts) {
             try Task.checkCancellation()
             let mine = best(g, 6), first = got[g[0].part].topic
-            heads.append((plain ? first : (try? await name(mine, not: heads.map(\.0))) ?? first, mine))
+            heads.append((plain || parts.count == 1 && fits(first, mine, []) ? first : (try? await name(mine, not: heads.map(\.0))) ?? first, mine))
         }
         return heads
     }
@@ -104,7 +107,7 @@ enum Digest {
 
     // MARK: AI에게 시키는 일
     /// 한 조각에서 주제, 요점, 할 일을 뽑는다.
-    static func read(_ part: String, many: Bool, foreign: Bool, doc: Bool, refs: String, form: Form?) async throws -> Piece {
+    static func read(_ part: String, many: Bool, little: Bool = false, foreign: Bool, doc: Bool, refs: String, form: Form?) async throws -> Piece {
         let names = labels(form).map { $0 + ["잡담"] } ?? kinds
         typealias S = DynamicGenerationSchema
         let text = S(type: String.self)
@@ -116,10 +119,10 @@ enum Digest {
         let root = S(name: "Notes", properties: [
             .init(name: "topic", description: "이 부분에서 다룬 주제 이름, 15자 안쪽", schema: text),
             .init(name: "points", description: "이 부분에서 나온 중요한 내용", schema: S(arrayOf: line, maximumElements: many ? 4 : 6)),
-            .init(name: "tasks", description: "누군가 앞으로 하겠다고 하거나 부탁한 일, 없으면 빈 목록", schema: S(arrayOf: job, maximumElements: 2))])
+            .init(name: "tasks", description: "누군가 앞으로 하겠다고 하거나 부탁한 일, 없으면 빈 목록", schema: S(arrayOf: job, maximumElements: little ? 6 : 2))])
         let what = form.map { "이 글은 \($0.what)입니다. \($0.how) 정리하려고 합니다. " } ?? ""
         let hint = refs.isEmpty ? "" : "\n\n[낱말의 뜻을 아는 데에만 쓸 참고 자료]\n\(refs.prefix(500))"
-        let c = try await ask("아래는 \(doc ? "문서" : "녹음을 받아쓴 글")의 한 부분입니다. \(what)여기에 나온 중요한 내용을, 읽지 않은 사람도 알 수 있게 무엇이 어떻게 되는지 풀어 쓰세요. 말투를 그대로 옮기지 말고, 인사와 농담, 자리 이야기는 '잡담'으로 고르세요.\(foreign ? " 외국어 글이지만 답은 모두 한국어로 쓰세요." : "")\(hint)\n\n[글]\n\(foreign ? paras.enumerated().map { "(\($0.offset + 1)) \($0.element)" }.joined(separator: "\n\n") : bare(part))\n[글 끝]", GenerationSchema(root: root, dependencies: []), 900)
+        let c = try await ask("아래는 \(doc ? "문서" : "녹음을 받아쓴 글")의 한 부분입니다. \(what)여기에 나온 중요한 내용을, 읽지 않은 사람도 알 수 있게 무엇이 어떻게 되는지 풀어 쓰세요. 말투를 그대로 옮기지 말고, 인사와 농담, 자리 이야기는 '잡담'으로 고르세요.\(little ? " 한 사람이 여러 가지를 말했으면 하나씩 나눠 모두 적고, 아직 하지 않은 일은 '~할 예정임'으로 쓰세요." : "")\(foreign ? " 외국어 글이지만 답은 모두 한국어로 쓰세요." : "")\(hint)\n\n[글]\n\(foreign ? paras.enumerated().map { "(\($0.offset + 1)) \($0.element)" }.joined(separator: "\n\n") : bare(part))\n[글 끝]", GenerationSchema(root: root, dependencies: []), 900)
         return Piece(topic: try c.value(String.self, forProperty: "topic"),
                      lines: try c.value([GeneratedContent].self, forProperty: "points").map { Line(text: try $0.value(String.self, forProperty: "sentence"), kind: try $0.value(String.self, forProperty: "kind"), from: foreign ? try $0.value(Int.self, forProperty: "paragraph") : 0) },
                      jobs: try c.value([GeneratedContent].self, forProperty: "tasks").map { Job(task: try $0.value(String.self, forProperty: "task"), due: try $0.value(String.self, forProperty: "due"), who: try $0.value(String.self, forProperty: "who")) })
@@ -165,7 +168,7 @@ enum Digest {
         if open.count > 1 { p += "\n\n[정하지 못한 것]\n" + list(open, 4); want.append(("unresolved", "[정하지 못한 것]에 무엇이 남았는지 한 문장")) }
         if when.count > 1 { p += "\n\n[날짜]\n" + list(when, 5); want.append(("schedule", "[날짜]에 적힌 일정을 모은 한 문장")) }
         if !memo.isEmpty { p += "\n\n[사용자가 적은 메모]\n\(memo.prefix(400))" }
-        var core = want.isEmpty ? [] : try await fields("아래는 이야기한 내용을 모은 것입니다. 읽지 않은 사람에게 핵심을 전하세요. 문장은 '~함', '~임'으로 끝내세요.\n\n" + p, want, 400).map(short)
+        var core = want.isEmpty ? [] : try await fields("아래는 이야기한 내용을 모은 것입니다. 읽지 않은 사람에게 핵심을 전하세요. 문장은 '~함', '~임'으로 끝내세요.\n\n" + p, want, 400).map { short($0.replacingOccurrences(of: "^[^:.,]{2,40}: +", with: "", options: .regularExpression)) }
         if let wide { core.insert(wide, at: 0) }
         if open.count == 1 { core.insert(open[0].text, at: 1) }
         if when.count == 1, when[0].text != open.first?.text { core.append(when[0].text) }
@@ -265,7 +268,7 @@ enum Digest {
     }
 
     /// 잡담과 묻는 말, 글에 없는 말을 빼고, 말끝을 다듬고, 나온 시각을 붙인다.
-    static func sift(_ p: Piece, _ part: String, _ n: Int, foreign: Bool = false) -> Piece {
+    static func sift(_ p: Piece, _ part: String, _ n: Int, little: Bool = false, foreign: Bool = false) -> Piece {
         let find = Finder(part), own = pairs(part)
         var out = Piece(topic: clip(p.topic, 30), lines: [], jobs: [])
         for l in p.lines where l.kind != "잡담" {
@@ -274,19 +277,75 @@ enum Digest {
             out.lines.append(Line(text: t, kind: l.kind, mark: " " + hit.mark, part: n))
         }
         for j in p.jobs {
-            var t = short(j.task).replacingOccurrences(of: "([가-힣]{2})할 것$", with: "$1", options: .regularExpression); let due = pairs(j.due)
-            if t.hasSuffix(" 필요") { t = String(t.dropLast(3)) } else if t.hasSuffix("함"), (t.split(separator: " ").last?.count ?? 0) > 2 { t = String(t.dropLast()) }      // "검토함" → "검토", "정함"은 그대로
-            // 글에 없는 기한은 지어낸 것이다. ‘21일부터’는 기한이 아니다
-            let when = hasDate(j.due) && !j.due.hasSuffix("부터") && (foreign || due.isSubset(of: own)) ? short(j.due).replacingOccurrences(of: "까지", with: "").trimmingCharacters(in: .whitespaces) : ""
+            var t = short(j.task).replacingOccurrences(of: "([가-힣]{2})(할 것|[을를] 함)$", with: "$1", options: .regularExpression); let due = pairs(j.due)
+            if t.hasSuffix(" 필요") || t.hasSuffix(" 완료") { t = String(t.dropLast(3)) } else if t.hasSuffix("함"), (t.split(separator: " ").last?.count ?? 0) > 2 { t = String(t.dropLast()) }      // "검토함" → "검토", "정함"은 그대로
+            // 글에 없는 기한은 지어낸 것이다. ‘21일부터’나 ‘2일부터 5일까지’는 기한이 아니다
+            let when = hasDate(j.due) && !j.due.contains("부터") && (foreign || due.isSubset(of: own)) ? short(j.due).replacingOccurrences(of: "까지", with: "").trimmingCharacters(in: .whitespaces) : ""
             if !when.isEmpty { t = t.replacingOccurrences(of: when + "까지 ", with: "") }
             // ‘~있음’, ‘~됨’으로 끝나는 것은 할 일이 아니라 설명이다
             // 날짜를 빼면 남는 것이 없는 줄("24일부터 진행")은 무엇을 할지 알 수 없다
-            guard t.replacingOccurrences(of: "[0-9]+ ?[월일](부터|까지|에)?|(이번|다음) ?[주달](부터|까지|에)?", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).count > 4, t.count > 5, !["?", "있음", "없음", "됨", "임"].contains(where: t.hasSuffix) else { continue }
+            guard t.replacingOccurrences(of: "[0-9]+ ?[월일](부터|까지|에)?|(이번|다음) ?[주달](부터|까지|에)?", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces).count > (little ? 3 : 4), t.count > (little ? 3 : 5), !["?", "있음", "없음", "됨", "임"].contains(where: t.hasSuffix) else { continue }
             t = t.replacingOccurrences(of: "([가-힣]{2})[을를] ([가-힣]{2})$", with: "$1 $2", options: .regularExpression)      // "방식을 검토" → "방식 검토"
             out.jobs.append(Job(task: t, due: when, who: person(j.who, t, part), part: n))
         }
         return out
     }
+    /// "~을 해야 돼", "~도 사야 하고"처럼 해야 한다고 말한 것 가운데 이미 적은 할 일에 없는 것. 묻는 말과 하지 말자는 말은 뺀다
+    static func duties(_ part: String, beside jobs: [Job], _ n: Int) -> [Job] {
+        let vagueThing: Set<String> = ["걸로", "거로", "것으로", "이걸로", "그걸로", "데로", "때", "쪽으로", "말", "얘기", "이야기", "생각"]
+        let skip: Set<String> = ["오늘", "내일", "지금", "이제", "바로", "빨리", "얼른", "꼭", "다시", "또", "네", "예", "응", "그리고", "그래서", "그러니까", "먼저", "일단", "우리", "우리가", "우리는", "제가", "저는", "내가", "나는", "거", "것", "걸", "게", "그거", "이거", "저거", "그것", "이것", "잘", "좀", "더", "다", "많이", "같이", "직접", "미리", "뭐", "뭘", "무엇을", "어떻게", "새로", "하나", "그럼", "근데", "하고", "아마", "정말", "진짜"]
+        var out: [Job] = [], known = jobs.map { $0.task.filter { !$0.isWhitespace } }
+        for m in bare(part).matches(of: /((?:[가-힣A-Za-z0-9]+ ){0,3})([가-힣]+)야 ?((?:되|돼|된|될|됩|하|한|할|합|해|겠)[가-힣]*)([.?!,]?)/) {
+            let end = String(m.3), v = String(m.2)
+            guard m.4 != "?", end.range(of: "나$|나요$|는지|을지|할지|될지|까$|까요$", options: .regularExpression) == nil, !v.hasSuffix("말아"), !v.hasSuffix("않아") else { continue }
+            // 앞 이야기에서 넘어온 말은 뺀다: "끊어야 되고 숙소를" 에서 "되고"
+            var words = m.1.split(separator: " ").map(String.init)
+            if let i = words.lastIndex(where: { $0.range(of: "(고|서|면|데|거든|니까|지만|잖아|거|거는|돼|요|다)$", options: .regularExpression) != nil && $0.count > 1 }) { words.removeFirst(i + 1) }
+            words = words.filter { !skip.contains($0) }
+            guard let last = words.popLast(), !last.isEmpty else { continue }
+            let noun = last.count > 1 ? last.replacingOccurrences(of: "(을|를|도|은|는|이|가)$", with: "", options: .regularExpression) : last
+            let verb = v == "해" ? "" : v == "사" ? "구매" : v.hasSuffix("해") && v.count > 2 ? String(v.dropLast()) : stem(v)
+            guard let verb, !noun.isEmpty, !vagueThing.contains(noun) else { continue }
+            let task = (words + [noun, verb]).filter { !$0.isEmpty }.joined(separator: " ")
+            add(task, noun, "")
+        }
+        // "제가 마이크 빌려 올게요"처럼 스스로 하겠다고 한 것
+        for para in bare(part).components(separatedBy: "\n\n") {
+            guard let c = para.range(of: ": "), para.distance(from: para.startIndex, to: c.lowerBound) <= 24 else { continue }
+            let who = String(para[..<c.lowerBound])
+            for m in para[c.upperBound...].matches(of: /((?:[가-힣A-Za-z0-9]+ ){1,4})([가-힣]+)게(?:요)?(?=[ .,!]|$)/) {
+                var words = m.1.split(separator: " ").map(String.init).filter { !skip.contains($0) }
+                if let i = words.lastIndex(where: { $0.range(of: "(고|서|면|거든|니까|지만|요|다)$", options: .regularExpression) != nil && $0.count > 1 }) { words.removeFirst(i + 1) }
+                guard let verb = promise(String(m.2)), let first = words.first, let last = words.popLast() else { continue }
+                let noun = first.count > 1 ? first.replacingOccurrences(of: "(을|를|도|은|는|이|가)$", with: "", options: .regularExpression) : first
+                guard !vagueThing.contains(noun) else { continue }
+                add((words + [last.count > 1 ? last.replacingOccurrences(of: "(을|를|도|은|는)$", with: "", options: .regularExpression) : last, verb]).joined(separator: " "), noun, who)
+            }
+        }
+        func add(_ task: String, _ noun: String, _ who: String) {
+            guard task.count > 3, !known.contains(where: { $0.contains(noun) || like(pairs($0), pairs(task)) > 0.45 }) else { return }
+            known.append(task.filter { !$0.isWhitespace }); out.append(Job(task: task, due: "", who: who.isEmpty ? "" : person(who, task, part), part: n))
+        }
+        return out
+    }
+    /// "올(게요)" → "오기", "예약할" → "예약". 모임을 이끄는 말("시작할게요", "넘어갈게요")과 무엇인지 모를 "할게요"는 할 일이 아니다
+    private static func promise(_ v: String) -> String? {
+        guard !["할", "말할", "말씀드릴", "시작할", "넘어갈", "마칠", "끝낼", "들을", "기다릴", "갈", "볼", "해볼", "이야기할", "얘기할", "설명할", "있을", "드릴", "들어갈"].contains(v), let u = v.unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(u), (u - 0xAC00) % 28 == 8 else { return nil }
+        if v.hasSuffix("할"), v.count > 2 { return String(v.dropLast()) }
+        if v == "살" { return "구매" }
+        if ["만들", "들", "열", "걸", "팔", "밀"].contains(where: v.hasSuffix) { return v + "기" }
+        if v.hasSuffix("을"), v.count > 1 { return v.dropLast() + "기" }
+        return Unicode.Scalar(u - 8).map { v.dropLast() + String(Character($0)) + "기" }
+    }
+    /// "받아" → "받기", "끊어" → "끊기". 줄어든 꼴("보내", "가")은 그대로 ‘기’를 붙인다
+    private static func stem(_ v: String) -> String? {
+        let odd = ["빌려": "빌리기", "맡겨": "맡기기", "옮겨": "옮기기", "챙겨": "챙기기", "알려": "알리기", "고쳐": "고치기", "와": "오기", "봐": "보기", "줘": "주기", "바꿔": "바꾸기", "배워": "배우기", "써": "쓰기", "만들어": "만들기", "물어봐": "물어보기", "알아봐": "알아보기", "들러": "들르기", "골라": "고르기", "불러": "부르기", "정해": "정하기", "전해": "전하기"]
+        for (k, t) in odd where v == k { return t }
+        guard let u = v.unicodeScalars.last?.value, (0xAC00...0xD7A3).contains(u) else { return nil }
+        return (v.count > 1 && (v.hasSuffix("아") || v.hasSuffix("어")) ? String(v.dropLast()) : v) + "기"
+    }
+    /// 핵심 요약에 늘어놓을 때의 할 일: "숙소를 예약해야 함" → "숙소를 예약"
+    static func bareJob(_ s: String) -> String { s.replacingOccurrences(of: "(해야 함|하기|할 예정임|해야 됨)$", with: "", options: .regularExpression) }
     /// 맡은 쪽의 이름을 둘까지. 작은 AI는 그 문단에서 말한 사람을 그냥 적기도 하므로 글로 확인되는 것만 남긴다:
     /// 말 속에 온전한 낱말로 나온 이름이거나, 그 일을 이야기한 문단에서 스스로 하겠다고 한 참석자.
     static func person(_ s: String, _ task: String, _ part: String) -> String {

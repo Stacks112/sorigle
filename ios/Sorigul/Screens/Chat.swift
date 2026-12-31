@@ -68,7 +68,7 @@ private struct Glow: View {
             TimelineView(.animation) { now in
                 let w = (sin(now.date.timeIntervalSinceReferenceDate * 2.4) + 1) / 2
                 Circle().fill(RadialGradient(colors: [Look.blue.opacity(0.15), Look.blue.opacity(0)], center: .center, startRadius: 0, endRadius: 335))
-                    .frame(width: 670, height: 670).scaleEffect(0.96 + 0.1 * w).opacity(0.8 + 0.2 * w).offset(y: 250)
+                    .frame(width: 670, height: 670).scaleEffect(0.96 + 0.1 * w).opacity(0.8 + 0.2 * w).offset(y: 280)
             }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
@@ -185,13 +185,13 @@ struct AskSheet: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            if asking != nil { Glow() }
             HStack(spacing: 0) {
                 VStack(spacing: 0) { head; talk.overlay { if panel != nil { Color.clear.contentShape(.rect).onTapGesture { show(nil) } } }; composer.zIndex(1) }.frame(maxWidth: .infinity)
             }
             if history { recent.background(Look.page).transition(.move(edge: .trailing)) }
         }
         .coordinateSpace(.named("ask")).clipped()
+        .background { if asking != nil { Glow().clipped().ignoresSafeArea(edges: .bottom) } }      // 화면 맨 아래까지 끊기지 않게
         .onAppear { load() }
         .onDisappear { task?.cancel() }
         .task {
