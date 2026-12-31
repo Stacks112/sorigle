@@ -88,12 +88,13 @@ enum Digest {
         if out != "ko" { rows = try await turned(rows, out) }
         return rows.map { ($0.0 == "## " ? "\n" : "") + $0.0 + $0.1 }.joined(separator: "\n")
     }
-    /// 조각을 주제로 묶고 이름을 짓는다. plain 이면 이름을 새로 짓지 않고 첫 조각의 주제를 쓴다
+    /// 요점을 주제로 묶고 이름을 짓는다. plain 이면 이름을 새로 짓지 않고 첫 요점이 나온 조각의 주제를 쓴다
     static func headed(_ got: [Piece], _ parts: [String], _ all: [Line], plain: Bool) async throws -> [(String, [Line])] {
         var heads: [(String, [Line])] = []
-        for g in groups(got.indices.filter { i in all.contains { $0.part == i } }, parts) {
-            let mine = best(all.filter { g.contains($0.part) }, g.count > 1 ? 8 : 6)
-            heads.append((g.count == 1 || plain ? got[g[0]].topic : (try? await name(mine)) ?? got[g[0]].topic, mine))
+        for g in topics(all, parts) {
+            try Task.checkCancellation()
+            let mine = best(g, 6), first = got[g[0].part].topic
+            heads.append((plain ? first : (try? await name(mine, not: heads.map(\.0))) ?? first, mine))
         }
         return heads
     }
@@ -129,9 +130,19 @@ enum Digest {
         let c = try await ask(p, GenerationSchema(root: root, dependencies: []), cap)
         return try list.map { try c.value(String.self, forProperty: $0.0) }
     }
-    private static func name(_ l: [Line]) async throws -> String {
-        let s = try await fields("아래 내용을 아우르는 소제목을 지으세요.\n\n" + l.map { "- " + $0.text }.joined(separator: "\n"), [("heading", "무엇에 대한 내용인지 알 수 있는 명사, 12자 안쪽")], 60)[0]
-        return clip(s, 30)
+    /// 어느 이야기에나 붙는 말. 이것만으로 된 이름은 무엇에 대한 것인지 알려 주지 못한다
+    static let vague = "기능|개선|사항|방안|계획|논의|회의|핵심|내용|관리|변경|작업|진행|관련|일정|정리|주요|전반|시스템|통신|시각화|검토|결정|설정|방식|및|의|을|를|과|와| "
+    /// 소제목. 요점에 나온 말로 되어 있고 앞에 쓴 것과 다른지 확인해서, 아니면 한 번 더 묻는다
+    static func fits(_ s: String, _ l: [Line], _ used: [String]) -> Bool {
+        let own = pairs(s.replacingOccurrences(of: vague, with: "", options: .regularExpression))
+        return s.count <= 22 && !s.contains(",") && !own.isEmpty && like(own, l.reduce(into: []) { $0.formUnion(pairs($1.text)) }) > 0.6 && !used.contains { like(pairs($0), pairs(s)) > 0.8 }
+    }
+    private static func name(_ l: [Line], not used: [String] = []) async throws -> String {
+        let list = l.map { "- " + $0.text }.joined(separator: "\n")
+        let s = clip(try await fields("아래는 회의록의 한 대목입니다. 이 대목에 붙일 소제목을 지으세요. 여러 문장이 함께 다루는 것의 이름을 내용에 나온 낱말로 쓰고, '개선'이나 '방안' 같은 말은 붙이지 마세요.\n\n" + list, [("heading", "'주차 자리 배정', '회비 걷는 방법'처럼 무엇의 무엇인지 드러나는 명사구")], 60)[0], 30)
+        guard !fits(s, l, used) else { return s }
+        let t = clip(try await fields("아래 내용에서 가장 많이 다룬 것의 이름을, 내용에 나온 낱말로 적으세요. '기능 개선'처럼 어디에나 붙는 이름은 안 됩니다.\n\n" + list, [("heading", "내용에 나온 낱말로 된 명사 두세 낱말")], 60)[0], 30)
+        return fits(t, l, used) || (t.count < s.count && s.count > 22) ? t : s
     }
     /// 배운 것을 묻는 문제와 그 답
     private static func questions(_ l: [Line]) async throws -> [(String, String)] {
@@ -259,7 +270,7 @@ enum Digest {
         var out = Piece(topic: clip(p.topic, 30), lines: [], jobs: [])
         for l in p.lines where l.kind != "잡담" {
             let t = short(l.text), hit = foreign ? find.nth(l.from) : find.find(t)
-            guard !t.hasSuffix("?"), t.count > 5, let hit, hit.share > 0.12 else { continue }
+            guard !t.hasSuffix("?"), !badDate(t), t.count > 5, let hit, hit.share > 0.12 else { continue }
             out.lines.append(Line(text: t, kind: l.kind, mark: " " + hit.mark, part: n))
         }
         for j in p.jobs {
@@ -284,18 +295,22 @@ enum Digest {
             guard let c = p.range(of: ": "), p.distance(from: p.startIndex, to: c.lowerBound) <= 24 else { return ("", p) }
             return (String(p[..<c.lowerBound]), String(p[c.upperBound...]))
         }
+        // 사람이나 팀으로 불린 적이 있어야 한다. 이야깃거리의 이름("천막")도 온전한 낱말로 나오기 때문이다
+        let team = "(팀|실|부서?|파트|본부|센터|위원회|회사|학교|반)$", called = " ?(님|씨|선생|교수|대표|이사|부장|차장|과장|대리|팀장|실장|매니저|한테|에게|께|이가|이는|이랑)"
         let want = pairs(task), after = "(팀|측|쪽|파트)?(장|님|씨)*(이|가|은|는|을|를|의|에|도|만|과|와|랑|께|한테|에게|에서|하고|으로|로|부터|이랑|께서|이나|나)?(?![가-힣A-Za-z0-9])"
         var out: [String] = []
         for x in s.split(whereSeparator: { ",/·&()".contains($0) }) {
             let t = x.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "(?<=[가-힣]{2}) ?님$", with: "", options: .regularExpression)
             guard (2...12).contains(t.count), !vague.contains(t), !out.contains(t) else { continue }
             let named = paras.contains { $0.text.range(of: "(?<![가-힣A-Za-z0-9])" + NSRegularExpression.escapedPattern(for: t) + after, options: .regularExpression) != nil }
-            if named || paras.contains(where: { $0.who == t && like(want, pairs($0.text)) > 0.3 && $0.text.range(of: "제가|저희가|내가|[할볼둘줄릴길올갈쓸들릴킬] ?게(요|\\b)|겠습니다|겠어요", options: .regularExpression) != nil }) { out.append(t) }
+            let someone = t.range(of: team, options: .regularExpression) != nil || paras.contains { $0.text.range(of: "(?<![가-힣A-Za-z0-9])" + NSRegularExpression.escapedPattern(for: t) + called, options: .regularExpression) != nil }
+            if (named && someone) || paras.contains(where: { $0.who == t && like(want, pairs($0.text)) > 0.3 && $0.text.range(of: "제가|저희가|내가|[할볼둘줄릴길올갈쓸들릴킬] ?게(요|\\b)|겠습니다|겠어요", options: .regularExpression) != nil }) { out.append(t) }
         }
         return out.prefix(2).joined(separator: ", ")
     }
     static func isOpen(_ l: Line) -> Bool { l.kind == "미정" || l.text.range(of: "미정|정하지 못|정해지지|결정되지|(확인|논의|검토|정리|고민)(이|가)? ?(더 )?필요", options: .regularExpression) != nil }
     /// 13월이나 98일처럼 없는 날짜는 잘못 들은 것이다. "10일 동안", "100일"처럼 날수를 센 말과도 가른다
+    static func badDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(3[2-9]|[4-9][0-9]) ?일 ?(날|까지|부터|에)", options: .regularExpression) != nil }
     static func hasDate(_ s: String) -> Bool { s.range(of: "(?<![0-9])(0?[1-9]|1[0-2]) ?월|(?<![0-9])(0?[1-9]|[12][0-9]|3[01]) ?일(?! ?(동안|간|째))|요일|(이번|다음|지난) ?(주|달)|내일|모레|연말|월말", options: .regularExpression) != nil }
 
     /// 같은 말을 되풀이한 줄은 하나만 남긴다.
@@ -332,26 +347,40 @@ enum Digest {
         return (dated + spread(rest, 10 - dated.count)).enumerated().sorted { ($0.element.part, $0.offset) < ($1.element.part, $1.offset) }.map(\.element)
     }
 
-    /// 조각이 많으면 이웃하거나 같은 말을 하는 것끼리 묶어 여덟 묶음까지로 줄인다. 한 묶음은 조각 넷까지.
-    static func groups(_ ids: [Int], _ parts: [String]) -> [[Int]] {
-        var g = ids.map { [$0] }
-        guard g.count > 8 else { return g }
-        let sets = Dictionary(uniqueKeysWithValues: ids.map { ($0, pairs(bare(parts[$0]))) }), rare = rarity(Array(sets.values)), most = max(4, (ids.count + 7) / 8 + 1)
-        func weight(_ s: Set<String>) -> Double { s.reduce(0) { $0 + (rare[$1] ?? 0) } }
-        let size = sets.mapValues(weight)
-        var near: [Int: [Int: Double]] = [:]
-        for a in ids { for b in ids where b > a { near[a, default: [:]][b] = weight(sets[a]!.intersection(sets[b]!)) / sqrt(max(1, size[a]! * size[b]!)) + (b - a == 1 ? 0.08 : 0) } }
-        while g.count > 8 {
+    /// 요점을 주제끼리 묶는다. 한 조각에서도 이야기가 바뀌므로, 받아쓴 글을 조각보다 잘게(600자쯤) 나눠 이웃하거나 같은 말을 하는 것끼리 묶고, 요점은 나온 때를 보고 넣는다.
+    /// 주제는 1,800자에 하나쯤, 셋에서 열둘까지. (두 회의를 사람이 읽을 만하게 나눈 것과 견줘 고른 수)
+    static func topics(_ all: [Line], _ parts: [String]) -> [[Line]] {
+        var units: [(part: Int, marks: Set<String>, text: String)] = []
+        for (n, p) in parts.enumerated() {
+            for para in p.components(separatedBy: "\n\n") {
+                let mark = para.range(of: "^\\[(p\\.)?[0-9:]+\\]", options: .regularExpression).map { String(para[$0]) } ?? "", text = bare(para)
+                if let u = units.last, u.part == n, u.text.count + text.count <= 600 || u.text.count < 240 { units[units.count - 1].marks.insert(mark); units[units.count - 1].text += " " + text }
+                else { units.append((n, [mark], text)) }
+            }
+        }
+        let want = min(12, max(3, (parts.reduce(0) { $0 + $1.count } + 900) / 1800)), sets = units.map { pairs($0.text) }, rare = rarity(sets), n = units.count
+        func heft(_ s: Set<String>) -> Double { s.reduce(0) { $0 + (rare[$1] ?? 0) } }
+        let size = sets.map(heft), most = max(4, n * 9 / (want * 5) + 1)
+        let near = (0..<n).map { a in (0..<n).map { b in a == b ? 0 : heft(sets[a].intersection(sets[b])) / sqrt(max(1, size[a] * size[b])) + (abs(a - b) == 1 ? 0.3 : 0) } }
+        var g = (0..<n).map { [$0] }
+        while g.count > want {
             var top = (-1.0, 0, 0)
             for i in g.indices { for j in g.indices where j > i && g[i].count + g[j].count <= most {
-                let v = g[i].reduce(0.0) { s, a in s + g[j].reduce(0) { $0 + near[min(a, $1)]![max(a, $1)]! } } / Double(g[i].count * g[j].count) - 0.01 * Double(g[i].count + g[j].count)
+                let beside = g[i].contains { a in g[j].contains { abs(a - $0) == 1 } }
+                let v = g[i].reduce(0.0) { s, a in s + g[j].reduce(0) { $0 + near[a][$1] } } / Double(g[i].count * g[j].count) + (beside ? 0.15 : 0)
                 if v > top.0 { top = (v, i, j) }
             } }
             guard top.0 > -1 else { break }
-            g[top.1] = (g[top.1] + g[top.2]).sorted(); g.remove(at: top.2)
+            g[top.1] += g[top.2]; g.remove(at: top.2)
         }
-        return g.sorted { $0[0] < $1[0] }
+        var out = [[Line]](repeating: [], count: g.count)
+        for l in all {
+            let mark = l.mark.trimmingCharacters(in: .whitespaces), u = units.firstIndex { $0.part == l.part && $0.marks.contains(mark) } ?? units.firstIndex { $0.part == l.part } ?? 0
+            out[g.firstIndex { $0.contains(u) } ?? 0].append(l)
+        }
+        return out.filter { !$0.isEmpty }.sorted { ($0[0].part, when($0[0])) < ($1[0].part, when($1[0])) }
     }
+    private static func when(_ l: Line) -> Int { l.mark.split { !$0.isNumber }.reduce(0) { $0 * 60 + (Int($1) ?? 0) } }
 
     /// 이웃한 조각을 차례 그대로 큰 대목으로 묶는다. 대목 하나는 조각 둘에서 다섯까지이고, 앞뒤 이야기가 가장 덜 닮은 자리에서 나눈다.
     static func chapters(_ ids: [Int], _ parts: [String]) -> [[Int]] {
