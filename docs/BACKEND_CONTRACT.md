@@ -69,6 +69,7 @@ turns that prefix into a tag only when it equals one of `speaker_names` exactly;
 the number of characters of the segment text without white space. The page uses it to estimate when each sentence
 of a paragraph is spoken (sentence highlight while playing). `[]` when the record has no segments; the page then
 spreads the sentences evenly between the paragraph's stamp and the next one.
+2027-01-01: `"unsure": [...]`: the lines the engine was least sure of, see "Lines to check".
 1.3.0: `engine` / `quality` say how the record was transcribed. New records store `engine` on disk;
 records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may still give `quality`).
 (docs entries always present; `{"text": ""}` when not made.)
@@ -79,6 +80,7 @@ records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may st
 - NEW `folder`: str, must be `""` or an existing folder name, else 400 `{"error":"그런 폴더가 없어요."}`.
 - NEW `star`: bool (non-bool values are ignored).
 - NEW `memo`: str, max 20000 chars, else 400 `{"error":"메모가 너무 길어요. 20000자까지 쓸 수 있어요."}`.
+- (2027-01-01) NEW `checked`: `{"<key>": true|false, ...}`: lines the user has looked at (`true`) or takes back (`false`); the answer has the new list as `"unsure"`. See "Lines to check".
 - 200 `{"ok": true, "brief": <brief as above>}`. 404 unknown id. 400 `{"error":"저장할 내용이 올바르지 않아요."}`
   for empty/invalid JSON. (after 1.5.0: when `script` was sent, also `"script_edited_loose": bool`; see
   "Edited script and the timed segments".)
@@ -107,7 +109,7 @@ Two windows of the installed app, or two tabs of the web version, each keep thei
 Title, date, folder, star, people, writing language, memo, script and the three documents are saved 0.9 s after the last change (`markDirty`, `flushSave`), a line of the script and a tab that is hidden at once. One request at a time, in order.
 - Until the server has answered (web: until `stored(id)` says that IndexedDB has it) an edit stays in the page (`edits`). On `pagehide` and when the page is hidden, what is left is written to `localStorage` `sorigul.edits.<window>` (`editsKeep`):
   `{"at": ms, "recs": {<record id>: {"title", "keys": {<field>: {"now": <value>, "was": [<fingerprint>...], "base"?}}}}}`; `was`: what the server may hold if nobody else changed it; `base` (attendees): the value the edit began from. It goes when the answer comes.
-  `mark:<second>` as a field is a bookmark (`true` or `false`) that was pressed and not answered yet. An edit that waits for the user to take it as a file has a note of its own, `sorigul.edits.<window>~<n>`, so that editing the same field again does not replace it.
+  `mark:<second>` as a field is a bookmark (`true` or `false`) that was pressed and not answered yet, `sure:<key>` a line that was checked (sent as `checked` of the save). An edit that waits for the user to take it as a file has a note of its own, `sorigul.edits.<window>~<n>`, so that editing the same field again does not replace it.
 - On `pagehide` it is also sent with `sendBeacon` (`editsLast`, `editsMail`). A browser takes at most 64 KB of such bodies in total, so the whole of it only when that fits (`KEEP_MAX` = 60000, shared with the parts of a recording, which go first);
   otherwise the short fields together and of each long text only its `cuts`. Nobody hears the answer. Web: the page's own Python takes it whatever its size, but what it was writing to IndexedDB is undone when the tab goes, so there the note is what counts.
 - Any window of the same browser that opens later (or is open: `storage` event, 3 s later) reads the notes of windows that are gone (their Web Lock of the same name is free; `editsTake`) and compares each field with `GET /api/record`: already there: the note is
@@ -1116,7 +1118,7 @@ Everything else is made safe instead of refused (`read_record_file`): only known
 cannot come in), text is length-capped and characters that cannot be stored are removed, numbers must be finite and are clamped
 (NaN/Infinity -> default), items with a wrong shape are dropped. Hashes (`src`) are kept, so 'stale' marks stay right.
 A new key stored in a record has to be added to `read_record_file`, or it is lost on import.
-Segments keep `p` (below) in the file; `o` (the words before an edit) is never written to it.
+Segments keep `p` (below) in the file; `o` (the words before an edit) is never written to it. `lp` and `ok` (see "Lines to check") are kept too; an `lp` that is not a finite number is dropped, a file without them is read as before.
 
 ### GET /api/record/export.md?id=[&parts=script,summary,minutes,tasks]   (added after 1.5.0)
 -> 200 `text/markdown; charset=utf-8`, `Content-Disposition: attachment; filename="record.md"; filename*=UTF-8''<title>.md`
@@ -1190,6 +1192,47 @@ have the edited words. One script line is one paragraph, which is one or more se
 Summary, minutes and to-do tabs: `btn-doc-copy` copies the text as it is; `btn-doc-copy-more` opens a menu with `btn-copy-plain`,
 `btn-copy-md` and `btn-copy-chat`. The last two are made in the page (`window.sorigul.mdFromDoc(text, kind)`, `chatFromDoc(text, kind)`), so
 they also work on unsaved edits and translations. `mdFromDoc` follows `md_doc`/`md_tasks` but keeps the heading levels as written.
+
+## Lines to check (확인할 곳) — added after 1.7.0 (2027-01-01), VERSION not bumped, both builds
+The lines the engine itself was least sure of, so that the user listens to those instead of the whole recording. It says nothing about the other lines: a line without a mark can be wrong as well.
+
+### What is stored
+- Segment `lp` (number, 3 decimals, `-99..0`; `clean_lp`): the mean log-probability of the tokens taken, 0 = certain. Absent = the engine gave none. Never `NaN`, `-0.0` or a string.
+  - faster-whisper: `avg_logprob`, lowered by `2 * (no_speech_prob - HEARD_QUIET)` above `HEARD_QUIET` = 0.5 and by `compression_ratio - HEARD_LOOP` above `HEARD_LOOP` = 2.4 (`heard_lp`). It gives one value for everything it decoded in one go (up to 30 s), so neighbouring segments share it.
+  - Cohere, installed: the mean over a window (at most 30 s) from the `scores` of the same `generate` call; no second pass. A version that refuses `output_scores` is asked once and then left without scores.
+  - Cohere, web: `pickToken` adds up the softmax in the pass that finds the largest logit; `sentenceLps` gives each sentence the mean of its own tokens.
+  - None: the cloud AI, Whisper in the browser (the pipeline returns no scores), records from before, documents.
+- Segment `ok`: `1` = the user has seen the line it belongs to (edited it, or pressed 확인). `lp` stays: ranking goes on over all lines, so clearing one mark never brings up another line.
+- `lp` is left out of `job.segments` in `GET /api/state`. No export (txt, srt, md, html, docx, pdf, zip of those) has either of them, only the record file.
+
+### The rule (`unsure_lines(scores)` in `sorigul.py`; the web version runs the same function)
+A line (a paragraph of the script) counts with the lowest `lp` of its segments; segments of fewer than `UNSURE_CHARS` = 4 letters ("네.") are not looked at. Of all lines with a score, take the lowest `UNSURE_SHARE` = 0.1 (rounded up), at most `UNSURE_MAX` = 20;
+of equal scores the earlier line. Of these, only lines at or below both `UNSURE_SURE` = -0.2 (a surer line is good enough) and the record's own median - `UNSURE_GAP` = 0.1 (a record that is equally sure or unsure all over, or has one line, gets nothing).
+The constants were chosen without real recordings. They are together above the function so that they can be set from measurements; nothing else depends on them, and stored records follow at once.
+
+### GET /api/record: `"unsure": [{"k", "t", "line", "parts"}, ...]` in the order of the script, `[]` when there is nothing
+- `t`: the line's time stamp in seconds; `line`: its 0-based index in `script.split("\n")` (two lines can start in the same second); `parts`: `[[start, end, from, to], ...]`, the doubtful stretches in it (segments of that line at or below the score of the last line taken, not `ok`; neighbours are one stretch):
+  seconds, and which letters of the line's words, not counting the stamp, the speaker's name and white space (UTF-16 units).
+- `k`: the name of the least sure segment, `"<start>-<end>"` with 2 decimals, plus `"-<ver>"` when the record was transcribed again. Editing words does not change it, another transcript does.
+- Only lines that are in the script as they are in the segments: a line that was deleted, or rewritten so that it no longer matches (see "Edited script and the timed segments"), has none. A script without time stamps has none until they are switched on again (like bookmarks).
+- The same list comes with every answer that is a record view, and with the answer of a save that had `script`, `cuts.script` or `checked`.
+
+### POST /api/record/save `checked`
+`{"checked": {"<k>": true}}` puts `ok` on all segments of the line that has that segment; `false` takes it off again (되돌리기), except on a line that was edited since. A name that is not there any more (transcribed again in another window) is passed over without an error,
+so a late 확인 never lands on a text the user has not seen. More than 500 entries, other names or values: 400 `"저장할 내용이 올바르지 않아요."`. It carries no text, so it cannot undo another window's edit, and two windows can check different lines. It is applied after `script`/`cuts` of the same request, also when that text was refused (`changed`).
+
+### What later steps do with it
+- Editing a line by hand (`follow_script(by_hand=True)`: one line or the whole editor, also from a closing window): that line gets `ok`, also when it is changed back later. Leaving the whole editor with Esc takes the page's changed lines back with `checked: false`.
+- Joining lines: the joined line counts with the lowest of its parts. Deleting or adding other lines: nothing.
+- Fixing words (낱말 바로잡기, and its undo), speaker names, another speaker for a line: unchanged (`lp`, `ok`, `k`).
+- Splitting by speaker: a segment that is cut in two gives both halves its `lp` and `ok`.
+- Transcribing again: the new segments have their own; the old ones wait in `prev` with theirs and come back with 되돌리기.
+- Web: a window that is transcribed again in halves or to fill a gap keeps the scores of the pieces that are used; the noise filters pass them on (`withLp`).
+- Translated copies, documents made by the AI and prompts do not see them.
+
+### Page
+Dotted underline on the sentences of `parts` (`.sent.unsure`) and a small `확인` (`.sure-btn`) beside the line's time; `#unsure-nav` in the head of the script: `확인할 곳 N` with previous/next (`stepUnsure`: goes to the line and plays from `parts[0][0]`), not there when N is 0, in the whole editor and over a translated copy.
+Test hook: `SORIGUL_FAKE_LP="-0.3,-1.2,..."` gives the fake engine's segments these scores in turn.
 
 ## Text to send (보낼 글 만들기) — added after 1.5.0, VERSION not bumped
 

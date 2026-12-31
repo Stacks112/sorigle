@@ -471,6 +471,11 @@ TM=$($PY -I -B "$ROOT/t/test_marks.py" 2>&1)
 echo "$TM" | grep -E '(FAIL|ERROR)' | head -5
 check "test_marks.py all passed" "$(echo "$TM" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== lines the engine was unsure of (t/test_unsure.py)"
+TUN=$($PY -I -B "$ROOT/t/test_unsure.py" 2>&1)
+echo "$TUN" | grep -E '(FAIL|ERROR)' | head -5
+check "test_unsure.py all passed" "$(echo "$TUN" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== files are written whole or not at all (t/test_safe_write.py, killed in the middle of a write)"
 TSW=$($PY -I -B "$ROOT/t/test_safe_write.py" 2>&1)
 echo "$TSW" | grep -E '(FAIL|ERROR)' | head -5

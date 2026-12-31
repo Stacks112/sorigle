@@ -506,6 +506,15 @@
   .sent { border-radius: 4px; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color .15s; }
   .sent.now { background: var(--sent-now); color: var(--sent-now-ink); padding: 1px 0; }
   .srows.playable .sent { cursor: pointer; }
+  /* 확인할 곳: 엔진이 자신 없어 한 대목에 가는 점선만 긋는다. 재생 강조·찾은 낱말·책갈피의 바탕색과 겹쳐도 함께 보인다 */
+  .sent.unsure { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-thickness: 1.5px; text-decoration-color: var(--soft); text-underline-offset: 4px; }
+  button.sure-btn { flex: none; min-height: 22px; height: 22px; padding: 0 9px 0 7px; gap: 3px; border-radius: 999px; background: transparent; color: var(--soft); font-size: 12px; }
+  button.sure-btn:hover:not(:disabled) { color: var(--ink); }
+  .sure-btn svg.ic { width: 13px; height: 13px; }
+  .unsure-nav { display: flex; align-items: center; gap: 2px; font-size: 13.5px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .unsure-nav > span { margin-right: 2px; }
+  .unsure-nav .icon-btn { width: 28px; min-height: 30px; }
+  .unsure-nav svg.ic { width: 17px; height: 17px; }
   .srow .sbody { min-width: 0; }
   button.spk, .tspk { display: inline-flex; align-items: center; gap: 8px; min-width: 0; min-height: 0; padding: 1px 0; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: 14.5px; font-weight: 700; }
   .spk > span:last-child, .tspk > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1192,6 +1201,8 @@
     .srow { padding: 6px 8px 10px; }
     .shead { min-height: 34px; gap: 6px; padding-right: 110px; }
     .shead .stamp { flex: none; min-height: 32px; height: 32px; }
+    button.sure-btn { min-height: 32px; height: 32px; }
+    .unsure-nav .icon-btn { width: 36px; min-height: 40px; }
     button.spk { min-height: 32px; }
     #trans-rows .shead { padding-right: 0; }
     .srow.bare { padding-right: 80px; }
@@ -1580,6 +1591,11 @@
           <div class="pane-head">
             <h2 class="pane-title" id="script-title">스크립트</h2>
             <button type="button" class="pill hidden" id="marks-now" aria-label="책갈피만 보기 끄기"><span>책갈피만 보는 중</span><i data-icon="close"></i></button>
+            <div class="unsure-nav hidden" id="unsure-nav" role="group" aria-labelledby="unsure-label" title="잘못 받아썼을 수 있는 곳이에요">
+              <span id="unsure-label"></span>
+              <button type="button" class="icon-btn ghost" id="unsure-prev" title="앞의 확인할 곳" aria-label="앞의 확인할 곳"><i data-icon="up"></i></button>
+              <button type="button" class="icon-btn ghost" id="unsure-next" title="다음 확인할 곳" aria-label="다음 확인할 곳"><i data-icon="down"></i></button>
+            </div>
             <span class="spacer"></span>
             <span class="slot" id="script-edit-slot"></span>
             <button type="button" class="icon-btn ghost" id="btn-script-find" title="찾기" aria-label="스크립트에서 찾기" aria-expanded="false" aria-controls="script-find"><i data-icon="search"></i></button>
@@ -5577,6 +5593,7 @@
       $("ai-error").classList.add("hidden");
       $("script-q").value = ""; setFind(false);
       rec.marks = Array.isArray(rec.marks) ? rec.marks : []; marksOnly = false;
+      if (unsureAt.id !== id) unsureAt = { id: id, line: -1 };
       renderSpkButton(); renderFixButton(); renderVoiceNote(); applyDocMode(); renderAgain();
       document.title = (rec.title || "기록") + " · 소리글";
       setScriptEditing(false);
@@ -5658,6 +5675,7 @@
           if (other.length) return editsRun(id);      // 바로 새 글을 받아 합치거나 알린다
           saveSaid(id, !not.length);
           if ("script_edited_loose" in j && rec && id === rec.id) rec.script_edited_loose = j.script_edited_loose;
+          takeUnsure(id, j.unsure);
           if (j.brief) { records.forEach(function (x, i) { if (x.id === j.brief.id) records[i] = j.brief; }); if (sentFolder) { renderRecords(); renderHome(); } }
           return null;
         }
@@ -5676,6 +5694,7 @@
   // 고친 자리가 겹치지 않으면 합쳐 저장하고(textMerge), 겹치면 다른 창의 글을 보이고 고친 것은 파일로 받게 한다. 짧은 칸은 이 창이 고친 것만 보내고, 참석자는 더하고 뺀 사람만 서버가 옮긴다.
   //   edits: 기록 id → { title, keys: 칸 → { now: 지금 값, base: 서버에 있는 것으로 아는 값, was: 서버에 있어도 되는 값들의 지문(그 밖의 값이면 다른 창이 바꾼 것), sent: 보냈지만 답을 받지 못한 값들(긴 글은 지문), got: 서버가 받은 값, no: 저장소에 들어가지 못한 값, bad } }
   //     책갈피는 "mark:<초>" 라는 칸(꽂았는지)이다. 누를 때마다 바로 저장하지만(toggleMark), 답이 오기 전에 창이 닫혀도 잃지 않게 여기에도 적는다
+  //     확인할 곳의 ‘확인’은 "sure:<이름>" 이라는 칸(확인했는지)이다. 보낼 때는 { checked: { 이름: true } } 로 모은다. 글은 보내지 않으므로 다른 창의 글을 덮지 않고, 저마다 다른 줄을 확인해도 모두 남는다
   //   bad: "again" 저장하지 못해 다시 해 볼 것, "no" 서버가 받지 않은 것(너무 긴 메모 등. 고치면 다시 보낸다)
   //   editsLeft: 다른 곳에서 바뀌어 저절로 넣지 못한다고 알린 것들 { name: 적어 둔 자리, box: 적을 것 }. 하나씩 따로 적어 두어서, 같은 칸을 또 고쳐도 사라지지 않는다
   //   srv: 연 기록의, 서버에 있는 것으로 아는 값들. 서버가 새로 준 값을 rec 에 옮길 때마다 적는다 (seen)
@@ -5683,8 +5702,10 @@
   var EDIT_KEYS = ["title", "date", "folder", "star", "people", "attendees", "doc_lang", "memo", "script"].concat(KINDS), CUT_KEYS = ["script", "memo"].concat(KINDS);
   var edits = {}, srv = {}, editsKept = false, editsTimer = null, editsFree = null, editsLeft = [], leftNo = 0, posts = [];
   function markOf(key) { return key.indexOf("mark:") === 0 ? Number(key.slice(5)) : null; }
+  function sureOf(key) { return key.indexOf("sure:") === 0 ? key.slice(5) : null; }
   function editVal(j, key) {      // 서버가 준 기록에서 그 칸의 값
     if (markOf(key) != null) return (j.marks || []).some(function (m) { return Math.abs(m - markOf(key)) <= MARK_TOL; });
+    if (sureOf(key) != null) return !(j.unsure || []).some(function (u) { return u.k === sureOf(key); });      // 없어진 곳(다시 받아쓴 글 등)도 더 볼 것이 없다
     if (KINDS.indexOf(key) >= 0) return (j.docs && j.docs[key] && j.docs[key].text) || "";
     return key === "attendees" ? { ids: j.people_ids || [], extra: j.people_extra || "" } : key === "star" ? !!j.star : j[key] || "";
   }
@@ -5696,12 +5717,16 @@
     return t.length + "." + ((a ^ (b >>> 16)) >>> 0).toString(36) + ((b ^ (a >>> 13)) >>> 0).toString(36);
   }
   function editList(body) {      // 보내는 모양(dirty) → [{ key, now }]
-    return Object.keys(body).filter(function (k) { return k !== "docs"; }).map(function (k) { return { key: k, now: body[k] }; })
-      .concat(Object.keys(body.docs || {}).map(function (k) { return { key: k, now: body.docs[k] }; }));
+    return Object.keys(body).filter(function (k) { return k !== "docs" && k !== "checked"; }).map(function (k) { return { key: k, now: body[k] }; })
+      .concat(Object.keys(body.docs || {}).map(function (k) { return { key: k, now: body.docs[k] }; }), Object.keys(body.checked || {}).map(function (k) { return { key: "sure:" + k, now: body.checked[k] }; }));
   }
   function editBody(list) {
     var body = {};
-    list.forEach(function (x) { if (KINDS.indexOf(x.key) >= 0) { body.docs = body.docs || {}; body.docs[x.key] = x.now; } else body[x.key] = x.now; });
+    list.forEach(function (x) {
+      if (KINDS.indexOf(x.key) >= 0) { body.docs = body.docs || {}; body.docs[x.key] = x.now; }
+      else if (sureOf(x.key) != null) { body.checked = body.checked || {}; body.checked[sureOf(x.key)] = x.now; }
+      else body[x.key] = x.now;
+    });
     return body;
   }
   function seen(keys, j) { if (!rec) return; if (srv.id !== rec.id) srv = { id: rec.id }; keys.forEach(function (k) { srv[k] = editVal(j || rec, k); }); }
@@ -5867,7 +5892,7 @@
             var there = function (more, then) { return new Promise(function (go) { stored(id, function (ok) { done(k, v, ok, then === undefined ? v : then); go(ok ? n + more : n); }); }); };      // 저장소에도 들어갔는지까지 본다
             if (!x) return n;
             if (now === editSig(k, v)) return there(0, theirs);
-            if (x.was.indexOf(now) < 0 && !(k === "title" && j.title_ai)) {      // 다른 곳에서 바뀌었다. AI가 지은 제목은 사용자가 적은 것에 자리를 내준다
+            if (x.was.indexOf(now) < 0 && sureOf(k) == null && !(k === "title" && j.title_ai)) {      // 다른 곳에서 바뀌었다. AI가 지은 제목은 사용자가 적은 것에 자리를 내준다
               other = true;
               if ((who || k === "people") && x.base != null) known = x.base;      // 더하고 뺀 사람만 서버가 옮긴다
               else if (!mixed || !/^(date|folder|star|doc_lang)$/.test(k)) {      // 열린 창에서 고른 것은 나중에 고른 것이 맞다 (editKnown)
@@ -5880,6 +5905,7 @@
             else if (mark == null) { body = editBody([{ key: k, now: v }]); if (CUT_KEYS.indexOf(k) >= 0) (body.known = {})[k] = [textSig(theirs)]; else if (typeof known === "string") body.known = { people: known }; }      // 묻고 답하는 사이에 또 바뀌었으면 넣지 않게
             return postJSON(mark != null ? markUrl(id, mark, v) : (who ? "/api/record/people?id=" : "/api/record/save?id=") + enc(id), body || undefined).then(function (res) {
               if (mark != null && (res.status === 400 || res.status === 404)) { done(k, v, true, theirs); toastNext("창이 닫힐 때 누른 책갈피를 넣지 못했어요. 그 줄이 없어졌을 수 있어요."); return n; }
+              if (sureOf(k) != null && (res.status === 400 || res.status === 404)) { done(k, v, true, theirs); return n; }      // 물어볼 만한 것이 아니다
               if (res.status === 400 || res.status === 404) return clash();
               if (!res.ok || (res.j.skipped || []).concat(res.j.changed || []).indexOf(k) >= 0) throw new Error(String(res.status));
               var view_ = who ? res.j : res.j.people;
@@ -5954,7 +5980,7 @@
   function leftKeep(a) { try { if (!a.kept) localStorage.setItem(a.name, JSON.stringify(a.box)); a.kept = true; } catch (e) { /* 닫을 때 묻는다 (editsSafe) */ } return a.kept; }
   function editOk(key, x) {
     var v = x && x.now;
-    if (/^mark:\d+(\.\d+)?$/.test(key)) return !!x && Array.isArray(x.was) && typeof v === "boolean";
+    if (/^(mark:\d+(\.\d+)?|sure:[\d.]+-[\d.]+(-[0-9a-f]+)?)$/.test(key)) return !!x && Array.isArray(x.was) && typeof v === "boolean";
     return EDIT_KEYS.indexOf(key) >= 0 && !!x && Array.isArray(x.was) && (key === "star" ? typeof v === "boolean" : key === "attendees" ? !!v && Array.isArray(v.ids) && typeof v.extra === "string" : typeof v === "string");
   }
   // 닫힌 창이 적어 둔 것을 넣는다. 아직 열려 있는 창(잠금을 쥐고 있다)의 것은 두고, 다 넣은 것부터 치운다. 기록이 없으면(휴지통에 있다가 되살릴 수 있다) 30일 동안 둔다
@@ -6087,6 +6113,7 @@
       var x = e.keys[k], t = markOf(k);
       if ("got" in x && x.got === x.now) return;
       if (t != null) { j.marks = (j.marks || []).filter(function (m) { return Math.abs(m - t) > MARK_TOL; }).concat(x.now ? [t] : []).sort(function (a, b) { return a - b; }); return; }
+      if (sureOf(k) != null) { if (x.now) j.unsure = (j.unsure || []).filter(function (u) { return u.k !== sureOf(k); }); return; }
       if (KINDS.indexOf(k) >= 0) j.docs[k] = Object.assign({}, j.docs[k], { text: x.now });
       else if (k === "attendees") { j.people_ids = x.now.ids; j.people_extra = x.now.extra; j.attendees = people.filter(function (p) { return x.now.ids.indexOf(p.id) >= 0; }); }
       else j[k] = x.now;
@@ -6517,7 +6544,7 @@
     rec.speaker_voices = j.speaker_voices || []; rec.speaker_auto = j.speaker_auto || [];
     if ("can_undo_fix" in j) rec.can_undo_fix = j.can_undo_fix;
     if ("script_edited_loose" in j) rec.script_edited_loose = j.script_edited_loose;
-    $("text").value = rec.script; renderRows(); renderVoiceNote();
+    rec.unsure = j.unsure || []; $("text").value = rec.script; renderRows(); renderVoiceNote();
   }
   // 이 줄만 바꾸기. to: { n: 있는 참석자 } 또는 { name: 새 사람의 이름 }. 잘 안 되면 알릴 말을, 되면 "" 를 준다
   function setLineSpk(r, to) {
@@ -6672,6 +6699,8 @@
     r.raw = r.pre + text; r.text = text;
     lines[r.line] = r.raw + (/\r$/.test(old) ? "\r" : "");
     rec.script = lines.join("\n"); $("text").value = rec.script; scriptEdited = true;
+    unsureAt.line = r.line;
+    if (r.unsure) { rec.unsure = rec.unsure.filter(function (u) { return u !== r.unsure; }); paintUnsure(); }      // 고친 줄은 본 줄이다. 서버도 똑같이 한다 (see_line)
     markDirty("script", rec.script); if (!later) flushSave();
     renderTransBar("script");
     clear(r.textEl); r.textEl.textContent = text;
@@ -6772,6 +6801,7 @@
         off += bare(r.text.slice(rg[0], rg[1]));
       });
     });
+    paintUnsure();
   }
   function sentAt(r, t) {
     var best = null;
@@ -6878,7 +6908,7 @@
   }
   function setScriptEditing(on) {
     lineEnd(true);
-    if (on && !scriptEditing) scriptBefore = { id: rec.id, text: rec.script || "", edited: scriptEdited };
+    if (on && !scriptEditing) scriptBefore = { id: rec.id, text: rec.script || "", edited: scriptEdited, unsure: (rec.unsure || []).slice() };
     scriptEditing = on;
     $("script-rows").classList.toggle("hidden", on);
     $("text").classList.toggle("hidden", !on);
@@ -6902,6 +6932,10 @@
       }).then(function (bad) { if (bad) throw 0; }).catch(function () {      // 되살리지 못한 책갈피가 있는 것처럼 보이지 않게 다시 읽는다
         toastNext("책갈피를 모두 되살리지 못했어요. 빠진 책갈피가 있는지 확인해 주세요.");
         getJSON("/api/record?id=" + enc(id)).then(function (j) { if (rec && rec.id === id && !scriptEditing) { rec.marks = j.marks || []; paintMarks(); } }).catch(function () { /* 알림은 띄웠다 */ });
+      }).then(function () {      // 고쳤다가 취소한 줄은 다시 확인할 곳이다
+        if (!rec || rec.id !== id || scriptEditing || rec.script !== was.text) return;
+        var gone = was.unsure.filter(function (u) { return !(rec.unsure || []).some(function (x) { return x.k === u.k; }); });
+        gone.forEach(function (u) { sureMark(u.k, false); }); if (gone.length) flushSave();
       });
       scriptEdited = was.edited;
       toast("고친 것을 취소했어요.", "되살리기", function () { if (rec && rec.id === id && !scriptEditing && rec.script === was.text) { scriptEdited = true; put(mine); renderRows(); renderTrans(); } });
@@ -6931,7 +6965,7 @@
       if (!r.ok) throw 0; return r.text();
     }).then(function (t) {
       $("text").value = t; rec.script = t; scriptEdited = false; markDirty("script", t);
-      if (scriptEditing) scriptBefore = { id: rec.id, text: t, edited: false };
+      if (scriptEditing) scriptBefore = { id: rec.id, text: t, edited: false, unsure: scriptBefore.unsure };
       if (!scriptEditing) renderRows();
     }).catch(function () { toast("글을 불러오지 못했어요."); });
   }
@@ -7029,6 +7063,64 @@
       });
     }).catch(function () { undo(); });
   }
+  // 확인할 곳: 받아쓴 엔진이 스스로 자신 없어 한 줄들 (rec.unsure: [{ k: 이름, t: 줄의 시각, line: 몇째 줄, parts: [[시작 초, 끝 초, 몇째 글자부터, 몇째까지], ..] }]). 어느 줄인지는 서버가 고른다 (sorigul.py 의 unsure_lines).
+  // 줄을 고치거나 ‘확인’을 누르면 없어지고, 다시 나타나지 않는다. 시간 표시를 끈 글과 번역본, 문서에는 없다.
+  var unsureAt = { id: "", line: -1 };      // 마지막으로 가거나 누른 줄. 앞뒤로 갈 때 여기서 이어 간다
+  function paintUnsure() {
+    rows.forEach(function (r) { r.unsure = null; });
+    (rec && !isDocRec() && rec.unsure || []).forEach(function (u) {
+      var same = rows.filter(function (r) { return r.t === u.t && !r.unsure; }), r = same.filter(function (x) { return x.line === u.line; })[0] || same[0];
+      if (r) r.unsure = u;
+    });
+    rows.forEach(function (r) {
+      var b = r.el.querySelector("button.sure-btn"), draw = function (sn, on) { sn.unsure = on; if (sn.el) sn.el.classList.toggle("unsure", on); };
+      if (!r.unsure) { if (b) b.remove(); r.sents.forEach(function (sn) { if (sn.unsure) draw(sn, false); }); return; }
+      if (!b) r.el.querySelector(".shead").appendChild(makeSureBtn(r));
+      var n = 0;
+      r.sents.forEach(function (sn) {      // 자신 없어 한 대목(빈칸을 뺀 글자로 몇째부터 몇째까지)이 걸친 문장들
+        var a = n, z = n += bare(r.text.slice(sn.a, sn.b));
+        draw(sn, r.unsure.parts.some(function (p) { return p[2] < z && p[3] > a; }));
+      });
+    });
+    renderUnsure();
+  }
+  function unsureRows() { return rows.filter(function (r) { return r.unsure; }); }
+  function renderUnsure() {
+    var n = scriptEditing || transShown("script") ? 0 : unsureRows().length;
+    $("unsure-nav").classList.toggle("hidden", !n); $("unsure-label").textContent = n ? "확인할 곳 " + n : "";
+  }
+  function makeSureBtn(r) {
+    var b = el("button", "sure-btn"); b.type = "button"; b.title = "들어 보고 맞으면 눌러 주세요";
+    b.appendChild(icon("check")); b.appendChild(el("span", null, "확인")); b.setAttribute("aria-label", fmtClock(r.t) + " 문단 확인");
+    b.addEventListener("click", function (e) { e.stopPropagation(); sureRow(r); });
+    return b;
+  }
+  function sureMark(k, on) { editPut(rec.id, rec.title, "sure:" + k, on, true, !on); dirty["sure:" + k] = on; $("save-state").textContent = "저장하는 중…"; }
+  function sureRow(r) {
+    var u = r.unsure, id = rec && rec.id;
+    if (!u || scriptEditing) return;
+    rec.unsure = rec.unsure.filter(function (x) { return x !== u; }); unsureAt.line = r.line; paintUnsure();
+    try { r.el.focus({ preventScroll: true }); } catch (e) { /* 누른 단추가 없어졌다: 초점은 그 문단에 */ }
+    sureMark(u.k, true); flushSave();
+    toast("확인했어요.", "되돌리기", function () {
+      if (!rec || rec.id !== id) return;
+      rec.unsure = (rec.unsure || []).filter(function (x) { return x.k !== u.k; }).concat([u]); paintUnsure(); sureMark(u.k, false); flushSave();
+    });
+  }
+  // 저장하고 받은 새 목록. 아직 보내지 않은 것이 있으면 그 답이 올 때 맞춘다: 방금 고치거나 확인한 줄이 잠깐 되살아나 보이지 않게
+  function takeUnsure(id, list) {
+    if (!rec || rec.id !== id || !Array.isArray(list) || editWaits("script") || Object.keys(edits[id] ? edits[id].keys : {}).some(function (k) { return sureOf(k) != null && editWaits(k); })) return;
+    rec.unsure = list; paintUnsure();
+  }
+  function stepUnsure(d) {
+    var list = unsureRows(), next = d > 0 ? list : list.slice().reverse(), r = next.filter(function (x) { return unsureAt.line < 0 || (x.line - unsureAt.line) * d > 0; })[0] || next[0];
+    if (!r) return;
+    if (r.el.classList.contains("hidden")) { marksOnly = false; renderMarksToggle(); applySearch(); }      // 책갈피만 보는 중이었다
+    seekTo(r.unsure.parts[0][0], true, r);
+  }
+  $("unsure-prev").addEventListener("click", function () { stepUnsure(-1); });
+  $("unsure-next").addEventListener("click", function () { stepUnsure(1); });
+
   $("script-marks").addEventListener("click", function () {
     if (scriptEditing) return;
     marksOnly = !marksOnly; renderMarksToggle(); applySearch();
@@ -7140,7 +7232,7 @@
       var parts = r.sents && r.sents.length ? r.sents : [{ a: 0, b: r.text.length, t: null, el: null }];
       var counted = {};
       parts.forEach(function (sn) {
-        var box = el("span", "sent"); sn.el = box;
+        var box = el("span", "sent" + (sn.unsure ? " unsure" : "")); sn.el = box;
         var at = sn.a;
         hits.forEach(function (pos) {
           var a = Math.max(pos, sn.a), b = Math.min(pos + q.length, sn.b);
@@ -7288,15 +7380,15 @@
     try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
   });
   function canPlay() { return !!(rec && rec.has_audio && shown($("player"))); }
-  function seekTo(t, play) {
+  function seekTo(t, play, row) {      // row: 갈 줄을 이미 안다 (같은 초에 시작하는 줄이 여럿일 수 있다)
     if (canPlay()) {
       try { audio.currentTime = t; } catch (e) {}
       if (play) { try { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
     }
     if (!scriptEditing) {
-      var r = rowAt(t);
+      var r = row || rowAt(t);
       if (r) {
-        setPane("script");
+        unsureAt.line = r.line; setPane("script");
         markNow(r); markSent(r, t);
         scrollRowIntoView(nowSent && nowSent.el && r.sents.indexOf(nowSent) > 0 ? nowSent.el : r.el);
         if (!nowSent || r.sents.indexOf(nowSent) <= 0) flashRow(r);
@@ -8001,7 +8093,7 @@
     $("trans-rows").classList.toggle("hidden", !on);
     if (!scriptEditing) $("script-rows").classList.toggle("hidden", on);
     ["script-q", "script-prev", "script-next", "script-marks", "btn-script-find"].forEach(function (id) { $(id).disabled = on || scriptEditing; });
-    renderMarksToggle();
+    renderMarksToggle(); renderUnsure();
     if (!on) return;
     $("script-empty").classList.add("hidden"); $("marks-empty").classList.add("hidden");
     var text = transOf("script").text, sig = rec.id + "|" + text + "|" + JSON.stringify(rec.speaker_names || []);
@@ -10169,7 +10261,7 @@
   function applyFixView(j) {
     if (!rec || rec.id !== j.id) return;
     editsOver("script"); rec.script = j.script || ""; seen(["script"]); rec.times = j.times || rec.times; rec.can_undo_fix = !!j.can_undo_fix;
-    rec.script_edited_loose = !!j.script_edited_loose;
+    rec.script_edited_loose = !!j.script_edited_loose; rec.unsure = j.unsure || [];
     $("text").value = rec.script;
     if (!scriptEditing) renderRows();
   }

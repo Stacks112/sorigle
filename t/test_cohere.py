@@ -222,7 +222,7 @@ class Plumbing(unittest.TestCase):
         windows = s.plan_windows(self.REGIONS, 80.0, s.frame_rms(self.audio))
         self.assertEqual(len(tf.log["requests"]), len(windows))
         self.assertTrue(all(r["language"] == "ko" for r in tf.log["requests"]))
-        self.assertTrue(all(g == ["audio_chunk_index", "decoder_input_ids", "return_alignment_logits"]
+        self.assertTrue(all(g == ["audio_chunk_index", "decoder_input_ids", "output_scores", "return_alignment_logits", "return_dict_in_generate"]
                             for g in tf.log["generate"]), tf.log["generate"])
         self.assertTrue(all("num_beams" not in g for g in tf.log["generate"]))
         self.assertEqual(len(tf.log["align"]), len(windows))
@@ -261,7 +261,42 @@ class Plumbing(unittest.TestCase):
         segs, _ = self.run_all(m, language="en")
         self.assertEqual(len(tf.log["align"]), 0)
         self.assertGreater(len(segs), 0)
-        self.assertEqual(sum(1 for g in tf.log["generate"] if "return_alignment_logits" in g), 1)
+        # 첫 창에서만: 점수와 함께 한 번, 점수 탓인지 보려고 점수 없이 한 번. 그 뒤로는 낱말 시각 없이 (점수는 그대로 받는다)
+        self.assertEqual(["return_alignment_logits" in g for g in tf.log["generate"]][:3], [True, True, False])
+        self.assertEqual(sum(1 for g in tf.log["generate"] if "return_alignment_logits" in g), 2)
+        self.assertTrue(all("output_scores" in g for g in tf.log["generate"][2:]))
+
+    def lps(self, m, **kw):
+        return [x.avg_logprob for x in m.transcribe(self.audio, **kw)[0]]
+
+    def test_scores_of_each_window(self):
+        """창의 점수 = 고른(가장 큰) 토큰들의 로그 확률 평균. 그 창의 문장마다 같은 값을 붙인다. 모델을 한 번 더 돌리지 않는다."""
+        rows = lambda i: [[3.0, 1.0, 0.0], [0.0, 0.5 * i, -float("inf")], [1000.0, -1000.0, 0.0]]
+        tf.knobs["scores_for"] = rows
+        want = [round(sum(max(r) - max(r) - np.log(sum(np.exp(v - max(r)) for v in r)) for r in rows(i)) / 3, 6) for i in range(9)]
+        for words in (True, False):
+            tf.knobs["align_raise"] = not words
+            m = self.model()
+            tf.log["generate"].clear()
+            lps = self.lps(m, language="ko")
+            n = len(lps) // 2
+            self.assertEqual([round(x, 6) for x in lps[::2]], want[:n])
+            self.assertEqual(lps[::2], lps[1::2])
+            self.assertEqual(len(tf.log["generate"]), n)
+            self.assertEqual(s.heard_lp(s._Seg(0, 1, "가", lps[0])), round(want[0], 3))
+
+    def test_a_version_that_takes_no_scores_still_gives_words(self):
+        tf.knobs["reject_scores"] = True
+        m = self.model()
+        self.assertEqual(set(self.lps(m, language="ko")), {None})
+        n = len(tf.log["requests"])
+        self.assertEqual(len(tf.log["align"]), n)            # 낱말 시각은 그대로
+        self.assertEqual(sum(1 for g in tf.log["generate"] if "output_scores" in g), 1)      # 한 번 거절당하면 이 작업에서는 다시 달라고 하지 않는다
+
+    def test_scores_that_cannot_be_read_are_left_out(self):
+        for bad in (lambda i: [], lambda i: [["x"]], lambda i: [[]]):
+            tf.knobs["scores_for"] = bad
+            self.assertEqual(set(self.lps(self.model(), language="ko")), {None})
 
     def test_cancel_between_windows(self):
         m = self.model()

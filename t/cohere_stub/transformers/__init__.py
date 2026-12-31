@@ -5,15 +5,20 @@ knobs 로 동작을 바꾼다:
   align_raise: align_word_timestamps 가 오류를 낸다
   gen_align_raise: generate(return_alignment_logits=True) 가 오류를 낸다
   reject_dtype: from_pretrained(dtype=...) 를 받지 않는다 (torch_dtype 만 받음)
+  scores_for(i) -> 창 i 에서 토큰마다의 점수 [[낱말마다의 점수], ...] (generate(output_scores=True, return_dict_in_generate=True) 일 때 .scores)
+  reject_scores: generate(output_scores=True) 를 받지 않는다
 """
+import torch
+
 __version__ = "0.0-stub"
 
-knobs = {"text_for": None, "align_raise": False, "gen_align_raise": False, "reject_dtype": False}
+KNOBS = {"text_for": None, "align_raise": False, "gen_align_raise": False, "reject_dtype": False, "scores_for": None, "reject_scores": False}
+knobs = dict(KNOBS)
 log = {"requests": [], "generate": [], "decode": [], "align": [], "load": []}
 
 
 def reset():
-    knobs.update({"text_for": None, "align_raise": False, "gen_align_raise": False, "reject_dtype": False})
+    knobs.update(KNOBS)
     for v in log.values():
         del v[:]
 
@@ -24,10 +29,15 @@ class _Seqs:
         self.text = text
 
 
-class _AlignOut:
-    def __init__(self, text):
+class _Out:
+    """return_dict_in_generate=True 일 때의 답."""
+    def __init__(self, text, scores=None):
         self.sequences = _Seqs(text)
-        self.alignment_logits = "ALIGNMENT_LOGITS"
+        self.scores = None if scores is None else tuple(torch.Scores([row]) for row in scores)      # 토큰마다 (1, 낱말 수)
+
+
+class _AlignOut(_Out):
+    alignment_logits = "ALIGNMENT_LOGITS"
 
 
 class _Inputs(dict):
@@ -92,15 +102,18 @@ class CohereAsrV2ForConditionalGeneration:
         log["generate"].append(sorted(kwargs.keys()))
         if kwargs.get("decoder_input_ids") is None:
             raise ValueError("no decoder_input_ids")
-        text = self.proc._text()
+        if kwargs.get("output_scores") and knobs["reject_scores"]:
+            raise ValueError("The following `model_kwargs` are not used by the model: ['output_scores'] (stub)")
+        text, i = self.proc._text(), self.proc.n
         self.proc.n += 1
+        scores = knobs["scores_for"](i) if kwargs.get("output_scores") and kwargs.get("return_dict_in_generate") and knobs["scores_for"] else None
         if kwargs.get("return_alignment_logits"):
             if kwargs.get("num_beams", 1) != 1:
                 raise ValueError("needs greedy")
             if knobs["gen_align_raise"]:
                 raise ValueError("`return_alignment_logits=True` needs greedy or sampled decoding (stub)")
-            return _AlignOut(text)
-        return _Seqs(text)
+            return _AlignOut(text, scores)
+        return _Out(text, scores) if kwargs.get("return_dict_in_generate") else _Seqs(text)
 
 
 _last_processor = [None]
