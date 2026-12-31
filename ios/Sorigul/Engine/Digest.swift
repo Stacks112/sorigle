@@ -68,11 +68,7 @@ enum Digest {
         let all = once(got.flatMap(\.lines))
         let jobs = pick(got.flatMap(\.jobs))
         let form = form.flatMap { $0.heads.isEmpty ? nil : $0 }, few = form?.id == "simple" ? 5 : 10
-        var heads: [(String, [Line])] = []        // 이야기한 주제와 그 요점
-        for g in groups(got.indices.filter { i in all.contains { $0.part == i } }, parts) {
-            let mine = best(all.filter { g.contains($0.part) }, g.count > 1 ? 8 : 6)
-            heads.append((g.count == 1 || form != nil ? got[g[0]].topic : (try? await name(mine)) ?? got[g[0]].topic, mine))
-        }
+        let heads = try await headed(got, parts, all, plain: form != nil)        // 이야기한 주제와 그 요점
         try Task.checkCancellation()
         let (title, core) = try await gist(heads, all, memo)
         var rows: [(String, String)] = [("# ", title)]       // 앞에 붙는 표시와 글
@@ -91,6 +87,15 @@ enum Digest {
         }
         if out != "ko" { rows = try await turned(rows, out) }
         return rows.map { ($0.0 == "## " ? "\n" : "") + $0.0 + $0.1 }.joined(separator: "\n")
+    }
+    /// 조각을 주제로 묶고 이름을 짓는다. plain 이면 이름을 새로 짓지 않고 첫 조각의 주제를 쓴다
+    static func headed(_ got: [Piece], _ parts: [String], _ all: [Line], plain: Bool) async throws -> [(String, [Line])] {
+        var heads: [(String, [Line])] = []
+        for g in groups(got.indices.filter { i in all.contains { $0.part == i } }, parts) {
+            let mine = best(all.filter { g.contains($0.part) }, g.count > 1 ? 8 : 6)
+            heads.append((g.count == 1 || plain ? got[g[0]].topic : (try? await name(mine)) ?? got[g[0]].topic, mine))
+        }
+        return heads
     }
     static func row(_ l: Line) -> String { "- " + l.text + l.mark }
     /// 할 일 끝의 괄호 안: 맡은 쪽과 기한. 둘 다 말하지 않았으면 미정
@@ -119,7 +124,7 @@ enum Digest {
                      jobs: try c.value([GeneratedContent].self, forProperty: "tasks").map { Job(task: try $0.value(String.self, forProperty: "task"), due: try $0.value(String.self, forProperty: "due"), who: try $0.value(String.self, forProperty: "who")) })
     }
 
-    private static func fields(_ p: String, _ list: [(String, String)], _ cap: Int) async throws -> [String] {
+    static func fields(_ p: String, _ list: [(String, String)], _ cap: Int) async throws -> [String] {
         let root = DynamicGenerationSchema(name: "Answer", properties: list.map { .init(name: $0.0, description: $0.1, schema: DynamicGenerationSchema(type: String.self)) })
         let c = try await ask(p, GenerationSchema(root: root, dependencies: []), cap)
         return try list.map { try c.value(String.self, forProperty: $0.0) }
@@ -172,7 +177,7 @@ enum Digest {
         return out.joined(separator: ", ") + " 등 " + w + ((0xAC00...0xD7A3).contains(u) && (u - 0xAC00) % 28 == 0 ? "를" : "을") + " 다룸"
     }
     /// 다 쓴 줄을 다른 말로 옮긴다. 시각 표시는 떼었다가 다시 붙인다.
-    private static func turned(_ rows: [(String, String)], _ out: String) async throws -> [(String, String)] {
+    static func turned(_ rows: [(String, String)], _ out: String) async throws -> [(String, String)] {
         let split = rows.map { r -> (String, String) in r.1.range(of: " \\[[^\\]]+\\]$", options: .regularExpression).map { (String(r.1[..<$0.lowerBound]), String(r.1[$0])) } ?? (r.1, "") }
         var done = rows
         for from in stride(from: 0, to: rows.count, by: 12) {
@@ -183,7 +188,7 @@ enum Digest {
         return done
     }
 
-    private static func ask(_ p: String, _ schema: GenerationSchema, _ cap: Int) async throws -> GeneratedContent {
+    static func ask(_ p: String, _ schema: GenerationSchema, _ cap: Int) async throws -> GeneratedContent {
         try await patient { try await LanguageModelSession(instructions: AI.system).respond(to: p, schema: schema, options: GenerationOptions(maximumResponseTokens: cap)).content }
     }
     private static func say(_ p: String, _ cap: Int) async throws -> String {

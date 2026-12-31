@@ -111,8 +111,12 @@ struct GoneFolder: Codable, Identifiable {
 
     func move(_ list: [Record], to folder: String) { for r in list { r.folder = folder; save(r) } }
 
+    /// 버린 기록의 받아쓰기와 요약을 멈추게 한다 (Work 가 채운다)
+    @ObservationIgnored var dropped: (Record) -> Void = { _ in }
+
     func toTrash(_ list: [Record]) {
         for r in list {
+            dropped(r)
             let old = path(r)
             r.trashed = Date().timeIntervalSince1970
             save(r, touch: false)
@@ -130,6 +134,7 @@ struct GoneFolder: Codable, Identifiable {
     }
     /// 되돌릴 수 없다. 화면에서 먼저 묻고 부른다.
     func erase(_ r: Record) {
+        dropped(r)
         for u in [path(r), audio(r), attached(r)].compactMap({ $0 }) { try? FileManager.default.removeItem(at: u) }
         all.removeAll { $0.id == r.id }
     }

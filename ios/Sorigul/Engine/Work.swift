@@ -18,6 +18,7 @@ import UserNotifications
 
     init(library: Library, prefs: Prefs) {
         self.library = library; self.prefs = prefs
+        library.dropped = { [weak self] r in self?.stop(r); self?.stopSummary(r) }
         for r in library.alive where !r.segments.isEmpty && r.isBoard { r.failure = nil }
         // 받아쓰다가 앱이 꺼진 기록은 다시 할 수 있게 알린다. 기기 안에서 하던 것은 mend 에서 저절로 한 번 더 한다
         for r in library.alive where r.segments.isEmpty && r.isBoard && r.failure == nil {
@@ -296,7 +297,8 @@ import UserNotifications
         _ = make(r, "퀴즈 만드는 중...") { [weak self] in
             let source = try await self?.settle(list) ?? ""
             if source.isEmpty { throw Trouble("퀴즈에 쓴 자료가 지워졌어요.") }
-            let got = Prompts.readQuiz(try await AI.shared.ask(Prompts.quiz(try await Work.fit(source), count: AI.place == .device ? 10 : 20, short: q.short, level: q.level, lang: q.lang)))
+            let got = AI.place == .device ? try await Digest.quiz(source, summary: list.compactMap { $0.docs["summary"]?.text }.joined(separator: "\n"), count: 20, short: q.short, level: q.level, lang: q.lang)
+                : Prompts.readQuiz(try await AI.shared.ask(Prompts.quiz(try await Work.fit(source), count: 20, short: q.short, level: q.level, lang: q.lang)))
             if got.isEmpty { throw Trouble("문제를 만들지 못했어요. 자료의 글이 너무 짧지 않은지 확인해 주세요.") }
             if let i = r.quizzes.firstIndex(where: { $0.id == id }) { r.quizzes[i].items = got }
             self?.tell(r.title, "퀴즈가 준비됐어요", r.id)
@@ -308,7 +310,7 @@ import UserNotifications
         r.from = list.map(\.id)
         return make(r, "슬라이드를 만드는 중") { [weak self] in
             let source = try await self?.settle(list) ?? ""
-            r.slides = Prompts.readSlides(try await AI.shared.ask(Prompts.slides(topic, source.isEmpty ? "" : try await Work.fit(source), count: AI.place == .device ? 6 : 12, lang: lang), system: "당신은 발표 자료를 만드는 사람입니다. 요청한 형식만 씁니다.", web: web && AI.place == .google))
+            r.slides = AI.place == .device ? try await Digest.slides(topic, source, summary: list.count == 1 ? list[0].docs["summary"]?.text ?? "" : "", lang: lang) : Prompts.readSlides(try await AI.shared.ask(Prompts.slides(topic, source.isEmpty ? "" : try await Work.fit(source), count: 12, lang: lang), system: "당신은 발표 자료를 만드는 사람입니다. 요청한 형식만 씁니다.", web: web && AI.place == .google))
             if r.slides.isEmpty { throw Trouble("슬라이드를 만들지 못했어요. 주제를 조금 더 자세히 적고 다시 해 주세요.") }
             self?.tell(r.title, "슬라이드가 준비됐어요", r.id)
         }

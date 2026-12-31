@@ -1,0 +1,52 @@
+// 이 기기의 AI로 만드는 퀴즈와 슬라이드에서 셈으로 하는 부분의 시험.
+// swiftc -parse-as-library -enable-bare-slash-regex ios/Sorigul/Engine/{Digest,Flow,Drill}.swift ios/tools/test_drill.swift -o /tmp/drill && /tmp/drill
+import Foundation
+
+struct Trouble: Error { let text: String; init(_ t: String) { text = t } }
+struct Form { let id: String, what: String, how: String, heads: [String] }
+enum AI { static let system = "" }
+enum Prompts {
+    static func trans(_ rows: [String], from: String, to: String) -> String { rows.joined(separator: "\n") }
+    static func readRows(_ s: String, _ n: Int) -> [Int: String] { [:] }
+}
+struct QuizItem: Equatable {
+    var q: String, choices: [String] = [], answer = 0, word = "", accept: [String] = [], why = ""
+    var short: Bool { choices.isEmpty }
+    init(q: String, choices: [String], answer: Int, why: String) { self.q = q; self.choices = choices; self.answer = answer; self.why = why }
+    init(q: String, word: String, accept: [String], why: String) { self.q = q; self.word = word; self.accept = accept; self.why = why }
+}
+struct Slide { var title: String, bullets: [String], notes = "", look = "" }
+
+@main struct Test {
+    static func main() {
+        var bad = 0
+        func eq<T: Equatable>(_ a: T, _ b: T, _ n: String) { if a != b { bad += 1; print("✗", n, a, "≠", b) } }
+        // 쓸 만한 문제인가
+        let fact = "화분은 정문 옆에 다섯 개를 두기로 함", wrong = ["뒷문 앞", "주차장 안", "옥상 위"]
+        let ok = Digest.sound("화분은 어디에 두기로 했나요", " \"정문 옆\" ", wrong, fact)
+        eq(ok?.choices, ["정문 옆"] + wrong, "객관식"); eq(ok?.q, "화분은 어디에 두기로 했나요?", "물음표"); eq(ok?.why, fact, "해설은 사실 그대로")
+        for (q, a, w, n) in [("화분은 정문 옆에 두나요?", "정문 옆", wrong, "물음에 답이 있음"), ("화분은 어디에 두기로 했나요?", "정문 옆", ["뒷문 앞", "뒷문  앞", "옥상 위"], "겹친 보기"), ("화분은 어디에 두기로 했나요?", "창고 구석", wrong, "사실에 없는 답"),
+                             ("화분은 어디에 두기로 했나요?", "정문 옆", ["다섯 개", "주차장 안", "옥상 위"], "틀린 보기가 사실에 있음"), ("화분은 어디에 두기로 했나요?", "정문 옆", ["정문 앞", "정문 위", "옥상 위"], "말만 바꾼 보기"), ("어디?", "정문 옆", wrong, "너무 짧은 물음"), ("화분을 새로 두기로 했나요?", "정문 옆", wrong, "묻는 말이 없음"),
+                             ("화분은 어떻게 하기로 했나요?", "정문 옆에 다섯 개를 두기", ["정문 옆에 다섯 개 두기", "옥상에 두기", "버리기"], "거의 같은 보기")] {
+            eq(Digest.sound(q, a, w, fact), nil, n)
+        }
+        eq(Digest.sound("화분은 어떻게 하기로 했나요?", "정문 옆에 다섯 개를 두기", ["정문 옆에 여섯 개를 두기", "옥상에 두기", "버리기"], fact) == nil, false, "수만 다른 보기는 정당하다")
+        eq(Digest.sound("화분은 몇 개를 두기로 했나요?", "다섯 개", [], fact)?.word, "다섯 개", "단답형"); eq(Digest.sound("화분은 몇 개를 두기로 했나요?", "여섯 개", [], fact), nil, "사실에 없는 단답"); eq(Digest.sound("부스 자리는 어떻게 하기로 했나요?", "논의", [], "부스 자리는 다음에 논의함"), nil, "뻔한 단답")
+        // 고르기와 섞기: 조각마다 고루, 차례대로, 맞는 답의 자리는 고루
+        let got = (0..<6).map { i in (0..<4).map { k in QuizItem(q: "\(["사과", "바다", "연필", "구름", "기차", "모자"][i])의 \(["값은 얼마", "빛깔은 무엇", "주인은 누구", "무게는 몇 킬로"][k])인가요?", choices: ["맞음", "가", "나", "다"], answer: 0, why: "\(i)\(k)") } }
+        let mix = Digest.mixed(got, 12)
+        eq(mix.map(\.why), (0..<6).flatMap { ["\($0)0", "\($0)1"] }, "고루 고르고 차례대로"); eq(mix.allSatisfy { $0.choices[$0.answer] == "맞음" && Set($0.choices).count == 4 }, true, "섞은 뒤에도 맞는 답")
+        eq(Dictionary(grouping: mix, by: \.answer).mapValues(\.count), [0: 3, 1: 3, 2: 3, 3: 3], "답의 자리"); eq(Digest.mixed([got[0], got[0]], 9).count, 4, "같은 물음은 하나만"); eq(Digest.mixed([], 5).count, 0, "빈 목록")
+        // 요약을 소제목과 줄로
+        let o = Digest.outline("# 봄 축제\n## 핵심 요약\n- 부스와 음식을 다룸\n\n## 부스\n- 정문 옆으로 **신청함** [00:21]\n- ★ 추첨은 3월 4일임 [1:00:30]\n## 빈 것\n- 없음\n## 할 일\n1. 천막 주문 (미정)\n2. - 글\n3. [ ] 화분 옮기기 (총무팀, 기한: 다음 주)")
+        eq(o.0.map(\.0), ["부스"], "주제"); eq(o.0.flatMap(\.1), ["정문 옆으로 신청함", "추첨은 3월 4일임"], "요점"); eq(o.1, ["부스와 음식을 다룸"], "핵심"); eq(o.2.first, "천막 주문", "할 일"); eq(o.2.last, "화분 옮기기 (총무팀, 기한: 다음 주)", "맡은 쪽이 있는 할 일")
+        eq(Digest.outline("소제목 없는 글\n- 줄").0.count, 0, "소제목 없음")
+        // 슬라이드의 줄
+        let from = ["천막은 12개를 빌리고 값은 30만 원임", "추첨은 3월 4일임"]
+        eq(Digest.rowed([("천막", "모두 12개를 빌립니다."), ("천막:", "모두 12개를 빌립니다"), ("값", "모두 45만 원입니다"), ("", "이름 없는 줄입니다")], from), ["천막: 모두 12개를 빌림"], "겹친 줄과 지어낸 숫자")
+        eq(Digest.figured([("12개", "빌리는 천막의 수"), ("30만 원", "천막을 빌리는 값"), ("99개", "지어낸 숫자의 뜻"), ("3월 4일", "추첨하는 날짜임"), ("12개", "되풀이한 숫자임")], from), ["12개: 빌리는 천막의 수", "30만 원: 천막을 빌리는 값"], "숫자 장"); eq(Digest.figured([("12개", "빌리는 천막의 수")], from), [], "하나뿐인 숫자")
+        eq(Digest.said("부스 자리 정하기", "부스 자리 정하기"), "", "제목뿐인 말"); eq(Digest.said("부스는 정문 옆에 두기로 했습니다. 추첨은 3월 4일에 합니다.", "부스 자리"), "부스는 정문 옆에 두기로 했습니다. 추첨은 3월 4일에 합니다.", "말할 내용")
+        print(bad == 0 ? "모두 통과" : "\(bad)개 틀림"); exit(bad == 0 ? 0 : 1)
+    }
+}
+enum Lang { static func name(_ c: String) -> String { c } }

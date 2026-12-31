@@ -1,0 +1,205 @@
+import Foundation
+import FoundationModels
+
+/// 이 기기의 작은 AI로 만드는 퀴즈와 슬라이드. 요약처럼 잘게 나눠 시키고, 고르기와 확인은 셈으로 한다.
+extension Digest {
+    // MARK: 퀴즈
+    /// 받아쓴 말에서 바로 물으면 말하다 만 것을 묻게 되므로, 먼저 뽑아 다듬은 사실(요약의 요점)에서 하나씩 묻는다. 해설은 그 사실 그대로다.
+    static func quiz(_ text: String, summary: String, count: Int, short: Bool, level: String, lang: String) async throws -> [QuizItem] {
+        typealias S = DynamicGenerationSchema
+        let word = S(type: String.self), all = try await facts(text, summary, count * 2)
+        let hard = ["easy": "이름, 날짜, 수처럼 한 번 들으면 떠올릴 수 있는 쉬운 것을 물으세요.", "hard": "까닭과 결과, 조건처럼 이어서 생각해야 답할 수 있는 것을 물으세요."][level] ?? "꼭 알아야 할 내용을 물으세요."
+        var got: [[QuizItem]] = [], bad: Error?, left = all
+        for _ in 0..<2 where mixed(got, count).count < count {      // 버려진 문제가 많으면 문제가 되지 못한 사실로 한 번 더 묻는다
+            for from in stride(from: 0, to: left.count, by: 4) {
+                try Task.checkCancellation()
+                let some = Array(left[from..<min(from + 4, left.count)])
+                let one = S(name: "Item", properties: [.init(name: "number", description: "문제로 만든 사실의 번호", schema: S(type: Int.self, guides: [.range(1...some.count)])), .init(name: "question", description: "이 문장만 읽어도 무엇을 묻는지 알 수 있는, '~인가요?'로 끝나는 물음", schema: word)]
+                    + (short ? [.init(name: "answer", description: "사실에 그대로 나온 낱말이나 숫자, 12자 안쪽", schema: word)]
+                             : [.init(name: "answer", description: "맞는 답, 사실에 있는 말로 30자 안쪽", schema: word), .init(name: "wrong", description: "그럴듯하지만 사실과 다른 답, 맞는 답과 비슷한 길이와 모양", schema: S(arrayOf: word, minimumElements: 3, maximumElements: 3))]))
+                let root = S(name: "Quiz", properties: [.init(name: "items", schema: S(arrayOf: one, minimumElements: some.count, maximumElements: some.count))])
+                do {
+                    let c = try await ask("아래 사실마다 \(short ? "단답형" : "객관식") 문제를 하나씩 지으세요. \(hard) 물음에 답을 적지 마세요.\n\n" + some.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220 * some.count)
+                    got.append(try c.value([GeneratedContent].self, forProperty: "items").compactMap {
+                        let why = some[try $0.value(Int.self, forProperty: "number") - 1]
+                        return sound(try $0.value(String.self, forProperty: "question"), try $0.value(String.self, forProperty: "answer"), short ? [] : try $0.value([String].self, forProperty: "wrong"), why)
+                    })
+                } catch is CancellationError { throw CancellationError() } catch { bad = error }
+            }
+            let used = Set(got.joined().map(\.why))
+            left = all.filter { !used.contains($0) }
+        }
+        // 두 번째에 얻은 것도 글의 차례대로 놓는다
+        let turn = Dictionary(all.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: { a, _ in a })
+        got = Dictionary(grouping: got.joined(), by: { (turn[$0.why] ?? 0) / 4 }).sorted { $0.key < $1.key }.map(\.value)
+        let list = mixed(got, count)
+        if list.isEmpty, let bad { throw bad }
+        guard lang != "ko" else { return list }
+        // 다 만든 뒤에 줄마다 옮긴다
+        var rows = try await turned(list.flatMap { x in [("", x.q), ("", x.why)] + (x.short ? [("", x.word)] : x.choices.map { ("", $0) }) }, lang).map(\.1)[...]
+        return list.map { x in
+            var y = x; y.q = rows.removeFirst(); y.why = rows.removeFirst()
+            if x.short { y.word = rows.removeFirst() } else { y.choices = x.choices.map { _ in rows.removeFirst() } }
+            return y
+        }
+    }
+    /// 문제와 슬라이드의 바탕이 될 사실. 요약에 넉넉히 있으면 그것을, 모자라면 글의 곳곳을 읽어 뽑는다.
+    static func facts(_ text: String, _ summary: String, _ n: Int) async throws -> [String] {
+        let have = outline(summary).0.flatMap(\.1).filter { $0.count > 12 }
+        if have.count >= n / 2 { return spread(have, n) }
+        let (got, _) = try await skim(text, n / 4 + 2)
+        return spread(once(got.flatMap(\.lines)).filter { !isOpen($0) }.map(\.text).filter { $0.count > 12 }, n)
+    }
+    /// 글의 처음부터 끝까지 고루 고른 조각에서 요점을 뽑는다.
+    static func skim(_ text: String, _ n: Int) async throws -> ([Piece], [String]) {
+        let parts = spread(cut(text), n), foreign = tongue(text) != "ko"
+        var got: [Piece] = [], bad: Error?
+        for (i, p) in parts.enumerated() {
+            try Task.checkCancellation()
+            do { got.append(sift(try await read(p, many: parts.count > 4, foreign: foreign, doc: false, refs: "", form: nil), p, i, foreign: foreign)) }
+            catch is CancellationError { throw CancellationError() } catch { bad = error; got.append(Piece(topic: "", lines: [], jobs: [])) }
+        }
+        if got.allSatisfy(\.lines.isEmpty) { throw bad ?? Trouble("자료에서 쓸 만한 내용을 찾지 못했어요. 글이 너무 짧지 않은지 확인해 주세요.") }
+        return (got, parts)
+    }
+    /// 쓸 만한 문제인지 본다. 답이 물음에 이미 있거나, 묻는 말이 없거나, 보기가 겹치거나, 답이 그 사실에 없으면 버린다.
+    static func sound(_ q: String, _ answer: String, _ wrong: [String], _ fact: String) -> QuizItem? {
+        func neat(_ s: String) -> String { s.trimmingCharacters(in: CharacterSet(charactersIn: " \n\"'“”‘’").union(.whitespaces)).replacingOccurrences(of: "^([1-4][).]|[①②③④]) *", with: "", options: .regularExpression) }
+        func bone(_ s: String) -> String { String(s.lowercased().filter { $0.isLetter || $0.isNumber }) }
+        var q = neat(q); let a = neat(answer), w = wrong.map(neat), all = [a] + w
+        guard q.count > 7, !bone(a).isEmpty, a.count < 36, !bone(q).contains(bone(a)), q.range(of: "무엇|무슨|뭐|어떤|어떻게|어느|어디|언제|누구|누가|왜|몇|얼마|까닭|이유", options: .regularExpression) != nil else { return nil }
+        if !"?？.。".contains(q.last!) { q += "?" }
+        let vague: Set<String> = ["논의", "확인", "검토", "필요", "예정", "가능", "개선", "진행", "결정", "추가", "변경", "사용", "표시", "정리", "의견", "방안", "판단"]
+        if wrong.isEmpty { return a.count <= 20 && !vague.contains(a) && bone(fact).contains(bone(a)) ? QuizItem(q: q, word: a, accept: [], why: fact) : nil }
+        guard Set(all.map(bone)).count == 4, !w.contains(where: { bone($0).isEmpty || bone(fact).contains(bone($0)) }), like(pairs(a), pairs(fact)) > 0.5 else { return nil }
+        if a.count > 8, w.contains(where: { like(pairs($0), pairs(a)) > 0.8 }) { return nil }      // 맞는 답과 거의 같은 보기
+        // "개선 사항, 개선 항목, 개선 계획"처럼 말만 바꾼 보기는 고를 수가 없다
+        if let first = a.split(separator: " ").first, a.contains(" "), a.count < 12, w.filter({ $0.hasPrefix(first + " ") }).count > 1 { return nil }
+        return QuizItem(q: q, choices: all, answer: 0, why: fact)
+    }
+    /// 조각마다 돌아가며 하나씩 골라 count 개까지. 같은 사실을 비슷하게 묻는 문제는 하나만 두고, 차례는 글의 차례대로, 맞는 답의 자리는 고루 섞는다.
+    static func mixed(_ got: [[QuizItem]], _ count: Int) -> [QuizItem] {
+        var keep: [(Int, Int, QuizItem)] = []
+        for k in 0..<(got.map(\.count).max() ?? 0) {
+            for (i, l) in got.enumerated() where k < l.count && keep.count < count {
+                let me = pairs(l[k].q)
+                if !keep.contains(where: { $0.2.q == l[k].q || $0.2.why == l[k].why && like(pairs($0.2.q), me) > 0.7 }) { keep.append((i, k, l[k])) }
+            }
+        }
+        var seats: [Int] = []
+        return keep.sorted { ($0.0, $0.1) < ($1.0, $1.1) }.map { _, _, x in
+            guard !x.short else { return x }
+            if seats.isEmpty { seats = Array(0..<4).shuffled() }
+            var c = x.choices, y = x; let a = c.remove(at: x.answer), n = seats.removeLast()
+            c.shuffle(); c.insert(a, at: n); y.choices = c; y.answer = n
+            return y
+        }
+    }
+
+    // MARK: 슬라이드
+    /// 요약이 있으면 그것으로, 없으면 글의 곳곳을 읽어 장마다 따로 쓴다. 글이 없으면 주제만으로 쓴다.
+    static func slides(_ topic: String, _ text: String, summary: String, lang: String) async throws -> [Slide] {
+        var heads: [(String, [String])] = [], core: [String] = [], jobs: [String] = []
+        if !text.isEmpty {
+            (heads, core, jobs) = outline(summary)
+            if heads.count < 3 {
+                let (got, parts) = try await skim(text, 12)
+                let all = once(got.flatMap(\.lines))
+                heads = try await headed(got, parts, all, plain: false).map { ($0.0, $0.1.map(\.text)) }
+                jobs = pick(got.flatMap(\.jobs)).map(\.task)
+            }
+            if !topic.isEmpty, heads.count > 6 {      // 적은 주제와 가까운 것부터
+                let want = pairs(topic), near = heads.indices.sorted { like(want, pairs(heads[$0].0 + heads[$0].1.joined())) > like(want, pairs(heads[$1].0 + heads[$1].1.joined())) }.prefix(6)
+                heads = near.sorted().map { heads[$0] }
+            }
+            heads = spread(heads, 7)
+        }
+        let wish = topic.isEmpty ? "" : "[발표 주제와 요구 사항]\n\(topic.prefix(600))\n\n", stuff = heads.isEmpty ? "" : "[다룰 내용]\n" + heads.map { "- \($0.0)" }.joined(separator: "\n") + "\n\n"
+        let top = try await fields("\(wish)\(stuff)발표 자료의 표지를 지으세요.", [("title", "발표 제목, 20자 안쪽"), ("subtitle", "무엇을 이야기하는지 알려 주는 부제목, 30자 안쪽"), ("audience", "이 발표를 들을 사람, 10자 안쪽의 명사")], 120).map { clip($0, 40) }
+        if heads.isEmpty {
+            typealias S = DynamicGenerationSchema
+            let root = S(name: "Plan", properties: [.init(name: "sections", description: "발표에서 차례로 다룰 서로 다른 내용, 15자 안쪽의 명사", schema: S(arrayOf: S(type: String.self), minimumElements: 4, maximumElements: 6))])
+            heads = try await ask("\(wish)발표의 차례를 짜세요. 인사와 목차, 정리는 넣지 마세요.", GenerationSchema(root: root, dependencies: []), 160).value([String].self, forProperty: "sections").map { (clip($0, 24), []) }
+        }
+        var out = [Slide(title: top[0], bullets: [top[1], top[2]], look: "표지"), Slide(title: "목차", bullets: heads.map(\.0), look: "목차")], told: [String] = []
+        for (h, l) in heads {
+            try Task.checkCancellation()
+            guard let (rows, note) = try? await points(h, l, wish), !rows.isEmpty else { continue }
+            out.append(Slide(title: h, bullets: rows, notes: note, look: "요점")); told += rows
+        }
+        if out.count == 2 { throw Trouble("이 기기의 AI가 지금은 답하지 못해요. 잠시 뒤에 다시 하거나, 구글의 무료 키를 넣고 해 주세요.") }
+        if jobs.count > 1 { out.append(Slide(title: "앞으로 할 일", bullets: spread(jobs, 5), look: "요점")) }
+        // 같은 모양이 길게 이어지지 않게, 숫자가 있으면 가운데에 숫자 장을 하나 둔다
+        if out.count > 4, let n = try? await figures(heads.flatMap(\.1)), !n.isEmpty { out.insert(Slide(title: "숫자로 보기", bullets: n, look: "숫자"), at: 2 + (out.count - 2) / 2) }
+        let end = core.count > 2 ? core : core + told
+        if let s = try? await recap(end), !s.isEmpty { out.append(Slide(title: "정리", bullets: s, look: "정리")) }
+        guard lang != "ko" else { return out }
+        // 다 쓴 뒤에 줄마다 옮긴다
+        var rows = try await turned(out.flatMap { s in [("", s.title)] + s.bullets.map { ("", $0) } + (s.notes.isEmpty ? [] : [("", s.notes)]) }, lang).map(\.1)[...]
+        return out.map { s in
+            Slide(title: rows.removeFirst(), bullets: s.bullets.map { _ in rows.removeFirst() }, notes: s.notes.isEmpty ? "" : rows.removeFirst(), look: s.look)
+        }
+    }
+    /// 다 써 둔 요약을 소제목과 줄로 나눈다: (주제와 그 요점, 핵심 요약, 할 일)
+    static func outline(_ summary: String) -> ([(String, [String])], [String], [String]) {
+        var heads: [(String, [String])] = [], core: [String] = [], jobs: [String] = [], now = ""
+        for raw in summary.components(separatedBy: "\n") {
+            let s = raw.trimmingCharacters(in: .whitespaces)
+            if s.hasPrefix("## ") { now = s.dropFirst(3).trimmingCharacters(in: .whitespaces); if !isCore(now), !isJob(now), !isQuiz(now) { heads.append((now, [])) }; continue }
+            guard !now.isEmpty, let m = s.firstMatch(of: /^(?:[-•*]|\d+[.)])\s+(?:\[[ x]\]\s*)?(?:★\s*)?(.+)$/) else { continue }
+            let t = String(m.1).replacingOccurrences(of: "( ?\\[(p\\.)?[0-9:]+\\])+$|\\*\\*", with: "", options: .regularExpression)
+            if t == "없음" { continue }
+            if isCore(now) { core.append(t) } else if isJob(now) { jobs.append(t.replacingOccurrences(of: " \\(미정\\)$", with: "", options: .regularExpression)) } else if !isQuiz(now) { heads[heads.count - 1].1.append(t) }
+        }
+        return (heads.filter { !$0.1.isEmpty }, core, jobs)
+    }
+    /// 한 장의 내용: "머리말: 설명" 두 줄에서 네 줄과 말할 내용
+    private static func points(_ head: String, _ lines: [String], _ wish: String) async throws -> ([String], String) {
+        typealias S = DynamicGenerationSchema
+        let word = S(type: String.self)
+        let one = S(name: "Row", properties: [.init(name: "label", description: "그 줄을 한눈에 알려 주는 명사, 10자 안쪽", schema: word), .init(name: "text", description: "설명, 45자 안쪽", schema: word)])
+        let root = S(name: "Page", properties: [.init(name: "rows", schema: S(arrayOf: one, minimumElements: 2, maximumElements: 4)), .init(name: "speech", description: "발표자가 듣는 사람에게 할 말, 줄의 내용을 이어서 풀어 주는 두 문장", schema: word)])
+        let from = lines.isEmpty ? "널리 알려진 확실한 것만 쓰고, 지어낸 숫자나 이름은 쓰지 마세요." : "아래 내용만으로 쓰세요."
+        let c = try await ask("\(wish)발표 자료의 한 장을 쓰세요. 이 장의 제목은 '\(head)'입니다. \(from) 줄마다 서로 다른 것을 말하세요.\(lines.isEmpty ? "" : "\n\n" + spread(lines, 8).map { "- " + $0 }.joined(separator: "\n"))", GenerationSchema(root: root, dependencies: []), 420)
+        return (rowed(try c.value([GeneratedContent].self, forProperty: "rows").map { (try $0.value(String.self, forProperty: "label"), try $0.value(String.self, forProperty: "text")) }, lines), said(try c.value(String.self, forProperty: "speech"), head))
+    }
+    /// 머리말과 설명을 한 줄로 잇는다. 같은 말을 되풀이한 줄과, 자료에 없는 숫자가 들어간 줄은 뺀다
+    static func rowed(_ l: [(String, String)], _ from: [String]) -> [String] {
+        let known = Set(from.joined(separator: " ").split { !$0.isNumber }.map(String.init))
+        var out: [String] = [], sets: [Set<String>] = []
+        for (a, b) in l {
+            let h = clip(a.replacingOccurrences(of: ":", with: " "), 16), t = short(b), s = pairs(t)
+            guard !h.isEmpty, t.count > 5, !sets.contains(where: { like($0, s) > 0.7 }) else { continue }
+            if !from.isEmpty, !Set((h + " " + t).split { !$0.isNumber }.map(String.init)).isSubset(of: known) { continue }
+            out.append(h + ": " + t); sets.append(s)
+        }
+        return out
+    }
+    /// 말할 내용이 제목을 되풀이한 것뿐이면 비워 둔다
+    static func said(_ s: String, _ head: String) -> String { let t = s.trimmingCharacters(in: .whitespacesAndNewlines); return t.count < 15 || like(pairs(t), pairs(head)) > 0.7 && t.count < head.count + 12 ? "" : t }
+    /// 숫자로 보여 줄 만한 것: "숫자와 단위: 그 숫자의 뜻". 숫자가 들어간 줄에서만 뽑고, 그 줄에 없는 숫자는 뺀다
+    private static func figures(_ l: [String]) async throws -> [String] {
+        let some = l.filter { $0.range(of: "[0-9]+ ?(개|명|원|만|억|천|%|퍼센트|배|분|시간|초|번|회|건|점|권|대|곳|년|달|kg|km)", options: .regularExpression) != nil }
+        guard some.count > 1 else { return [] }
+        typealias S = DynamicGenerationSchema
+        let one = S(name: "Figure", properties: [.init(name: "number", description: "숫자와 단위만, 8자 안쪽", schema: S(type: String.self)), .init(name: "meaning", description: "그 숫자가 무엇인지, 30자 안쪽", schema: S(type: String.self))])
+        let root = S(name: "Figures", properties: [.init(name: "figures", schema: S(arrayOf: one, minimumElements: 2, maximumElements: min(4, some.count)))])
+        return figured(try await ask("아래 내용에서 크게 보여 줄 만한 숫자를 고르세요. 날짜는 빼세요.\n\n" + spread(some, 8).map { "- " + $0 }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220)
+            .value([GeneratedContent].self, forProperty: "figures").map { (try $0.value(String.self, forProperty: "number"), try $0.value(String.self, forProperty: "meaning")) }, some)
+    }
+    static func figured(_ l: [(String, String)], _ from: [String]) -> [String] {
+        let flat = from.map { $0.filter { !$0.isWhitespace } }
+        var out: [String] = [], seen: Set<String> = []
+        for (a, b) in l {
+            let n = a.trimmingCharacters(in: .whitespaces), t = short(b)
+            guard n.contains(where: \.isNumber), n.count <= 10, !hasDate(n), t.count > 4, seen.insert(n).inserted, flat.contains(where: { $0.contains(n.filter { !$0.isWhitespace }) }) else { continue }
+            out.append(n + ": " + t)
+        }
+        return out.count > 1 ? out : []
+    }
+    private static func recap(_ l: [String]) async throws -> [String] {
+        typealias S = DynamicGenerationSchema
+        let root = S(name: "Recap", properties: [.init(name: "lines", description: "꼭 기억할 것 하나, 35자 안쪽의 한 문장", schema: S(arrayOf: S(type: String.self), minimumElements: 3, maximumElements: 4))])
+        return try await ask("발표를 마치며 보여 줄 정리를 쓰세요. 아래 내용만으로, 서로 다른 것을 쓰세요.\n\n" + spread(l, 10).map { "- " + $0 }.joined(separator: "\n"), GenerationSchema(root: root, dependencies: []), 220).value([String].self, forProperty: "lines").map(short).filter { $0.count > 5 }
+    }
+}
