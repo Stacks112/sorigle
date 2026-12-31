@@ -82,6 +82,23 @@ records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may st
 - 200 `{"ok": true, "brief": <brief as above>}`. 404 unknown id. 400 `{"error":"저장할 내용이 올바르지 않아요."}`
   for empty/invalid JSON. (after 1.5.0: when `script` was sent, also `"script_edited_loose": bool`; see
   "Edited script and the timed segments".)
+- (2027-01-01) `"skipped": ["summary", ...]` in the answer: those `docs` were not stored, the AI is writing them right now.
+- (2027-01-01) NEW `cuts`: only the changed lines of a long text, for a page that is closing (see below):
+  `{"script"|"memo"|"summary"|"minutes"|"tasks": {"at": <0-based line>, "of": <lines in the text the page knew>, "was": [str], "new": [str]}}`, lines split at `\n`. The lines `was` from `at` on become `new`;
+  then everything goes as if the whole text had been sent. When the stored text has another number of lines or other lines there: 400 `{"error":"그사이 글이 바뀌어서 고친 것을 넣지 못했어요."}` and nothing of the request is stored
+  (except when it already is what the cut would make: 200). Any other shape: 400 `"저장할 내용이 올바르지 않아요."`.
+
+### Edits that are not saved yet (the page; both builds) — 2027-01-01
+Title, date, folder, star, people, writing language, memo, script and the three documents are saved 0.9 s after the last change (`markDirty`, `flushSave`), a line of the script and a tab that is hidden at once. One request at a time, in order.
+- Until the server has answered (web: until `stored(id)` says that IndexedDB has it) an edit stays in the page (`edits`). On `pagehide` and when the page is hidden, what is left is written to `localStorage` `sorigul.edits.<window>` (`editsKeep`):
+  `{"at": ms, "recs": {<record id>: {"title", "keys": {<field>: {"now": <value>, "was": [<fingerprint>...]}}}}}`; `was`: what the server may hold if nobody else changed it. It goes when the answer comes.
+- On `pagehide` it is also sent with `sendBeacon` (`editsLast`, `editsMail`). A browser takes at most 64 KB of such bodies in total, so the whole of it only when that fits (`KEEP_MAX` = 60000, shared with the parts of a recording, which go first);
+  otherwise the short fields together and of each long text only its `cuts`. Nobody hears the answer. Web: the page's own Python takes it whatever its size, but what it was writing to IndexedDB is undone when the tab goes, so there the note is what counts.
+- Any window of the same browser that opens later (or is open: `storage` event, 3 s later) reads the notes of windows that are gone (their Web Lock of the same name is free; `editsTake`) and compares each field with `GET /api/record`: already there: the note is
+  removed without a word; still what it was: saved, then said (`"지난번에 창이 닫힐 때 저장하지 못한 것을 이제 저장했어요."`); anything else, or refused with 400: not stored, the page asks to take the edit as a text file (`editsAsk`), and asks again at the next start until it was taken.
+  A record that is not there (404: it may be in the trash) keeps its note for 30 days (`EDITS_GONE`).
+- A save that failed (no answer, 5xx) is tried again after 5 s, then every 15 s, by the same comparison (`editsAgain`). `#save-state` says `저장하지 못했어요` as long as any field of the record is not saved, also when another one just was. A 400 for several fields is sent again one by one, so that one refused field does not hold back the others.
+- When neither the note can be written (localStorage full or blocked) nor everything sent, closing the page asks first (`editsSafe`).
 
 ### POST /api/record/mark?id=&t=<seconds>&on=1|0   (after 1.4.1: bookmarks on script lines, 책갈피)
 Sets (`on=1`) or clears (`on=0`) a bookmark on the script line that starts at `t` seconds (the line's time stamp; the page
@@ -385,11 +402,19 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 - Other files: `t/build_zip.py` (`--out <path>` optional; default `dist/Sorigul-<VERSION>.zip`),
   `t/run_api_test.sh` (runs the old `t/api_test.sh` against a temp copy).
 
+## Files with the user's own lists (`read_json`) — 2027-01-01
+`_folders.json`, `_vocab.json`, `_people.json`, `_events.json`, `_voices.json`, `_askall.json` and `settings.json` are read through `read_json`: a file held by another program for a moment is read again (up to 1 s), and one that is not JSON any more is
+renamed to `<name>.broken` before anything new is written in its place. Clearing the cloud key, all voices or all answers removes that copy too. `POST /api/settings`, `/api/forms/*`, `/api/cloud/key` and `/api/voices/switch` answer an error
+(`"저장하지 못했어요. 남은 저장 공간이 있는지 확인하고 다시 해 주세요."`; `/api/settings` 500, the others 400) when the file could not be written.
+
 ## Unfinished transcription (끝내지 못한 받아쓰기; installed build only)
 While a job runs, `기록/_unfinished.json` holds `{"jobs": [{"id", "name", "file", "size", "created", "q"}]}`: `file` is the uploaded
 audio in `runtime/work/`, `q` the `/api/start` options as sent (`START_KEYS`). The entry goes away when the job ends (done, error,
 cancelled). `marks` is one of them, so bookmarks made while recording come back too. If the program is killed, the entry and its audio survive the next start (`clean_work_dir` spares them); entries whose
-audio is missing or has another size are dropped. One entry per file (same name and size: the newest), five at most. Nothing restarts by itself.
+audio is missing or has another size are dropped. Of uploaded files: one entry per file (same name and size: the newest), five at most. A sound made with the page's own
+recorder (`q.live`, or with a `why`; `is_live`) exists nowhere else: never counted, never replaced by another one of the same name and size. Nothing restarts by itself.
+A recording is stored as `<32 hex>.live.webm` (`LIVE_TAG`; an upload ends in `.tmp` until all of it is there). A tagged file that the note does not list (it could not be written, the disk was full) or, when the note
+cannot be read, any such file, is not removed at the start but listed again in `recs` (`lost_live`), with the file's date as its name and default options. Files without the tag, written by the versions before, are read as they were.
 - `GET /api/unfinished` -> `{"jobs": [{"id", "name", "created"}]}`, newest first, without the job that is running now. A cut-off re-transcription also has
   `"again": <record id>` (its `name` is the record's title now, its `file` in the note is `""`: the sound is the record's own, and dropping the entry leaves it alone).
 - `POST /api/unfinished/resume?id=` -> as `/api/start` (200 `{"ok", "id": <new job id>}`, 400/409 with the same texts; the entry stays
@@ -439,17 +464,20 @@ memory; its parts are dropped once that was accepted (by `/api/start` itself, se
 A sound made with the page's own recorder exists nowhere else, so it survives a failed or cancelled job. The page starts such a job with
 `/api/start?...&live=1` (also kept in `START_KEYS`). `job` in `/api/state` has `"kept": true` when it ended in `error`/`cancelled` and the sound was kept
 (set before the status). Never for uploaded files, never for `again`.
-- `GET /api/unfinished` -> `"recs": [{"id", "name", "created", "why"}]`: at most the newest failed one (installed). `why` is the text the user saw. Not listed in `jobs`.
+- `GET /api/unfinished` -> `"recs": [{"id", "name", "created", "size", "why"}]`: every one of them, newest first. `size`: bytes of the kept sound (web: absent for one kept by the version before). `why` is the text the user saw. Not listed in `jobs`.
+  They stay until they are transcribed or dropped; nothing is removed by itself, and saving one as a file leaves it where it is. The page shows one row each, with its own buttons (`renderKept`, `keptRow`), on home, in the recorder and in the list's 받아쓰지 못한 것.
   Items of `recs` and `jobs` that were `quality=cloud` also have `"cloud": true` (going on sends the sound to Google again; the page says so) or, with the key gone, `"cloud_gone": true`.
 - `GET /api/unfinished/sound?id=` -> the sound (as `/api/record/audio`: Range, type by file name); 404 unknown id.
 - `POST /api/unfinished/resume?id=` starts it again with the same options (as above; the entry goes while the job runs and comes back, with the new job's id, if it fails again).
   A `quality=cloud` one is transcribed on the device instead (`accurate`; web: `pickQuality({})`) with `&device=1`, or when the key is gone (then the installed job says so in `engine_note`).
-- `POST /api/unfinished/drop?id=` throws it away; the answer then also has `"recs"`.
-- Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). A newer failure removes the older one.
-  Not counted in the five of the cut-off ones.
+- `POST /api/unfinished/drop?id=` throws that one away; the answer then also has `"recs"`. 500 `"지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."` when the file could not be removed (it is still listed). The sound goes first, so this works on a full disk too.
+- Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). Not counted in the five of the cut-off ones.
+- `"lost_sound": true` on a `done` job: 녹음 파일 함께 보관 is on, but the sound could not be moved next to its record (installed; the web version has its own notice). One from the recorder is then kept and listed here (`"kept": true`), for an uploaded file the page only says so.
 - Web (`backend.js`, same addresses): the tab's mark `job_inflight:<slot>` in localStorage gets `failed`, the sound stays under `__inflight__:<slot>`, the tab takes a new slot. Also listed:
   a `live` recording whose tab closed while transcribing (its slot lock is free), including after a reload of the same tab; a tab that was put to sleep still restarts by itself.
-  With no room for the sound it is listed in that tab only and closing the tab asks. If transcription succeeded but the sound could not be stored with the record, the recording stays listed too.
+  With no room for the sound (or for its mark) it is listed in that tab only, with `"rest": true`, closing the tab asks, and it is stored as soon as something else is thrown away (`keptAgain`); nothing older is removed to make room.
+  If transcription succeeded but the sound could not be stored with the record, the recording stays listed too. The stored sound carries the query (`q`), so one whose mark is missing is found again by the next tab after six hours (`sweepSlots`).
+  A sound that cannot be read just now answers 500 `"녹음을 꺼내지 못했어요. 잠시 뒤에 다시 눌러 주세요."` and is not taken for gone.
 
 ## Unfinished documents (끝내지 못한 글 만들기: 요약·회의록·할 일; both builds) — 1.7.0
 While a documents job (`run_ai_job`, started by hand or by "받아쓴 뒤 자동으로") runs, `기록/_unfinished_docs.json` holds

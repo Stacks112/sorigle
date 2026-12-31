@@ -13,7 +13,8 @@ const err = (name, msg) => Object.assign(new Error(msg || name), { name });
 class Storage {      // 브라우저 하나의 저장소
   // refuse(저장소, 열쇠, 값): 참이면 그 쓰기를 자리가 모자란다고 거절한다. full(트랜잭션): 참이면 다 받아 놓고 끝낼 때(commit) 거절한다 (진짜 브라우저는 이럴 때가 많다).
   // broken: 열리지 않는 데이터베이스의 이름들
-  constructor() { this.dbs = new Map(); this.refuse = null; this.full = null; this.broken = new Set(); this.writes = []; }
+  // unread(저장소, 열쇠): 참이면 그 읽기가 오류로 끝난다 (브라우저가 저장소를 잠깐 읽지 못한 것)
+  constructor() { this.dbs = new Map(); this.refuse = null; this.full = null; this.unread = null; this.broken = new Set(); this.writes = []; }
   // 탭 하나가 보는 indexedDB. tab.dead 이면 그 탭의 일은 거기서 멈추고, 끝내지 못한 트랜잭션은 취소된다
   factory(tab) { return { open: (name, version) => this._open(tab || {}, String(name), version) }; }
 
@@ -127,7 +128,7 @@ class Tx {
     const map = () => this.view.get(name), sorted = () => [...map().keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)), copy = (v) => structuredClone(v);
     const write = () => { if (this.mode === "readonly") throw err("ReadOnlyError"); };
     return {
-      get: (k) => this._ask(() => copy(map().get(k))),
+      get: (k) => this._ask(() => { if (this.storage.unread && this.storage.unread(name, k)) throw err("UnknownError", "Internal error"); return copy(map().get(k)); }),
       getAll: () => this._ask(() => sorted().map((k) => copy(map().get(k)))),
       getAllKeys: () => this._ask(sorted),
       count: () => this._ask(() => map().size),

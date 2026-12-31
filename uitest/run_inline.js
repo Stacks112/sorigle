@@ -169,6 +169,7 @@ const EVENTS = ics([ev("pots", "1600", "화분 고르기"), ev("soil", "1700", "
   check("whole editor still works, lines redrawn", rows().length === 3 && rows()[1].querySelector(".stext").textContent === "물은 수요일에 줍니다.");
   pen(1).click(); field().value = "물은 목요일에 줍니다."; w.dispatchEvent(new w.Event("pagehide"));
   check("closing the window sends the line", st.beacons.some(b => b[0].startsWith("/api/record/save") && JSON.parse(b[1]).script.includes("물은 목요일에 줍니다.")), st.beacons);
+  check("a window that was not closed after all saves it itself", await until(async () => (await server("/api/record?id=" + RID)).script.includes("물은 목요일에 줍니다."), 6000));
 
   // 문서: 문단 하나씩
   await w.sorigul.openRecord(DOC, { tab: "summary" });

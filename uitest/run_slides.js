@@ -211,6 +211,18 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   await until(() => cards().length === 3, 4000);
   check("other record: its own draft, stale note", cards().length === 3 && vis("slides-stale") && /스크립트가 바뀌었어요/.test($("slides-stale").textContent) && cards()[1].querySelector(".slidetitle").textContent === "예전 제목");
 
+  // 고치다가 저장을 누르지 않고 다른 기록을 연다: 적은 것이 있으면 저장하고, 없으면 그대로 둔다. 창을 닫으려 하면 묻는다
+  const shutting = () => { const e = new w.Event("beforeunload", { cancelable: true }); w.dispatchEvent(e); return e.defaultPrevented; };
+  const pen = async () => { await w.sorigul.openRecord(RID2); $("tab-slides").click(); await until(() => cards().length === 3, 4000); const b = cards()[1].querySelector(".js-slide-edit"); if (b) b.click(); return cards()[1]; };
+  const sent = posts.length; await pen();
+  check("left open without a change: closing asks nothing", !shutting()); await w.sorigul.openRecord(RID3); await sleep(200); check("and nothing is saved", posts.length === sent);
+  (await pen()).querySelector(".js-slide-bullets").value = "떠나기 전에 적은 요점";
+  check("typed but not saved: closing the window asks", shutting()); await w.sorigul.openRecord(RID3);
+  check("typed but not saved: opening another record saves it", await until(async () => (await server("/api/record?id=" + RID2)).slides.items[1].bullets.join() === "떠나기 전에 적은 요점", 3000) && posts.length === sent + 1 && !shutting());
+  (await pen()).querySelector(".js-slide-title").value = " "; await w.sorigul.openRecord(RID3);
+  check("typed something that cannot be saved: says so", /고치던 슬라이드를 저장하지 못했어요\. 제목을 적어 주세요\./.test($("toast-text").textContent) && posts.length === sent + 1, $("toast-text").textContent);
+  (await pen()).querySelector(".js-slide-cancel").click();
+
   // 문서 기록: 문서에 맞는 말
   await w.sorigul.openRecord(RID4);
   await until(() => vis("view-rec"), 4000);
@@ -219,6 +231,11 @@ const clock = t => String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t 
   $("btn-slides-make").click();
   check("document draft made", await until(() => cards().length === 5, 20000) && /본문을 바탕으로/.test($("slides-count").textContent) && cards()[0].querySelector(".slidetitle").textContent === "화단 안내서", $("slides-count").textContent);
   check("no page marks on the slides", !/\[p\.\d+\]/.test($("slides-list").textContent));
+  // 고치던 칸은 그 기록의 것이다: 슬라이드가 있는 다른 기록을 열고 슬라이드 탭을 보지 않은 채 또 옮겨도 그 기록에 적히지 않는다
+  (await pen()).querySelector(".js-slide-bullets").value = "앞의 기록에 적은 요점"; const was4 = JSON.stringify((await server("/api/record?id=" + RID4)).slides.items); let to = posts.length;
+  await w.sorigul.openRecord(RID4); await until(() => posts.length === to + 1, 3000); const asks4 = shutting(); await w.sorigul.openRecord(RID3); await sleep(300);
+  check("what was typed goes to its own record only", posts.length === to + 1 && posts[to].url.includes(RID2) && !asks4 && JSON.stringify((await server("/api/record?id=" + RID4)).slides.items) === was4, posts.slice(to).map(x => x.url));
+  (await pen()).querySelector(".js-slide-cancel").click(); await w.sorigul.openRecord(RID4);
 
   // 너무 짧은 기록: 서버가 알려 준다
   await w.sorigul.openRecord(RID3);
