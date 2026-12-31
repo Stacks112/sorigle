@@ -173,7 +173,15 @@ enum Digest {
         if open.count == 1 { core.insert(open[0].text, at: 1) }
         if when.count == 1, when[0].text != open.first?.text { core.append(when[0].text) }
         let title = try await fields("아래 내용에 어울리는 제목을 지으세요.\n\n" + (heads.count > 1 ? "" : core[0] + "\n") + heads.map { "- " + $0.0 }.joined(separator: "\n"), [("title", "무엇에 대한 이야기인지 알 수 있는 제목, 25자 안쪽")], 60)[0]
-        return (clip(title, 40), core.filter { !$0.isEmpty })
+        return (clip(title, 40), once(core.filter { !$0.isEmpty }))
+    }
+    /// 핵심 요약에서 거의 같은 말을 되풀이한 문장은 자세한 쪽 하나만 남긴다
+    static func once(_ all: [String]) -> [String] {
+        var out: [String] = []
+        for s in all {
+            if let i = out.firstIndex(where: { like(pairs($0), pairs(s)) > 0.75 }) { if s.count > out[i].count { out[i] = s } } else { out.append(s) }
+        }
+        return out
     }
     /// 이야기한 것을 "가, 나, 다 등 무엇을 다룸"으로 적는다
     private static func scope(_ p: String) async throws -> String? {

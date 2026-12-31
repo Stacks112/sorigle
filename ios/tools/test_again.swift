@@ -28,6 +28,7 @@ struct Word: Equatable, Sendable { var start, end: Double, text: String; var sur
         eq(T(Again.join(W("네@0"), W("네@10"))), "네 네", "먼 같은 말"); eq(T(Again.join(W("안녕@0 여러분@0.4 잘@20 가요@20.4"), W("그럼@10 다음에@10.4"))), "안녕 여러분 그럼 다음에 잘 가요", "멀리 떨어진 대목은 겨루지 않는다"); eq(T(Again.join(W("네@0 네@0.5 네@1"), W("네@0.1 네@0.6 네@1.1"))), "네 네 네", "되풀이한 말")
         // 두 번 들은 낱말은 더 믿는다
         eq(Again.join(W("네@0:0.4"), W("네@0:0.6"))[0].sure, 0.8, "두 번 들은 낱말")
+        for (x, y) in [("자전.거", "자전거"), ("했어요.그래서", "했어요. 그래서"), ("3.5", "3.5"), ("끝났습니다.", "끝났습니다."), ("a.b", "a.b"), (".", ".")] { eq(Again.dotted(x), y, "낱말 가운데의 점") }
         // 시각은 늘 차례대로
         let mixed = Again.join(W("가@0 나@1 다@2 라@3"), W("가@0.2 마@0.1 바@1.9 라@2.4")); eq(zip(mixed, mixed.dropFirst()).allSatisfy { $0.start <= $1.start }, true, "시각의 차례"); eq(mixed.allSatisfy { $0.end >= $0.start }, true, "끝이 처음보다 뒤")
         // 다듬기: 띄어쓰기, 부호뿐인 낱말, 바꿔 들은 시각

@@ -12,11 +12,18 @@ enum Again {
     /// 견줄 때 쓰는 글자만 남긴다.
     static func key(_ s: String) -> String { String(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }) }
 
+    /// 낱말 가운데 찍힌 점("자전.거")은 받아쓰기의 흠이라 뺀다. 말끝 뒤의 점("했어요.그래서")은 문장이 끝난 것이라 띄운다.
+    static func dotted(_ s: String) -> String {
+        guard s.dropFirst().dropLast().contains(".") else { return s }
+        return s.replacingOccurrences(of: "([다요죠까네해야어아지래냐니자게음임함됨])\\.(?=[가-힣])", with: "$1. ", options: .regularExpression)
+            .replacingOccurrences(of: "([가-힣])\\.(?=[가-힣])", with: "$1", options: .regularExpression)
+    }
+
     /// 낱말마다 앞에 한 칸을 두고, 부호뿐인 낱말은 앞 낱말에 붙인다. rate 로 바꿔 들은 시각은 제자리로 돌린다.
     static func plain(_ words: [Word], rate: Double = 1) -> [Word] {
         var out: [Word] = []
         for w in words {
-            let t = w.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let t = dotted(w.text.trimmingCharacters(in: .whitespacesAndNewlines))
             if key(t).isEmpty { if !out.isEmpty { out[out.count - 1].text += t }; continue }
             out.append(Word(start: w.start * rate, end: w.end * rate, text: " " + t, sure: w.sure))
         }
