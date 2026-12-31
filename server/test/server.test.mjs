@@ -166,6 +166,12 @@ test("메신저에 붙인 링크의 그림과 아이콘", async () => {
   assert.equal((await handle(new Request("https://x/card.png"), env, on)).status, 404);
   const dead = await open_(env, on, l.id); assert.equal(dead.status, 404); assert.ok(!dead.text.includes("og:image"));      // 꺼진 링크에는 그림을 달지 않는다
 });
+test("혼자 시험하는 동안의 한도는 켰을 때만, 앱 확인과 돈의 선은 그대로", async () => {
+  const env = { ...base(), TRIAL: "1" }, on = office(), { phone } = await joined(env, on);
+  const one = await call(env, on, phone, sum(7200)); assert.equal(one.status, 200);
+  const plain = base(), on2 = office(), two = await joined(plain, on2); assert.equal((await call(plain, on2, two.phone, sum(7200))).status, 402);
+  const dry = { ...base(), TRIAL: "1", DAY_LIMIT_USD: "0" }, on3 = office(), three = await joined(dry, on3); assert.equal((await call(dry, on3, three.phone, sum(60))).status, 503);
+});
 test("구글 키가 없으면 공유 페이지만 한다", async () => {
   const on = office(), env = base({ GEMINI_KEY: undefined, fetch: () => assert.fail("구글을 부르면 안 된다") }), { phone } = await joined(env, on);
   const hello = async (e) => (await (await handle(new Request("https://x/v1/challenge"), e, on)).json()).ai;

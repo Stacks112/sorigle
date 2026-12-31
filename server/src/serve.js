@@ -46,7 +46,7 @@ async function who(request, env, on, body, d) {
       if (!box || env.SANDBOX === "1") return { plan: "plus", period: box ? day() : new Date(t.purchaseDate).toISOString(), own, book: on.person((box ? "t:" : "s:") + t.originalTransactionId) };
     } catch (e) { if (!(e instanceof Bad)) throw e; }
   }
-  return { plan: "free", period: month(), book: me, own };
+  return { plan: env.TRIAL === "1" ? "trial" : "free", period: month(), book: me, own };
 }
 
 /** 앱이 보낸 글만 골라 구글에 보낼 모양으로 만든다. 다른 것은 버린다. */

@@ -3,6 +3,7 @@
 export const LIMITS = {
   free: { sum: 3600, ask: 0, name: 60 },          // 요약 한 달 1시간
   plus: { sum: 108_000, ask: 60, name: 1000 },    // 요약 한 달 30시간, 질문 60번
+  trial: { sum: 108_000, ask: 60, name: 1000 },   // 만드는 사람만 시험하는 동안(TRIAL=1)의 무료 한도
 };
 export const PAGES = { live: 500, day: 60 };
 /** 공유한 녹음: 한 조각의 크기, 녹음 하나의 크기, 한 기기가 올려 둘 수 있는 크기(바이트) */
@@ -95,7 +96,7 @@ export class Ledger extends Line {
 export class Till extends Line {
   async spent(now = Date.now()) { const d = await this.store.get("day"); return d?.day === day(now) ? d.spent : 0; }
   add(micro, now = Date.now()) { return this.turn(async () => { const spent = (await this.spent(now)) + Math.max(0, Math.round(micro)); await this.store.put("day", { day: day(now), spent }); return spent; }); }
-  async room(plan, limit, now = Date.now()) { return (await this.spent(now)) < limit * (plan === "free" ? 0.6 : 1); }
+  async room(plan, limit, now = Date.now()) { return (await this.spent(now)) < limit * (plan === "plus" ? 1 : 0.6); }
 }
 
 /** 공유 페이지 하나. 글과 녹음(조각으로)을 둔다. 끄면 통째로 지운다. */
