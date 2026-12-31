@@ -402,8 +402,8 @@ On the web `KEEP_UNFINISHED` is false: no file is written and the list is always
 ## Recordings in progress (녹음하는 동안 맡아 두기; both builds) — after 1.7.0
 While the page records, it sends what has been recorded since the last time as one part: every 10 s, and at once on pause, on stop and when the page is hidden or closed.
 If the window goes away the parts are offered back on home (`#left-rec`, and `#rec-left` in the recorder). A recording that ends normally still goes to `/api/start` from the page's
-memory; its parts are dropped once that was accepted.
-- `POST /api/rec/part?id=&seq=N&sec=&started=&title=&memo=&marks=&source=&mime=&attend=&people=&event=`, body = the raw bytes -> 200 `{"ok": true, "parts": <stored>, "bytes": <total>}`,
+memory; its parts are dropped once that was accepted (by `/api/start` itself, see `take`, and again by the page).
+- `POST /api/rec/part?id=&seq=N&sec=&started=&title=&memo=&marks=&source=&mime=&attend=&people=&event=&lock=`, body = the raw bytes -> 200 `{"ok": true, "parts": <stored>, "bytes": <total>}`,
   after the part is on disk (fsync) / in IndexedDB (transaction complete). `id`: `[a-z0-9]{10,40}`, made by the page at the start. `seq` counts from 1.
   - `seq` = stored + 1: stored. `seq` <= stored: already there, not stored again. `seq` = stored also updates what goes with the sound (all fields after `seq`), so the page sends the last `seq`
     without a body every 10 s while paused: a sign of life, with the title and memo typed meanwhile.
@@ -411,16 +411,24 @@ memory; its parts are dropped once that was accepted.
   - 400: bad `id` or `seq`. 507 `{"error", "full": true|false}`: could not be written (`full`: no room). After three failures in a row `#rec-msg` says so until a part is saved again (behind the notice that the microphone went quiet, `recWarn`).
   - `sec`: seconds recorded up to the end of this part, without the stretches in which no sound came (the page was asleep; `recLost`); `started`: epoch seconds; `marks`, `attend`: comma separated as in `/api/start`; `source`: `mic|screen|both`.
     Fields are cut to `TAKE_TEXTS`; odd numbers or marks become 0 / `[]` and never refuse the sound.
-- `GET /api/rec/left` -> `{"recs": [{"id", "title", "memo", "marks": [s, ...], "attend", "people", "event", "source", "mime", "started", "sec", "parts", "bytes", "updated", "busy"}]}`, newest first.
-  `busy`: the last part or sign of life is younger than 30 s, so some window is still recording it; the page does not show those and looks again after 10 s. The page also holds the Web Lock
-  `sorigul-take-<id>` while it records and leaves out what another window of the same browser holds.
+- `GET /api/rec/left` -> `{"recs": [{"id", "title", "memo", "marks": [s, ...], "attend", "people", "event", "source", "mime", "started", "sec", "parts", "bytes", "updated", "lock", "busy", "sent"}]}`, newest first.
+  `busy`: the last part or sign of life is younger than 30 s, so some window may still be recording it. The page also holds the Web Lock `sorigul-take-<id>` while it records, and sends
+  `lock` = the name of its browser (`browserId`: made once, in localStorage) with every part as long as it holds that lock.
+  What the page shows (`loadLeft`): never what a window of this browser holds a lock for. A take whose `lock` is this browser's name and whose lock is free is shown at once: its window is gone.
+  Everything else (another browser, no locks) only when it is not `busy`; the page looks again right when the 30 s are over, or after 10 s. The list is read before the locks, never after them, and once
+  more before a `busy` take is shown, in case its recording just ended normally.
+  `sent`: `/api/start` took this recording but its parts could not be removed (the sound was not safely in its new place). The row says so and still has all three buttons.
 - `GET /api/rec/sound?id=` -> `audio/webm`, the parts one after another: the same bytes as the file would have had. 404 unknown id.
 - `POST /api/rec/drop?id=` -> 200 `{"ok": true, "recs": [...]}`, also for an unknown id; 400 bad id; 500 not removed. `&used=1`: its sound was just taken by `/api/start`. The web version then
   waits until that copy is stored; with no room for the copy the parts stay until the transcription is over.
-- Installed: `runtime/takes/<id>/000001.part`, …, `note.json` (`take_parts`, `save_take`, `note_take`). Nothing there is removed by itself; a start only clears half-written files (`clean_takes`).
+- `POST /api/start?...&live=1&take=<id>`: this sound is that recording. Once it is accepted, the parts are marked `sent` and removed there too, so that a page that dies before it can call `/api/rec/drop`
+  does not have the recording offered twice. Installed (`hand_take`): only when the whole upload is on disk (fsync) and noted as an unfinished transcription. Web (`handTake`): as with `&used=1`.
+  A refused start changes nothing. An unknown or odd `take` is ignored.
+- Installed: `runtime/takes/<id>/000001.part`, …, `note.json`, `sent` (`take_parts`, `save_take`, `note_take`). Nothing there is removed by itself; a start only clears half-written files (`clean_takes`).
   While parts arrive the program does not quit when another window closes (`monitor`).
 - Web: IndexedDB `sorigul-web-takes` (`note`, `part`), in `backend.js` (`takeRoute`) without Python; same rules in `lib.js` (`takeNote`, `takesView`).
-- The page: `holdStart`/`holdSend`/`holdEnd` (sending), `loadLeft`/`leftRow` (offering back), `endRecording` (microphone unplugged, share ended, recorder error: finishes with what there is).
+- The page: `holdStart`/`holdSend`/`holdEnd` (sending), `loadLeft`/`leftRow` (offering back), `endRecording` (microphone unplugged, share ended, recorder error: finishes with what there is),
+  `finishSoon` (a recorder that never says that it stopped), `recRun`/`recBeat` (the AudioContext that mixes microphone and shared sound: woken when it rests, told after 4 s).
 
 ## Recordings that could not be transcribed (받아쓰지 못한 녹음; both builds) — after 1.7.0
 A sound made with the page's own recorder exists nowhere else, so it survives a failed or cancelled job. The page starts such a job with

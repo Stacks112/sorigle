@@ -1239,21 +1239,21 @@
   }
 
   // 녹음하는 동안 맡아 두는 소리 (/api/rec/*): 번호의 모양, 적어 둘 것, 화면에 줄 것. 설치판의 take_dir·note_take·takes_view 와 같은 규칙입니다.
-  var TAKE_BUSY = 30, TAKE_TEXTS = { title: 200, memo: 5000, attend: 2000, people: 500, event: 64, source: 10, mime: 100 };
+  var TAKE_BUSY = 30, TAKE_TEXTS = { title: 200, memo: 5000, attend: 2000, people: 500, event: 64, source: 10, mime: 100, lock: 64 };
   function takeOk(id) { return /^[a-z0-9]{10,40}$/.test(String(id || "")); }
   function takeSeq(s) { return /^[1-9][0-9]{0,5}$/.test(String(s || "")) ? Number(s) : 0; }
   function takeNum(v, top) { v = v === "" || v == null ? 0 : Number(v); return v >= 0 && v <= top ? v : 0; }
-  // q: 물음의 칸 하나를 주는 함수, was: 지금까지 적어 둔 것(없으면 처음), now: 초
+  // q: 물음의 칸 하나를 주는 함수, was: 지금까지 적어 둔 것(없으면 처음), now: 초. sent: 받아쓰기를 시작했던 녹음 (backend.js 의 handTake)
   function takeNote(id, q, was, now) {
     var marks = String(q("marks") || "").split(",").filter(function (x) { return x.trim(); }).map(Number), out = { id: id };
     Object.keys(TAKE_TEXTS).forEach(function (k) { out[k] = (k === "memo" ? String(q(k) || "") : String(q(k) || "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ")).slice(0, TAKE_TEXTS[k]); });
     out.marks = marks.length <= 500 && marks.every(function (t) { return t >= 0 && t <= 360000; }) ? marks : [];
     out.sec = takeNum(q("sec"), 1e7); out.started = takeNum(q("started"), 1e11) || (was && was.started) || now; out.updated = now;
-    out.parts = was ? was.parts : 0; out.bytes = was ? was.bytes : 0;
+    out.parts = was ? was.parts : 0; out.bytes = was ? was.bytes : 0; if (was && was.sent) out.sent = true;
     return out;
   }
   function takesView(notes, now) {
-    return notes.filter(function (x) { return x && x.parts > 0; }).map(function (x) { return Object.assign({}, x, { busy: Math.abs(now - x.updated) < TAKE_BUSY }); })
+    return notes.filter(function (x) { return x && x.parts > 0; }).map(function (x) { return Object.assign({}, x, { busy: Math.abs(now - x.updated) < TAKE_BUSY, sent: !!x.sent }); })
       .sort(function (a, b) { return b.started - a.started; });
   }
   /**

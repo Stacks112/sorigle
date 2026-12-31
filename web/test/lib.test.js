@@ -36,6 +36,8 @@ function covers(ws, total) {
   check("take note: odd values never stop it, the count stays", odd.title.length === 200 && odd.marks.length === 0 && odd.sec === 0 && odd.started === 100 && odd.parts === 3 && odd.bytes === 9, odd);
   const v = L.takesView([Object.assign({}, one, { updated: 971, started: 1 }), Object.assign({}, one, { id: "b", updated: 969, started: 5 }), Object.assign({}, one, { id: "c", parts: 0 })], 1000);
   check("take list: newest first, busy for half a minute, empty ones left out", v.map(x => x.id + x.busy).join() === "bfalse,mabc1230onetrue", v);
+  const later = L.takeNote("mabc1230one", q({ title: "봄", lock: "b1" }), Object.assign({}, one, { sent: true }), 700);      // 받아쓰기를 시작했다는 표시는 뒤에 온 조각이 지우지 않는다. 잠금은 보낸 그대로
+  check("take note: started before stays, the lock is what was sent", later.sent === true && later.lock === "b1" && !("sent" in one) && one.lock === "" && L.takesView([Object.assign(later, { parts: 1 })], 1000)[0].sent === true && v.every(x => x.sent === false), later);
 }
 
 // ---------------------------------------------------------------- 클라우드 AI: 보내는 곳은 구글로 정해져 있음

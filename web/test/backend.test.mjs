@@ -2194,7 +2194,7 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       ok((await b.send("GET", "/api/rec/part")).code === 404 && shelf("note").join() === ONE, "parts: nothing came of those");
 
       // 설치판의 파이썬과 같은 답: 같은 것을 보내고 견준다
-      const q = { title: "화분\t고르기", memo: "첫 줄\n둘째 줄", marks: "1.5,62", started: "1798600000.5", sec: "760", source: "both", mime: "audio/webm;codecs=opus", attend: "p1,p2", people: "정노을, 최바람", event: "ev1" };
+      const q = { title: "화분\t고르기", memo: "첫 줄\n둘째 줄", marks: "1.5,62", started: "1798600000.5", sec: "760", source: "both", mime: "audio/webm;codecs=opus", attend: "p1,p2", people: "정노을, 최바람", event: "ev1", lock: "b1" };
       const steps = [[TWO, 1, PARTS[0], q], [TWO, 2, PARTS[1], Object.assign({}, q, { sec: "770" })], [TWO, 2, undefined, Object.assign({}, q, { sec: "775", title: "가".repeat(300) })], [TWO, 1, PARTS[0], { title: "늦게 온 것" }], [TWO, 4, PARTS[0], q], [TWO, 3, PARTS[3], { marks: "x", sec: "nan", started: "1798600000.5" }]];
       const same = [];
       for (const [id, seq, body, more] of steps) {
@@ -2228,7 +2228,17 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
       b.kill(); b = await open(br, { session: new Map() }); ok((await sound(b, TWO)).equals(await raw(PARTS[2])), "parts: so that tab may die too");
       await go(b, PARTS[2]); await drop(b, TWO, "&used=1");
       for (let i = 0; i < 400; i++) { const j = (await b.send("GET", "/api/state")).json.job; if (j && ["done", "error", "cancelled"].includes(j.status)) { ok(j.status === "done", "parts: transcribed: " + J(j)); break; } await sleep(20); }
-      await until(() => shelf("part").length === 0 && shelf("note").length === 0, "parts: removed when the transcription is over"); br.sounds.refuse = null; b.kill();
+      await until(() => shelf("part").length === 0 && shelf("note").length === 0, "parts: removed when the transcription is over");
+
+      // 받아쓰기를 시작할 때 화면이 번호(take)를 함께 보낸다: 화면이 치우라고 하기 전에 탭이 닫혀도 두 번 나오지 않는다
+      const live = (t, body, take) => t.fetch("/api/start?name=" + enc("봄 화분.webm") + "&lang=de&quality=fast&vocab=0&auto=none&live=1&take=" + take, { method: "POST", body }), bad = (t) => t.fetch("/api/start?name=x.webm&lang=xx&quality=fast&live=1&take=" + ONE, { method: "POST", body: PARTS[2] });
+      br.sounds.refuse = null; await part(b, ONE, 1, PARTS[2], { title: "봄 화분" }); ok((await bad(b)).status === 400 && (await left(b)).length === 1 && (await left(b))[0].sent === false, "parts: refused: not marked, not removed: " + J(await left(b)));
+      b.mute = true; ok((await live(b, PARTS[2], ONE)).status === 200, "parts: started with its number"); await until(() => shelf("part").length === 0 && shelf("note").length === 0, "parts: removed without being told to"); ok(stash() === 1, "parts: by then the other place has it"); b.kill();
+      b = await open(br, { session: new Map() }); x = (await b.send("GET", "/api/unfinished")).json.recs; ok((await left(b)).length === 0 && x.length === 1, "parts: and it is offered once: " + J(x)); await b.send("POST", "/api/unfinished/drop?id=" + x[0].id);
+      // 넘겨받을 자리가 없어서 조각을 둔 채로 탭이 닫혔다: 그렇게 적혀 있고, 늦게 온 조각이 그 표시를 지우지 않는다
+      await part(b, TWO, 1, PARTS[2]); br.sounds.refuse = (_store, k) => k.startsWith("__inflight__"); b.mute = true; await live(b, PARTS[2], TWO); await until(async () => (await left(b)).length === 0, "parts: no room there: this tab does not offer it"); await part(b, TWO, 1, undefined, { title: "늦은 메모" });
+      ok(shelf("part").length === 1, "parts: no room there: kept"); b.kill(); br.sounds.refuse = null; b = await open(br, { session: new Map() }); x = await left(b);
+      ok(x.length === 1 && x[0].sent === true && x[0].title === "늦은 메모" && (await sound(b, TWO)).equals(await raw(PARTS[2])), "parts: offered by the next tab as one that was started before: " + J(x)); await drop(b, TWO); b.kill();
     } catch (e) { ok(false, "parts: " + (e && e.stack || e)); }
 
     // 처음 쓰는 브라우저: 새 저장소도 예전 저장소도 없다

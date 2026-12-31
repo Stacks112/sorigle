@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """녹음하는 동안 맡아 두기 시험 (/api/rec/part, left, sound, drop): 조각이 차례대로 쌓이고, 이어 붙이면 보낸 바이트 그대로인지, 같은 조각을 또 보내거나
-건너뛰면 어떻게 되는지, 갑자기 꺼졌다 켜도 남는지, 잘 끝난 녹음은 아무것도 남기지 않는지, 디스크가 가득 찼을 때.
+건너뛰면 어떻게 되는지, 갑자기 꺼졌다 켜도 남는지, 잘 끝난 녹음은 아무것도 남기지 않는지, 받아쓰기가 넘겨받은 것만 치우는지(/api/start 의 take), 디스크가 가득 찼을 때.
 
 가짜 Whisper(SORIGUL_FAKE=1)를 쓴다. 이름과 소리는 모두 지어낸 것이다.
 쓰는 법: venv/bin/python -I t/test_rec_parts.py   (끝에 "RESULT: n passed, m failed")
@@ -140,12 +140,12 @@ class Parts(unittest.TestCase):
 
     def test_what_is_written_with_the_sound(self):
         q = {"title": "화분 고르기", "memo": "첫 줄\n둘째 줄", "marks": "1.5,62", "started": "1798600000.5", "sec": "760", "source": "both",
-             "mime": "audio/webm;codecs=opus", "attend": "p1,p2", "people": "정노을, 최바람", "event": "ev1"}
+             "mime": "audio/webm;codecs=opus", "attend": "p1,p2", "people": "정노을, 최바람", "event": "ev1", "lock": "b1"}
         self.part(ONE, 1, PARTS[0], title="예전 제목", sec="10")
         self.part(ONE, 2, PARTS[1], **q)
         x, = self.left()
         self.assertTrue(abs(x.pop("updated") - time.time()) < 20)
-        want = dict(q, id=ONE, marks=[1.5, 62], started=1798600000.5, sec=760, parts=2, bytes=len(PARTS[0]) + 1, busy=True)
+        want = dict(q, id=ONE, marks=[1.5, 62], started=1798600000.5, sec=760, parts=2, bytes=len(PARTS[0]) + 1, busy=True, sent=False)
         self.assertEqual(x, want)
         self.part(ONE, 2, title="다시 적은 제목", sec="765")       # 잠깐 멈춘 동안: 소리 없이 마지막 번호로
         x, = self.left()
@@ -272,6 +272,60 @@ class Parts(unittest.TestCase):
         self.assertEqual(j["status"], "done", j)
         self.assertEqual((RECS / (j["record_id"] + ".webm")).read_bytes(), whole)
         self.assertEqual((list(TAKES.iterdir()), self.left(), self.call("/api/unfinished")[1]["recs"]), ([], [], []))
+
+    def start(self, body, **q):
+        return self.call("/api/start?" + urllib.parse.urlencode(dict({"name": "봄 화분.webm", "quality": "fast"}, **q)), body)
+
+    def over(self):
+        for _ in range(400):
+            j = self.call("/api/state")[1]["job"]
+            if j is None or j["status"] in ("done", "error", "cancelled"):
+                break
+            time.sleep(0.05)
+        self.call("/api/reset", b"")
+        return j and j["status"]
+
+    def test_handed_over_at_the_start(self):
+        """받아쓰기가 소리를 넘겨받으면 화면이 치우라고 하기 전에도 치운다: 그사이 창이 닫혀도 두 번 묻지 않는다. 넘겨받지 못했으면 그대로 둔다."""
+        f = io.BytesIO()
+        with wave.open(f, "wb") as w:
+            w.setparams((1, 2, 8000, 0, "NONE", ""))
+            w.writeframes(b"\x00\x08\x00\xf8" * 32000)
+        whole = f.getvalue()
+        for tid in (ONE, TWO):
+            self.part(tid, 1, whole)
+        one = {"live": "1", "take": ONE}
+        # 시작하지 못했다: 설정이 이상하다, 빈 소리, 보내다가 끊겼다. 마이크로 녹음한 것이 아니다, 이상한 번호
+        self.assertEqual([self.start(whole, **dict(one, lang="xx"))[0], self.start(b"", **one)[0]], [400, 400])
+        c = http.client.HTTPConnection("127.0.0.1", self.port)
+        c.putrequest("POST", "/api/start?name=x.webm&quality=fast&live=1&take=" + ONE)
+        c.putheader("Content-Length", str(len(whole)))
+        c.endheaders()
+        c.send(whole[:1000])
+        c.close()
+        time.sleep(0.4)
+        self.call("/api/reset", b"")
+        self.assertEqual([self.start(whole, take=ONE)[0], self.over(), self.start(whole, live="1", take="../takes")[0], self.over()], [200, "done", 200, "done"])
+        self.assertEqual([(x["id"], x["sent"], x["bytes"]) for x in sorted(self.left(), key=lambda x: x["id"])], [(ONE, False, len(whole)), (TWO, False, len(whole))])
+        # 넘겨받았다: 답이 왔을 때 벌써 치워져 있고, 다른 것은 그대로다. 받아쓰는 중에 꺼져도 끝내지 못한 받아쓰기로 나온다
+        code, r = self.start(whole, **one)
+        self.assertEqual((code, [x["id"] for x in self.left()], [p.name for p in TAKES.iterdir()]), (200, [TWO], [TWO]))
+        self.assertEqual(self.call("/api/start?name=y.webm&quality=fast&live=1&take=" + TWO, whole)[0], 409)      # 다른 것을 받아쓰는 중
+        self.assertEqual([(x["id"], x["sent"]) for x in self.left()], [(TWO, False)])
+        self.down()
+        self.up()
+        self.assertEqual([x["id"] for x in self.call("/api/unfinished")[1]["jobs"]], [r["id"]])
+        self.assertEqual(self.call("/api/unfinished/resume?id=" + r["id"], b"")[0], 200)
+        self.assertEqual((self.over(), [x["id"] for x in self.left()]), ("done", [TWO]))
+        # 받아쓰기는 시작했지만 그 녹음을 맡아 두지 못했다: 조각을 지우지 않고 그렇게 표시만 한다. 화면이 보내던 조각이 뒤에 와도 표시는 남는다
+        note = RECS / "_unfinished.json"
+        note.mkdir()
+        self.assertEqual(self.start(whole, live="1", take=TWO)[0], 200)
+        self.assertEqual(([(x["id"], x["sent"]) for x in self.left()], self.sound(TWO)[1]), ([(TWO, True)], whole))
+        self.part(TWO, 1, title="봄 화분")
+        self.assertEqual([(x["title"], x["sent"]) for x in self.left()], [("봄 화분", True)])
+        self.assertEqual(self.over(), "done")
+        self.assertEqual(self.call("/api/rec/drop?id=%s&used=1" % TWO, b"")[1]["recs"], [])
 
 
 if __name__ == "__main__":

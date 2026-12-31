@@ -125,8 +125,8 @@ async function open(srv, keep) {
   return P;
 }
 // 녹음과 파일에서 어차피 다른 것(이름, 녹음 화면에서 적은 제목 표시)만 빼고 견준다
-// 받아쓰기 설정만: 이름(name, titled)과 마이크로 녹음했다는 표시(live, 받아쓰지 못해도 소리를 맡아 두게)는 원래 다르다
-const sent = q => { const o = {}; Array.from(q.entries()).sort().forEach(([k, v]) => { if (k !== "name" && k !== "titled" && k !== "live") o[k] = v; }); return JSON.stringify(o); };
+// 받아쓰기 설정만: 이름(name, titled)과 마이크로 녹음했다는 표시(live, 받아쓰지 못해도 소리를 맡아 두게), 녹음하는 동안 맡아 둔 것의 번호(take)는 원래 다르다
+const sent = q => { const o = {}; Array.from(q.entries()).sort().forEach(([k, v]) => { if (k !== "name" && k !== "titled" && k !== "live" && k !== "take") o[k] = v; }); return JSON.stringify(o); };
 
 (async () => {
   const srv = await serve("run-recorder", { SORIGUL_FAKE_COHERE: "1", SORIGUL_FAKE_SPEAKERS: "ready" });
@@ -158,7 +158,7 @@ const sent = q => { const o = {}; Array.from(q.entries()).sort().forEach(([k, v]
     await P.upload(choose);
     const file = await P.upload(), sound = await P.record();
     check(name + ": the recording sends exactly what the dialog sends", sent(file) === sent(sound), [sent(file), sent(sound)]);
-    check(name + ": only the recording says that it came from the microphone", sound.get("live") === "1" && !file.has("live"));
+    check(name + ": only the recording says that it came from the microphone", sound.get("live") === "1" && !file.has("live") && /^[a-z0-9]{10,40}$/.test(sound.get("take")) && !file.has("take"));
     check(name + ": and that is what was chosen", Object.keys(want).every(k => (sound.get(k) || null) === want[k]), sent(sound));
     const r = (await srv.get("/api/records")).records[0], full = await srv.get("/api/record?id=" + r.id);
     check(name + ": the record follows", r.folder === (want.folder || "") && full.quality === want.quality && (full.speakers > 0) === !!want.speakers && /녹음\.webm$/.test(r.filename), [r.folder, full.quality, full.speakers]);
