@@ -5,7 +5,8 @@ import FoundationModels
 enum Seek {
     struct Block { var r: Int, i: Int, text: String, head = "" }      // 몇째 기록의 몇째 덩이인가. 요약의 덩이는 i 가 음수이고 소제목을 갖는다
 
-    static func parts(_ q: String, _ records: [RecordText], room: Int, before: String = "") -> [(RecordText, String)] {
+    static func parts(_ q: String, _ records: [RecordText], room: Int, before: String = "", now: Date = Date()) -> [(RecordText, String)] {
+        let records = dated(q, records, now)
         if records.reduce(0, { $0 + $1.text.count }) <= room { return records.filter { !$0.text.isEmpty }.map { ($0, $0.text) } }
         let all = records.enumerated().flatMap { blocks($0.element, $0.offset) }
         // "그건 누가 해?"처럼 앞말을 이어 묻는 것은 앞의 물음까지 넣어 찾는다
@@ -18,6 +19,29 @@ enum Seek {
                             : Digest.spread(Array(all.indices), max(3, room / 500))      // 아무 데도 없는 말이면 처음부터 끝까지 고루
         for k in order where used + all[k].text.count <= room { keep.append(all[k]); used += all[k].text.count }
         return Dictionary(grouping: keep, by: \.r).sorted { $0.key < $1.key }.map { r, l in (records[r], l.sorted { $0.i < $1.i }.map(\.text).joined(separator: "\n\n")) }
+    }
+    /// "어제 회의", "지난주", "12월 3일 녹음", "가장 최근 기록"처럼 언제의 기록인지 말했으면 그때의 기록만 남긴다. 그런 기록이 없으면 모두 둔다.
+    /// 날짜는 회의 속의 말("24일까지 해요")일 수도 있어서, 날짜만으로는 거르지 않고 기록을 가리키는 말이 뒤따를 때만 거른다.
+    static func dated(_ q: String, _ records: [RecordText], _ now: Date) -> [RecordText] {
+        guard records.count > 1 else { return records }
+        var cal = Calendar(identifier: .gregorian); cal.firstWeekday = 2; cal.timeZone = .current
+        let today = cal.startOfDay(for: now)
+        func day(_ n: Int) -> Date { cal.date(byAdding: .day, value: n, to: today)! }
+        func span(_ c: Calendar.Component, _ back: Int) -> Range<Date> { let i = cal.dateInterval(of: c, for: cal.date(byAdding: c, value: -back, to: today)!)!; return i.start..<i.end }
+        let thing = "[^.?!]{0,12}(회의|녹음|기록|수업|강의|미팅|통화|이야기|얘기|파일|보드|했|한 ?(거|것))"
+        func has(_ p: String) -> Bool { q.range(of: p, options: .regularExpression) != nil }
+        var want: Range<Date>?
+        if has("그저께\(thing)|그제\(thing)") { want = day(-2)..<day(-1) } else if has("어제\(thing)") { want = day(-1)..<today } else if has("오늘\(thing)") { want = today..<day(1) }
+        else if has("지난 ?주\(thing)") { want = span(.weekOfYear, 1) } else if has("이번 ?주\(thing)") { want = span(.weekOfYear, 0) }
+        else if has("지난 ?달\(thing)") { want = span(.month, 1) } else if has("이번 ?달\(thing)") { want = span(.month, 0) }
+        else if let m = q.firstMatch(of: /(\d{1,2}) ?월 ?(\d{1,2}) ?일/), let a = Int(m.1), let b = Int(m.2), has("일(에|자|의|날)?\(thing)") {
+            // 해를 말하지 않으면 오늘까지에서 가장 가까운 그날
+            for y in [0, 1] { if let d = cal.date(from: DateComponents(year: cal.component(.year, from: today) - y, month: a, day: b)), d <= today { want = d..<cal.date(byAdding: .day, value: 1, to: d)!; break } }
+        }
+        let f = DateFormatter(); f.calendar = cal; f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        if let want { let l = records.filter { f.date(from: String($0.date.prefix(10))).map(want.contains) ?? false }; return l.isEmpty ? records : l }
+        if has("(가장|제일) ?(최근|마지막|나중)|(최근|마지막|방금|직전)(에|의)?\(thing)"), let last = records.max(by: { ($0.date, $0.made) < ($1.date, $1.made) }) { return [last] }
+        return records
     }
     /// 이웃한 문단을 500자쯤씩 한 덩이로 묶는다. 한 문장만 떼어 주면 무슨 이야기인지 알 수 없다. 요약은 소제목마다 한 덩이다.
     static func blocks(_ rec: RecordText, _ r: Int) -> [Block] {
@@ -75,7 +99,7 @@ extension Digest {
         if Seek.isWhole(q), parts.count == 1, parts[0].0.summary.isEmpty, parts[0].0.text.count > 3000 {
             parts[0].1 = once(try await skim(parts[0].0.text, 6).0.flatMap(\.lines)).map { "- " + $0.text }.joined(separator: "\n")
         }
-        let from = parts.enumerated().map { i, p in (parts.count > 1 ? "[기록 \(i + 1): \(p.0.title)]\n" : "[기록]\n") + bare(p.1) }.joined(separator: "\n\n")
+        let from = parts.enumerated().map { i, p in (parts.count > 1 ? "[기록 \(i + 1): \(p.0.title), \(p.0.date.prefix(10))]\n" : "[기록: \(p.0.title), \(p.0.date.prefix(10))]\n") + bare(p.1) }.joined(separator: "\n\n")
         let c = try await ask("\(from)\n[기록 끝]\n\n\(past)[질문]\n\(q)\n\n위 기록에 있는 내용만으로 [질문]에 답하세요. 기록에 숫자나 날짜, 이름이 있으면 그대로 쓰세요. 기록에 답이 없으면 '\(Prompts.notFound)'라고만 쓰세요. '기록에 따르면' 같은 머리말은 쓰지 마세요.", GenerationSchema(root: root, dependencies: []), 500)
         let text = try c.value(String.self, forProperty: "answer").trimmingCharacters(in: .whitespacesAndNewlines)
         let next = follow(try c.value([String].self, forProperty: "next"), q, text, parts)

@@ -231,8 +231,8 @@ enum Prompts {
 
 /// 다른 일꾼에게 넘겨도 되는, 기록에서 꺼낸 글
 struct RecordText: Sendable {
-    let id: String, title: String, date: String, people: String, memo: String, text: String, summary: String, doc: Bool, duration: Double
+    let id: String, title: String, date: String, people: String, memo: String, text: String, summary: String, doc: Bool, duration: Double, made: Double
     @MainActor init(_ r: Record) {
-        id = r.id; title = r.title; date = r.date; people = r.people; memo = r.memo; text = r.script; summary = r.docs["summary"]?.text ?? ""; doc = r.isDoc; duration = r.duration
+        id = r.id; title = r.title; date = r.date; people = r.people; memo = r.memo; text = r.script; summary = r.docs["summary"]?.text ?? ""; doc = r.isDoc; duration = r.duration; made = r.created
     }
 }

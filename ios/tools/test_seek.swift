@@ -18,7 +18,7 @@ struct QuizItem: Equatable {
     init(q: String, word: String, accept: [String], why: String) { self.q = q; self.word = word; self.accept = accept; self.why = why }
 }
 struct Slide { var title: String, bullets: [String], notes = "", look = "" }
-struct RecordText { var id = ""; var title: String; var text: String; var summary = "" }
+struct RecordText { var id = ""; var title: String; var date = ""; var text: String; var summary = ""; var made = 0.0 }
 
 @main struct Test {
     static func main() {
@@ -44,6 +44,12 @@ struct RecordText { var id = ""; var title: String; var text: String; var summar
         // 여러 기록: 짧으면 전부, 길면 맞는 기록에서
         let other = RecordText(title: "독서 모임", text: rows.prefix(30).joined(separator: "\n\n"))
         eq(Seek.parts("천막은 몇 개까지 빌려?", [other, rec], room: 2400).map(\.0.title), ["봄 축제 준비"], "맞는 기록"); eq(Seek.parts("뭐든", [.init(title: "가", text: "[00:01] 짧은 글"), .init(title: "나", text: "")], room: 2400).count, 1, "짧으면 전부")
+        // 언제의 기록인지 말했으면 그때의 기록만. 2027년 1월 1일은 금요일이고 한 주는 월요일부터다
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm"
+        let now = f.date(from: "2027-01-01 09:00")!, days = ["2026-12-31", "2026-12-28", "2026-12-23", "2026-12-23", "2026-11-03", "2027-01-01"], many = days.enumerated().map { RecordText(title: "\($0.offset)", date: $0.element, text: "글", made: Double($0.offset)) }
+        func which(_ q: String) -> String { Seek.dated(q, many, now).map(\.title).joined() }
+        for (q, want) in [("어제 회의에서 뭐 정했어?", "0"), ("이번 주에 무슨 이야기를 했어?", "015"), ("지난주 회의 요약해 줘", "23"), ("지난달 녹음에서 할 일만", "0123"), ("지난 달 회의", "0123"), ("11월 3일 회의 내용", "4"), ("12월 23일에 한 회의", "23"), ("오늘 녹음 정리해 줘", "5"), ("가장 최근 기록 요약", "5"), ("마지막 회의에서 누가 말했어?", "5"),
+                          ("그저께 회의", "012345"), ("24일까지 해야 하는 일이 뭐야?", "012345"), ("오늘까지 끝내야 하는 게 뭐야?", "012345"), ("천막은 몇 개야?", "012345"), ("12월 23일까지 할 일", "012345")] { eq(which(q), want, "언제의 기록: \(q)") }
         // 시각 붙이기
         let p = [(rec, "")]
         eq(Digest.marked("천막은 한 동아리에 네 개까지 빌릴 수 있어요. 포스터는 3월 24일까지 다 붙여요. [12:40]", p), "천막은 한 동아리에 네 개까지 빌릴 수 있어요. [41:00] 포스터는 3월 24일까지 다 붙여요. [52:00]", "문장마다 시각"); eq(Digest.marked("우주선이 화성에 닿았습니다.", p), "우주선이 화성에 닿았습니다.", "없는 말에는 붙이지 않음")
