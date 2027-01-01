@@ -6,6 +6,14 @@ enum Paper {
 
     static func text(_ doc: PDFDocument) -> String { pages(doc).filter { !$0.isEmpty }.joined(separator: "\n") }
 
+    /// 쪽이 이보다 많으면 읽는 동안 화면이 굳지 않게 뒤에서 읽는다(300쪽에 1.5초 안팎)
+    static let many = 20
+    /// 쪽마다 글과, 그림으로 읽어야 할 쪽
+    @concurrent static func read(_ data: Data) async -> ([String], [Int]) {
+        guard let d = PDFDocument(data: data) else { return ([], []) }
+        return (pages(d), Scan.blank(d))
+    }
+
     /// 쪽마다 글. 다음 쪽으로 이어지는 문단은 시작한 쪽에 둔다.
     static func pages(_ doc: PDFDocument) -> [String] {
         let rows = rows(doc, tabs: true).map(\.0), words = words(rows.map(\.text))
@@ -54,6 +62,7 @@ enum Paper {
     private static func rows(_ doc: PDFDocument, tabs: Bool) -> [(Row, Bool)] {
         var lines: [Line] = [], seen: [Int: [Int: Int]] = [:], fonts: [String: Int] = [:]
         for n in 0..<doc.pageCount {
+            if Task.isCancelled { break }
             guard let p = doc.page(at: n), let all = p.selection(for: p.bounds(for: tabs ? .mediaBox : .cropBox)), let whole = p.string as NSString? else { continue }
             for l in all.selectionsByLine() { if let l = Line(l, p, whole, n, &fonts) { lines.append(l); for m in l.marks where m.key > 0 { seen[m.key, default: [:]][Int((m.box.width * 20).rounded()), default: 0] += 1 } } }
         }

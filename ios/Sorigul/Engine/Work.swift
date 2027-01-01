@@ -190,19 +190,21 @@ import SwiftUI
         r.failure = nil; read(r, data, doc)
     }
     private func read(_ r: Record, _ data: Data, _ doc: PDFDocument) {
-        let pages = Paper.pages(doc), blank = Scan.blank(doc)
+        let big = doc.pageCount > Paper.many, (early, bare) = big ? ([], []) : (Paper.pages(doc), Scan.blank(doc))
         func fill(_ p: [String]) { r.segments = p.enumerated().compactMap { $1.isEmpty ? nil : Segment(text: $1, page: $0 + 1) } }
         func next() { if free, prefs.autoSummary { summarize(r, form: nil, refs: RefSheet.text(r)) } }
-        fill(pages)
-        guard !blank.isEmpty else { if library.find(r.id) == nil { library.add(r) } else { library.save(r) }; next(); return }
-        // 글자가 그림으로 든 쪽은 기기 안에서 읽는다. 읽다가 앱이 꺼지면 다음에 켤 때 한 번 더 읽는다(mend)
+        if !big { fill(early) }
+        guard big || !bare.isEmpty else { if library.find(r.id) == nil { library.add(r) } else { library.save(r) }; next(); return }
+        // 쪽이 많은 문서와 글자가 그림으로 든 쪽은 뒤에서 읽는다. 읽다가 앱이 꺼지면 다음에 켤 때 한 번 더 읽는다(mend)
         r.raw["reading"] = (r.raw["reading"] as? Int ?? 0) + 1
         _ = make(r, "글자를 읽는 중") {
             defer { r.raw["reading"] = nil }
+            let (pages, blank) = big ? await Paper.read(data) : (early, bare)
+            if big { guard !Task.isCancelled else { throw Trouble("글자 읽기를 멈췄어요") }; fill(pages) }
             var all = pages
-            do { for (n, t) in try await Scan.read(data, blank, { r.progress = $0 }) where t.count > all[n].count { all[n] = t } }
+            if !blank.isEmpty { do { for (n, t) in try await Scan.read(data, blank, { r.progress = $0 }) where t.count > all[n].count { all[n] = t } }
             catch { guard Task.isCancelled else { throw error }; if r.segments.isEmpty { throw Trouble("글자 읽기를 멈췄어요") }; return }
-            fill(all)
+            fill(all) }
             if r.segments.isEmpty { throw Trouble("이 PDF에서 글자를 찾지 못했어요.") }
             next()
         }

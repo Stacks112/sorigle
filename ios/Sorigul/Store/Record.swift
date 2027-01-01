@@ -157,9 +157,11 @@ struct Ask: Equatable {
     var json: [String: Any] { raw.merging(["q": q, "a": a, "at": at, "next": next]) { $1 } }
 }
 
+private func sane(_ x: Double) -> Double { min(max(x, -1e15), 1e15) }
 extension [String: Any] {
     func str(_ k: String) -> String { self[k] as? String ?? "" }
-    func num(_ k: String) -> Double { (self[k] as? NSNumber)?.doubleValue ?? 0 }
+    /// 다른 데서 가져온 기록의 터무니없이 큰 수는 정수로 바꿀 때 앱을 멈추게 한다
+    func num(_ k: String) -> Double { sane((self[k] as? NSNumber)?.doubleValue ?? 0) }
     func dict(_ k: String) -> [String: Any] { self[k] as? [String: Any] ?? [:] }
     func list(_ k: String) -> [[String: Any]] { self[k] as? [[String: Any]] ?? [] }
 }
@@ -236,7 +238,7 @@ extension [String: Any] {
         filename = d.str("filename"); date = d.str("date"); people = d.str("people"); lang = d.str("lang"); quality = d.str("quality"); engine = d.str("engine")
         folder = d.str("folder"); star = d["star"] as? Bool ?? false; memo = d.str("memo"); audio = d.str("audio"); link = d.str("link"); file = d.str("file")
         terms = d["terms"] as? [String] ?? []; names = d["spk_names"] as? [String: String] ?? [:]
-        marks = (d["marks"] as? [NSNumber] ?? []).map(\.doubleValue)
+        marks = (d["marks"] as? [NSNumber] ?? []).map { sane($0.doubleValue) }
         trashed = (d["trashed"] as? NSNumber)?.doubleValue
         docs = d.dict("docs").compactMapValues { Doc($0 as? [String: Any]) }
         asks = d.list("asks").compactMap(Ask.init)

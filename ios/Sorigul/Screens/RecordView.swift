@@ -685,7 +685,8 @@ private struct ParaMenu: View {
         VStack(spacing: 0) {
             if para.page == nil {
                 SheetRow(icon: "person.crop.circle", title: "참석자 이름 변경") { stage.close { nav.go(.people(record, para.id)) } }
-                SheetRow(icon: "pencil", title: "스크립트 편집") { stage.close { nav.go(.edit(record, para.id)) } }
+                // 다시 받아쓰는 동안 고치면, 새 글이 들어온 뒤에 고친 글이 다른 문단에 적힌다
+                SheetRow(icon: "pencil", title: "스크립트 편집") { stage.close { if record.progress == nil { nav.go(.edit(record, para.id)) } else { stage.say("다시 받아쓰는 중이에요. 끝난 뒤에 고쳐 주세요") } } }
                 SheetRow(icon: ScriptMark.on(para, record) ? "bookmark" : "bookmark.plus", title: ScriptMark.on(para, record) ? "북마크 삭제" : "북마크 추가") { stage.close { let off = ScriptMark.on(para, record); ScriptMark.toggle(para, record, library); if off { stage.say("북마크가 삭제되었어요") } } }
             }
             SheetRow(icon: "doc.on.doc", title: "단락 복사") { UIPasteboard.general.string = para.text; stage.close { stage.say("단락이 복사되었어요") } }

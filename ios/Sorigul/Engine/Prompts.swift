@@ -100,7 +100,7 @@ enum Prompts {
     static func readRows(_ text: String, _ count: Int) -> [Int: String] {
         var out: [Int: String] = [:]
         for line in text.split(separator: "\n") {
-            guard let m = line.firstMatch(of: /^\s*(\d+)\s*[).]\s*(.+)$/), let n = Int(m.1), (1...count).contains(n), out[n - 1] == nil else { continue }
+            guard let m = line.firstMatch(of: /^\s*(\d+)\s*[).]\s*(.+)$/), let n = Int(m.1), n > 0, n <= count, out[n - 1] == nil else { continue }
             out[n - 1] = String(m.2)
         }
         return out
@@ -181,7 +181,8 @@ enum Prompts {
         var out: [Segment] = []
         for line in text.split(separator: "\n") {
             guard let m = line.firstMatch(of: /^\s*\[?(?:(\d{1,2}):)?(\d{1,3}):(\d{2})\]?\s*(?:(?:참석자|화자)?\s*(\d{1,2})\s*[:：])?\s*(.+)$/) else { continue }
-            let t = Double(m.1.map { Int($0)! } ?? 0) * 3600 + Double(m.2)! * 60 + Double(m.3)!
+            func n(_ s: Substring?) -> Double { Double((s ?? "").compactMap(\.wholeNumberValue).reduce(0) { $0 * 10 + $1 }) }     // 전각 숫자로 답하기도 한다
+            let t = n(m.1) * 3600 + n(m.2) * 60 + n(m.3)
             if !out.isEmpty { out[out.count - 1].end = max(out[out.count - 1].start, t) }
             out.append(Segment(start: t, end: t + 3, text: String(m.5), spk: m.4.flatMap { Int($0) }.flatMap { (1...99).contains($0) ? $0 : nil } ?? 1))
         }

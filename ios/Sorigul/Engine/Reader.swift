@@ -14,6 +14,7 @@ enum Reader {
 
     /// 스캔한 PDF 면 그림에서 글자를 읽고(쪽마다 1초 안팎, 처음에는 준비가 더 걸림), 나머지는 text 와 같다.
     static func scanned(_ u: URL) -> Bool { u.pathExtension.lowercased() == "pdf" && PDFDocument(url: u).map { !$0.isLocked && !Scan.blank($0).isEmpty } == true }
+    static func thick(_ u: URL) -> Bool { u.pathExtension.lowercased() == "pdf" && (PDFDocument(url: u)?.pageCount ?? 0) > Paper.many }
     static func read(_ u: URL, _ step: @escaping @MainActor (Double) -> Void = { _ in }) async throws -> String {
         guard scanned(u), let data = try? Data(contentsOf: u), data.count <= 30_000_000, let doc = PDFDocument(data: data) else { return try text(u) }
         var pages = Paper.pages(doc)
