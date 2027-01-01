@@ -431,6 +431,11 @@ IT=$($PY -I "$ROOT/t/test_install.py" 2>&1)
 echo "$IT" | grep -E '(FAIL|ERROR)' | head -5
 check "test_install.py all passed" "$(echo "$IT" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== what goes wrong only on Windows, imitated here (t/test_windows.py)"
+TWN=$($PY -I -B "$ROOT/t/test_windows.py" 2>&1)
+echo "$TWN" | grep '^RESULT:'
+check "test_windows.py all passed" "$(echo "$TWN" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== speakers + minutes style (t/test_speakers.py, fake diarizer)"
 ST=$($PY -I "$ROOT/t/test_speakers.py" 2>&1)
 echo "$ST" | grep -E '(FAIL|ERROR)' | head -5

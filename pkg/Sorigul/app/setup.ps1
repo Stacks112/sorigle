@@ -45,21 +45,45 @@ function Get-File([string]$url, [string]$dest) {
     }
 }
 
+function Install-VcRuntime {
+    Write-Host '  Microsoft Visual C++ 런타임을 설치합니다. "예"를 눌러 주세요.'
+    $vc = Join-Path $Runtime 'vc_redist.x64.exe'
+    Get-File $VcUrl $vc
+    $p = Start-Process -FilePath $vc -ArgumentList '/install', '/passive', '/norestart' -Wait -PassThru
+    if (@(0, 1638, 3010) -notcontains $p.ExitCode) { throw 'Visual C++ 런타임을 설치하지 못했어요.' }
+}
+
 try {
     try { $Host.UI.RawUI.WindowTitle = '소리글 설치' } catch { }
     Write-Host '==============================================' -ForegroundColor Green
     Write-Host '  소리글을 설치합니다 (처음 한 번만, 3~10분)' -ForegroundColor Green
     Write-Host '==============================================' -ForegroundColor Green
     Write-Host '인터넷에 연결되어 있어야 해요. 끝날 때까지 이 창을 닫지 마세요.'
+    Write-Host '이 창 안을 마우스로 누르면 설치가 멈춰 있을 수 있어요. 멈춘 것 같으면 Enter 키를 한 번 눌러 주세요.'
 
     if (-not [Environment]::Is64BitOperatingSystem) { throw '64비트 윈도우에서만 쓸 수 있어요.' }
     if ([Environment]::OSVersion.Version.Major -lt 10) { throw '윈도우 10 이상에서만 쓸 수 있어요.' }
 
+    # PowerShell 의 명령들은 경로의 [ ] 를 글자가 아니라 찾는 꼴로 읽어서, 방금 받은 파일도 없다고 한다
+    if ($Base -match '[\[\]]') { throw '폴더 이름에 대괄호 [ ] 가 들어 있으면 설치할 수 없어요. Sorigul 폴더를 C 드라이브 바로 아래 같은 곳으로 옮긴 뒤 다시 실행해 주세요.' }
+
     New-Item -ItemType Directory -Force -Path $Runtime | Out-Null
+    # 설치 창이 둘이면 같은 파일을 서로 쓰려다가 실패한다. 먼저 뜬 창이 이 파일을 쥐고 있고, 창이 닫히면 저절로 놓는다
+    try {
+        $lock = [IO.File]::Open((Join-Path $Runtime 'setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    } catch {
+        # 다른 창이 쥐고 있을 때만 여기서 알린다. 다른 까닭(쓸 수 없는 폴더 등)이면 아래의 설치 실패 안내로 넘긴다
+        if (-not ($_.Exception.GetBaseException() -is [IO.IOException])) { throw }
+        Write-Host ''
+        Write-Host '이미 다른 창에서 설치하고 있어요. 그 창이 끝날 때까지 기다려 주세요.' -ForegroundColor Yellow
+        Read-Host 'Enter 키를 누르면 이 창이 닫혀요'
+        exit 1
+    }
 
     Step 1 '프로그램을 돌리는 엔진(Python)을 내려받는 중...'
-    if (-not (Test-Path $PyExe)) {
-        $zip = Join-Path $Runtime 'python-embed.zip'
+    # 압축 파일은 다 푼 뒤에 지운다. 남아 있으면 지난번에 풀다가 멈춘 것이라 python.exe 가 있어도 다시 푼다
+    $zip = Join-Path $Runtime 'python-embed.zip'
+    if ((Test-Path $zip) -or (-not (Test-Path $PyExe))) {
         Get-File $PyUrl $zip
         New-Item -ItemType Directory -Force -Path $PyDir | Out-Null
         Expand-Archive -Path $zip -DestinationPath $PyDir -Force
@@ -76,7 +100,9 @@ try {
 
     Step 2 '설치 도구(pip)를 준비하는 중...'
     $pipDir = Join-Path $PyDir 'Lib\site-packages\pip'
-    if (-not (Test-Path $pipDir)) {
+    # 폴더만 있고 돌지 않으면 지난번에 설치하다가 멈춘 것이다
+    $pipOk = (Test-Path $pipDir) -and ((Invoke-Python @('-m', 'pip', '--version')) -eq 0)
+    if (-not $pipOk) {
         $getPip = Join-Path $Runtime 'get-pip.py'
         Get-File $PipUrl $getPip
         $code = Invoke-Python @($getPip, '--no-warn-script-location', '--disable-pip-version-check')
@@ -92,18 +118,21 @@ try {
     $sys32 = Join-Path $env:WINDIR 'System32'
     $hasVc = (Test-Path (Join-Path $sys32 'msvcp140.dll')) -and (Test-Path (Join-Path $sys32 'vcruntime140_1.dll'))
     if (-not $hasVc) {
-        Write-Host '  Microsoft Visual C++ 런타임을 설치합니다. "예"를 눌러 주세요.'
-        $vc = Join-Path $Runtime 'vc_redist.x64.exe'
-        Get-File $VcUrl $vc
-        $p = Start-Process -FilePath $vc -ArgumentList '/install', '/passive', '/norestart' -Wait -PassThru
-        if (@(0, 1638, 3010) -notcontains $p.ExitCode) { throw 'Visual C++ 런타임을 설치하지 못했어요.' }
+        Install-VcRuntime
     } else {
         Write-Host '  이미 있어요.'
     }
 
     Step 5 '잘 설치됐는지 확인하는 중...'
-    $code = Invoke-Python @((Join-Path $AppDir 'sorigul.py'), '--selfcheck')
-    if ($code -ne 0) { throw '설치 확인에 실패했어요.' }
+    $check = @((Join-Path $AppDir 'sorigul.py'), '--selfcheck')
+    $code = Invoke-Python $check
+    if (($code -ne 0) -and $hasVc) {
+        # 런타임이 있어도 오래된 판이면 음성 인식 부품이 열리지 않는다. 새 판으로 올리고 한 번만 더 확인한다
+        Write-Host '  윈도우 기본 부품이 오래된 것일 수 있어요. 새 판으로 올린 뒤 다시 확인합니다.'
+        Install-VcRuntime
+        $code = Invoke-Python $check
+    }
+    if ($code -ne 0) { throw '설치 확인에 실패했어요. 컴퓨터를 다시 시작한 뒤 한 번 더 실행해 보세요.' }
 
     # 바탕화면 바로가기 (실패해도 설치는 계속)
     try {

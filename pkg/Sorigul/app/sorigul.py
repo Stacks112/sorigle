@@ -34,6 +34,7 @@ import time
 import traceback
 import types
 import unicodedata
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
@@ -4682,7 +4683,7 @@ def cloud_call(job, method, path, payload=None, on_line=None, first=None, idle=N
     if not key:
         raise UserError(CLOUD_NO_KEY)
     u = urllib.parse.urlsplit(cloud_base())
-    make = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    make = https_connection if u.scheme == "https" else http.client.HTTPConnection
     conn = make(u.hostname, u.port, timeout=20)
     began = False
     usual = idle or (CLOUD_TIMEOUT if job is not None else 30)
@@ -5035,7 +5036,7 @@ def cloud_upload(job, sound, a, b):
         log("cloud upload: the address to send to is not Google's, nothing was sent")
         raise UserError(CLOUD_STT_FAILED)
     u, end = urllib.parse.urlsplit(url), time.time() + cloud_up_limit(size)
-    make = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
+    make = https_connection if u.scheme == "https" else http.client.HTTPConnection
     conn = make(u.hostname, u.port, timeout=20)
     try:
         conn.connect()
@@ -5517,6 +5518,25 @@ def setup_dir():
     return d
 
 
+def tls_context():
+    """https 로 나갈 때 상대의 인증서를 확인할 것. 윈도우는 믿는 인증 기관을 처음부터 다 갖고 있지 않고, 윈도우에게 확인을 맡길 때 하나씩 받아 둔다.
+    파이썬은 지금 받아 둔 것만 읽어서, 새로 산 PC 에서는 멀쩡한 주소도 믿지 못하겠다며 끊는다. 그래서 윈도우에서는 윈도우에게 맡기는
+    truststore 를 쓴다 (모델을 내려받는 부품이 쓰는 것이라 늘 함께 깔린다). 다른 곳에서나 그것이 없으면 None: 파이썬이 하던 대로 확인한다."""
+    if not IS_WINDOWS:
+        return None
+    try:
+        import ssl
+        import truststore
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    except Exception:
+        log("truststore not usable:", traceback.format_exc())
+        return None
+
+
+def https_connection(host, port, timeout):
+    return http.client.HTTPSConnection(host, port, timeout=timeout, context=tls_context())
+
+
 def free_gb(path):
     try:
         return shutil.disk_usage(str(path)).free / 1024 ** 3
@@ -5534,7 +5554,7 @@ def download_setup(job, urls, dest):
         job.set(done=0, total=0)
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Sorigul/" + VERSION})
-            with urllib.request.urlopen(req, timeout=30) as resp, open(part, "wb") as f:
+            with urllib.request.urlopen(req, timeout=30, context=tls_context()) as resp, open(part, "wb") as f:
                 total = int(resp.headers.get("Content-Length") or 0)
                 job.set(total=total)
                 got = 0
@@ -5553,7 +5573,7 @@ def download_setup(job, urls, dest):
                 head = f.read(2)
             if got < OLLAMA_SETUP_MIN_BYTES or head != b"MZ":
                 raise RuntimeError("not an installer: %d bytes, head %r" % (got, head))
-            os.replace(str(part), str(dest))
+            file_retry(os.replace, str(part), str(dest))        # 백신이 방금 받은 파일을 살펴보는 동안에는 이름을 바꿀 수 없다
             log("setup downloaded:", url, got)
             return got
         except Cancelled:
@@ -13737,6 +13757,7 @@ def records_zip(ids):
 # ----------------------------------------------------------------------------
 _last_seen = time.time()
 _bye_at = None
+_windows = 0        # 열려 있는 창의 수: 화면을 받아 간 수에서 닫는다고 알린 수를 뺀 것
 
 
 def touch():
@@ -13745,22 +13766,55 @@ def touch():
     _bye_at = None
 
 
+def window_opened():
+    global _windows
+    with _state_lock:
+        _windows += 1
+
+
+def window_closed():
+    """창 하나가 닫혔다. 다른 창이 남아 있으면 그대로 둔다: 가려진 지 오래된 창은 브라우저가 1분에 한 번만 깨워 줘서, 살아 있다고 곧바로 묻지 못한다."""
+    global _windows, _bye_at
+    with _state_lock:
+        _windows = max(0, _windows - 1)
+        if not _windows:
+            _bye_at = time.time()
+
+
+def working():
+    """창을 닫아도 끝까지 할 일이 있는가: 받아쓰기, AI 글, 설치, 말한 사람 나누기."""
+    return any(x is not None and x.active for x in (_current, _ai_job, _ai_install, _spk_install, _spk_job))
+
+
+_awake = False
+
+
+def keep_awake(on):
+    """일하는 동안 윈도우가 저절로 잠들지 않게 한다. 윈도우는 계산하느라 바쁜 것은 보지 않고 키보드와 마우스를 쓴 지 오래되면 잠들어서, 긴 녹음을 걸어 두고
+    자리를 비우면 거기서 멈춰 선다. 화면은 꺼져도 되고, 덮개를 닫거나 사용자가 재우는 것은 막지 않는다. 부른 스레드에 걸리는 것이라 monitor 에서만 부른다."""
+    global _awake
+    if on == _awake or os.name != "nt":
+        return
+    _awake = on
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)      # ES_CONTINUOUS, 켤 때는 ES_SYSTEM_REQUIRED 도
+    except Exception:
+        log("keep awake failed:", traceback.format_exc())
+
+
 def monitor():
+    global _last_seen
+    looked = time.time()
     while True:
         time.sleep(2)
-        job = _current
-        if job is not None and job.active:
-            continue
-        ai = _ai_job
-        if ai is not None and ai.active:
-            continue
-        inst = _ai_install
-        if inst is not None and inst.active:  # 창을 닫아도 설치는 끝까지 한다
-            continue
-        if (_spk_install is not None and _spk_install.active) or (_spk_job is not None and _spk_job.active):
-            continue
         now = time.time()
-        if abs(now - _take_at) < TAKE_BUSY:     # 다른 창을 닫았어도 이 창은 녹음하는 중이다
+        if now - looked > 60:       # PC 가 잠들었다 깨어났다 (덮어 둔 노트북). 창도 함께 멈춰 있어서 묻지 못했을 뿐이니 창이 없던 시간으로 세지 않는다
+            _last_seen = now
+        looked = now
+        busy = working() or abs(now - _take_at) < TAKE_BUSY     # 뒤의 것: 다른 창을 닫았어도 이 창은 녹음하는 중이다
+        keep_awake(busy)
+        if busy:
             continue
         if _bye_at is not None and now - _bye_at > 6:
             log("window closed -> exit")
@@ -14472,7 +14526,7 @@ def spk_download(job, f, base_done):
     h = hashlib.sha256()
     got = 0
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp, open(part, "wb") as w:
+        with urllib.request.urlopen(req, timeout=30, context=tls_context()) as resp, open(part, "wb") as w:
             while True:
                 if job.cancel.is_set():
                     raise Cancelled()
@@ -14498,9 +14552,9 @@ def spk_download(job, f, base_done):
                     shutil.copyfileobj(src, w)
             if file_sha256(tmp) != f["out_sha256"]:
                 raise RuntimeError("unpacked checksum mismatch")
-            os.replace(str(tmp), str(out))
+            file_retry(os.replace, str(tmp), str(out))
         else:
-            os.replace(str(part), str(out))
+            file_retry(os.replace, str(part), str(out))
     finally:
         for p in (part, d / (f["out"] + ".tmp")):
             try:
@@ -15576,6 +15630,8 @@ class Handler(BaseHTTPRequestHandler):
             path, q = self._query()
             if path in ("/", "/index.html"):
                 touch()
+                if self.command == "GET":
+                    window_opened()
                 html = (APP_DIR / "index.html").read_bytes()
                 return self._send(200, html, "text/html; charset=utf-8")
             if path == "/icon.ico":
@@ -15585,7 +15641,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": "not found"})
             if path == "/api/ping":
                 touch()
-                return self._send(200, {"app": APP_ID, "version": VERSION})
+                return self._send(200, {"app": APP_ID, "version": VERSION, "home": home_mark()})
             if path == "/api/state":
                 touch()
                 try:
@@ -15717,7 +15773,7 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        global _current, _bye_at, _ai_job, _ai_install, _spk_install, _spk_job
+        global _current, _ai_job, _ai_install, _spk_install, _spk_job
         try:
             if not self._allowed(post=True):
                 self._drain()
@@ -15725,7 +15781,7 @@ class Handler(BaseHTTPRequestHandler):
             path, q = self._query()
             if path == "/api/bye":
                 self._drain()
-                _bye_at = time.time()
+                window_closed()
                 return self._send(200, {"ok": True})
             touch()
             if path == "/api/start":
@@ -17534,12 +17590,37 @@ def open_window(url):
         log("browser open failed:", traceback.format_exc())
 
 
+def tell(text):
+    """창 없이(pythonw) 도는 프로그램이 그냥 끝나면 두 번 눌러도 아무 일이 없는 것으로 보인다. 켜지 못했을 때 윈도우의 알림 상자로 알린다."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, text, APP_NAME, 0x30)
+        except Exception:
+            log("message box failed:", traceback.format_exc())
+
+
+def home_mark():
+    """어느 폴더의 소리글인지 가리는 표시 (/api/ping). 경로는 내보내지 않는다."""
+    return hashlib.sha256(os.path.normcase(str(BASE_DIR)).encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+START_WAIT = 5      # 포트를 잡고 있는 것이 막 켜지는 소리글일 수 있다: 답하기를 기다려 주는 시간 (초)
+
+
 def already_running(port):
+    """그 포트에서 답하는 것이 이 폴더의 소리글이면 True, 다른 것이면 False, 답이 없으면 None.
+    포트는 PC 에 하나뿐이라 다른 사용자(윈도우는 사용자를 바꿔도 앞 사람의 프로그램이 켜져 있다)나 다른 폴더의 소리글도 답한다. 그 창을 열면 남의 기록이 보인다."""
     try:
         req = urllib.request.Request("http://127.0.0.1:%d/api/ping" % port)
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=1.5) as r:
-            return json.loads(r.read().decode("utf-8")).get("app") == APP_ID
+            d = json.loads(r.read().decode("utf-8"))
+        return d.get("app") == APP_ID and d.get("home", home_mark()) == home_mark()      # 예전 판은 home 을 주지 않는다
+    except urllib.error.HTTPError:
+        return False
+    except OSError:
+        return None
     except Exception:
         return False
 
@@ -17553,7 +17634,7 @@ def lost_live(known, every):
         if m and p.name not in known and (m.group(1) or every) and p.is_file():
             st = p.stat()
             if st.st_size:
-                out.append({"id": uuid.uuid4().hex, "name": time.strftime("%Y-%m-%d 녹음", time.localtime(st.st_mtime)) + p.suffix, "file": p.name,
+                out.append({"id": uuid.uuid4().hex, "name": time.strftime("%Y-%m-%d", time.localtime(st.st_mtime)) + " 녹음" + p.suffix, "file": p.name,
                             "size": st.st_size, "created": st.st_mtime, "q": {"live": "1"}, "why": "받아쓰는 중에 소리글이 꺼졌어요."})
     return out
 
@@ -17622,19 +17703,26 @@ def main(argv):
 
     server = None
     for p in range(port, port + 20):
-        if already_running(p):
-            # 이미 켜져 있으면 그 창을 다시 띄우고 끝낸다
-            if not no_browser:
-                open_window("http://127.0.0.1:%d/" % p)
-            return 0
+        # 물어보기 전에 포트부터 잡는다. 물어보고 나서 잡으면 그사이에(윈도우에서는 빈 포트에 물어보는 데만 1.5초) 한 번 더 누른 소리글이 먼저 잡고,
+        # 이쪽은 다음 포트에 켜져서 한 폴더의 기록을 두 프로그램이 따로 고치게 된다
         try:
             server = Server(("127.0.0.1", p), Handler)
             port = p
             break
-        except OSError:
-            continue
+        except OSError as e:
+            here = already_running(p)
+            until = time.monotonic() + (START_WAIT if e.errno == errno.EADDRINUSE else 0)
+            while here is None and time.monotonic() < until:
+                time.sleep(0.2)
+                here = already_running(p)
+        if here:
+            # 이미 켜져 있으면 그 창을 다시 띄우고 끝낸다
+            if not no_browser:
+                open_window("http://127.0.0.1:%d/" % p)
+            return 0
     if server is None:
         log("no free port")
+        tell("소리글을 켜지 못했어요. 소리글이 쓸 수 있는 자리(포트)가 이 PC에 남아 있지 않아요. 컴퓨터를 다시 시작한 뒤 한 번 더 눌러 주세요.")
         return 1
     server.daemon_threads = True
 
