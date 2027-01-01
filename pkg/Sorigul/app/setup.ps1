@@ -72,10 +72,12 @@ try {
     try {
         $lock = [IO.File]::Open((Join-Path $Runtime 'setup.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     } catch {
-        # 다른 창이 쥐고 있을 때만 여기서 알린다. 다른 까닭(쓸 수 없는 폴더 등)이면 아래의 설치 실패 안내로 넘긴다
-        if (-not ($_.Exception.GetBaseException() -is [IO.IOException])) { throw }
+        # 다른 창이 쥐고 있을 때(함께 쓸 수 없다는 오류, 32번)만 여기서 알린다. 다른 까닭(디스크가 가득 참, 쓸 수 없는 폴더)이면 아래의 설치 실패 안내로 넘긴다
+        $why = $_.Exception.GetBaseException()
+        if (-not (($why -is [IO.IOException]) -and (($why.HResult -band 0xFFFF) -eq 32))) { throw }
         Write-Host ''
         Write-Host '이미 다른 창에서 설치하고 있어요. 그 창이 끝날 때까지 기다려 주세요.' -ForegroundColor Yellow
+        try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 창이 닫힌다
         Read-Host 'Enter 키를 누르면 이 창이 닫혀요'
         exit 1
     }
@@ -87,7 +89,10 @@ try {
         Get-File $PyUrl $zip
         New-Item -ItemType Directory -Force -Path $PyDir | Out-Null
         Expand-Archive -Path $zip -DestinationPath $PyDir -Force
-        Remove-Item -Path $zip -Force
+        # 백신이 방금 받은 파일을 살펴보는 동안에는 지울 수 없다. 몇 번 더 해 보고, 그래도 안 되면 다음 설치 때 다시 풀면 된다
+        for ($i = 1; $i -le 5; $i++) {
+            try { Remove-Item -Path $zip -Force; break } catch { Start-Sleep -Seconds 1 }
+        }
     }
     if (-not (Test-Path $PyExe)) { throw 'Python 을 풀지 못했어요.' }
 
@@ -165,6 +170,8 @@ try {
     exit 0
 }
 catch {
+    # 이 창을 열어 둔 채로 다시 실행해도 되게, 쥐고 있던 파일을 놓는다
+    if ($lock) { try { $lock.Dispose() } catch { } }
     Write-Host ''
     Write-Host '설치하지 못했어요.' -ForegroundColor Red
     Write-Host ('이유: ' + $_.Exception.Message) -ForegroundColor Red
@@ -172,6 +179,7 @@ catch {
     Write-Host '인터넷 연결을 확인한 뒤 "소리글 시작.bat"을 다시 실행해 보세요.'
     Write-Host '계속 안 되면 이 화면을 사진으로 찍어 두세요.'
     Write-Host ''
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 창이 닫힌다
     Read-Host 'Enter 키를 누르면 창이 닫혀요'
     exit 1
 }

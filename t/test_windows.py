@@ -157,6 +157,11 @@ class Bat(unittest.TestCase):
         self.assertEqual(run_bat(START, self.DONE, {}), [run])
         self.assertEqual(run_bat(COHERE, self.DONE, {}), [("setup", "app\\setup-cohere.ps1")])
 
+    def test_setup_script_gone_after_installing(self):
+        # 다 깔린 뒤에 설치 스크립트만 없어져도(백신이 가져감, 정리하다 지움) 프로그램은 열린다
+        run = ("start", HERE + "runtime\\python\\pythonw.exe")
+        self.assertEqual(run_bat(START, self.DONE - {"app\\setup.ps1"}, {}), [run])
+
     def test_how_the_files_are_written(self):
         # .bat 은 영문만(글자판 번호에 따라 깨진다), .ps1 은 BOM 이 있어야 한다: 윈도우에 들어 있는 PowerShell 5.1 은 BOM 이 없으면 cp949 로 읽는다
         for p in list(PKG.glob("*.bat")) + list((PKG / "app").glob("*.ps1")):
@@ -212,7 +217,23 @@ class Ps1(unittest.TestCase):
 
     def test_two_setup_windows(self):
         self.order(self.main, r"New-Item -ItemType Directory -Force -Path \$Runtime", r"\[IO\.File\]::Open\(\(Join-Path \$Runtime 'setup\.lock'\), 'OpenOrCreate', 'ReadWrite', 'None'\)",
-                   r"GetBaseException\(\) -is \[IO\.IOException\]\)\) \{ throw \}", r"이미 다른 창에서 설치하고 있어요", r"exit 1", r"Step 1")
+                   r"\$why = \$_\.Exception\.GetBaseException\(\)", r"\(\$why -is \[IO\.IOException\]\) -and \(\(\$why\.HResult -band 0xFFFF\) -eq 32\)\)\) \{ throw \}", r"이미 다른 창에서 설치하고 있어요", r"exit 1", r"Step 1")
+
+    def test_failed_window_left_open(self):
+        # 설치하지 못했다는 창은 Enter 를 누를 때까지 남아 있다. 그 창을 둔 채로 다시 실행하라는 대로 하면 설치가 되어야 한다: 쥐고 있던 파일을 먼저 놓는다
+        self.order(self.main, r"\ncatch \{", r"if \(\$lock\) \{ try \{ \$lock\.Dispose\(\) \} catch \{ \} \}", r"설치하지 못했어요", r"Read-Host", r"exit 1")
+
+    def test_enter_pressed_while_waiting(self):
+        # 멈춘 것 같으면 Enter 를 누르라고 했다. 그 Enter 가 남아 있으면 마지막 글을 읽기도 전에 창이 닫힌다: 기다리기 전에 비운다
+        for text in (self.main, self.cohere):
+            lines = text.split("\n")
+            asks = [i for i, line in enumerate(lines) if line.strip().startswith("Read-Host ")]
+            self.assertTrue(asks)
+            for i in asks:
+                self.assertIn("$Host.UI.RawUI.FlushInputBuffer()", lines[i - 1], lines[i])
+
+    def test_zip_held_by_a_scanner(self):
+        self.order(self.main, r"Expand-Archive .*-Force", r"for \(\$i = 1; \$i -le 5; \$i\+\+\) \{", r"try \{ Remove-Item -Path \$zip -Force; break \} catch \{ Start-Sleep -Seconds 1 \}", r"Python 을 풀지 못했어요")
 
     def test_console_that_was_clicked(self):
         # 윈도우 10 의 검은 창은 안을 누르면 글자를 고르는 중이 되고, 그동안 글자를 찍는 프로그램이 멈춰 선다
@@ -224,6 +245,7 @@ class Ps1(unittest.TestCase):
 class Start(unittest.TestCase):
     def setUp(self):
         self.opened, self.told = [], []
+        s.PORT_FILE.unlink(missing_ok=True)
         for name, new in (("open_window", self.opened.append), ("monitor", lambda: None), ("ai_status_loop", lambda: None)):
             p = mock.patch.object(s, name, new)
             p.start()
@@ -307,6 +329,27 @@ class Start(unittest.TestCase):
         self.assertEqual(self.opened, ["http://127.0.0.1:%d/" % (port + 1)])
         self.assertNotIn(str(TMP), json.dumps(ping(port), ensure_ascii=False))      # 어느 폴더인지는 내보내지 않는다
 
+    def test_next_port_after_the_other_folder_left(self):
+        # 남의 소리글이 기본 포트를 쓰고 있어서 이쪽은 다음 포트에 켜져 있었는데, 남의 것이 먼저 꺼졌다. 내려 둔 창을 잊고 아이콘을 또 누르면
+        # 빈 기본 포트가 바로 잡혀서, 한 폴더에 소리글이 둘 켜진다
+        app = copy_app("먼저 쓰던 사람")
+        port = free_ports(3)
+        theirs = self.other(app, port)
+        self.up(port)
+        self.other(APP, port)
+        self.up(port + 1)
+        theirs.kill()
+        theirs.wait()
+        self.assertEqual(self.run_main(port), (0, []))
+        self.assertEqual(self.opened, ["http://127.0.0.1:%d/" % (port + 1)])
+
+    def test_port_file_left_by_a_crash(self):
+        # 적어 둔 포트에 아무도 없으면(꺼질 때 지우지 않는다) 여느 때처럼 켜지고, 적어 둔 것을 고친다
+        port = free_ports(3)
+        s.keep_port(port + 2)
+        self.assertEqual(self.run_main(port), (0, [port]))
+        self.assertEqual(s.port_kept(), port)
+
     def test_older_server_without_the_mark(self):
         class Old(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
@@ -344,7 +387,7 @@ class Exited(Exception):
 class Sleep(unittest.TestCase):
     """monitor 를 가짜 시계로 돌린다. 창은 살아 있으면 4초마다 묻는다 (index.html 의 poll)."""
 
-    def run_monitor(self, sleeps, seen, bye=None):
+    def run_monitor(self, sleeps, seen, bye=None, soft=None):
         """sleeps: sleep 한 번마다 지나간 시간(초)들. 끝까지 켜 있었으면 None, 꺼졌으면 몇 번째였는지."""
         clock = types.SimpleNamespace(now=1_800_000_000.0, n=0)
 
@@ -358,7 +401,8 @@ class Sleep(unittest.TestCase):
 
         fake = types.SimpleNamespace(sleep=sleep, time=lambda: clock.now, strftime=time.strftime)
         with mock.patch.object(s, "time", fake), mock.patch.object(s, "_last_seen", clock.now), mock.patch.object(s, "_take_at", 0.0), \
-                mock.patch.object(s, "_bye_at", None if bye is None else clock.now + bye), mock.patch.object(s.os, "_exit", side_effect=Exited):
+                mock.patch.object(s, "_bye_at", None if bye is None else clock.now + bye), mock.patch.object(s.os, "_exit", side_effect=Exited), \
+                mock.patch.object(s, "_bye_soft", None if soft is None else clock.now + soft):
             try:
                 s.monitor()
             except StopIteration:
@@ -376,6 +420,8 @@ class Sleep(unittest.TestCase):
         self.assertEqual(self.run_monitor([2, 3600] + [2] * 1000, lambda n: False), 903)      # 깨어난 뒤로 30분
         self.assertEqual(self.run_monitor([2] * 20, lambda n: False, bye=0), 4)      # 창을 닫음: 6초 뒤
         self.assertEqual(self.run_monitor([3600, 2], lambda n: False, bye=-1), 1)      # 창을 닫고 바로 잠들었다
+        self.assertEqual(self.run_monitor([2] * 200, lambda n: False, soft=0), 76)      # 창 하나를 닫았고 남았다는 창은 묻지 않는다: 150초 뒤
+        self.assertIsNone(self.run_monitor([2, 3600, 2, 2], lambda n: False, soft=0))      # 그사이 잠들었던 시간은 세지 않는다
 
 
 class Awake(unittest.TestCase):
@@ -417,7 +463,7 @@ class TwoWindows(unittest.TestCase):
         self.addCleanup(self.srv.server_close)
         self.addCleanup(self.srv.shutdown)
         self.base = "http://127.0.0.1:%d" % self.srv.server_address[1]
-        for name, v in (("_bye_at", None), ("_last_seen", time.time()), ("_windows", 0)):
+        for name, v in (("_bye_at", None), ("_bye_soft", None), ("_last_seen", time.time()), ("_windows", 0)):
             p = mock.patch.object(s, name, v, create=True)
             p.start()
             self.addCleanup(p.stop)
@@ -434,6 +480,24 @@ class TwoWindows(unittest.TestCase):
         self.window()
         self.assertFalse(self.bye())
         self.assertTrue(self.bye())        # 마지막 창까지 닫으면 예전처럼 곧 꺼진다
+
+    def test_counted_one_too_many(self):
+        # 새로 고침을 잇달아 누르면 화면만 받아 가고 뜨지 못한 창이 세어진다. 창을 닫았는데 남았다는 창이 한 번도 묻지 않으면 없는 창이다
+        self.window()
+        self.window()
+        self.assertFalse(self.bye())
+        self.assertIsNotNone(s._bye_soft)
+        urllib.request.urlopen(self.base + "/api/state", timeout=5).read()      # 남은 창이 묻는다
+        self.assertIsNone(s._bye_soft)
+
+    def test_another_folder_asking_is_not_a_window(self):
+        # 다른 폴더의 소리글이 켜지면서 물어본 것으로 이쪽이 꺼지기를 미루면, 창도 없이 기본 포트를 쥐고 남는다
+        self.window()
+        self.assertTrue(self.bye())
+        urllib.request.urlopen(self.base + "/api/ping?home=0123456789abcdef", timeout=5).read()
+        self.assertIsNotNone(s._bye_at)
+        urllib.request.urlopen(self.base + "/api/ping?home=" + s.home_mark(), timeout=5).read()
+        self.assertIsNone(s._bye_at)
 
     def test_reload_and_odd_orders(self):
         self.window()

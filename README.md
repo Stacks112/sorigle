@@ -152,7 +152,7 @@ bash t/api_test2.sh                                   # 서버 API: 274개 통�
 node uitest/run3.js                                   # 화면 흐름: 344개 중 343개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
-venv/bin/python -I t/test_windows.py                  # 윈도우에서만 탈이 나는 것을 리눅스에서 흉내 내어: .bat 의 차례, setup.ps1 의 글, 두 번 누르기, 다른 폴더의 소리글, 잠들었다 깨어난 PC, 일하는 동안 잠들지 않기, 창이 둘일 때 하나 닫기, 인증서, 백신이 쥔 파일 (openssl 필요, 31개, api_test2.sh 안에서도 돎)
+venv/bin/python -I t/test_windows.py                  # 윈도우에서만 탈이 나는 것을 리눅스에서 흉내 내어: .bat 의 차례, setup.ps1 의 글, 두 번 누르기, 다른 폴더의 소리글, 잠들었다 깨어난 PC, 일하는 동안 잠들지 않기, 창이 둘일 때 하나 닫기, 다음 포트에 켜 둔 소리글, 인증서, 백신이 쥔 파일 (openssl 필요, 39개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (36개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 14개
 venv/bin/python -I t/test_again.py                    # 다시 받아쓰기: 글만 바뀌는지, 되돌리기, 책갈피, 멈춤·오류·강제로 끔, 녹음이 없을 때, 대화 속 예전 답의 표시 (14개, api_test2.sh 안에서도 돎)

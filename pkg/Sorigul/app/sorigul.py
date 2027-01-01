@@ -13758,12 +13758,14 @@ def records_zip(ids):
 _last_seen = time.time()
 _bye_at = None
 _windows = 0        # 열려 있는 창의 수: 화면을 받아 간 수에서 닫는다고 알린 수를 뺀 것
+_bye_soft = None    # 창 하나가 닫혔는데 센 것으로는 다른 창이 남아 있던 때. 그 뒤로 아무 창도 묻지 않으면 센 것이 틀린 것이다
+BYE_SOFT = 150      # 그렇게 기다려 주는 시간(초): 가려진 창도 1분에 한 번은 묻는다
 
 
 def touch():
-    global _last_seen, _bye_at
+    global _last_seen, _bye_at, _bye_soft
     _last_seen = time.time()
-    _bye_at = None
+    _bye_at = _bye_soft = None
 
 
 def window_opened():
@@ -13774,11 +13776,15 @@ def window_opened():
 
 def window_closed():
     """창 하나가 닫혔다. 다른 창이 남아 있으면 그대로 둔다: 가려진 지 오래된 창은 브라우저가 1분에 한 번만 깨워 줘서, 살아 있다고 곧바로 묻지 못한다."""
-    global _windows, _bye_at
+    global _windows, _bye_at, _bye_soft
     with _state_lock:
         _windows = max(0, _windows - 1)
         if not _windows:
             _bye_at = time.time()
+        else:
+            # 화면을 받아 가기만 하고 뜨지 못한 창(새로 고침을 잇달아 누름, 브라우저가 죽음)이 있으면 실제보다 많이 세어져 있다.
+            # 남았다는 창이 BYE_SOFT 안에 한 번도 묻지 않으면 없는 창으로 본다
+            _bye_soft = time.time()
 
 
 def working():
@@ -13804,13 +13810,15 @@ def keep_awake(on):
 
 
 def monitor():
-    global _last_seen
+    global _last_seen, _bye_soft
     looked = time.time()
     while True:
         time.sleep(2)
         now = time.time()
         if now - looked > 60:       # PC 가 잠들었다 깨어났다 (덮어 둔 노트북). 창도 함께 멈춰 있어서 묻지 못했을 뿐이니 창이 없던 시간으로 세지 않는다
             _last_seen = now
+            if _bye_soft is not None:
+                _bye_soft = now
         looked = now
         busy = working() or abs(now - _take_at) < TAKE_BUSY     # 뒤의 것: 다른 창을 닫았어도 이 창은 녹음하는 중이다
         keep_awake(busy)
@@ -13818,6 +13826,10 @@ def monitor():
             continue
         if _bye_at is not None and now - _bye_at > 6:
             log("window closed -> exit")
+            os._exit(0)
+        soft = _bye_soft
+        if soft is not None and now - soft > BYE_SOFT:
+            log("a window closed and no other one asked -> exit")
             os._exit(0)
         if now - _last_seen > 30 * 60:
             log("no window for 30 min -> exit")
@@ -15640,7 +15652,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, p.read_bytes(), "image/x-icon")
                 return self._send(404, {"error": "not found"})
             if path == "/api/ping":
-                touch()
+                if q.get("home") in (None, home_mark()):     # 다른 폴더의 소리글이 켜지면서 물어본 것은 이쪽 창이 살아 있다는 뜻이 아니다
+                    touch()
                 return self._send(200, {"app": APP_ID, "version": VERSION, "home": home_mark()})
             if path == "/api/state":
                 touch()
@@ -17606,13 +17619,29 @@ def home_mark():
 
 
 START_WAIT = 5      # 포트를 잡고 있는 것이 막 켜지는 소리글일 수 있다: 답하기를 기다려 주는 시간 (초)
+PORT_FILE = RUNTIME_DIR / "port.txt"      # 이 폴더의 소리글이 마지막으로 연 포트
+
+
+def port_kept():
+    try:
+        return int(PORT_FILE.read_text(encoding="ascii").strip())
+    except Exception:
+        return None
+
+
+def keep_port(port):
+    try:
+        RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+        PORT_FILE.write_text(str(port), encoding="ascii")
+    except Exception:
+        log("port file not written:", traceback.format_exc())
 
 
 def already_running(port):
     """그 포트에서 답하는 것이 이 폴더의 소리글이면 True, 다른 것이면 False, 답이 없으면 None.
     포트는 PC 에 하나뿐이라 다른 사용자(윈도우는 사용자를 바꿔도 앞 사람의 프로그램이 켜져 있다)나 다른 폴더의 소리글도 답한다. 그 창을 열면 남의 기록이 보인다."""
     try:
-        req = urllib.request.Request("http://127.0.0.1:%d/api/ping" % port)
+        req = urllib.request.Request("http://127.0.0.1:%d/api/ping?home=%s" % (port, home_mark()))
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(req, timeout=1.5) as r:
             d = json.loads(r.read().decode("utf-8"))
@@ -17701,6 +17730,14 @@ def main(argv):
     if "--port" in argv:
         port = int(argv[argv.index("--port") + 1])
 
+    # 기본 포트를 남(다른 사용자나 다른 폴더의 소리글)이 쓰고 있어서 다음 포트에 켜 둔 적이 있으면, 이 폴더의 소리글이 아직 거기 있는지부터 본다.
+    # 그사이 남의 것이 꺼졌으면 기본 포트가 비어 있어서, 보지 않으면 한 폴더에 둘이 켜진다
+    kept = port_kept()
+    if kept is not None and port < kept < port + 20 and already_running(kept):
+        if not no_browser:
+            open_window("http://127.0.0.1:%d/" % kept)
+        return 0
+
     server = None
     for p in range(port, port + 20):
         # 물어보기 전에 포트부터 잡는다. 물어보고 나서 잡으면 그사이에(윈도우에서는 빈 포트에 물어보는 데만 1.5초) 한 번 더 누른 소리글이 먼저 잡고,
@@ -17725,6 +17762,8 @@ def main(argv):
         tell("소리글을 켜지 못했어요. 소리글이 쓸 수 있는 자리(포트)가 이 PC에 남아 있지 않아요. 컴퓨터를 다시 시작한 뒤 한 번 더 눌러 주세요.")
         return 1
     server.daemon_threads = True
+    if kept != port:
+        keep_port(port)
 
     global _ram_gb
     _ram_gb = total_ram_gb()

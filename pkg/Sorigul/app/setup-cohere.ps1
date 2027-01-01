@@ -60,6 +60,7 @@ try {
 
     Write-Host ''
     Write-Host '시작하기 전에 소리글 창을 닫아 주세요.' -ForegroundColor Yellow
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 지나간다
     Read-Host '소리글을 닫았으면 Enter 키를 눌러 주세요'
     if (Test-Listening $Port) {
         throw '소리글이 아직 켜져 있어요. 소리글 창을 닫고 10초쯤 기다린 뒤 이 설치를 다시 실행해 주세요. (받아쓰는 중이면 끝난 뒤에 닫아 주세요.)'
@@ -93,6 +94,7 @@ try {
     Write-Host '소리글을 열고, 새 받아쓰기 창의 정확도에서 "Cohere (시험용)"을 고르세요.'
     Write-Host '단어장은 이 엔진에서 쓰지 않아요. 결과가 마음에 들지 않으면 "정확하게"를 고르면 예전과 똑같이 받아써요.'
     Write-Host ''
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 지나간다
     Read-Host 'Enter 키를 누르면 창이 닫혀요'
     exit 0
 }
@@ -104,6 +106,7 @@ catch {
     Write-Host '소리글의 기본 받아쓰기("정확하게", "빠르게")는 그대로 쓸 수 있어요.'
     Write-Host '계속 안 되면 이 화면을 사진으로 찍어 두세요.'
     Write-Host ''
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 지나간다
     Read-Host 'Enter 키를 누르면 창이 닫혀요'
     exit 1
 }

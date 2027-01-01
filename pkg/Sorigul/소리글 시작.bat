@@ -1,11 +1,11 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-if not exist "%~dp0app\setup.ps1" goto lost
 if not exist "%~dp0runtime\installed.txt" goto setup
 if not exist "%~dp0runtime\python\pythonw.exe" goto setup
 goto run
 :setup
+if not exist "%~dp0app\setup.ps1" goto lost
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\setup.ps1"
 if not "%errorlevel%"=="0" goto end
 :run

@@ -13,6 +13,8 @@ General
 - `VERSION` = `"1.7.0"` (in `/api/ping` and `/api/state`).
 - GET `/api/ping` -> `{"app":"sorigul","version","home"}`. `home` is a mark of the folder the server runs from (a hash, never the path): a second
   start opens the window of a running server only when its `home` is the same (a server without `home` counts as the same), otherwise it takes the next port.
+  The asker sends its own mark as `?home=`; a ping with another folder's mark does not count as a window being alive. The port a server
+  opened is kept in `runtime/port.txt`, and a start looks there first when it is not the default port (the default one may be free again).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
