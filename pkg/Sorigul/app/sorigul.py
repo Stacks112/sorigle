@@ -17619,7 +17619,7 @@ def home_mark():
 
 
 START_WAIT = 5      # 포트를 잡고 있는 것이 막 켜지는 소리글일 수 있다: 답하기를 기다려 주는 시간 (초)
-PORT_FILE = RUNTIME_DIR / "port.txt"      # 이 폴더의 소리글이 마지막으로 연 포트
+PORT_FILE = RUNTIME_DIR / "port"      # 이 폴더의 소리글이 마지막으로 연 포트
 
 
 def port_kept():
