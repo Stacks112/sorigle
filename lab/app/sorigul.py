@@ -2159,9 +2159,21 @@ def replace_transcript(job):
         raise UserError("기록을 찾지 못했어요. 그사이 지웠을 수 있어요.")
 
 
-def undo_again(rid):
+class PrevMoved(UserError):
+    """화면이 보던 것과 다른 글을 맡아 두고 있다"""
+
+
+def prev_known(rec, at):
+    """at: 화면이 보던, 맡아 둔 글의 때 (record_prev 의 at. None 이면 보지 않는다). 다른 창이 그사이 글을 바꿔 놓았으면 그만둔다: 치우려던 것이 아닌 글을 아주 치우게 된다."""
+    p = record_prev(rec)
+    if at is not None and p and not abs(p["at"] - at) < 0.001:
+        raise PrevMoved("그사이 다른 창에서 이 기록의 글을 바꿔 놓았어요. 지금 글을 보고 다시 골라 주세요.")
+
+
+def undo_again(rid, at=None):
     """맡아 둔 글과 지금 글을 서로 바꾼다. 책갈피와 말한 사람 이름도 그 글의 것으로."""
     def change(rec):
+        prev_known(rec, at)
         prev = rec.get("prev")
         if not isinstance(prev, dict) or not isinstance(prev.get("script"), str) or not isinstance(prev.get("segments"), list):
             raise UserError(PREV_NONE)
@@ -2170,9 +2182,12 @@ def undo_again(rid):
     return update_record(rid, change)
 
 
-def drop_prev(rid):
+def drop_prev(rid, at=None):
     """맡아 둔 글을 치운다."""
-    return update_record(rid, lambda rec: rec.pop("prev", None))
+    def change(rec):
+        prev_known(rec, at)
+        rec.pop("prev", None)
+    return update_record(rid, change)
 
 
 def record_prev(rec):
@@ -17208,9 +17223,15 @@ class Handler(BaseHTTPRequestHandler):
             if busy and rid:
                 return self._send(409, {"error": why + " 끝난 뒤에 다시 눌러 주세요."})
         try:
-            rec = undo_again(rid) if path.endswith("undo") else drop_prev(rid)
+            at = float(q["at"]) if q.get("at") else None
+        except ValueError:
+            return self._send(400, {"error": "요청이 올바르지 않아요."})
+        try:
+            rec = undo_again(rid, at) if path.endswith("undo") else drop_prev(rid, at)
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except PrevMoved as e:
+            return self._send(409, {"error": str(e), "now": record_view(load_record(rid))})
         except UserError as e:
             return self._send(400, {"error": str(e)})
         log("again", path.rsplit("/", 1)[1] + ":", rid)
