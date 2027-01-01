@@ -476,6 +476,11 @@ TUN=$($PY -I -B "$ROOT/t/test_unsure.py" 2>&1)
 echo "$TUN" | grep -E '(FAIL|ERROR)' | head -5
 check "test_unsure.py all passed" "$(echo "$TUN" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
 
+echo "== where in the recording a line of a summary comes from (t/test_cite.py)"
+TCI=$($PY -I -B "$ROOT/t/test_cite.py" 2>&1)
+echo "$TCI" | grep -E '(FAIL|ERROR)' | head -5
+check "test_cite.py all passed" "$(echo "$TCI" | grep '^RESULT:' | sed 's/RESULT: [0-9]* passed, //')" "0 failed"
+
 echo "== files are written whole or not at all (t/test_safe_write.py, killed in the middle of a write)"
 TSW=$($PY -I -B "$ROOT/t/test_safe_write.py" 2>&1)
 echo "$TSW" | grep -E '(FAIL|ERROR)' | head -5
