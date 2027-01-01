@@ -3024,6 +3024,10 @@ UNSURE_SHARE = 0.1      # 점수가 있는 줄 가운데 가장 자신 없는 �
 UNSURE_MAX = 20         # 아무리 긴 기록이라도 이만큼까지만
 UNSURE_GAP = 0.1        # 그 기록의 가운데 줄보다 이만큼은 낮아야 한다: 고르게 받아쓴 기록이나 한 줄짜리 기록에는 표시하지 않는다
 UNSURE_SURE = -0.2      # 이보다 높은 줄은 충분히 확실하다 (고른 말의 확률이 평균 82%쯤)
+UNSURE_LOW = -0.4       # Cohere 엔진: 이보다 낮은 대목은 그 기록의 다른 줄과 견주지 않고도 확인할 곳이다. 91분짜리 회의로 재 보니(2027-01-01)
+                        # 이런 문장 79개 가운데 89%가 다른 서비스가 받아쓴 글과 글자의 30% 넘게 달랐다 (-0.3 이면 132개에 81%, -0.5 면 47개에 96%)
+UNSURE_LOW_SHARE = 0.5  # 그렇게 고르는 줄도 점수가 있는 줄의 이만큼까지만: 통째로 흐릿한 녹음에 모든 줄을 표시하지는 않는다
+UNSURE_LOW_ENGINES = ("cohere",)        # 재 본 엔진만. Whisper 의 점수는 눈금이 달라 그 기록 안에서 견주는 규칙만 쓴다
 UNSURE_CHARS = 4        # 글자가 이보다 적은 조각("네.", "음, 네.")의 점수는 보지 않는다: 들쭉날쭉하고, 틀려도 고칠 것이 없다
 HEARD_QUIET = 0.5       # Whisper 가 '말이 없는 소리'일 확률을 이보다 높게 본 조각은 그만큼 점수를 깎는다 (지어낸 말일 수 있다)
 HEARD_LOOP = 2.4        # 같은 말이 되풀이되어 이보다 많이 눌리는 조각도 (Whisper 가 다시 받아쓰는 기준과 같다)
@@ -3056,9 +3060,10 @@ def heard_lp(seg):
     return clean_lp(lp - 2 * over("no_speech_prob", HEARD_QUIET) - over("compression_ratio", HEARD_LOOP))
 
 
-def unsure_lines(scores):
+def unsure_lines(scores, low=False):
     """확인할 줄의 번호들. scores: 줄마다의 점수 (없으면 None). 가장 낮은 것부터 UNSURE_SHARE 만큼(UNSURE_MAX 까지), 그 가운데
-    충분히 확실하거나(UNSURE_SURE) 기록의 가운데 줄과 별로 다르지 않은(UNSURE_GAP) 것은 뺀다. 점수가 같으면 앞의 줄부터."""
+    충분히 확실하거나(UNSURE_SURE) 기록의 가운데 줄과 별로 다르지 않은(UNSURE_GAP) 것은 뺀다. 점수가 같으면 앞의 줄부터.
+    low: 점수의 눈금을 재 본 엔진이면, UNSURE_LOW 보다 낮은 줄도 모두 (낮은 것부터 UNSURE_LOW_SHARE 까지) 넣는다."""
     have = sorted((v, i) for i, v in enumerate(clean_lp(x) for x in scores) if v is not None)
     if not have:
         return set()
@@ -3066,7 +3071,10 @@ def unsure_lines(scores):
     middle = (have[(n - 1) // 2][0] + have[n // 2][0]) / 2
     most = min(UNSURE_MAX, math.ceil(n * UNSURE_SHARE - 1e-9))
     limit = min(UNSURE_SURE, middle - UNSURE_GAP)
-    return {i for v, i in have[:most] if v <= limit}
+    pick = {i for v, i in have[:most] if v <= limit}
+    if low:
+        pick |= {i for v, i in have[:math.ceil(n * UNSURE_LOW_SHARE - 1e-9)] if v <= UNSURE_LOW}
+    return pick
 
 
 def seg_lp(s):
@@ -3124,7 +3132,8 @@ def _unsure(rec):
         return []
     lines, paras = _script_paras(rec)
     low = [min((v for v in map(seg_lp, g["segs"]) if v is not None), default=None) for g in paras]
-    pick = unsure_lines(low)
+    known = rec.get("engine") in UNSURE_LOW_ENGINES
+    pick = unsure_lines(low, known)
     limit = max((low[i] for i in pick), default=0)
     where = {}          # 글자까지 같은 줄만: 시각과 맞지 않게 고쳐 쓴 줄은 사용자가 본 줄이다
     for x in lines:
@@ -3143,7 +3152,7 @@ def _unsure(rec):
                 continue
             at += n
             v = seg_lp(s)
-            if v is None or v > limit or s.get("ok"):
+            if v is None or v > (max(low[i], UNSURE_LOW) if known else limit) or s.get("ok"):     # 눈금을 아는 엔진: 그 줄에서 가장 흐릿한 문장과, 눈금으로 흐릿한 문장만
                 on = False
                 continue
             a, b = round(float(s["start"]), 2) + 0.0, round(float(s["end"]), 2) + 0.0
