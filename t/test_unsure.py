@@ -514,6 +514,63 @@ class Http(unittest.TestCase):
         self.assertEqual(self.rec()["unsure"], [])
 
 
+class MeasuredEngine(unittest.TestCase):
+    """눈금을 재 본 엔진(Cohere): UNSURE_LOW 보다 낮은 대목은 그 기록의 다른 줄과 견주지 않고도 확인할 곳이다."""
+
+    def test_the_rule_with_a_known_scale(self):
+        scores = [-0.05] * 100
+        for i in range(0, 60, 2):           # 서른 줄이 흐릿하다: 열의 하나(열 줄)를 넘는다
+            scores[i] = -0.5 - i * 0.001
+        self.assertEqual(len(s.unsure_lines(scores)), 10)
+        self.assertEqual(s.unsure_lines(scores, True), set(range(0, 60, 2)))
+        above = [-0.05] * 70 + [-0.39 - i * 0.0001 for i in range(30)]                     # 눈금보다 조금 높은 줄이 서른: 견주는 규칙대로 열 줄만
+        self.assertEqual(s.unsure_lines(above, True), s.unsure_lines(above))
+        self.assertEqual(len(s.unsure_lines(above, True)), 10)
+        self.assertEqual(s.unsure_lines([-0.05] * 99 + [s.UNSURE_LOW], True), {99})
+        self.assertEqual(s.unsure_lines([], True), set())
+        self.assertEqual(s.unsure_lines([None, NAN], True), set())
+
+    def test_a_blurry_recording_is_not_marked_all_over(self):
+        rnd = random.Random(3)
+        scores = [-0.6 - rnd.random() for _ in range(200)]
+        got = s.unsure_lines(scores, True)
+        self.assertEqual(len(got), 100)                                                     # UNSURE_LOW_SHARE: 반까지만
+        self.assertEqual(got, set(sorted(range(200), key=lambda i: (scores[i], i))[:100]))
+        kept = s.UNSURE_LOW_SHARE
+        try:
+            s.UNSURE_LOW_SHARE = 0.07
+            self.assertEqual(len(s.unsure_lines([-1.0] * 100, True)), 7)
+        finally:
+            s.UNSURE_LOW_SHARE = kept
+
+    def test_only_for_the_measured_engine(self):
+        segs = [seg(k, -0.5 if k % 2 == 0 and k < 20 else -0.05) for k in range(40)]       # 열 줄이 흐릿하다
+        self.assertEqual(len(s.record_unsure(record(segs))), 4)                             # 엔진을 모르면 열의 하나까지
+        self.assertEqual(len(s.record_unsure(record(segs, engine="whisper"))), 4)
+        self.assertEqual(len(s.record_unsure(record(segs, engine="cloud"))), 4)
+        self.assertEqual([u["t"] // 10 for u in s.record_unsure(record(segs, engine="cohere"))], list(range(0, 20, 2)))
+
+    def test_within_a_line_only_the_blurry_sentences(self):
+        # 한 줄에 문장 넷(말이 이어져 한 문단): 하나는 눈금 아래, 하나는 조금 흐릿, 둘은 또렷하다
+        def line(k, lps):
+            return [dict(seg(0, lp, "%d째 줄의 %d번 문장이에요." % (k, n)), start=k * 40.0 + n * 3, end=k * 40.0 + n * 3 + 2.9) for n, lp in enumerate(lps)]
+        segs = line(0, [-0.05, -0.7, -0.3, -0.05]) + line(1, [-0.05, -0.06, -0.05, -0.05]) + line(2, [-0.35, -0.05, -0.05, -0.05]) + \
+            sum((line(k, [-0.05] * 4) for k in range(3, 12)), [])
+        got = s.record_unsure(record(segs, engine="cohere"))
+        # -0.3 인 문장은 눈금 위라 밑줄이 없다. 2째 줄(-0.35)은 눈금 위지만 이 기록에서 눈에 띄게 낮아(열의 하나) 가장 흐릿한 문장만
+        self.assertEqual([(u["t"], [p[:2] for p in u["parts"]]) for u in got], [(0, [[3.0, 5.9]]), (80, [[80.0, 82.9]])])
+        plain = s.record_unsure(record(segs))                                                           # 엔진을 모르면: 그 기록 안에서 견준다 (열두 줄의 열의 하나는 둘)
+        self.assertEqual([u["t"] for u in plain], [0, 80])
+        self.assertEqual([p[:2] for p in plain[0]["parts"]], [[3.0, 5.9]])                               # 가장 덜 흐릿한 고른 줄(-0.35)보다 낮은 문장만
+
+    def test_a_line_picked_by_comparison_shows_its_worst_sentence(self):
+        def line(k, lps):
+            return [dict(seg(0, lp, "%d째 줄의 %d번 문장이에요." % (k, n)), start=k * 40.0 + n * 3, end=k * 40.0 + n * 3 + 2.9) for n, lp in enumerate(lps)]
+        segs = line(0, [-0.05, -0.3, -0.25, -0.05]) + sum((line(k, [-0.05] * 4) for k in range(1, 12)), [])
+        got = s.record_unsure(record(segs, engine="cohere"))
+        self.assertEqual([(u["t"], [p[:2] for p in u["parts"]]) for u in got], [(0, [[3.0, 5.9]])])      # 눈금 위지만 이 기록에서 혼자 낮다: 그 줄의 가장 흐릿한 문장만
+
+
 if __name__ == "__main__":
     res = unittest.main(exit=False, verbosity=1).result
     bad = len(res.failures) + len(res.errors)
