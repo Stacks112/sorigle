@@ -1,0 +1,10 @@
+Changes made by Sorigul to the Whisper Notes files (Apache License 2.0, section 4b)
+
+- Runtime.swift: a window that hits the token limit is reported to the caller instead of
+  failing the whole batch, and text whose timing is uncertain is kept.
+- Audio.swift: every window uses the 35-second shape.
+- Shell/data/model/CohereEncoder.mlmodelc (model.mil, coremldata.bin, metadata.json):
+  the three input lengths (5, 15 and 35 seconds) are reduced to a fixed 35 seconds, so the
+  device keeps one prepared copy instead of three. Made with Tools/fixed_length.py.
+  The weights are unchanged and are downloaded from the original repository.
+- Shelf.swift and Fetch.swift are new files written for Sorigul.

@@ -1,0 +1,13 @@
+{
+  "appPolicies" : { "eula" : "", "policies" : [ { "locale" : "ko", "policyText" : "", "policyURL" : "" } ] },
+  "identifier" : "5E0A1C01",
+  "nonRenewingSubscriptions" : [ ],
+  "products" : [ ],
+  "settings" : { "_applicationInternalID" : "", "_locale" : "ko", "_storefront" : "KOR", "_storeKitErrors" : [ ] },
+  "subscriptionGroups" : [
+    { "id" : "5E0A1C02", "localizations" : [ ], "name" : "소리글 구독", "subscriptions" : [
+      { "adHocOffers" : [ ], "codeOffers" : [ ], "displayPrice" : "4900", "familyShareable" : false, "groupNumber" : 1, "internalID" : "5E0A1C03", "introductoryOffer" : null,
+        "localizations" : [ { "description" : "요약 30시간, 질문 60번", "displayName" : "소리글 구독", "locale" : "ko" } ],
+        "productID" : "io.github.stacks112.sorigul.plus.month", "recurringSubscriptionPeriod" : "P1M", "referenceName" : "소리글 구독 한 달", "subscriptionGroupID" : "5E0A1C02", "type" : "RecurringSubscription", "winbackOffers" : [ ] } ] } ],
+  "version" : { "major" : 4, "minor" : 0 }
+}

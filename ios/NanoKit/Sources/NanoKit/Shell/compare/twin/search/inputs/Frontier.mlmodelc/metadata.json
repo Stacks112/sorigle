@@ -1,0 +1,2679 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "shortDescription" : "Whisper Notes. Independent and sequential decoding with one shared Nano weight file.",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32 1 × 16384)",
+        "shortDescription" : "",
+        "shape" : "[1, 16384]",
+        "name" : "logits",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+        "shortDescription" : "",
+        "shape" : "[4, 4, 1, 128]",
+        "name" : "new_keys",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+        "shortDescription" : "",
+        "shape" : "[4, 4, 1, 128]",
+        "name" : "new_values",
+        "type" : "MultiArray"
+      }
+    ],
+    "storagePrecision" : "Mixed (Float16, Int8)",
+    "modelParameters" : [
+
+    ],
+    "specificationVersion" : 9,
+    "functions" : [
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 480)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 480]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 438)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 438]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 438 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 438, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 438)",
+            "shortDescription" : "",
+            "shape" : "[1, 438]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "fresh",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 192)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 192]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 63 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 63, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 63 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 63, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 64)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 64]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 64 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 64, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 64)",
+            "shortDescription" : "",
+            "shape" : "[1, 64]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "tiny",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 256)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 256]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 127 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 127, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 127 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 127, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 192)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 192]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 192 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 192, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 192)",
+            "shortDescription" : "",
+            "shape" : "[1, 192]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "compact",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 480)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 480]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 64)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 64]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 64 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 64, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 64)",
+            "shortDescription" : "",
+            "shape" : "[1, 64]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "short",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 480)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 480]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 192)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 192]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 192 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 192, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 192)",
+            "shortDescription" : "",
+            "shape" : "[1, 192]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "narrow",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Int32",
+            "formattedType" : "MultiArray (Int32 1)",
+            "shortDescription" : "",
+            "shape" : "[1]",
+            "name" : "position",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 438)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 438]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 438 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 438, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 438)",
+            "shortDescription" : "",
+            "shape" : "[1, 438]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32, UInt16)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "word",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.gather" : 1,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.cast" : 2,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Int32",
+            "formattedType" : "MultiArray (Int32 1)",
+            "shortDescription" : "",
+            "shape" : "[1]",
+            "name" : "token",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 480)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 480]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 438)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 438]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 438 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 438, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 438)",
+            "shortDescription" : "",
+            "shape" : "[1, 438]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int16, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "phase",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.rsqrt" : 25,
+          "Ios18.matmul" : 16,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.greaterEqual" : 2,
+          "Select" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.gather" : 1,
+          "Ios18.add" : 59,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.cast" : 5,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 480)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 480]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 448)",
+            "shortDescription" : "",
+            "shape" : "[1, 448]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 8 × 128 × 448)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 448]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 8 × 448 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 448, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "crossLarge",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 257)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 257]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 128 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 128, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 128 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 128, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 192)",
+            "shortDescription" : "",
+            "shape" : "[1, 192]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 8 × 128 × 192)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 192]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 8 × 192 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 192, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "crossMedium",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 1024)",
+            "shortDescription" : "embedding",
+            "shape" : "[1, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 193)",
+            "shortDescription" : "phase_mask",
+            "shape" : "[1, 193]",
+            "name" : "phase_mask",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 64 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 64, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 64 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 64, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 64)",
+            "shortDescription" : "",
+            "shape" : "[1, 64]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 8 × 128 × 64)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 64]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 8 × 64 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 64, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 1 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[1, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "crossSmall",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[4, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 8 × 355)",
+            "shortDescription" : "",
+            "shape" : "[1, 8, 355]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 438)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 128, 438]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 438 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 438, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 1 × 438)",
+            "shortDescription" : "",
+            "shape" : "[1, 438]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 4 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[4, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 4 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 4, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 4 × 4 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 4, 4, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "join4",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 194,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 17,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 53,
+          "Ios18.reshape" : 32,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 16,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.transpose" : 24,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.abs" : 25,
+          "Ios18.cast" : 1,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 2 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[2, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 8 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[8, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 8 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[8, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 16 × 1 × 448)",
+            "shortDescription" : "",
+            "shape" : "[16, 1, 448]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 16 × 128 × 448)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 128, 448]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 16 × 448 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 448, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 2 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[2, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "cross2",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 3 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[3, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 12 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[12, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 12 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[12, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 12 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 12, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 12 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 12, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 24 × 1 × 448)",
+            "shortDescription" : "",
+            "shape" : "[24, 1, 448]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 24 × 128 × 448)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 128, 448]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 24 × 448 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 448, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 3 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[3, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 12 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 12, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 12 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 12, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "cross3",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[4, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 16 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[16, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 16 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[16, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 16 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 16 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 32 × 1 × 448)",
+            "shortDescription" : "",
+            "shape" : "[32, 1, 448]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 32 × 128 × 448)",
+            "shortDescription" : "",
+            "shape" : "[4, 32, 128, 448]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 32 × 448 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 32, 448, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 4 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[4, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 16 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 16 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "cross4",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 6 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[6, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 24 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[24, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 24 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[24, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 48 × 1 × 448)",
+            "shortDescription" : "",
+            "shape" : "[48, 1, 448]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 48 × 128 × 448)",
+            "shortDescription" : "",
+            "shape" : "[4, 48, 128, 448]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 48 × 448 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 48, 448, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 6 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[6, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "cross6",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 8 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[8, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 32 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[32, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 32 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[32, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 32 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 32, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 32 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 32, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 64 × 1 × 448)",
+            "shortDescription" : "",
+            "shape" : "[64, 1, 448]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 64 × 128 × 448)",
+            "shortDescription" : "",
+            "shape" : "[4, 64, 128, 448]",
+            "name" : "cross_keys_state",
+            "type" : "State"
+          },
+          {
+            "dataType" : "Float16",
+            "isOptional" : "0",
+            "formattedType" : "State (Float16 4 × 64 × 448 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 64, 448, 128]",
+            "name" : "cross_values_state",
+            "type" : "State"
+          }
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 8 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[8, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 32 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 32, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 32 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 32, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "cross8",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios18.readState" : 2,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 2 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[2, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 8 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[8, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 8 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[8, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 16 × 128 × 438)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 128, 438]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 16 × 438 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 16, 438, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 16 × 1 × 438)",
+            "shortDescription" : "",
+            "shape" : "[16, 1, 438]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 2 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[2, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 8 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 8, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "lanes2",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      },
+      {
+        "inputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 6 × 1024)",
+            "shortDescription" : "",
+            "shape" : "[6, 1024]",
+            "name" : "embedding",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 24 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[24, 1, 128]",
+            "name" : "phase",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 24 × 1 × 352)",
+            "shortDescription" : "",
+            "shape" : "[24, 1, 352]",
+            "name" : "validity",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 351, 128]",
+            "name" : "self_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 351 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 351, 128]",
+            "name" : "self_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 48 × 128 × 438)",
+            "shortDescription" : "",
+            "shape" : "[4, 48, 128, 438]",
+            "name" : "cross_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 48 × 438 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 48, 438, 128]",
+            "name" : "cross_values",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 48 × 1 × 438)",
+            "shortDescription" : "",
+            "shape" : "[48, 1, 438]",
+            "name" : "cross_bias",
+            "type" : "MultiArray"
+          }
+        ],
+        "computePrecision" : "Mixed (Float16, Float32, Int32)",
+        "storagePrecision" : "Mixed (Float16, Int8)",
+        "stateSchema" : [
+
+        ],
+        "outputSchema" : [
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float32",
+            "formattedType" : "MultiArray (Float32 6 × 16384)",
+            "shortDescription" : "",
+            "shape" : "[6, 16384]",
+            "name" : "logits",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 1, 128]",
+            "name" : "new_keys",
+            "type" : "MultiArray"
+          },
+          {
+            "hasShapeFlexibility" : "0",
+            "isOptional" : "0",
+            "dataType" : "Float16",
+            "formattedType" : "MultiArray (Float16 4 × 24 × 1 × 128)",
+            "shortDescription" : "",
+            "shape" : "[4, 24, 1, 128]",
+            "name" : "new_values",
+            "type" : "MultiArray"
+          }
+        ],
+        "name" : "lanes6",
+        "mlProgramOperationTypeHistogram" : {
+          "Ios18.softmax" : 8,
+          "Ios18.mul" : 202,
+          "Ios18.matmul" : 16,
+          "Ios18.rsqrt" : 25,
+          "Ios16.reduceMean" : 25,
+          "Ios18.realDiv" : 25,
+          "Split" : 21,
+          "Ios16.reduceMax" : 25,
+          "Ios18.add" : 57,
+          "Ios16.reduceSum" : 4,
+          "Ios18.reshape" : 24,
+          "Ios18.inverse" : 25,
+          "Ios16.constexprAffineDequantize" : 25,
+          "Ios18.linear" : 25,
+          "Ios18.concat" : 12,
+          "Ios18.maximum" : 25,
+          "Ios18.sub" : 8,
+          "Ios18.silu" : 4,
+          "Stack" : 2,
+          "Ios18.cast" : 1,
+          "Ios18.abs" : 25,
+          "Ios18.sliceByIndex" : 16
+        }
+      }
+    ],
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.softmax" : 8,
+      "Ios18.mul" : 202,
+      "Ios18.matmul" : 16,
+      "Ios18.rsqrt" : 25,
+      "Ios16.reduceMean" : 25,
+      "Ios18.realDiv" : 25,
+      "Split" : 21,
+      "Ios16.reduceMax" : 25,
+      "Ios18.add" : 57,
+      "Ios16.reduceSum" : 4,
+      "Ios18.reshape" : 24,
+      "Ios18.inverse" : 25,
+      "Ios16.constexprAffineDequantize" : 25,
+      "Ios18.linear" : 25,
+      "Ios18.concat" : 12,
+      "Ios18.maximum" : 25,
+      "Ios18.sub" : 8,
+      "Ios18.silu" : 4,
+      "Stack" : 2,
+      "Ios18.cast" : 1,
+      "Ios18.abs" : 25,
+      "Ios18.sliceByIndex" : 16
+    },
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "computePrecision" : "Mixed (Float16, Float32, Int32)",
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 1024)",
+        "shortDescription" : "embedding",
+        "shape" : "[1, 1024]",
+        "name" : "embedding",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 480)",
+        "shortDescription" : "phase_mask",
+        "shape" : "[1, 480]",
+        "name" : "phase_mask",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+        "shortDescription" : "",
+        "shape" : "[4, 4, 351, 128]",
+        "name" : "self_keys",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 4 × 351 × 128)",
+        "shortDescription" : "",
+        "shape" : "[4, 4, 351, 128]",
+        "name" : "self_values",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 8 × 128 × 438)",
+        "shortDescription" : "",
+        "shape" : "[4, 8, 128, 438]",
+        "name" : "cross_keys",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 4 × 8 × 438 × 128)",
+        "shortDescription" : "",
+        "shape" : "[4, 8, 438, 128]",
+        "name" : "cross_values",
+        "type" : "MultiArray"
+      },
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float16",
+        "formattedType" : "MultiArray (Float16 1 × 438)",
+        "shortDescription" : "",
+        "shape" : "[1, 438]",
+        "name" : "cross_bias",
+        "type" : "MultiArray"
+      }
+    ],
+    "defaultFunctionName" : "fresh",
+    "generatedClassName" : "Frontier",
+    "userDefinedMetadata" : {
+
+    },
+    "method" : "predict"
+  }
+]

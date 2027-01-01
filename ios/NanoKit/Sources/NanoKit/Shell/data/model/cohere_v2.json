@@ -1,0 +1,81 @@
+{
+  "files": {
+    "encoder": {
+      "file": "CohereEncoder.mlmodelc"
+    },
+    "decoder_step": {
+      "file": "NanoDecoderStep.mlmodelc"
+    },
+    "cross_kv": {
+      "file": "NanoCrossKV.mlmodelc"
+    },
+    "timing_heads": {
+      "file": "NanoBoundary.mlmodelc"
+    }
+  },
+  "model_id": "nano",
+  "sample_rate": 16000,
+  "seconds": 35,
+  "mel_frames": 3501,
+  "encoder_frames": 438,
+  "windows": [
+    {
+      "seconds": 5,
+      "mel_frames": 501,
+      "encoder_frames": 63
+    },
+    {
+      "seconds": 15,
+      "mel_frames": 1501,
+      "encoder_frames": 188
+    },
+    {
+      "seconds": 35,
+      "mel_frames": 3501,
+      "encoder_frames": 438
+    }
+  ],
+  "tokens": {
+    "languages": {
+      "ar": 28,
+      "de": 76,
+      "el": 77,
+      "en": 62,
+      "es": 169,
+      "fr": 69,
+      "it": 97,
+      "ja": 98,
+      "ko": 110,
+      "nl": 60,
+      "pl": 148,
+      "pt": 149,
+      "vi": 194,
+      "zh": 50,
+      "auto": 21
+    },
+    "transcript_modes": {
+      "verbatim": 221,
+      "clean": 222
+    },
+    "pad": 2,
+    "eos": 3,
+    "bos": 4
+  },
+  "timing": {
+    "ctc_classes": 14965,
+    "blank": 14964,
+    "ctc_vocab": "ctc_vocab.json",
+    "boundary_window_frames": 48,
+    "boundary_min_duration_frames": 6,
+    "boundary_penalty": 0.05
+  },
+  "tokenizer": "tokenizer.json",
+  "decoder": {
+    "layers": 4,
+    "heads": 8,
+    "kv_heads": 4,
+    "head_dim": 128,
+    "cache_length": 352,
+    "vocab_size": 16384
+  }
+}

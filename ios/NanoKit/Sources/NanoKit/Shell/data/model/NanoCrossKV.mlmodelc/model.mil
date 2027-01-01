@@ -1,0 +1,46 @@
+program(1.0)
+[buildInfo = dict<tensor<string, []>, tensor<string, []>>({{"coremlc-component-MIL", "3605.1.1"}, {"coremlc-version", "3610.2.3"}})]
+{
+    func main<ios17>(tensor<fp16, [1, 438, 768]> encoder_hidden) {
+            tensor<fp16, [1024, 768]> bridge_to_fp16_quantized = constexpr_affine_dequantize()[axis = tensor<int32, []>(0), name = tensor<string, []>("bridge_to_fp16_quantized"), quantized_data = tensor<int8, [1024, 768]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(64))), scale = tensor<fp16, [1024]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(787648))), zero_point = tensor<int8, [1024]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(786560)))];
+            tensor<fp16, [1024]> linear_0_bias_0_to_fp16 = const()[name = tensor<string, []>("linear_0_bias_0_to_fp16"), val = tensor<fp16, [1024]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(789760)))];
+            tensor<fp16, [1, 438, 1024]> linear_0_cast_fp16 = linear(bias = linear_0_bias_0_to_fp16, weight = bridge_to_fp16_quantized, x = encoder_hidden)[name = tensor<string, []>("linear_0_cast_fp16")];
+            tensor<fp16, [4096, 1024]> key_to_fp16_quantized = constexpr_affine_dequantize()[axis = tensor<int32, []>(0), name = tensor<string, []>("key_to_fp16_quantized"), quantized_data = tensor<int8, [4096, 1024]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(791872))), scale = tensor<fp16, [4096]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(4990400))), zero_point = tensor<int8, [4096]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(4986240)))];
+            tensor<fp16, [4096]> linear_1_bias_0_to_fp16 = const()[name = tensor<string, []>("linear_1_bias_0_to_fp16"), val = tensor<fp16, [4096]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(4998656)))];
+            tensor<fp16, [1, 438, 4096]> linear_1_cast_fp16 = linear(bias = linear_1_bias_0_to_fp16, weight = key_to_fp16_quantized, x = linear_0_cast_fp16)[name = tensor<string, []>("linear_1_cast_fp16")];
+            tensor<int32, [4]> var_14 = const()[name = tensor<string, []>("op_14"), val = tensor<int32, [4]>([438, 4, 8, 128])];
+            tensor<fp16, [438, 4, 8, 128]> x_cast_fp16 = reshape(shape = var_14, x = linear_1_cast_fp16)[name = tensor<string, []>("x_cast_fp16")];
+            tensor<fp16, [4096, 1024]> value_to_fp16_quantized = constexpr_affine_dequantize()[axis = tensor<int32, []>(0), name = tensor<string, []>("value_to_fp16_quantized"), quantized_data = tensor<int8, [4096, 1024]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(5006912))), scale = tensor<fp16, [4096]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(9201280))), zero_point = tensor<int8, [4096]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(4986240)))];
+            tensor<fp16, [1, 438, 4096]> linear_2_cast_fp16 = linear(bias = linear_1_bias_0_to_fp16, weight = value_to_fp16_quantized, x = linear_0_cast_fp16)[name = tensor<string, []>("linear_2_cast_fp16")];
+            tensor<int32, [4]> var_22 = const()[name = tensor<string, []>("op_22"), val = tensor<int32, [4]>([438, 4, 8, 128])];
+            tensor<fp16, [438, 4, 8, 128]> v_cast_fp16 = reshape(shape = var_22, x = linear_2_cast_fp16)[name = tensor<string, []>("v_cast_fp16")];
+            tensor<fp16, [438, 4, 8, 128]> var_24_cast_fp16 = abs(x = x_cast_fp16)[name = tensor<string, []>("op_24_cast_fp16")];
+            tensor<bool, []> var_27 = const()[name = tensor<string, []>("op_27"), val = tensor<bool, []>(true)];
+            tensor<int32, [1]> var_28_axes_0 = const()[name = tensor<string, []>("op_28_axes_0"), val = tensor<int32, [1]>([-1])];
+            tensor<fp16, [438, 4, 8, 1]> var_28_cast_fp16 = reduce_max(axes = var_28_axes_0, keep_dims = var_27, x = var_24_cast_fp16)[name = tensor<string, []>("op_28_cast_fp16")];
+            tensor<fp16, []> var_29_to_fp16 = const()[name = tensor<string, []>("op_29_to_fp16"), val = tensor<fp16, []>(0x1p-9)];
+            tensor<fp16, [438, 4, 8, 1]> amplitude_cast_fp16 = maximum(x = var_28_cast_fp16, y = var_29_to_fp16)[name = tensor<string, []>("amplitude_cast_fp16")];
+            tensor<fp16, [438, 4, 8, 128]> u_cast_fp16 = real_div(x = x_cast_fp16, y = amplitude_cast_fp16)[name = tensor<string, []>("u_cast_fp16")];
+            tensor<fp32, []> var_32_epsilon_0 = const()[name = tensor<string, []>("op_32_epsilon_0"), val = tensor<fp32, []>(0x1.a36e2ep-14)];
+            tensor<fp16, [438, 4, 8, 1]> var_32_cast_fp16 = inverse(epsilon = var_32_epsilon_0, x = amplitude_cast_fp16)[name = tensor<string, []>("op_32_cast_fp16")];
+            tensor<fp16, []> var_33_to_fp16 = const()[name = tensor<string, []>("op_33_to_fp16"), val = tensor<fp16, []>(0x1p-9)];
+            tensor<fp16, [438, 4, 8, 1]> v_1_cast_fp16 = mul(x = var_32_cast_fp16, y = var_33_to_fp16)[name = tensor<string, []>("v_1_cast_fp16")];
+            tensor<fp16, [438, 4, 8, 128]> var_35_cast_fp16 = mul(x = u_cast_fp16, y = u_cast_fp16)[name = tensor<string, []>("op_35_cast_fp16")];
+            tensor<int32, [1]> var_40_axes_0 = const()[name = tensor<string, []>("op_40_axes_0"), val = tensor<int32, [1]>([-1])];
+            tensor<bool, []> var_40_keep_dims_0 = const()[name = tensor<string, []>("op_40_keep_dims_0"), val = tensor<bool, []>(true)];
+            tensor<fp16, [438, 4, 8, 1]> var_40_cast_fp16 = reduce_mean(axes = var_40_axes_0, keep_dims = var_40_keep_dims_0, x = var_35_cast_fp16)[name = tensor<string, []>("op_40_cast_fp16")];
+            tensor<fp16, [438, 4, 8, 1]> var_41_cast_fp16 = mul(x = v_1_cast_fp16, y = v_1_cast_fp16)[name = tensor<string, []>("op_41_cast_fp16")];
+            tensor<fp16, []> var_42_to_fp16 = const()[name = tensor<string, []>("op_42_to_fp16"), val = tensor<fp16, []>(0x1.0c8p-14)];
+            tensor<fp16, [438, 4, 8, 1]> var_43_cast_fp16 = mul(x = var_41_cast_fp16, y = var_42_to_fp16)[name = tensor<string, []>("op_43_cast_fp16")];
+            tensor<fp16, [438, 4, 8, 1]> var_45_cast_fp16 = add(x = var_40_cast_fp16, y = var_43_cast_fp16)[name = tensor<string, []>("op_45_cast_fp16")];
+            tensor<fp32, []> var_46_epsilon_0 = const()[name = tensor<string, []>("op_46_epsilon_0"), val = tensor<fp32, []>(0x1.197998p-40)];
+            tensor<fp16, [438, 4, 8, 1]> var_46_cast_fp16 = rsqrt(epsilon = var_46_epsilon_0, x = var_45_cast_fp16)[name = tensor<string, []>("op_46_cast_fp16")];
+            tensor<fp16, [438, 4, 8, 128]> var_47_cast_fp16 = mul(x = u_cast_fp16, y = var_46_cast_fp16)[name = tensor<string, []>("op_47_cast_fp16")];
+            tensor<fp16, [1, 4, 1, 128]> kn_to_fp16 = const()[name = tensor<string, []>("kn_to_fp16"), val = tensor<fp16, [1, 4, 1, 128]>(BLOBFILE(path = tensor<string, []>("@model_path/weights/weight.bin"), offset = tensor<uint64, []>(9209536)))];
+            tensor<fp16, [438, 4, 8, 128]> var_48_cast_fp16 = mul(x = var_47_cast_fp16, y = kn_to_fp16)[name = tensor<string, []>("op_48_cast_fp16")];
+            tensor<int32, [4]> var_53 = const()[name = tensor<string, []>("op_53"), val = tensor<int32, [4]>([1, 2, 3, 0])];
+            tensor<int32, [4]> var_59 = const()[name = tensor<string, []>("op_59"), val = tensor<int32, [4]>([1, 2, 0, 3])];
+            tensor<fp16, [4, 8, 128, 438]> cross_keys = transpose(perm = var_53, x = var_48_cast_fp16)[name = tensor<string, []>("transpose_0")];
+            tensor<fp16, [4, 8, 438, 128]> cross_values = transpose(perm = var_59, x = v_cast_fp16)[name = tensor<string, []>("transpose_1")];
+        } -> (cross_keys, cross_values);
+}

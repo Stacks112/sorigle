@@ -1,0 +1,107 @@
+[
+  {
+    "metadataOutputVersion" : "3.0",
+    "shortDescription" : "Cohere Transcribe 2.0 Nano. FP32 masked 10ms word boundary head. CTC projected separately.",
+    "outputSchema" : [
+      {
+        "hasShapeFlexibility" : "0",
+        "isOptional" : "0",
+        "dataType" : "Float32",
+        "formattedType" : "MultiArray (Float32)",
+        "shortDescription" : "",
+        "shape" : "[]",
+        "name" : "boundary_logits",
+        "type" : "MultiArray"
+      }
+    ],
+    "storagePrecision" : "Float32",
+    "modelParameters" : [
+
+    ],
+    "specificationVersion" : 9,
+    "mlProgramOperationTypeHistogram" : {
+      "Ios18.linear" : 1,
+      "Ios18.conv" : 10,
+      "Ios18.expandDims" : 3,
+      "Ios18.sub" : 4,
+      "Ios18.gelu" : 4,
+      "Ios18.gather" : 1,
+      "Ios18.concat" : 1,
+      "Shape" : 1,
+      "Ios18.add" : 14,
+      "Ios18.realDiv" : 8,
+      "Ios18.rsqrt" : 4,
+      "Ios18.sliceByIndex" : 1,
+      "Ios18.transpose" : 3,
+      "Ios18.cast" : 1,
+      "Ios16.reduceSum" : 9,
+      "Ios18.maximum" : 1,
+      "Ios18.reshape" : 1,
+      "Ios18.mul" : 26
+    },
+    "computePrecision" : "Mixed (Float32, Int32)",
+    "isUpdatable" : "0",
+    "stateSchema" : [
+
+    ],
+    "availability" : {
+      "macOS" : "15.0",
+      "tvOS" : "18.0",
+      "visionOS" : "2.0",
+      "watchOS" : "11.0",
+      "iOS" : "18.0",
+      "macCatalyst" : "18.0"
+    },
+    "modelType" : {
+      "name" : "MLModelType_mlProgram"
+    },
+    "inputSchema" : [
+      {
+        "shortDescription" : "",
+        "dataType" : "Float16",
+        "hasShapeFlexibility" : "1",
+        "isOptional" : "0",
+        "shapeFlexibility" : "1 × 438 × 768 | 1 × 63 × 768 | 1 × 188 × 768",
+        "formattedType" : "MultiArray (Float16 1 × 438 × 768)",
+        "type" : "MultiArray",
+        "shape" : "[1, 438, 768]",
+        "name" : "boundary_hidden",
+        "enumeratedShapes" : "[[1, 438, 768], [1, 63, 768], [1, 188, 768]]"
+      },
+      {
+        "shortDescription" : "",
+        "dataType" : "Float32",
+        "hasShapeFlexibility" : "1",
+        "isOptional" : "0",
+        "shapeFlexibility" : "1 × 3501 × 128 | 1 × 501 × 128 | 1 × 1501 × 128",
+        "formattedType" : "MultiArray (Float32 1 × 3501 × 128)",
+        "type" : "MultiArray",
+        "shape" : "[1, 3501, 128]",
+        "name" : "features",
+        "enumeratedShapes" : "[[1, 3501, 128], [1, 501, 128], [1, 1501, 128]]"
+      },
+      {
+        "shortDescription" : "",
+        "dataType" : "Float32",
+        "hasShapeFlexibility" : "1",
+        "isOptional" : "0",
+        "shapeFlexibility" : "1 × 3501 | 1 × 501 | 1 × 1501",
+        "formattedType" : "MultiArray (Float32 1 × 3501)",
+        "type" : "MultiArray",
+        "shape" : "[1, 3501]",
+        "name" : "feature_mask",
+        "enumeratedShapes" : "[[1, 3501], [1, 501], [1, 1501]]"
+      }
+    ],
+    "userDefinedMetadata" : {
+      "com.github.apple.coremltools.conversion_date" : "2026-12-12",
+      "checkpoint_sha256" : "4b59b6cec716eb988ac7e2e519293d42c5ddd6c615f58914849508f6d2bedc14",
+      "source_revision" : "bb5db01cc62986c11ea68c7e141ca95a262cc35b",
+      "com.github.apple.coremltools.source" : "torch==2.7.0",
+      "com.github.apple.coremltools.version" : "9.0",
+      "com.github.apple.coremltools.source_dialect" : "TorchScript"
+    },
+    "generatedClassName" : "NanoBoundary",
+    "method" : "predict"
+  }
+]
