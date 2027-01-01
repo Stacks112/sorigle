@@ -2764,9 +2764,9 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20270101e"></script>
-<script src="backend.js?v=20270101e"></script>
-<script src="install.js?v=20270101e"></script>
+<script src="lib.js?v=20270101f"></script>
+<script src="backend.js?v=20270101f"></script>
+<script src="install.js?v=20270101f"></script>
 <script>
 (function () {
   "use strict";
@@ -5723,7 +5723,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
           if (other.length) return editsRun(id);      // 바로 새 글을 받아 합치거나 알린다
           saveSaid(id, !not.length);
           if ("script_edited_loose" in j && rec && id === rec.id) rec.script_edited_loose = j.script_edited_loose;
-          takeUnsure(id, j.unsure); takeCites(id, j.cites);
+          takeUnsure(id, j.unsure, list); takeCites(id, j.cites);
           if (j.brief) { records.forEach(function (x, i) { if (x.id === j.brief.id) records[i] = j.brief; }); if (sentFolder) { renderRecords(); renderHome(); } }
           return null;
         }
@@ -5957,8 +5957,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
               if (res.status === 400 || res.status === 404) return clash();
               if (!res.ok || (res.j.skipped || []).concat(res.j.changed || []).indexOf(k) >= 0) throw new Error(String(res.status));
               var view_ = who ? res.j : res.j.people;
-              if (view_) tookPeople(id, view_);
-              return there(1, who ? { ids: res.j.people_ids, extra: res.j.people_extra } : view_ ? view_.people : v);
+              return there(1, who ? { ids: res.j.people_ids, extra: res.j.people_extra } : view_ ? view_.people : v).then(function (m) { if (view_) tookPeople(id, view_); return m; });      // 저장된 것으로 친 뒤에: 그 앞에서는 아직 이 창에서 고친 것을 둔다
             });
           });
         }, Promise.resolve(0));
@@ -5974,6 +5973,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
         if (!edits[id]) return null;
         return editsSettle(id, edits[id], again(id), function (k, v, ok, now) { editGot(id, k, v, now); if (!ok && editOf(id, k)) editOf(id, k).no = { v: v }; else if (editOf(id, k) && editOf(id, k).now === v) delete edits[id].keys[k]; }, ask, function (k, mix, theirs) {
           var x = editOf(id, k);
+          if (rec && rec.id === id) backToo(k, x.base, theirs);
           x.now = mix; x.base = theirs; x.was.push(editSig(k, theirs)); met = true;
           if (rec && rec.id === id) editShow(k, mix);
         }).then(function (n) {
@@ -5981,7 +5981,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
           ask.filter(function (a) { return a.id === id; }).forEach(function (a) {
             if (editOf(id, a.key)) a.now = editOf(id, a.key).now;      // 묻고 답하는 사이에 더 적은 것까지
             a.drop = editAsked(id, a.key, a.now);
-            if (a.live = a.other) { met = true; if (rec && rec.id === id) { srv[a.key] = a.theirs; editShow(a.key, a.theirs); } }      // 다른 창의 글을 보인다. 고친 것은 아래에서 파일로 받게 한다
+            if (a.live = a.other) { met = true; if (rec && rec.id === id) { backToo(a.key, a.base, a.theirs); srv[a.key] = a.theirs; editShow(a.key, a.theirs); } }      // 다른 창의 글을 보인다. 고친 것은 아래에서 파일로 받게 한다
           });
           if (n > 0) loadRecords();
           if (rec && rec.id === id && !Object.keys(dirty).length) saveSaid(id, true);
@@ -6010,6 +6010,14 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     else if (key === "memo") { rec.memo = v; putText($("memo"), v); memoNote(false); renderDots(); }
     else if (KINDS.indexOf(key) >= 0) { rec.docs[key] = Object.assign({}, rec.docs[key], { text: v }); if (docTab === key && docEditing) putText($("doc"), v); docSig = ""; renderDots(); renderAi(); }
     else if (key === "title") { rec.title = v; $("rec-title").value = v; document.title = (v || "기록") + " · 소리글"; }
+  }
+  // 다른 창에서 고친 것이 들어왔다: 되돌아갈 글(전체 고치기의 취소, 메모의 되돌리기)에도 넣는다. 그대로 두면 이 창의 되돌리기가 다른 창에서 고친 것까지 말없이 지운다
+  function backToo(key, base, theirs) {
+    var put = function (t) { var m = typeof base === "string" ? textMerge(base, t, theirs) : null; return m == null ? theirs : m; }, at = memoLog[memoAt];
+    if (key === "script" && scriptEditing && scriptBefore && scriptBefore.id === rec.id) scriptBefore.text = put(scriptBefore.text);
+    if (key !== "memo" || !at) return;
+    memoLog.forEach(function (x) { x.v = put(x.v); });
+    memoLog = memoLog.filter(function (x, i) { return x === at || !i || x.v !== memoLog[i - 1].v; }); memoAt = memoLog.indexOf(at);
   }
   function scriptAnew() {      // 줄 하나를 고치는 중이면 그것을 마친 뒤에 다시 그린다
     clearTimeout(lineTimer);
@@ -7008,13 +7016,16 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     sure({ title: "시간 표시를 바꿀까요?", text: "시간 표시를 바꾸면 문단을 다시 만들어요. 시각과 맞지 않는 고친 줄은 처음 받아쓴 글로 돌아가요.", yes: "바꾸기" }, switchStamps, function () { if (rec && rec.id === id) $("ts").checked = !$("ts").checked; });
   });
   function switchStamps() {
-    flushSave().then(function () { return api("GET", "/api/record/text?id=" + enc(rec.id) + "&ts=" + ($("ts").checked ? "1" : "0")); }).then(function (r) {
+    flushSave().then(function () {
+      if (editWaits("script")) throw 0;      // 고친 글을 아직 저장하지 못했다: 서버가 만드는 글에는 그것이 없다
+      return api("GET", "/api/record/text?id=" + enc(rec.id) + "&ts=" + ($("ts").checked ? "1" : "0"));
+    }).then(function (r) {
       if (!r.ok) throw 0; return r.text();
     }).then(function (t) {
       $("text").value = t; rec.script = t; scriptEdited = false; markDirty("script", t);
       if (scriptEditing) scriptBefore = { id: rec.id, text: t, edited: false, unsure: scriptBefore.unsure };
       if (!scriptEditing) renderRows();
-    }).catch(function () { toast("글을 불러오지 못했어요."); });
+    }).catch(function () { toast("글을 불러오지 못했어요."); if (rec) $("ts").checked = /^\s*\[\d/.test(rec.script || ""); });
   }
   $("btn-copy").addEventListener("click", function () { copyText(scriptShownText(), scriptEditing ? $("text") : null); });
 
@@ -7155,7 +7166,10 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     });
   }
   // 저장하고 받은 새 목록. 아직 보내지 않은 것이 있으면 그 답이 올 때 맞춘다: 방금 고치거나 확인한 줄이 잠깐 되살아나 보이지 않게
-  function takeUnsure(id, list) {
+  // sent: 함께 보낸 것들. 이름(k)의 끝은 어느 때 받아쓴 글인지다: 다른 창이 그사이 다시 받아쓴 글의 목록이면, 아직 앞의 글을 보이는 이 창에는 맞지 않는다
+  function takeUnsure(id, list, sent) {
+    var ver = function (k) { return k.split("-")[2] || ""; }, mine = sent.map(function (x) { return sureOf(x.key); }).filter(Boolean)[0];
+    if (mine && (list || []).some(function (u) { return ver(u.k) !== ver(mine); })) return;
     if (!rec || rec.id !== id || !Array.isArray(list) || editWaits("script") || Object.keys(edits[id] ? edits[id].keys : {}).some(function (k) { return sureOf(k) != null && editWaits(k); })) return;
     rec.unsure = list; paintUnsure();
   }
@@ -9062,7 +9076,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     }).catch(function () { toast("지우지 못했어요."); });
   }
   // ---------------------------------------------------------------- 슬라이드 초안: 보기, 고치기, 내보내기
-  var slidesKey = "", slidesSig = "", slideEditing = -1;
+  var slidesKey = "", slidesSig = "", slideEditing = -1, slideWas = null;      // slideWas: 고치는 칸을 그릴 때의 그 장
   function slideItems() { return rec && rec.slides && Array.isArray(rec.slides.items) ? rec.slides.items : []; }
   function slidesJobHere() { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "slides" ? aiJob : null; }
   function slidesReset() { slideEditing = -1; slidesSig = ""; }
@@ -9106,6 +9120,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     var card = el("div", "slidecard");
     card.setAttribute("data-i", String(i));
     if (slideEditing === i) {
+      slideWas = it;
       var form = el("div", "slideedit");
       var tid = "slide-title-" + i, bid = "slide-bullets-" + i;
       var tl = el("label", null, (i + 1) + "번 슬라이드 제목"); tl.htmlFor = tid; form.appendChild(tl);
@@ -9152,7 +9167,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   // 고치던 슬라이드가 있고 적은 것이 달라졌으면 그 칸들. 다른 기록을 열면 저장하고(openRecord), 창을 닫으려 하면 묻는다
   function slideTyped() {
     var mine = !!rec && !!rec.slides && slidesKey === rec.id + "|" + rec.slides.made;      // 그려 둔 칸이 이 기록의 것인가 (다른 기록의 슬라이드를 아직 보지 않았으면 앞의 기록의 것이 남아 있다)
-    var f = mine && slideEditing >= 0 && document.querySelector("#slides-box .slideedit"), it = f && slideItems()[slideEditing];
+    var f = mine && slideEditing >= 0 && document.querySelector("#slides-box .slideedit"), it = f && slideWas;
     if (!it) return null;
     var v = { title: f.querySelector(".js-slide-title").value, bullets: f.querySelector(".js-slide-bullets").value, notes: f.querySelector(".js-slide-notes").value };
     return v.title !== it.title || v.bullets !== it.bullets.join("\n") || v.notes !== (it.notes || "") ? v : null;
@@ -9170,9 +9185,9 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     items[i] = { title: t, bullets: bs, notes: notes.trim() };
     if (btn) btn.disabled = true;
     var id = rec.id;
-    postJSON("/api/record/slides/save?id=" + enc(id), { items: items, known: slideItems() }).then(function (res) {      // 다른 창이 고친 다른 장은 서버가 남긴다
+    postJSON("/api/record/slides/save?id=" + enc(id), { items: items, known: slideItems().map(function (it, k) { return k === i && slideWas || it; }) }).then(function (res) {      // 다른 창이 고친 다른 장은 서버가 남긴다
       if (btn) btn.disabled = false;
-      if (res.status === 409 && res.j.slides && rec && rec.id === id && res.j.slides.items.length > i) rec.slides.items = res.j.slides.items;      // 같은 장을 다른 창이 먼저 고쳤다. 고치던 칸은 그대로 두고, 한 번 더 누르면 적은 것으로 바꾼다
+      if (res.status === 409 && res.j.slides && rec && rec.id === id && res.j.slides.items.length > i) { rec.slides.items = res.j.slides.items; slideWas = rec.slides.items[i]; }      // 같은 장을 다른 창이 먼저 고쳤다. 고치던 칸은 그대로 두고, 한 번 더 누르면 적은 것으로 바꾼다
       if (!res.ok) { say(res.j.error || (err ? "저장하지 못했어요." : "")); return; }
       if (rec && rec.id === id) { rec.slides = res.j.slides || rec.slides; slideEditing = -1; slidesSig = ""; renderSlides(); }
       toast("슬라이드를 고쳤어요.");
@@ -9207,7 +9222,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     $("slides-count").textContent = "슬라이드 " + items.length + "장이에요. " + (madeSources(z).length ? "" : z.of === "summary" ? "요약을 바탕으로 만들었어요." : doc ? "본문을 바탕으로 만들었어요." : "받아쓴 글을 바탕으로 만들었어요.") +
       (z.edited ? " 고친 내용이 저장돼 있어요." : "");
     var sig = key + "|" + slideEditing + "|" + !!job + "|" + JSON.stringify([items, madeSources(z)]);
-    if (sig === slidesSig) return;
+    if (sig === slidesSig || slideTyped()) return;      // 적는 중인 칸은 그대로 둔다 (다른 창이 고친 장은 저장하거나 취소한 뒤에 보인다)
     slidesSig = sig;
     renderSources($("slides-src"), z);
     var list = $("slides-list"); clear(list);
@@ -9884,10 +9899,11 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
   function tookPeople(id, j) {      // 서버에 있게 된 참석자를 보인다: 다른 창이 그사이 넣은 사람까지. 그사이 이 창에서 또 고쳤으면 그것을 둔다
     if (!rec || rec.id !== id || editWaits("attendees") || editWaits("people")) return;
-    var other = String(j.people_extra || "") !== $("rec-people").value.replace(/\s+/g, " ").trim();
+    var other = String(j.people_extra || "") !== $("rec-people").value.replace(/\s+/g, " ").trim(), was = rec.people_ids || [], mine = recPicker.items().slice();
     rec.people = j.people; rec.people_ids = j.people_ids; rec.people_extra = j.people_extra; rec.attendees = j.attendees; seen(["people", "attendees"]);
-    if (!attendAdding) recPicker.set(rec.attendees);
-    if (other && document.activeElement !== $("rec-people")) $("rec-people").value = j.people_extra || "";
+    // 새 이름을 목록에 넣는 중이면 이 창에서 더하고 뺀 것을 얹는다. 적는 중인 칸에도 넣는다: 보이지 않는 사람은 다음에 저장할 때 이 창이 뺀 사람이 된다
+    recPicker.set(!attendAdding ? rec.attendees : rec.attendees.filter(function (p) { return was.indexOf(p.id) < 0 || mine.some(function (x) { return x.id === p.id; }); }).concat(mine.filter(function (x) { return !x.id || was.indexOf(x.id) < 0; })));
+    if (other) putText($("rec-people"), j.people_extra || "");
     renderWho(); if (!scriptEditing) renderKeywords();
   }
   // 사람 목록 창
@@ -9989,7 +10005,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 
   // ---------------------------------------------------------------- 자료 낱말 (1.4.1)
   // 새 받아쓰기 창: 이번 녹음에만 쓸 낱말(newTerms). 기록 화면: 그 기록의 낱말(rec.terms)을 고쳐 '낱말 바로잡기'에 쓴다.
-  var TERMS_MAX = 30, newTerms = [], termsDraft = [], termsMode = "new", termsBusy = false;
+  var TERMS_MAX = 30, newTerms = [], termsDraft = [], termsWas = [], termsMode = "new", termsBusy = false;      // termsWas: 창을 열 때 그 기록에 있던 낱말
   function renderTermsOption() {
     var n = newTerms.length, note;
     if (!n) note = "기획서나 안건 같은 자료를 넣으면 제품 이름·사람 이름 같은 낱말을 뽑아서, 이 녹음을 받아쓸 때 더 잘 알아듣게 해요.";
@@ -10027,7 +10043,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
   function openTerms(mode) {
     termsMode = mode;
-    termsDraft = (mode === "rec" ? (rec && rec.terms) || [] : newTerms).slice();
+    termsWas = (mode === "rec" ? (rec && rec.terms) || [] : newTerms).slice(); termsDraft = termsWas.slice();
     $("terms-text").value = ""; $("terms-input").value = ""; $("terms-state").textContent = ""; termsError("");
     $("terms-ok").textContent = mode !== "rec" ? "이 낱말 쓰기" : dlgStack.indexOf("dlg-fix") >= 0 ? "저장하고 다시 찾기" : "기록에 저장";
     renderTermsDraft(); openDialog("dlg-terms");
@@ -10089,7 +10105,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     if (termsBusy || !addTermTyped()) return;
     if (termsMode !== "rec") { newTerms = termsDraft.slice(); closeDialog("dlg-terms"); renderTermsOption(); return; }
     if (!rec) { closeDialog("dlg-terms"); return; }
-    var id = rec.id, list = termsDraft.slice(), was = rec.terms || [];
+    var id = rec.id, list = termsDraft.slice(), was = termsWas;
     setTermsBusy(true);
     flushSave().then(function () { return postJSON("/api/record/save?id=" + enc(id), { terms: list, known: { terms: was } }); }).then(function (res) {      // 다른 창이 그사이 넣은 낱말은 서버가 남긴다
       setTermsBusy(false);
@@ -10222,7 +10238,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 
   // ---------------------------------------------------------------- 새 받아쓰기 창에서 예전 회의록 넣기 (1.4.1)
   // 넣어 둔 회의록은 설정의 '회의록 말투 따라 쓰기'와 같은 것이다 (하나만 둔다). 낱말은 이번 녹음의 자료 낱말에 더할 수 있다.
-  var nstyleBusy = false;
+  var nstyleBusy = false, nstyleWas = "";      // nstyleWas: 창을 열 때 넣어 둔 회의록 (styleWas 와 같다)
   function renderNewStyle() {
     if (!$("new-style-note")) return;
     var saved = ((settings && settings.minutes_style) || "").trim();
@@ -10238,7 +10254,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     if (!on) $("nstyle-clear").disabled = !((settings.minutes_style || "").trim());
   }
   function openNewStyle() {
-    $("nstyle-text").value = settings.minutes_style || ""; $("nstyle-state").textContent = ""; nstyleError("");
+    $("nstyle-text").value = nstyleWas = settings.minutes_style || ""; $("nstyle-state").textContent = ""; nstyleError("");
     $("nstyle-terms").checked = true;
     setNstyleBusy(false); openDialog("dlg-style");
   }
@@ -10246,8 +10262,8 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     if (nstyleBusy) return;
     text = text.trim();
     setNstyleBusy(true); nstyleError(""); $("nstyle-state").textContent = "저장하는 중…";
-    keepPost("/api/settings", { minutes_style: text, known: { minutes_style: settings.minutes_style || "" } }, "_settings.json").then(function (res) {
-      if (res.status === 409) settings.minutes_style = res.j.now || "";      // 다른 창이 그사이 바꿨다. 한 번 더 누르면 바꾼다
+    keepPost("/api/settings", { minutes_style: text, known: { minutes_style: nstyleWas } }, "_settings.json").then(function (res) {
+      if (res.status === 409) settings.minutes_style = nstyleWas = res.j.now || "";      // 다른 창이 그사이 바꿨다. 한 번 더 누르면 바꾼다
       if (!res.ok) { setNstyleBusy(false); $("nstyle-state").textContent = ""; nstyleError(res.j.error || "저장하지 못했어요."); return; }
       settings = res.j; styleDirty = false; renderSettings();
       if (!text) { setNstyleBusy(false); closeDialog("dlg-style"); toast("넣어 둔 회의록을 지웠어요. 기본 형식으로 회의록을 써요."); return; }
@@ -10472,7 +10488,10 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
   function prevPost(what, fail) {
     var id = rec.id; eachEl("#prev-note button", function (b) { b.disabled = true; });
-    return postJSON("/api/record/again/" + what + "?id=" + enc(id)).then(function (res) {
+    return postJSON("/api/record/again/" + what + "?id=" + enc(id) + (rec.prev ? "&at=" + rec.prev.at : "")).then(function (res) {
+      if (res.status === 409 && res.j.now && rec && rec.id === id) {      // 다른 창이 그사이 글을 바꿔 놓았다: 지금 글을 보이고, 무엇을 할지 다시 고르게 한다
+        editsOver("script"); openRecord(id, { tab: docTab, pane: recPane }).then(function () { toast(res.j.error); }); return null;
+      }
       if (!res.ok) { toast(res.j.error || fail); if (rec && rec.id === id) renderPrev(false); return null; }
       return rec && rec.id === id ? res.j : null;
     }).catch(function () { toast(fail); if (rec && rec.id === id) renderPrev(false); return null; });
@@ -10648,7 +10667,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     syncSeg("ai-speed");
     renderEventNotify(); renderDoneNotify(); renderCloud("");
     if (typeof renderNewStyle === "function") renderNewStyle();
-    if (!styleDirty) { $("set-style").value = settings.minutes_style || ""; renderStyleState(""); }
+    if (!styleDirty) { $("set-style").value = styleWas = settings.minutes_style || ""; renderStyleState(""); }
     renderForm();
   }
   // 클라우드 AI: 키는 서버에만 두고 화면에는 돌려받지 않는다 (있는지만 안다)
@@ -10719,7 +10738,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   $("set-cloud-tasks").addEventListener("change", function () { saveSetting({ cloud_tasks: $("set-cloud-tasks").checked }).then(function () { schedule(0); }); });
   $("set-cloud-default").addEventListener("change", function () { saveSetting({ cloud_default: $("set-cloud-default").checked }).then(function () { schedule(0); }); });
   // 회의록 말투 따라 쓰기: 예전 회의록 하나를 넣어 둔다
-  var styleDirty = false;
+  var styleDirty = false, styleWas = "";      // styleWas: 칸에 적기 시작할 때 넣어 둔 회의록. 그 뒤에 다른 창이 바꾼 것을 알게 되어도 그대로 둔다 (known)
   function renderStyleState(msg) {
     var saved = (settings.minutes_style || "").trim();
     $("style-state").textContent = msg || (styleDirty ? "아직 저장하지 않았어요." :
@@ -10729,10 +10748,10 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
   function saveStyle(text) {
     $("btn-style-save").disabled = true;
-    keepPost("/api/settings", { minutes_style: text, known: { minutes_style: settings.minutes_style || "" } }, "_settings.json").then(function (res) {
-      if (res.status === 409) settings.minutes_style = res.j.now || "";      // 다른 창이 그사이 바꿨다. 한 번 더 누르면 바꾼다
+    keepPost("/api/settings", { minutes_style: text, known: { minutes_style: styleWas } }, "_settings.json").then(function (res) {
+      if (res.status === 409) settings.minutes_style = styleWas = res.j.now || "";      // 다른 창이 그사이 바꿨다. 한 번 더 누르면 바꾼다
       if (!res.ok) { renderStyleState(res.j.error || "저장하지 못했어요."); $("btn-style-save").disabled = false; return; }
-      settings = res.j; styleDirty = false; $("set-style").value = settings.minutes_style || "";
+      settings = res.j; styleDirty = false; $("set-style").value = styleWas = settings.minutes_style || "";
       stored("_settings.json", function (ok) { renderStyleState(!ok ? NOT_STORED : text.trim() ? "저장했어요. 다음에 만드는 회의록부터 이 짜임새와 말투를 따라 써요." : "지웠어요. 기본 형식으로 회의록을 써요."); });
     }).catch(function () { renderStyleState("저장하지 못했어요."); $("btn-style-save").disabled = false; });
   }
