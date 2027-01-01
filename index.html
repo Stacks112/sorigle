@@ -2764,9 +2764,9 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20270101d"></script>
-<script src="backend.js?v=20270101d"></script>
-<script src="install.js?v=20270101d"></script>
+<script src="lib.js?v=20270101e"></script>
+<script src="backend.js?v=20270101e"></script>
+<script src="install.js?v=20270101e"></script>
 <script>
 (function () {
   "use strict";
@@ -5723,7 +5723,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
           if (other.length) return editsRun(id);      // 바로 새 글을 받아 합치거나 알린다
           saveSaid(id, !not.length);
           if ("script_edited_loose" in j && rec && id === rec.id) rec.script_edited_loose = j.script_edited_loose;
-          takeUnsure(id, j.unsure);
+          takeUnsure(id, j.unsure); takeCites(id, j.cites);
           if (j.brief) { records.forEach(function (x, i) { if (x.id === j.brief.id) records[i] = j.brief; }); if (sentFolder) { renderRecords(); renderHome(); } }
           return null;
         }
@@ -7216,8 +7216,8 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       });
       return;
     }
-    var text = shownDocText(kind), people_ = kind === "tasks" ? parseTasks(text) : [];
-    if (!people_.length) { renderMarkdown(body, text); return; }
+    var text = shownDocText(kind), cite = citesOf(shownDocOf(kind)), people_ = kind === "tasks" ? parseTasks(text) : [];
+    if (!people_.length) { renderMarkdown(body, text, shownDocOf(kind)); return; }
     people_.forEach(function (p) {
       var card = el("div", "p-person");
       card.appendChild(el("h4", null, p.who + " (" + p.items.length + ")"));
@@ -7226,6 +7226,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
         var li = el("li"); li.appendChild(document.createTextNode(it.what));
         if (it.due) li.appendChild(document.createTextNode(" · " + it.due));
         if (it.why) { li.appendChild(document.createTextNode(" ")); inline(li, it.why); }
+        cite.put(li, it.raw);
         ul.appendChild(li);
       });
       card.appendChild(ul); body.appendChild(card);
@@ -7659,9 +7660,48 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     for (var j = i; j < lines.length && row.test(lines[j]); j++) if (j !== i + 1) out.push(row.exec(lines[j])[1].split("|").map(function (c) { return c.trim(); }));
     return out;
   }
-  function renderMarkdown(box, text) {
+  // 근거 시각: 줄마다 녹음의 어디에서 나온 말인지. 서버가 줄의 글과 함께 준 것(docs[kind].cites)이라, 고친 줄은 맞는 것이 없어 저절로 보이지 않는다.
+  // 글에 적혀 있는 시각(AI나 사람이 적은 것)은 여기서 다루지 않는다: 언제나 적힌 그대로 보인다
+  function citesOf(d) {
+    var at = new Map();
+    ((d && d.cites) || []).forEach(function (x) { at.set(x[0], x[1]); });
+    return {
+      put: function (box, raw) {
+        var t = at.get(raw.trim());
+        if (t === undefined) return;
+        var b = makeStamp(t); b.classList.add("cite"); b.title = "이 말이 나온 곳으로 가기";
+        box.appendChild(document.createTextNode(" ")); box.appendChild(b);
+      },
+      at: function (raw) { return at.get(raw.trim()); }
+    };
+  }
+  // 스크립트를 고쳐 저장하면 서버가 근거 시각을 다시 보고 준다: 말이 없어진 자리의 시각은 그 자리에서 사라진다
+  function takeCites(id, got) {
+    if (!got || !rec || rec.id !== id) return;
+    KINDS.forEach(function (k) {
+      var d = rec.docs[k], g = got[k];
+      if (!g || !d || JSON.stringify(d.cites || []) === JSON.stringify(g.cites || [])) return;
+      d.cites = g.cites || [];
+      if (k === docTab && !docEditing) { docSig = ""; renderAi(); }
+    });
+  }
+  // 화면처럼 시각이 붙어 나가는 글(마크다운 복사): 보이는 시각을 줄 끝에 적는다 (서버의 cited 와 같은 규칙)
+  function citedText(d, text, kind) {
+    var c = citesOf(d);
+    return text.split("\n").map(function (raw) {
+      var t = c.at(raw), k = raw.trim();
+      if (t === undefined) return raw;
+      var mark = "[" + fmtClock(t) + "]";
+      if (/^\|.+\|$/.test(k)) return raw.replace(/\s*\|\s*$/, " " + mark + " |");
+      if (kind !== "tasks" || k.indexOf("|") < 0) return raw.replace(/\s+$/, "") + " " + mark;
+      var cells = k.split("|").map(function (x) { return x.trim(); });
+      while (cells.length < 3) cells.push("-");
+      return cells.slice(0, 3).concat([cells.slice(3).filter(function (x) { return x && !TASK_BLANK.test(x); }).concat([mark]).join(" ")]).join(" | ");
+    }).join("\n");
+  }
+  function renderMarkdown(box, text, d) {
     clear(box);
-    var list = null, listType = "", para = null, lines = text.split(/\r?\n/), skip = 0;
+    var list = null, listType = "", para = null, lines = text.split(/\r?\n/), skip = 0, cite = citesOf(d);
     lines.forEach(function (raw, i) {
       if (i < skip) return;
       var line = raw.replace(/\s+$/, ""), m;
@@ -7672,7 +7712,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
         var wrap = el("div", "tbl"), tb = el("table"), n = Math.max.apply(null, rows_.map(function (r) { return r.length; }));
         rows_.forEach(function (cells, k) {
           var tr = el("tr");
-          for (var c = 0; c < n; c++) { var td = el(k ? "td" : "th"); inline(td, cells[c] || ""); tr.appendChild(td); }
+          for (var c = 0; c < n; c++) { var td = el(k ? "td" : "th"); inline(td, cells[c] || ""); if (k && c === cells.length - 1) cite.put(td, lines[i + k + 1]); tr.appendChild(td); }
           tb.appendChild(tr);
         });
         wrap.appendChild(tb); box.appendChild(wrap); return;
@@ -7684,20 +7724,20 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       if ((m = /^\s*(?:[-*•]|(\d+)[.)])\s+(.*)$/.exec(line))) {
         var type = m[1] ? "ol" : "ul";
         if (!list || listType !== type) { list = el(type); listType = type; box.appendChild(list); }
-        var li = el("li"); inline(li, m[2]); list.appendChild(li); para = null; return;
+        var li = el("li"); inline(li, m[2]); cite.put(li, raw); list.appendChild(li); para = null; return;
       }
       list = null;
       if (para) para.appendChild(document.createElement("br"));
       else { para = el("p"); box.appendChild(para); }
-      inline(para, line.trim());
+      inline(para, line.trim()); cite.put(para, raw);
     });
   }
   // 할 일 표의 정해 둔 말: 어느 언어로 쓴 글이든 알아본다 (서버의 DOC_LANG 과 같은 말)
   var TASK_NOBODY = /^(?:미정|TBD|未定|待定)$/i, TASK_OWNER = /^(?:담당자|Owner|担当者|负责人)$/i, TASK_BLANK = /^(?:-|없음|None|なし|无)$/i;
   function parseTasks(text) {
     var people = [], index = {};
-    (text || "").split(/\r?\n/).forEach(function (line) {
-      line = line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim();
+    (text || "").split(/\r?\n/).forEach(function (raw) {
+      var line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim();
       if (line.charAt(0) === "|") line = line.slice(1);
       if (line.charAt(line.length - 1) === "|") line = line.slice(0, -1);
       var cells = line.split("|").map(function (c) { return c.trim(); });
@@ -7710,7 +7750,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       var wk = bare(why), tk = bare(cells[1]);
       if (TASK_BLANK.test(why)) why = "";
       else if (wk && tk && (tk.indexOf(wk) >= 0 || wk.indexOf(tk) >= 0)) why = (why.match(STAMP_ANY) || []).join(" ");
-      people[index[who]].items.push({ what: cells[1], due: due, why: why });
+      people[index[who]].items.push({ what: cells[1], due: due, why: why, raw: raw });
     });
     // 담당자가 정해지지 않은 일은 맨 뒤에 둔다.
     people.sort(function (a, b) { return TASK_NOBODY.test(a.who) - TASK_NOBODY.test(b.who); });
@@ -7781,8 +7821,8 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     });
     return out.join("\n");
   }
-  function renderPeople(text) {
-    var box = $("people"); clear(box);
+  function renderPeople(text, d) {
+    var box = $("people"), cite = citesOf(d); clear(box);
     var people = parseTasks(text);
     box.classList.toggle("hidden", !people.length);
     people.forEach(function (p) {
@@ -7800,7 +7840,8 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
         var li = el("li"); li.appendChild(document.createTextNode(it.what));
         if (it.what.charAt(0) === "★") li.className = "key";   // 꼭 챙길 일
         if (it.due) li.appendChild(el("span", "due", " · " + it.due));
-        if (it.why) { var w = el("span", "why"); inline(w, it.why); li.appendChild(w); }
+        var w = el("span", "why"); inline(w, it.why); cite.put(w, it.raw);
+        if (w.firstChild) li.appendChild(w);
         ul.appendChild(li);
       });
       card.appendChild(ul); box.appendChild(card);
@@ -7839,10 +7880,10 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       return;
     }
     ta.classList.add("hidden"); view_.classList.remove("hidden");
-    var cards = docTab === "tasks" && !writingThis ? renderPeople(text) : (renderPeople(""), 0);
+    var shownDoc = writingThis ? null : shownDocOf(docTab), cards = docTab === "tasks" && !writingThis ? renderPeople(text, shownDoc) : (renderPeople(""), 0);
     $("tasks-ics").classList.toggle("hidden", !cards); $("tasks-ics-note").textContent = "";
     if (cards) clear(view_);
-    else renderMarkdown(view_, text);
+    else renderMarkdown(view_, text, shownDoc);
     emptyP.textContent = writingThis ? "곧 여기에 글이 나타나요." : "아직 만든 " + KIND_NAME[docTab] + "이 없어요.";
     say("doc-empty-tip", writingThis ? "" : "단추를 눌러 만들거나, 오른쪽 위의 ⋯ 메뉴에서 ‘고치기’를 눌러 직접 적을 수 있어요.");
     if (writingThis) { var p = $("doc-panel"); p.scrollTop = p.scrollHeight; }
@@ -7881,7 +7922,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
     openMenu($("btn-doc-copy-more"), [
       { text: "그대로 복사", icon: "copy", id: "btn-copy-plain", run: function () { $("btn-doc-copy").click(); } },
       { sep: true }, { label: "노트·위키 도구에 붙여 넣기 좋아요" },
-      { text: "마크다운으로 복사", icon: "copy", id: "btn-copy-md", run: function () { copyText(mdFromDoc(text, kind)); } },
+      { text: "마크다운으로 복사", icon: "copy", id: "btn-copy-md", run: function () { copyText(mdFromDoc(citedText(shownDocOf(kind), text, kind), kind)); } },
       { sep: true }, { label: "메신저에 붙여 넣기 좋아요" },
       { text: "메신저용으로 복사", icon: "copy", id: "btn-copy-chat", run: function () { copyText(chatFromDoc(text, kind)); } }
     ]);
@@ -8102,6 +8143,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   }
   function transStale(of) { var t = transOf(of); return !!t && (!!t.stale || !(of in transSrc) || transSrc[of] !== transSource(of)); }
   function shownDocText(kind) { return transShown(kind) ? transOf(kind).text : docText(kind); }
+  function shownDocOf(kind) { return transShown(kind) ? transOf(kind) : rec && rec.docs && rec.docs[kind]; }
   function scriptShownText() { return transShown("script") && !scriptEditing ? transOf("script").text : $("text").value; }
   function transJobHere(of) { return rec && aiActive() && aiJob.rid === rec.id && aiJob.kinds[0] === "translate" && aiJob.of === of ? aiJob : null; }
   function renderTrans() {
