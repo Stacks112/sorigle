@@ -160,6 +160,11 @@ const SCRIPT = script(SEGS), ROW3 = 3, ROW7 = 7, ROW12 = 12;      // 화면의 �
   B.line(ROW12, "열두째 화분은 문 옆에 두고 물을 줘요."); await until(async () => /두고 물을/.test((await S.rec(MAIN)).script), 5000); r = await S.rec(MAIN);
   check("two windows: a marked line edited in the older window: merged, and the mark is gone", /창가로/.test(r.script) && r.unsure.length === 0 && await until(() => B.marked().length === 0 && !B.vis("unsure-nav"), 4000), [r.unsure, B.marked()]);
   A.close(); B.close();
+  // 한 창이 다시 받아쓴 글로 바꿨는데 다른 창은 아직 앞의 글을 보인다: 새 글의 확인할 곳을 앞의 글에 표시하지 않고, 본 적 없는 새 글의 줄을 확인한 것으로 적지 않는다
+  const again = SEGS.map((s, k) => Object.assign({}, s, { text: "다시 들은 말 " + k + ".", lp: k === 5 || k === 15 ? -1.3 : -0.3 }));
+  fresh(); put(MAIN, { prev: { segments: again, script: script(again), ver: "abc123", engine: "whisper", kept: 1 } }); const C = await open(); await C.go(MAIN); await S.post("/api/record/again/undo?id=" + MAIN); const two_ = await ts(MAIN);
+  C.sure(ROW7).click(); await C.quiet(); check("two windows: the marks of a newer transcript are not put on the older text", C.marked().join() === [ROW3, ROW12].join(), [C.marked(), two_]);
+  for (let b; (b = C.d.querySelector(".sure-btn"));) { b.click(); await C.quiet(); } check("two windows: nor is a line of it taken as looked at", two_.split(",").length === 2 && await ts(MAIN) === two_, [two_, await ts(MAIN)]); C.close();
 
   // ================================================================ 내보내는 글은 점수가 있든 없든, 확인했든 아니든 같다
   fresh(); P = await open(); const files = async id => { const out = []; for (const p of ["text?", "text?ts=1&", "srt?", "export.md?", "share.html?"]) out.push(await (await fetch(S.base + "/api/record/" + p + "id=" + id)).text()); return out; };

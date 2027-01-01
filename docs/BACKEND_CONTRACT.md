@@ -778,6 +778,7 @@ Swaps the present transcript with the kept one (bookmarks, speaker names and cor
 400 `"되돌릴 이전 글이 없어요."`, 404, 409 (this record is being transcribed, split by speaker or written about).
 ### POST /api/record/again/drop?id=
 Forgets the kept one. Returns the record view.
+2027-01-01, both calls: `&at=<prev.at the page shows>`: when the kept one is another by now (another window swapped them), 409 `{"error": "그사이 다른 창에서 이 기록의 글을 바꿔 놓았어요. 지금 글을 보고 다시 골라 주세요.", "now": <the full record>}` and nothing changes. Without it as before.
 ### Web version
 `backend.js` takes the sound out of the browser's store (`audioGet(<record id>)`) and hands it to the engine; nothing is stored twice. A tab that was put to sleep starts the same request again by itself
 (`job_inflight` holds only the query). A closed tab or browser leaves the record as it was and nothing is offered, as for a normal transcription.
