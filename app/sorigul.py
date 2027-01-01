@@ -2160,7 +2160,7 @@ def replace_transcript(job):
 
 
 class PrevMoved(UserError):
-    """화면이 보던 것과 다른 글을 맡아 두고 있다"""
+    """화면이 보던 것과 다른 글(또는 되돌릴 것)을 맡아 두고 있다"""
 
 
 def prev_known(rec, at):
@@ -2168,6 +2168,19 @@ def prev_known(rec, at):
     p = record_prev(rec)
     if at is not None and p and not abs(p["at"] - at) < 0.001:
         raise PrevMoved("그사이 다른 창에서 이 기록의 글을 바꿔 놓았어요. 지금 글을 보고 다시 골라 주세요.")
+
+
+def undo_at(step):
+    """되돌릴 것(fix_undo, spk_undo)을 적어 둔 때. 화면은 이것으로 어느 것을 되돌리는지 말한다. 없거나 때를 적지 않은 것이면 0."""
+    return _in_num(_in_dict(step).get("time"))
+
+
+def undo_known(step, at, what):
+    """at: 화면이 보던, 되돌릴 것의 때 (undo_at. None 이면 보지 않는다). 다른 창이 그사이 또 바꿨으면 그만둔다: 그 창이 바꾼 것을 말없이 되돌리게 된다."""
+    if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float))):
+        raise UserError("요청이 올바르지 않아요.")
+    if at is not None and isinstance(step, dict) and not abs(undo_at(step) - _in_num(at)) < 0.001:
+        raise PrevMoved("그사이 다른 창에서 이 기록의 %s. 지금 글을 보고 다시 골라 주세요." % what)
 
 
 def undo_again(rid, at=None):
@@ -2385,6 +2398,7 @@ def record_view(rec):
     v["terms"] = record_terms(rec)                         # 자료 낱말 (1.4.1 부터)
     v["refs"] = refs_view(rec)                             # 참고 자료: 글은 빼고 이름과 크기만
     v["can_undo_fix"] = isinstance(rec.get("fix_undo"), dict)
+    v["fix_at"] = undo_at(rec.get("fix_undo"))             # 되돌릴 것을 적어 둔 때: 화면이 되돌리기에 함께 보낸다
     v["asks"] = [dict({k: x for k, x in a.items() if k != "ver"}, **({"stale": True} if doc_stale(rec, a) else {}))
                  for a in record_asks(rec)]                # 이 녹음에 물어본 것과 답 (오래된 것부터). stale: 다시 받아쓰기 전의 글로 답했다
     v["marks"] = record_marks(rec)                         # 책갈피: 줄 시작 시각(초), 오름차순
@@ -4076,9 +4090,10 @@ def apply_fixes(rid, fixes):
     return rec, counted[0]
 
 
-def undo_fixes(rid):
+def undo_fixes(rid, at=None):
     def change(rec):
         b = rec.get("fix_undo")
+        undo_known(b, at, "낱말을 다시 바로잡았어요")
         segs = rec.get("segments") or []
         if not isinstance(b, dict) or not isinstance(b.get("script"), str):
             raise UserError("되돌릴 것이 없어요.")
@@ -14963,7 +14978,7 @@ def set_line_speaker(rid, line, text, n=None, name=None):
         got[0] = who
         if at["who"] == spk_name(who, smap):
             return                              # 이미 그 사람의 줄이다
-        undo = {"line": line, "was": raws[line], "seg": []}
+        undo = {"line": line, "was": raws[line], "seg": [], "time": time.time()}
         if name and spk_name(who, smap) != name:
             smap[str(who)], undo["named"] = name, str(who)
             rec["spk_names"] = smap
@@ -14988,10 +15003,11 @@ def set_line_speaker(rid, line, text, n=None, name=None):
     return rec, got[0]
 
 
-def undo_line_speaker(rid):
+def undo_line_speaker(rid, at=None):
     """방금 바꾼 한 줄의 말한 사람을 되돌린다."""
     def change(rec):
         u, segs = rec.get("spk_undo"), rec.get("segments") or []
+        undo_known(u, at, "말한 사람을 다시 바꿨어요")
         if not isinstance(u, dict):
             raise UserError("되돌릴 것이 없어요.")
         script = rec.get("script") or ""
@@ -16414,9 +16430,11 @@ class Handler(BaseHTTPRequestHandler):
                 view = record_view(rec)
                 view["changed"] = n
                 return self._send(200, view)
-            return self._send(200, record_view(undo_fixes(rid)))
+            return self._send(200, record_view(undo_fixes(rid, data.get("at"))))
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except PrevMoved as e:
+            return self._send(409, {"error": str(e), "now": record_view(load_record(rid))})
         except UserError as e:
             return self._send(400, {"error": str(e)})
 
@@ -16430,7 +16448,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(409, {"error": "이 기록의 말한 사람을 나누는 중이에요. 끝난 뒤에 해 주세요."})
         try:
             if path.endswith("/undo"):
-                return self._send(200, record_view(undo_line_speaker(rid)))
+                return self._send(200, record_view(undo_line_speaker(rid, data.get("at"))))
             line, text, n, name = data.get("line"), data.get("text"), data.get("n"), None
             if type(line) is not int or not isinstance(text, str) or (n is not None and type(n) is not int):
                 return self._send(400, {"error": "요청이 올바르지 않아요."})
@@ -16439,9 +16457,11 @@ class Handler(BaseHTTPRequestHandler):
                 if name is None:
                     return self._send(400, {"error": "이름은 1~20자로 적어 주세요. 쌍점(:)과 대괄호는 쓸 수 없어요."})
             rec, who = set_line_speaker(rid, line, text, n, name)
-            return self._send(200, dict(record_view(rec), line_speaker=who))
+            return self._send(200, dict(record_view(rec), line_speaker=who, undo_at=undo_at(rec.get("spk_undo"))))
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
+        except PrevMoved as e:
+            return self._send(409, {"error": str(e), "now": record_view(load_record(rid))})
         except UserError as e:
             return self._send(400, {"error": str(e)})
 
