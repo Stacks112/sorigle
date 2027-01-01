@@ -1,5 +1,5 @@
 // 근거 시각의 화면 시험 (jsdom + 진짜 서버 SORIGUL_FAKE=1 + 가짜 Ollama): 요약·회의록·할 일의 줄 끝에 붙는 작은 시각.
-// AI가 새로 쓴 글에 붙는가, 누르면 스크립트의 그 자리로 가서 들리는가, 손으로 고친 줄과 말이 없어진 자리에서 사라지는가, 예전 기록은 그대로인가,
+// AI가 새로 쓴 글에 붙는가, 누르면 스크립트의 그 자리로 가서 들리는가, 손으로 고친 줄과 말이 없어진 자리에서 사라지는가(글에 적힌 시각은 그대로 남는가), 예전 기록은 그대로인가,
 // 복사와 저장에 무엇이 들어가는가를 본다. 어디에 붙는지(규칙)는 t/test_cite.py 가 본다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_cite.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-cite)
 const fs = require("fs");
@@ -117,9 +117,10 @@ const TA = TASKS.split("\n")[0], TB = TASKS.split("\n")[1];
   $("btn-script-edit") && $("btn-script-edit").click(); await until(() => !$("text").classList.contains("hidden"));
   P.type("text", $("text").value.replace(said[8], "뺀 말입니다.").replace(said[19], "뺀 말이에요."));
   check("a place whose words are gone loses its time without opening the record again", await until(() => of("금요일까지 다시 보냄").length === 0 && of("다음 회의월요일").length === 0, 6000) && of("준호 씨가 예약").join() === "03:44", marks());
-  check("a time written in the text is not shown there either, the text itself is untouched", of("다음 회의는 월요일").length === 0 && of("분위기가").join() === "00:20" && (await S.rec(SET)).docs.summary.text === SUMMARY, marks());
+  check("a time written in the text stays whatever happens to the script, and the text itself is untouched", of("다음 회의는 월요일").join() === "06:27" && of("분위기가").join() === "00:20" && marks().length === 4 && (await S.rec(SET)).docs.summary.text === SUMMARY, marks());
+  check("the markdown copy and the file keep it too, without the added one that is gone", (await copyAs("btn-copy-md")).indexOf(A + "\n") > 0 && copied.indexOf("\n" + F) > 0 && (await (await fetch(S.base + "/api/record/export.md?id=" + SET + "&parts=summary")).text()).indexOf("\n" + F) > 0, copied);
   P.type("text", $("text").value.replace("뺀 말입니다.", said[8]).replace("뺀 말이에요.", said[19]));
-  check("and they come back with the words", await until(() => of("금요일까지 다시 보냄").join() === "02:43" && of("다음 회의는 월요일").join() === "06:27", 6000), marks());
+  check("and they come back with the words", await until(() => of("금요일까지 다시 보냄").join() === "02:43" && of("다음 회의월요일").join() === "06:27", 6000) && marks().length === 6, marks());
 
   // ---- AI가 새로 쓴 글
   await open(NEW, "tasks");
@@ -129,7 +130,7 @@ const TA = TASKS.split("\n")[0], TB = TASKS.split("\n")[1];
   const got = () => Array.from(d.querySelectorAll("#people .person li")).map(e => [e.firstChild.textContent, marks(e).join()].join("@")).sort().join("|");
   check("each at the place where it was said, none on the one that was not", got() === "견적서 다시 보내기@02:43|고객사에 일정 확인@05:06|발표 자료 검토@|회의실 예약@03:44", got());
   w.sorigul.setDocTab("summary"); await until(() => !$("btn-make").disabled, 15000); $("btn-make").click();
-  check("the summary: wrong times the AI wrote are put right, one that points at nothing goes away", await until(() => /견적서 재발송/.test(view().textContent) && !!line("금요일까지 발송"), 40000) && await until(() => marks().join() === "02:43,02:43,02:43", 5000) && of("이야기했다").length === 0, marks());
+  check("the summary: times the AI wrote for words that are clearly elsewhere are put right, one whose words are nowhere stays as written", await until(() => /견적서 재발송/.test(view().textContent) && !!line("금요일까지 발송"), 40000) && await until(() => marks().join() === "00:00,02:43,02:43,02:43", 5000) && of("이야기했다").join() === "00:00", marks());
   const first = marks().join();
   await S.post("/api/record/save?id=" + NEW, { docs: { summary: "- 사람이 통째로 새로 쓴 줄" } }); await open(OLD); await open(NEW);
   check("a text written by hand has no times", marks().length === 0, marks());

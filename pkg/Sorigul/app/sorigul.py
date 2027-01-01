@@ -2194,22 +2194,20 @@ def doc_stale(rec, d):
 
 def view_doc(rec, kind):
     """화면에 보낼 문서 하나. 다시 받아쓰기 전의 글로 만든 것이면 stale 이 붙는다.
-    cites: 줄 끝에 보일 근거 시각 [[줄, 초], …], cites_off: 적힌 시각을 보이지 않을 줄들 (doc_cites). 없으면 칸도 없다."""
+    cites: 줄 끝에 더 보일 근거 시각 [[줄, 초], …] (doc_cites). 없으면 칸도 없다."""
     d = (rec.get("docs") or {}).get(kind)
     if not d:
         return {"text": ""}
     if not isinstance(d, dict) or not ("ver" in d or "cites" in d):
         return d
-    stale, (show, hide) = doc_stale(rec, d), doc_cites(rec, kind)
+    stale, cites = doc_stale(rec, d), doc_cites(rec, kind)
     d = {k: v for k, v in d.items() if k not in ("ver", "cites", "cites_src")}
-    return with_cites(dict(d, stale=True) if stale else d, show, hide)
+    return with_cites(dict(d, stale=True) if stale else d, cites)
 
 
-def with_cites(d, show, hide):
-    if show:
-        d["cites"] = show
-    if hide:
-        d["cites_off"] = hide
+def with_cites(d, cites):
+    if cites:
+        d["cites"] = cites
     return d
 
 
@@ -8061,10 +8059,11 @@ def build_minutes(rec, topics, rows, lang="ko"):
 # - AI는 줄 끝에 [12:40] 을 붙이라는 부탁(STAMP_RULE)을 받지만 빠뜨리거나 엉뚱한 자리를 적는다. 부탁을 더 하면 작은 모델은 요약이 나빠지므로,
 #   글이 다 된 뒤에 프로그램이 줄의 말과 받아쓴 글의 말을 견주어 자리를 찾는다 (cite_lines). 소리나 글을 어디에도 보내지 않는다.
 # - 견주는 것은 글자 두 개씩의 묶음, 숫자, 영문 낱말이다 (띄어쓰기와 조사가 달라도 맞는다). 녹음에 드물게 나오는 것일수록 무겁게 친다.
-# - AI가 적은 시각도 똑같이 견준다: 그 자리에 줄의 말이 거의 없으면, 분명한 자리가 있을 때는 그 시각으로 바꾸고 없으면 뗀다. 견주어도 찾아지는 줄이
-#   거의 없는 글에서는 고치지 않는다.
+# - AI가 적은 시각은 떼지도 감추지도 않는다. 줄의 말이 다른 한곳에 거의 다 있고(CITE_SURE) 적힌 자리에는 거의 없을 때(CITE_KEEP)만 그 시각으로 바꾼다.
+#   맞는 말이 적다는 것은 시각이 틀렸다는 증거가 못 된다: 요약은 말을 바꿔 쓴다 (진짜 회의 하나로 잰 수가 docs/BACKEND_CONTRACT.md 에 있다).
 # - 찾은 시각은 글에 적지 않고 옆에 둔다: docs[kind]["cites"] = [[줄의 지문(text_sig), 초], …]. 줄을 고치면 지문이 달라져 그 줄의 시각만 사라지고,
 #   고친 글에 틀린 시각이 남지 않는다. "cites_src" 는 견준 받아쓴 글의 해시: 지금 글과 다르면 보낼 때마다 그 자리에 아직 그 말이 있는지 다시 본다 (doc_cites).
+#   글에 적힌 시각은 여기에 들어가지 않으므로, 받아쓴 글이 어떻게 바뀌어도 그대로 보인다.
 # 수들은 지어낸 회의 글로 맞추었다 (t/test_cite.py 가 잰다). 진짜 녹음으로 맞춘 것이 아니다.
 # ----------------------------------------------------------------------------
 CITE_SPAN = 45.0            # 한 줄과 견주는 창: 이만큼(초) 안에서 한 말을 한자리로 본다
@@ -8074,9 +8073,8 @@ CITE_NEW = 0.5              # 녹음에 한 번도 나오지 않은 말의 무�
 CITE_FLOOR = 0.35           # 줄의 말(무게로) 가운데 그 자리에 있어야 하는 몫
 CITE_PROOF = 2.4            # 그 자리에서 맞은 말의 무게 합의 바닥 (딱 한 번 나온 말 하나가 1). 짧은 줄이 우연히 맞는 것을 막는다
 CITE_RIVAL = 0.75           # 떨어진 다른 자리가 이 비율까지 따라오면 어느 쪽인지 모르는 것으로 보고 붙이지 않는다
-CITE_SURE = 0.70            # 다만 이만큼 맞는 자리가 여럿이면 같은 말을 여러 번 한 것이다: 처음 말한 자리를 붙인다
+CITE_SURE = 0.70            # 다만 이만큼 맞는 자리가 여럿이면 같은 말을 여러 번 한 것이다: 처음 말한 자리를 붙인다. AI가 적은 시각도 이만큼 맞는 자리로만 바꾼다
 CITE_KEEP = 0.20            # 이미 있는 시각은 그 언저리에 줄의 말이 이만큼만 있어도 둔다
-CITE_NONE = 0.10            # 더 나은 자리를 찾지 못했으면 이만큼만 있어도 AI가 적은 시각을 둔다: 말을 거의 모두 바꿔 쓴 줄일 수 있다
 CITE_BACK, CITE_AHEAD = 10.0, 100.0     # 있는 시각의 언저리: 몇 초 앞부터 몇 초 뒤까지 (AI는 문단의 첫머리 시각을 옮겨 적는다)
 CITE_RARE = 1.5             # 드문 말을 더 무겁게 치는 정도
 CITE_WIDE = 0.12            # 창 끝까지 흩어져 맞은 자리에서 깎는 몫
@@ -8162,8 +8160,8 @@ class CiteIndex:
         return got / total if total else 0.0
 
     def holds(self, line, t, spot):
-        """AI가 적은 시각 t 를 그대로 둘까. spot: find 가 찾은 자리. 분명히 더 나은 자리가 있거나, 언저리에 줄의 말이 거의 없으면 아니다."""
-        return self.near(line, t) >= (max(CITE_KEEP, spot[1] / 2) if spot else CITE_NONE)
+        """AI가 적은 시각 t 를 그대로 둘까. spot: find 가 찾은 자리. 줄의 말이 거의 다 거기에 있고 t 의 언저리에는 거의 없을 때만 아니다."""
+        return not spot or spot[1] < CITE_SURE or self.near(line, t) >= CITE_KEEP
 
     def find(self, line):
         """그 줄의 말이 나온 자리: (초, 맞은 몫). 분명하지 않으면 None."""
@@ -8240,22 +8238,11 @@ def cite_letters(text):
     return max(n, key=n.get)
 
 
-def _cite_drop(line, keep, new="", kind=""):
-    """줄의 시각 표시 가운데 keep 에 없는 것을 뗀다. new 가 있으면 뗀 첫 자리에 그것을 넣는다."""
-    fresh = [new]
-
-    def fix(m):
-        return m.group(0) if m.group(0) in keep else fresh.pop() if fresh else ""
-    out = re.sub(r"\(\s*\)|（\s*）", "", TIME_STAMP_RE.sub(fix, line))
-    out = re.sub(r"(?<=\S)[ \t]+([.,!?])", r"\1", re.sub(r"(?<=\S)[ \t]{2,}", " ", out)).rstrip()
-    return re.sub(r"\s*\|$", "", out) if kind == "tasks" and not line.lstrip().startswith("|") else out
-
-
 def cite_lines(text, units, kind="summary"):
-    """글의 줄마다 녹음의 자리를 찾는다: (다듬은 글, [[줄, 초], …]). 글이 바뀌는 것은 AI가 엉뚱하게 적은 시각을 고치거나 뗄 때뿐이다.
-    목록에는 시각이 적혀 있지 않은데 자리를 찾은 줄과, 적힌 시각이 맞는 줄이 차례대로 들어간다. 확실하지 않은 줄은 넣지 않는다.
-    AI가 적은 시각은, 이 글의 줄들이 받아쓴 글에서 어느 만큼 찾아질 때만 고친다 (CITE_TRUST): 한 줄도 못 찾는 글(말을 모두 바꿔 쓴 글,
-    잘못 들은 말이 많은 녹음)에서는 견준 것이 틀렸는지 AI가 틀렸는지 알 수 없다.
+    """글의 줄마다 녹음의 자리를 찾는다: (다듬은 글, [[줄, 초], …]). 목록에는 시각이 적혀 있지 않은데 자리를 찾은 줄만 차례대로 들어간다.
+    확실하지 않은 줄은 넣지 않는다. 글이 바뀌는 것은 AI가 엉뚱하게 적은 시각을 고칠 때뿐이고(holds), 적힌 시각을 떼는 일은 없다.
+    시각이 둘 이상 적힌 줄은 여러 자리의 말을 모은 것이라 건드리지 않는다. 이 글의 줄들이 받아쓴 글에서 어느 만큼 찾아질 때만 고친다 (CITE_TRUST):
+    한 줄도 못 찾는 글(말을 모두 바꿔 쓴 글, 잘못 들은 말이 많은 녹음)에서는 견준 것이 틀렸는지 AI가 틀렸는지 알 수 없다.
     units: 시각 순서의 [(초, 말한 글)] 또는 그것으로 만든 CiteIndex."""
     index = units if isinstance(units, CiteIndex) else CiteIndex(units)
     lines, seen, cites, skip = (text or "").split("\n"), [], [], 0
@@ -8273,16 +8260,11 @@ def cite_lines(text, units, kind="summary"):
             seen.append((i, line, index.find(line)))
     judge = index.times[-1] >= CITE_SHORT and sum(1 for x in seen if x[2]) >= max(2, CITE_TRUST * len(seen))
     for i, line, spot in seen:
-        marks, at = TIME_STAMP_RE.findall(lines[i]), spot and spot[0]
-        if marks and not judge:
-            continue
-        if marks:
-            keep = [x for x in marks if index.holds(line, _clock(x[1:-1]), spot)]
-            if len(keep) < len(marks):
-                lines[i] = _cite_drop(lines[i], keep, "[%s]" % fmt_stamp(at) if spot and not keep else "", kind)
-            at = _clock(keep[0][1:-1]) if keep else at
-        if at is not None:
-            cites.append([lines[i].strip(), round(at, 1)])
+        marks = TIME_STAMP_RE.findall(lines[i])
+        if not marks and spot:
+            cites.append([lines[i].strip(), round(spot[0], 1)])
+        elif len(marks) == 1 and judge and not index.holds(line, _clock(marks[0][1:-1]), spot):
+            lines[i] = lines[i].replace(marks[0], "[%s]" % fmt_stamp(spot[0]))
     return "\n".join(lines), cites
 
 
@@ -8358,31 +8340,27 @@ def cite_doc(rec, kind, doc):
 
 
 def doc_cites(rec, kind):
-    """그 글의 줄에 지금 보일 시각과 감출 시각: ([[줄, 초], …], [적힌 시각을 보이지 않을 줄, …]). 글을 만든 뒤에 받아쓴 글이 바뀌었으면
-    (고치기, 다시 받아쓰기, 되돌리기) 그 자리에 아직 줄의 말이 있는 것만 보인다. 저장된 것은 바꾸지 않으므로 글이 돌아오면 시각도 돌아온다."""
+    """그 글에서 시각이 적혀 있지 않은 줄에 지금 보일 시각: [[줄, 초], …]. 글을 만든 뒤에 받아쓴 글이 바뀌었으면 (고치기, 다시 받아쓰기, 되돌리기)
+    그 자리에 아직 줄의 말이 있는 것만 보인다. 저장된 것은 바꾸지 않으므로 글이 돌아오면 시각도 돌아온다. 글에 적힌 시각은 여기서 다루지 않는다."""
     doc = _in_dict(_in_dict(rec.get("docs")).get(kind))
     at = {x[0]: x[1] for x in read_cites(doc.get("cites"))}
-    show, hide, seen = [], [], set()
+    show, seen = [], set()
     if not at or is_doc(rec):
-        return show, hide
+        return show
     try:
         index = None if doc.get("cites_src") == cite_src(rec) else cite_index(rec)
         for line in (doc.get("text") or "").split("\n"):
             line = line.strip()
-            t = at.get(text_sig(line)) if line and line not in seen else None
+            t = at.get(text_sig(line)) if line and line not in seen and not TIME_STAMP_RE.search(line) else None
             if t is None:
                 continue
             seen.add(line)
-            body, written = index and index.read(cite_body(line, kind)), TIME_STAMP_RE.search(line)
-            holds = index is None or (index.holds(body, t, index.find(body)) if written else index.near(body, t) >= CITE_KEEP)
-            if holds and not written:
+            if index is None or index.near(index.read(cite_body(line, kind)), t) >= CITE_KEEP:
                 show.append([line, t])
-            elif written and not holds:
-                hide.append(line)
-        return show, hide
+        return show
     except Exception:           # 여기서 무엇이 잘못되어도 기록은 열린다
         log("cites not read:", traceback.format_exc())
-        return [], []
+        return []
 
 
 def read_cites(v):
@@ -8398,27 +8376,25 @@ def cites_now(doc):
 
 
 def trans_cites(rec, of, text):
-    """번역본의 줄에 보일 시각과 감출 시각. 번역본은 원문과 줄이 하나씩 맞으므로 같은 자리의 줄에 옮긴다. 줄 수가 다르면 없음."""
-    show, hide = doc_cites(rec, of)
+    """번역본의 줄에 보일 시각. 번역본은 원문과 줄이 하나씩 맞으므로 같은 자리의 줄에 옮긴다. 줄 수가 다르면 없음."""
+    show = doc_cites(rec, of)
     src, out = trans_source(rec, of).split("\n"), (text or "").split("\n")
-    if not (show or hide) or len(src) != len(out):
-        return [], []
+    if not show or len(src) != len(out):
+        return []
     pair = {}
     for a, b in zip(src, out):
         pair.setdefault(a.strip(), b.strip())
-    return [[pair[line], t] for line, t in show if line in pair], [pair[line] for line in hide if line in pair]
+    return [[pair[line], t] for line, t in show if line in pair]
 
 
-def cited(text, show, hide, kind=""):
-    """시각을 글에 적은 것: 화면처럼 시각이 붙어 나가는 파일(.md, .html, 워드)에 쓴다. show, hide: doc_cites 의 결과. 둘 다 비었으면 글 그대로."""
-    if not (show or hide):
+def cited(text, cites, kind=""):
+    """찾은 시각을 글에 적은 것: 화면처럼 시각이 붙어 나가는 파일(.md, .html, 워드)에 쓴다. cites: doc_cites 의 결과. 비었으면 글 그대로."""
+    if not cites:
         return text
-    at, off, out = dict(map(tuple, show)), set(hide), []
+    at, out = dict(map(tuple, cites)), []
     for line in (text or "").split("\n"):
         k = line.strip()
-        if k in off:
-            line = _cite_drop(line, (), "", kind)
-        elif k in at:
+        if k in at:
             mark = "[%s]" % fmt_stamp(at[k])
             if k.startswith("|") and k.endswith("|") and len(k) > 1:        # 표의 줄: 마지막 칸 안에
                 line = line.rstrip()[:-1].rstrip() + " " + mark + " |"
@@ -8434,7 +8410,7 @@ def cited(text, show, hide, kind=""):
 
 def cited_source(rec, of):
     """trans_source 와 같되, 화면에 보이는 시각까지 적은 글."""
-    return cited(trans_source(rec, of), *doc_cites(rec, of), kind=of)
+    return cited(trans_source(rec, of), doc_cites(rec, of), kind=of)
 
 
 def script_hash(script, model):
@@ -8762,7 +8738,7 @@ def run_ai_job(job):
                 doc["src"] = script_src
                 if job.heads:
                     doc["heads"] = list(job.heads)
-            doc = cite_doc(load_record(job.rid), kind, doc)     # 줄마다 녹음의 자리를 찾고, 엉뚱한 시각은 고치거나 뗀다
+            doc = cite_doc(load_record(job.rid), kind, doc)     # 시각이 없는 줄마다 녹음의 자리를 찾고, 분명히 엉뚱한 시각은 고친다
             update_record(job.rid, lambda r, k=kind, d=doc: set_doc(r, k, d))   # 그 문서의 번역본은 지운다
             with job.lock:
                 job.done_kinds.append(kind)
@@ -10623,7 +10599,7 @@ def record_trans(rec):
                    "model": t.get("model") if isinstance(t.get("model"), str) else "",
                    "stale": t.get("src") != trans_hash(trans_source(rec, of))}
         if of != "script" and not out[of]["stale"]:
-            with_cites(out[of], *trans_cites(rec, of, t["text"]))      # 원문의 근거 시각을 같은 줄에
+            with_cites(out[of], trans_cites(rec, of, t["text"]))      # 원문의 근거 시각을 같은 줄에
     return out
 
 
@@ -12674,7 +12650,7 @@ def record_docx(rec, kind, trans=False):
     if trans and not copy:
         raise UserError("워드 파일로 만들 번역본이 없어요.")
     if copy:
-        text = cited(copy["text"], copy.get("cites", ()), copy.get("cites_off", ()), kind)
+        text = cited(copy["text"], copy.get("cites"), kind)
     elif kind == "script":
         text = rec.get("script") or to_text(rec.get("segments") or [], timestamps=True, names=rec.get("spk_names"))
     else:
@@ -16290,7 +16266,7 @@ class Handler(BaseHTTPRequestHandler):
         out.update(merged)
         if isinstance(data.get("script"), str):
             out["script_edited_loose"] = script_loose(rec)
-            spots = {k: with_cites({}, *doc_cites(rec, k)) for k in DOC_KINDS if _in_dict(rec["docs"].get(k)).get("cites")}
+            spots = {k: with_cites({}, doc_cites(rec, k)) for k in DOC_KINDS if _in_dict(rec["docs"].get(k)).get("cites")}
             if spots:
                 out["cites"] = spots            # 고친 글에 맞춰 다시 본 근거 시각. 말이 없어진 자리의 시각은 빠진다
         if isinstance(data.get("script"), str) or checked:

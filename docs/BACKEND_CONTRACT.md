@@ -70,7 +70,7 @@ the number of characters of the segment text without white space. The page uses 
 of a paragraph is spoken (sentence highlight while playing). `[]` when the record has no segments; the page then
 spreads the sentences evenly between the paragraph's stamp and the next one.
 2027-01-01: `"unsure": [...]`: the lines the engine was least sure of, see "Lines to check".
-2027-01-01: `docs.<kind>` and `trans.<of>` may carry `"cites"` and `"cites_off"`: where in the recording a line comes from, see "Where a line comes from". Missing = none (every record from before).
+2027-01-01: `docs.<kind>` and `trans.<of>` may carry `"cites"`: where in the recording a line comes from, see "Where a line comes from". Missing = none (every record from before).
 1.3.0: `engine` / `quality` say how the record was transcribed. New records store `engine` on disk;
 records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may still give `quality`).
 (docs entries always present; `{"text": ""}` when not made.)
@@ -85,7 +85,7 @@ records made before 1.3.0 have no `engine` and give `""` (old 1.2 records may st
 - 200 `{"ok": true, "brief": <brief as above>}`. 404 unknown id. 400 `{"error":"저장할 내용이 올바르지 않아요."}`
   for empty/invalid JSON. (after 1.5.0: when `script` was sent, also `"script_edited_loose": bool`; see
   "Edited script and the timed segments".)
-- (2027-01-01) when `script` was sent and a document has stored places: `"cites": {"<kind>": {"cites"?, "cites_off"?}, ...}`, looked up again in the new script. See "Where a line comes from".
+- (2027-01-01) when `script` was sent and a document has stored places: `"cites": {"<kind>": {"cites"?}, ...}`, looked up again in the new script. See "Where a line comes from".
 - (2027-01-01) `"skipped": ["summary", ...]` in the answer: those `docs` were not stored, the AI is writing them right now.
 - (2027-01-01) NEW `cuts`: only the changed lines of a long text, for a page that is closing (see below):
   `{"script"|"memo"|"summary"|"minutes"|"tasks": {"at": <0-based line>, "of": <lines in the text the page knew>, "was": [str], "new": [str]}}`, lines split at `\n`. The lines `was` from `at` on become `new`;
@@ -407,7 +407,7 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 - 요약: `## 소제목` sections (first is `## 한눈에 보기`), `- ` bullets ending with ` [stamp]`.
 - 회의록: `# 회의록`, `## ...` sections, bullets end with ` [stamp]` where they rest on the script.
 - 할 일: unchanged, one line per task `담당자 | 할 일 | 기한 | 시각`, or `없음` (1.4.1 뒤: the 4th cell is a time stamp like `[12:40]` and may be left out; older records have a free-text reason there).
-- 2027-01-01: the stamps in the text are the AI's own, checked against the script before the document is stored; places the program found for lines without a stamp are kept beside the text. See "Where a line comes from".
+- 2027-01-01: the stamps in the text are the AI's own (one may have been moved to where the words clearly are, before the document is stored); places the program found for lines without a stamp are kept beside the text. See "Where a line comes from".
 - stub/fake_ollama.py answers now carry stamps at the end of summary/minutes bullets
   (e.g. `- 견적서 재발송 [00:10]`); the rest of the text is unchanged.
 
@@ -1250,23 +1250,29 @@ Every line of 요약, 회의록 and 할 일 that can be traced to the recording 
   stretch more than `CITE_APART` = 60 s away reaches `CITE_RIVAL` = 0.75 of that, the line gets nothing, unless the best one has `CITE_SURE` = 0.7: then the same thing was said several times and the first is taken. The time is that of the unit
   with the most matches, or of one just before it (`CITE_STEP`) that matches too.
 - Not looked at: headings, the head row of a table, 회의명/일시/참석자, lines with almost nothing to compare (`없음`), lines over `CITE_LINE_MAX` = 400 characters, more than `CITE_LINES_MAX` = 800 lines. A table row and a to-do row count as one line.
-- A time the AI wrote (`holds`): where a place was found, it stays when at least `CITE_KEEP` = 0.2 of the line's worth and half of what that place has is within `[t - 10 s, t + 100 s]` (the AI copies the time a paragraph starts), and is
-  replaced by that place otherwise; where none was found, it stays from `CITE_NONE` = 0.1 on (the AI may have put it in quite other words) and is taken out below. This is not done in a recording under `CITE_SHORT` = 120 s, nor when fewer than two lines or `CITE_TRUST` = 0.2 of the document's lines could be placed: then nothing says that the comparison is right and the AI wrong.
+- A time the AI wrote is never taken out because few words match, and never hidden. It is only ever **moved** (`holds`), in a line that has exactly one time: when one place holds at least `CITE_SURE` = 0.7 of the line's worth (not the
+  ordinary `CITE_FLOOR`) and less than `CITE_KEEP` = 0.2 of it is within `[t - 10 s, t + 100 s]` of the written time (the AI copies the time a paragraph starts). Then the time in the text is replaced and nothing else in the line changes. This
+  is not done in a recording under `CITE_SHORT` = 120 s, nor when fewer than two lines or `CITE_TRUST` = 0.2 of the document's lines could be placed: then nothing says that the comparison is right and the AI wrong.
+  What took times out before this feature still does: later than the end of the recording (`drop_late_stamps`, cloud AI), and not among the stamps of the piece or notes the AI was given.
+- Why so careful: measured on one real 91-minute meeting with a cloud AI's summary (2027-01-01, numbers only), 65 of the 70 lines already had a time from the AI. Only 18 of those 65 lines shared 35 % or more of their worth with the place
+  they cite, 26 more shared 20 to 35 %, the rest less. Summaries are written in other words, so few matching words say next to nothing about a time being wrong, and a right time taken out is lost.
 - A document in another script than the recording (`cite_letters`), or in another language than a recording whose language is known, is left as it was written. Document records (`[p.N]`) are not touched.
-- The constants were chosen with invented meetings (`t/test_cite.py` prints the numbers), not with real recordings.
+- The constants were chosen with invented meetings (`t/test_cite.py` prints the numbers), not with real recordings. There, of the times an AI put at random places about 3 in 10 are moved to the right place, none to a wrong one, and the
+  rest stay wrong; none of the right ones is touched.
 
 ### Stored
-`docs.<kind>.cites` = `[["<text_sig of the line, trimmed>", <seconds, 1 decimal>], ...]` for every line that has a place, also those whose time is written in the text; `docs.<kind>.cites_src` = `trans_hash` of the script they were looked up in.
-Only `run_ai_job` writes them (also for the to-dos made by the cloud AI), new with every document; saving a text by hand never does. The text itself has only the times the AI wrote.
+`docs.<kind>.cites` = `[["<text_sig of the line, trimmed>", <seconds, 1 decimal>], ...]` for the lines without a written time whose place was found, and no others; `docs.<kind>.cites_src` = `trans_hash` of the script they were looked up in.
+Only `run_ai_job` writes them (also for the to-dos made by the cloud AI), new with every document; saving a text by hand never does. The text itself has only the times the AI wrote, moved ones in their new place; nothing marks a time as moved.
 
-### GET /api/record: `docs.<kind>.cites` = `[["<line, trimmed>", <seconds>], ...]`, `docs.<kind>.cites_off` = `["<line, trimmed>", ...]` (`doc_cites`; each key only when it is not empty)
-- `cites`: lines without a written time whose place is known. `cites_off`: lines whose written time is not to be shown. The hashes are not sent.
+### GET /api/record: `docs.<kind>.cites` = `[["<line, trimmed>", <seconds>], ...]` (`doc_cites`; the key only when it is not empty)
+- Lines without a written time whose place is known. The hashes are not sent. An entry for a line that has a written time (a file from elsewhere) is ignored.
+- Times written in the text are not part of this: they are shown as they stand there, whatever happens to the script.
 - Edited by hand: a line whose words changed has no entry any more; unchanged lines keep theirs wherever they stand, and a line that is put back gets it back. A line the user wrote never gets one.
-- Another script than `cites_src` (edited, transcribed again, taken back): each place is checked again: one that was found needs `CITE_KEEP`, a time in the text goes by the same rule as above. Those that fail are left out of `cites`, or put in `cites_off`. Nothing stored changes, so the times come back when the words do.
+- Another script than `cites_src` (edited, transcribed again, taken back): each place is checked again and needs `CITE_KEEP`; those that fail are left out. Nothing stored changes, so the times come back when the words do.
 - Translated copies that are not stale have the original's on the same lines (`trans_cites`); none when the number of lines differs.
 
 ### Where the times go
-- Files that already show the AI's times as marks get these too, at the end of the line (`cited`): `share.html`, `export.md`, `export.docx`, and on the page PDF/printing and `마크다운으로 복사`. To-dos: in the 근거 cell. `cites_off` times are left out there.
+- Files that already show the AI's times as marks get these too, at the end of the line (`cited`): `share.html`, `export.md`, `export.docx`, and on the page PDF/printing and `마크다운으로 복사`. To-dos: in the 근거 cell.
 - As stored, byte for byte: `그대로 복사`, `.txt`, the zip, `이 사람 것 복사`, calendar files. No times at all, as before: the messenger copy, 보낼 글, quiz, slides. Search, questions and prompts do not see them.
 - The record file carries `cites` (only of lines that are in the text now) and `cites_src`; the import drops entries of another shape.
 

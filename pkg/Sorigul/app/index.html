@@ -2731,7 +2731,6 @@
   var LS_OPTS = "sorigul.newOptions", LS_REC = "sorigul.recOptions", LS_THEME = "sorigul.theme";
   var STAMP_LINE = /^\s*\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]\s?(.*)$/;
   var STAMP_ANY = /\[((?:\d{1,2}:)?\d{1,2}:\d{2}|p\.\d{1,4})\]/g;   // 녹음은 시각, 문서는 쪽 [p.3]
-  var CITE_IN = /[ \t]*\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g;      // 글 속의 시각을 뗄 때
   var PAGE_LINE = /^\s*\[p\.(\d{1,4})\]\s?(.*)$/;
 
   // ---------------------------------------------------------------- 그림 (직접 그린 선 그림)
@@ -7170,7 +7169,7 @@
       });
       return;
     }
-    var text = shownDocText(kind), cite = citesOf(shownDocOf(kind)), people_ = kind === "tasks" ? parseTasks(text, cite) : [];
+    var text = shownDocText(kind), cite = citesOf(shownDocOf(kind)), people_ = kind === "tasks" ? parseTasks(text) : [];
     if (!people_.length) { renderMarkdown(body, text, shownDocOf(kind)); return; }
     people_.forEach(function (p) {
       var card = el("div", "p-person");
@@ -7615,12 +7614,11 @@
     return out;
   }
   // 근거 시각: 줄마다 녹음의 어디에서 나온 말인지. 서버가 줄의 글과 함께 준 것(docs[kind].cites)이라, 고친 줄은 맞는 것이 없어 저절로 보이지 않는다.
-  // cites_off: 받아쓴 글이 바뀌어 그 자리에 더는 그 말이 없는 줄. 적힌 시각을 보이지 않는다
+  // 글에 적혀 있는 시각(AI나 사람이 적은 것)은 여기서 다루지 않는다: 언제나 적힌 그대로 보인다
   function citesOf(d) {
-    var at = new Map(), off = new Set((d && d.cites_off) || []);
+    var at = new Map();
     ((d && d.cites) || []).forEach(function (x) { at.set(x[0], x[1]); });
     return {
-      line: function (raw) { return off.has(raw.trim()) ? raw.replace(CITE_IN, "") : raw; },
       put: function (box, raw) {
         var t = at.get(raw.trim());
         if (t === undefined) return;
@@ -7635,8 +7633,8 @@
     if (!got || !rec || rec.id !== id) return;
     KINDS.forEach(function (k) {
       var d = rec.docs[k], g = got[k];
-      if (!g || !d || JSON.stringify([d.cites || [], d.cites_off || []]) === JSON.stringify([g.cites || [], g.cites_off || []])) return;
-      d.cites = g.cites || []; d.cites_off = g.cites_off || [];
+      if (!g || !d || JSON.stringify(d.cites || []) === JSON.stringify(g.cites || [])) return;
+      d.cites = g.cites || [];
       if (k === docTab && !docEditing) { docSig = ""; renderAi(); }
     });
   }
@@ -7645,7 +7643,7 @@
     var c = citesOf(d);
     return text.split("\n").map(function (raw) {
       var t = c.at(raw), k = raw.trim();
-      if (t === undefined) return c.line(raw);
+      if (t === undefined) return raw;
       var mark = "[" + fmtClock(t) + "]";
       if (/^\|.+\|$/.test(k)) return raw.replace(/\s*\|\s*$/, " " + mark + " |");
       if (kind !== "tasks" || k.indexOf("|") < 0) return raw.replace(/\s+$/, "") + " " + mark;
@@ -7659,7 +7657,7 @@
     var list = null, listType = "", para = null, lines = text.split(/\r?\n/), skip = 0, cite = citesOf(d);
     lines.forEach(function (raw, i) {
       if (i < skip) return;
-      var line = cite.line(raw).replace(/\s+$/, ""), m;
+      var line = raw.replace(/\s+$/, ""), m;
       if (!line.trim()) { list = null; para = null; return; }
       var rows_ = tableRows(lines, i);
       if (rows_) {
@@ -7689,10 +7687,10 @@
   }
   // 할 일 표의 정해 둔 말: 어느 언어로 쓴 글이든 알아본다 (서버의 DOC_LANG 과 같은 말)
   var TASK_NOBODY = /^(?:미정|TBD|未定|待定)$/i, TASK_OWNER = /^(?:담당자|Owner|担当者|负责人)$/i, TASK_BLANK = /^(?:-|없음|None|なし|无)$/i;
-  function parseTasks(text, cite) {      // cite: citesOf 의 결과. 줄마다의 근거 시각을 쓸 때만
+  function parseTasks(text) {
     var people = [], index = {};
     (text || "").split(/\r?\n/).forEach(function (raw) {
-      var line = (cite ? cite.line(raw) : raw).replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim();
+      var line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim();
       if (line.charAt(0) === "|") line = line.slice(1);
       if (line.charAt(line.length - 1) === "|") line = line.slice(0, -1);
       var cells = line.split("|").map(function (c) { return c.trim(); });
@@ -7778,7 +7776,7 @@
   }
   function renderPeople(text, d) {
     var box = $("people"), cite = citesOf(d); clear(box);
-    var people = parseTasks(text, cite);
+    var people = parseTasks(text);
     box.classList.toggle("hidden", !people.length);
     people.forEach(function (p) {
       var card = el("div", "person"), h = el("h4");

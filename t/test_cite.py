@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """근거 시각(요약·회의록·할 일의 줄마다 녹음의 어디에서 나온 말인지)의 시험.
 - 줄과 받아쓴 글을 견주어 자리를 찾는 규칙(cite_lines): 그대로 옮긴 줄, 바꿔 쓴 줄, 없는 말, 두 곳에 나오는 말, 숫자와 이름, 제목·표·들여 쓴 목록·할 일 줄, 다른 언어, 빈 글
-- AI가 적은 시각: 맞으면 두고, 엉뚱하면 고치거나 떼고, 견줄 수 없으면 건드리지 않는다
+- AI가 적은 시각: 줄의 말이 다른 한곳에 거의 다 있을 때만 그리로 옮기고, 맞는 말이 적다는 까닭으로는 떼지도 감추지도 않는다
 - 얼마나 맞는가: 지어낸 회의 여덟 주제를 섞고 잘못 들은 글자까지 넣어 잰 수를 찍는다 (끝의 줄들)
 - 걸리는 시간: 세 시간 회의, 일부러 가장 느리게 만든 글
 - 기록 안에서: 글을 만들 때 적기, 손으로 고친 글, 고치거나 다시 받아쓴 스크립트와 되돌리기, 번역본, 내보내는 글마다, 기록 파일, 예전 기록
@@ -278,43 +278,94 @@ class FromAi(unittest.TestCase):
     INDEX = s.CiteIndex(LONG)
     GOOD = "- 민서가 금요일까지 포스터를 다시 그림 [01:15]\n- 비가 오면 뒤뜰 천막으로 이동 [01:40]\n"
 
-    def run_(self, line, units=None):
-        out, cites = s.cite_lines(self.GOOD + line, units or self.LONG)
-        self.assertTrue(out.startswith(self.GOOD), out)
-        return out[len(self.GOOD):], dict(map(tuple, cites)).get(out[len(self.GOOD):].strip())
+    def run_(self, line, kind="summary"):
+        """그 줄이 어떻게 되었나. 시각이 적힌 줄은 글 옆의 목록에 들어가지 않는다 (들어간 것은 나중에 사라질 수 있다)."""
+        good = self.GOOD if kind == "summary" else "민서 | 포스터 다시 그리기 | 금요일 | [01:20]\n미정 | 비가 오면 뒤뜰 천막으로 옮기기 | - | [01:40]\n"
+        out, cites = s.cite_lines(good + line, self.LONG, kind)
+        self.assertTrue(out.startswith(good), out)
+        self.assertEqual(cites, [])
+        return out[len(good):]
+
+    def shares(self, line, t):
+        """(가장 나은 자리에 있는 몫, 적힌 시각 t 의 언저리에 있는 몫)"""
+        body = self.INDEX.read(s.cite_body(line))
+        return (self.INDEX.find(body) or (0, 0.0))[1], self.INDEX.near(body, t)
 
     def test_right_ones_stay_as_written(self):
-        self.assertEqual(self.run_("- 옆 교회 마당을 주차 자리로 빌림 [04:00]"), ("- 옆 교회 마당을 주차 자리로 빌림 [04:00]", 240.0))
-        self.assertEqual(self.run_("- 주차 문제는 이웃 교회 도움으로 풀기로 함 [03:20]"), ("- 주차 문제는 이웃 교회 도움으로 풀기로 함 [03:20]", 200.0))       # 문단 첫머리의 시각, 많이 바꿔 쓴 말
+        for line in ("- 옆 교회 마당을 주차 자리로 빌림 [04:00]", "- 주차 문제는 이웃 교회 도움으로 풀기로 함 [03:20]"):        # 문단 첫머리의 시각, 많이 바꿔 쓴 말
+            self.assertEqual(self.run_(line), line)
 
-    def test_wrong_ones_are_moved_or_dropped(self):
-        self.assertEqual(self.run_("- 옆 교회 마당을 주차 자리로 빌림 [10:00]"), ("- 옆 교회 마당을 주차 자리로 빌림 [04:00]", 240.0))
-        self.assertEqual(self.run_("- [10:00] 옆 교회 마당을 주차 자리로 빌림."), ("- [04:00] 옆 교회 마당을 주차 자리로 빌림.", 240.0))
-        for line, want in (("  - 고래 관찰 투어의 출항 시각을 앞당김 [10:00]", "  - 고래 관찰 투어의 출항 시각을 앞당김"), ("- 피아노 조율사가 방문 ([10:00]).", "- 피아노 조율사가 방문."),
-                           ("- [10:00] 드론 촬영 허가 신청서를 군부대에 제출", "- 드론 촬영 허가 신청서를 군부대에 제출")):
-            self.assertEqual(self.run_(line), (want, None))
+    def test_moved_when_the_other_place_is_very_strong(self):
+        for line, want in (("- 옆 교회 마당을 주차 자리로 빌림 [10:00]", "- 옆 교회 마당을 주차 자리로 빌림 [04:00]"), ("- [10:00] 옆 교회 마당을 주차 자리로 빌림.", "- [04:00] 옆 교회 마당을 주차 자리로 빌림."),
+                           ("  - 옆 교회 마당을  주차 자리로 빌림 ( [10:00] ) .", "  - 옆 교회 마당을  주차 자리로 빌림 ( [04:00] ) ."),       # 시각 말고는 한 글자도 건드리지 않는다
+                           ("| 옆 교회 마당 | 주차 자리로 빌림 | [10:00] |", "| 옆 교회 마당 | 주차 자리로 빌림 | [04:00] |"),
+                           ("- 당번이 하루 두 번(아침, 저녁) 물 주기 [10:00]", "- 당번이 하루 두 번(아침, 저녁) 물 주기 [03:40]")):        # 0.73: 문턱 바로 위
+            self.assertEqual(self.run_(line), want)
+            self.assertGreaterEqual(self.shares(line, 600)[0], s.CITE_SURE)
+            self.assertLess(self.shares(line, 600)[1], s.CITE_KEEP)
 
-    def test_a_line_in_quite_other_words_keeps_its_time(self):
-        """더 나은 자리도 없고 언저리에 비슷한 말이 조금은 있다: AI가 말을 바꿔 쓴 것일 수 있으니 뗄 까닭이 모자란다."""
-        line = "- 우천 대비 장소로 천막 활용, 행사 연기는 고려하지 않음 [01:30]"
-        body = self.INDEX.read(s.cite_body(line))
-        self.assertTrue(s.CITE_NONE <= self.INDEX.near(body, 90) < s.CITE_KEEP and self.INDEX.find(body) is None, self.INDEX.near(body, 90))
-        self.assertEqual(self.run_(line), (line, 90.0))
-        self.assertEqual(self.run_(line.replace("01:30", "08:00"))[0], line[:-8])
+    def test_left_alone_when_another_place_is_only_better(self):
+        for line in ("- 주차 공간 부족으로 옆 교회 마당 대여 추진 [10:00]", "- 우천 시 뒤뜰 천막으로 장소 이동 [10:00]"):      # 0.55 와 0.67: 시각이 없는 줄이라면 붙일 자리지만, 적힌 것을 고칠 만큼은 아니다
+            best, here = self.shares(line, 600)
+            self.assertTrue(s.CITE_FLOOR <= best < s.CITE_SURE and here == 0, (best, here))
+            self.assertEqual(self.run_(line), line)
+            self.assertIsNotNone(at(line[:-8], self.LONG))
+        line = "- 2구역 매출 480만 원 [00:20]"           # 아주 나은 자리(02:20)가 있지만 적힌 자리에도 줄의 말이 조금은 있다
+        best, here = self.shares(line, 20)
+        self.assertTrue(best >= s.CITE_SURE and s.CITE_KEEP <= here < best / 2, (best, here))
+        self.assertEqual(self.run_(line), line)
+        self.assertEqual(self.run_(line.replace("00:20", "10:00")), line.replace("00:20", "02:20"))
+
+    def test_never_removed_for_lack_of_matching_words(self):
+        for line in ("  - 고래 관찰 투어의 출항 시각을 앞당김 [10:00]", "- 피아노 조율사가 방문 ([10:00]).", "- [10:00] 드론 촬영 허가 신청서를 군부대에 제출"):
+            self.assertEqual(self.shares(line, 600), (0, 0))
+            self.assertEqual(self.run_(line), line)
+        line = "- 우천 대비 장소로 천막 활용, 행사 연기는 고려하지 않음 [01:30]"         # 말을 바꿔 쓴 줄: 언저리에 비슷한 말이 조금 있거나, 하나도 없거나
+        best, here = self.shares(line, 90)
+        self.assertTrue(best == 0 < here < s.CITE_KEEP, (best, here))
+        self.assertEqual(self.run_(line), line)
+        self.assertEqual(self.run_(line.replace("01:30", "08:00")), line.replace("01:30", "08:00"))
+
+    def test_nothing_but_the_time_ever_changes(self):
+        """어떤 줄에 어떤 시각이 적혀 있어도: 시각의 수도 나머지 글자도 그대로이고, 적힌 시각이 둘 이상인 줄은 시각까지 그대로다."""
+        rnd = random.Random(3)
+        units, truth = meeting(list(FACTS), 5, 2, 0.03)
+        shapes = ("- %s %s", "  * %s  %s.", "%s (%s)", "- %s %s %s", "| %s | %s |", "- **%s** %s %s %s")
+        said = list(truth) + ELSEWHERE + VAGUE + [x for x, _head in REWORDED]
+        moved = 0
+        for kind, forms in (("summary", shapes), ("minutes", shapes), ("tasks", ("민서 | %s | 금요일 | %s", "%s | 할 일 | - | 까닭 %s", "| 미정 | %s | - | %s %s |"))):
+            lines = []
+            for x in rnd.sample(said, len(said)):
+                form = rnd.choice(forms)
+                lines.append(form % ((x,) + tuple("[%s]" % s.fmt_stamp(rnd.random() * units[-1][0]) for _ in range(form.count("%s") - 1))))
+            out, cites = s.cite_lines("\n".join(lines), units, kind)
+            self.assertEqual((len(out.split("\n")), cites), (len(lines), []))
+            for was, now in zip(lines, out.split("\n")):
+                self.assertEqual(s.TIME_STAMP_RE.sub("[]", now), s.TIME_STAMP_RE.sub("[]", was))
+                if len(s.TIME_STAMP_RE.findall(was)) > 1:
+                    self.assertEqual(now, was)
+                moved += now != was
+        self.assertGreater(moved, 10)
 
     def test_several_in_one_line(self):
-        self.assertEqual(self.run_("- 옆 교회 마당을 주차 자리로 빌림 [04:00] [10:00]")[0], "- 옆 교회 마당을 주차 자리로 빌림 [04:00]")
-        self.assertEqual(self.run_("- 옆 교회 마당을 주차 자리로 빌림 [09:00] [10:00]")[0], "- 옆 교회 마당을 주차 자리로 빌림 [04:00]")
+        for line in ("- 옆 교회 마당을 주차 자리로 빌림 [04:00] [10:00]", "- 옆 교회 마당을 주차 자리로 빌림 [09:00] [10:00]"):       # 여러 자리의 말을 모은 줄: 어느 것도 떼거나 합치지 않는다
+            self.assertEqual(self.run_(line), line)
 
     def test_task_rows_keep_their_shape(self):
         text = "민서 | 포스터 다시 그리기 | 금요일 | [01:20]\n미정 | 고래 관찰 배 빌리기 | - | [10:00]\n미정 | 옆 교회 마당 빌리기 | - | [10:00]"
-        self.assertEqual(s.cite_lines(text, self.LONG, "tasks")[0], "민서 | 포스터 다시 그리기 | 금요일 | [01:20]\n미정 | 고래 관찰 배 빌리기 | -\n미정 | 옆 교회 마당 빌리기 | - | [04:00]")
+        self.assertEqual(s.cite_lines(text, self.LONG, "tasks")[0], "민서 | 포스터 다시 그리기 | 금요일 | [01:20]\n미정 | 고래 관찰 배 빌리기 | - | [10:00]\n미정 | 옆 교회 마당 빌리기 | - | [04:00]")
+        self.assertEqual(self.run_("미정 | 회계 장부 옮겨 적기 | - | 장부 이야기 [10:00]", "tasks"), "미정 | 회계 장부 옮겨 적기 | - | 장부 이야기 [10:00]")
 
     def test_not_touched_when_it_cannot_be_judged(self):
         other = "- 고래 관찰 투어의 출항 시각을 앞당김 [02:00]\n- 선박 엔진 정비 주기를 단축 [10:00]"
         self.assertEqual(s.cite_lines(other, self.LONG), (other, []))                 # 한 줄도 찾아지지 않는 글
         near = "- 노란 국화 화분 마흔 개 주문 [01:20]\n- 화분 값은 4500원, 운반비 3만 원 [00:00]"
         self.assertEqual(s.cite_lines(near, UNITS[:6]), (near, []))                    # 짧은 녹음: 어디를 가리켜도 가깝다
+        strong = "- 입구에 놓을 노란 국화 화분 마흔 개 주문 [01:55]\n- 화분 값은 4500원, 운반비 3만 원 [00:40]"      # 아주 나은 자리가 있어도
+        self.assertEqual(s.cite_lines(strong, UNITS[:6]), (strong, []))
+        self.assertEqual(s.cite_lines(strong, UNITS)[0], strong.replace("01:55", "00:20"))
+        few = "- 옆 교회 마당을 주차 자리로 빌림 [10:00]\n" + "\n".join("- %s [05:00]" % x for x in ELSEWHERE[:6])          # 한 줄만 찾아지는 글
+        self.assertEqual(s.cite_lines(few, self.LONG), (few, []))
         short = self.GOOD + "- 결정 [10:00]\n- 없음 [10:00]"
         self.assertEqual(s.cite_lines(short, self.LONG)[0], short)                      # 견줄 말이 거의 없는 줄
         self.assertEqual(s.cite_lines(self.GOOD + "- 고래 관찰 배 예약 확인하기 [p.3]", self.LONG)[0], self.GOOD + "- 고래 관찰 배 예약 확인하기 [p.3]")
@@ -382,8 +433,9 @@ class Precision(unittest.TestCase):
                 self.assertLessEqual(m["false"], 0.03, NUMBERS[-1])
 
     def test_marks_the_ai_wrote(self):
-        """AI가 맞게 적은 시각(문단 첫머리: 말보다 0~40초 앞)은 남고, 아무 데나 적은 시각은 대부분 고쳐지거나 떼인다."""
-        kept = moved = dropped = good = left = bad = 0
+        """AI가 맞게 적은 시각(문단 첫머리: 말보다 0~40초 앞)은 모두 남는다. 아무 데나 적은 시각은 셋에 하나쯤만 제자리로 옮겨지고 나머지는 적힌 대로 남는다:
+        맞는 시각을 잃지 않으려고 치르는 값이다. 떼이는 것은 없고, 옮긴 것은 거의 언제나 맞다."""
+        kept = moved = astray = dropped = good = left = bad = 0
         for seed in range(1, 7):
             units, truth = meeting(list(FACTS), seed, 2, 0.03)
             rnd, lines = random.Random(seed), []
@@ -393,19 +445,21 @@ class Precision(unittest.TestCase):
             out = s.cite_lines("\n".join("- %s %s" % (x[0], x[3]) for x in lines), units)[0].split("\n")
             for (line, a, right, mark), now in zip(lines, out):
                 if right:
-                    good, kept = good + 1, kept + now.endswith(mark)
+                    good, kept, dropped = good + 1, kept + now.endswith(mark), dropped + (s.stamp_seconds(now) is None)
                 else:
                     bad += 1
                     t = s.stamp_seconds(now)
-                    left, dropped, moved = left + now.endswith(mark), dropped + (t is None), moved + (t is not None and not now.endswith(mark) and abs(t - a) <= 30)
-        NUMBERS.append("AI가 적은 시각: 맞는 것 %d개 가운데 그대로 %.1f%% / 엉뚱한 것 %d개 가운데 제자리로 %.1f%%, 뗌 %.1f%%, 그대로 남음 %.1f%%" % (
-            good, 100.0 * kept / good, bad, 100.0 * moved / bad, 100.0 * dropped / bad, 100.0 * left / bad))
-        self.assertGreaterEqual(kept / good, 0.93)
-        self.assertGreaterEqual(moved / bad, 0.7)
-        self.assertLessEqual(left / bad, 0.12)
+                    near = t is not None and abs(t - a) <= 30
+                    left, dropped, moved, astray = left + now.endswith(mark), dropped + (t is None), moved + (near and not now.endswith(mark)), astray + (not near and not now.endswith(mark))
+        NUMBERS.append("AI가 적은 시각: 맞는 것 %d개 가운데 그대로 %.1f%% / 엉뚱한 것 %d개 가운데 제자리로 %.1f%%, 다른 엉뚱한 자리로 %.1f%%, 그대로 남음 %.1f%% / 뗀 것 %d개" % (
+            good, 100.0 * kept / good, bad, 100.0 * moved / bad, 100.0 * astray / bad, 100.0 * left / bad, dropped))
+        self.assertEqual(dropped, 0)
+        self.assertGreaterEqual(kept / good, 0.99)
+        self.assertGreaterEqual(moved / bad, 0.25)
+        self.assertLessEqual(astray / bad, 0.01)
 
     def test_reworded_lines(self):
-        """말을 거의 모두 바꿔 쓴 줄: 글자를 견주어서는 거의 찾지 못한다. 틀린 자리에 붙이지는 않고, AI가 맞게 적은 시각은 반 넘게 남는다."""
+        """말을 거의 모두 바꿔 쓴 줄: 글자를 견주어서는 거의 찾지 못한다. 틀린 자리에 붙이지는 않고, AI가 적은 시각은 맞았는지 틀렸는지 알 수 없으니 모두 남는다."""
         found = wrong = kept = stray = n = m = 0
         for seed in range(1, 7):
             units, truth = meeting(list(FACTS), seed, 2, 0.03)
@@ -421,8 +475,8 @@ class Precision(unittest.TestCase):
         NUMBERS.append("말을 거의 모두 바꿔 쓴 줄 %d개: 맞은 자리 %.1f%%, 틀린 자리 %.1f%% / AI가 맞게 적은 시각은 %.1f%%, 엉뚱하게 적은 시각은 %.1f%% 남음" % (
             n, 100.0 * found / n, 100.0 * wrong / n, 100.0 * kept / n, 100.0 * stray / m))
         self.assertLessEqual(wrong / n, 0.05)
-        self.assertGreaterEqual(kept / n, 0.5)
-        self.assertLessEqual(stray / m, 0.3)
+        self.assertEqual(kept, n)
+        self.assertEqual(stray, m)
 
     def test_time(self):
         rnd = random.Random(1)
@@ -482,8 +536,17 @@ class Record(unittest.TestCase):
         self.rec = made()
 
     def view(self, kind="summary"):
+        """화면에 가는 것: (더 보일 시각, 그 밖에 덧붙은 칸). 글에 적힌 시각을 건드리라는 것은 아무것도 가지 않는다."""
         d = s.record_view(copy.deepcopy(self.rec))["docs"][kind]
-        return d.get("cites", []), d.get("cites_off", [])
+        self.assertEqual(d["text"], self.rec["docs"][kind]["text"])
+        return d.get("cites", []), sorted(set(d) - {"text", "made", "model", "lang", "src", "stale", "cites"})
+
+    def shown(self, line):
+        """그 줄이, 적힌 시각까지 그대로, 시각이 붙어 나가는 파일마다 있는가."""
+        words, stamp = line[2:].rsplit(" ", 1)
+        with zipfile.ZipFile(io.BytesIO(s.record_docx(self.rec, "summary")[0])) as z:
+            docx = re.sub(r"<[^>]+>", "", z.read("word/document.xml").decode("utf-8"))
+        return line + "\n" in s.record_markdown(self.rec, ("summary",)) + "\n" and '%s <span class="t">%s</span>' % (words, stamp) in s.share_html(self.rec, ("summary",)) and "%s %s" % (words, stamp) in docx
 
     def script(self, old, new):
         was = self.rec["script"]
@@ -494,8 +557,8 @@ class Record(unittest.TestCase):
     def test_stored_beside_the_text(self):
         d = self.rec["docs"]["summary"]
         self.assertEqual(d["text"], FIXED)
-        self.assertEqual(d["cites"], [[s.text_sig(L1), 20.0], [s.text_sig(L3), 80.0], [s.text_sig(L4), 240.0]])
-        self.assertEqual(self.view(), ([[L1, 20.0]], []))            # 글에 시각이 적힌 줄은 그것이 보이므로 따로 보내지 않는다
+        self.assertEqual(d["cites"], [[s.text_sig(L1), 20.0]])       # 글에 시각이 적힌 줄(옮긴 것도)은 넣지 않는다: 글에 적힌 대로 보인다
+        self.assertEqual(self.view(), ([[L1, 20.0]], []))
         self.assertEqual(self.view("tasks"), ([[T1, 80.0]], []))
         v = s.record_view(self.rec)["docs"]["summary"]
         self.assertEqual(sorted(v), ["cites", "lang", "made", "model", "text"])
@@ -523,8 +586,21 @@ class Record(unittest.TestCase):
         self.script("입구에 놓을 화분은 노란 국화로 마흔 개쯤 주문하겠습니다.", "뺀 말입니다.")
         self.assertEqual(self.view(), ([], []))
         self.script("주차 자리가 모자라서 옆 교회 마당을 빌리려고요.", "뺀 말입니다.")
-        self.assertEqual(self.view(), ([], [L4]))                        # 글에 적힌 시각도 그 자리에 그 말이 없으면 보이지 않는다
+        self.script("포스터는 민서 씨가 금요일까지 다시 그려 주기로 했어요.", "뺀 말입니다.")
+        self.assertEqual(self.view(), ([], []))
+        self.assertEqual([self.shown(x) for x in (L3, L4)], [True, True])       # 글에 적힌 시각은, AI가 적은 것도 프로그램이 옮긴 것도, 그 자리에 그 말이 없어져도 적힌 대로 보인다
         self.assertEqual(self.rec["docs"]["summary"]["text"], FIXED)     # 글은 건드리지 않는다
+
+    def test_entries_for_written_times_hide_nothing(self):
+        """시각이 적힌 줄의 것이 cites 에 들어 있는 기록(다른 데서 온 파일)이어도, 그 줄에 시각을 더 붙이지도 적힌 것을 감추지도 않는다."""
+        d = self.rec["docs"]["summary"]
+        d["cites"] += [[s.text_sig(L3), 80.0], [s.text_sig(L4), 240.0]]
+        self.assertEqual(self.view(), ([[L1, 20.0]], []))
+        d["cites_src"] = "옛 글"
+        self.assertEqual(self.view(), ([[L1, 20.0]], []))
+        self.rec["script"] = "[00:00] 모두 다른 말로 바뀐 글입니다."
+        self.assertEqual(self.view(), ([], []))
+        self.assertEqual([self.shown(x) for x in (L3, L4)], [True, True])
 
     def test_whole_paragraph_deleted(self):
         self.rec["script"] = "\n\n".join(p for p in self.rec["script"].split("\n\n") if "노란 국화" not in p)
@@ -543,7 +619,8 @@ class Record(unittest.TestCase):
         new = {"segments": new, "script": s.to_text(new, timestamps=True), "ver": "ab12", "duration": 980}
         s.swap_transcript(self.rec, copy.deepcopy(new))
         self.assertTrue(s.record_view(self.rec)["docs"]["summary"]["stale"])
-        self.assertEqual(self.view(), ([], [L3, L4]))                    # 옮겨 간 말(08:03)을 04:00 이 가리키지 않는다
+        self.assertEqual(self.view(), ([], []))                          # 찾아 붙인 것은 사라지고
+        self.assertEqual([self.shown(x) for x in (L3, L4)], [True, True])       # 글에 적힌 시각은 남는다
         s.swap_transcript(self.rec, self.rec["prev"])
         self.assertEqual(self.view(), ([[L1, 20.0]], []))                # 되돌리면 시각도 돌아온다
         same = [dict(x, start=x["start"] + 1.5) for x in record()["segments"]]
@@ -556,7 +633,12 @@ class Record(unittest.TestCase):
         self.rec["trans"] = {"summary": {"lang": "en", "text": text, "made": 6.0, "src": s.trans_hash(FIXED)}, "tasks": {"lang": "en", "text": "Minseo | Redraw the poster | Friday\nTBD | Rent the yard | - | [04:00]", "src": s.trans_hash(TASKS)}}
         t = s.record_view(self.rec)["trans"]
         self.assertEqual((t["summary"]["cites"], t["tasks"]["cites"]), ([["- Line 1", 20.0]], [["Minseo | Redraw the poster | Friday", 80.0]]))
-        self.assertNotIn("cites_off", t["summary"])
+        self.assertEqual(sorted(t["summary"]), ["cites", "lang", "made", "model", "stale", "text"])
+        was = self.rec["script"]
+        self.script("주차 자리가 모자라서 옆 교회 마당을 빌리려고요.", "뺀 말입니다.")
+        t = s.record_view(self.rec)["trans"]
+        self.assertEqual((t["tasks"]["text"], sorted(t["tasks"])), ("Minseo | Redraw the poster | Friday\nTBD | Rent the yard | - | [04:00]", ["cites", "lang", "made", "model", "stale", "text"]))
+        self.rec["script"] = was
         self.rec["trans"]["summary"]["text"] = "- 합쳐진 한 줄"
         self.assertNotIn("cites", s.record_view(self.rec)["trans"]["summary"])          # 줄이 맞지 않으면 옮기지 않는다
         self.rec["trans"]["summary"].update(text=text, src="옛 글")
@@ -587,19 +669,27 @@ class Record(unittest.TestCase):
 
     def test_export_after_the_place_is_gone(self):
         self.script("주차 자리가 모자라서 옆 교회 마당을 빌리려고요.", "뺀 말입니다.")
-        self.assertIn("- 주차 자리가 모자라 옆 교회 마당을 빌림\n", s.record_markdown(self.rec, ("summary",)))
+        self.script("입구에 놓을 화분은 노란 국화로 마흔 개 주문하겠습니다.", "뺀 말입니다.")
+        md = s.record_markdown(self.rec, ("summary", "tasks"))
+        self.assertIn(L1 + "\n", md)                                     # 찾아 붙인 시각은 빠지고
+        self.assertIn(L4 + "\n", md)                                     # 글에 적힌 시각은 남는다
+        self.assertIn("- [ ] 미정: 옆 교회 마당 빌리기 [04:00]", md)
+        self.assertTrue(self.shown(L4))
 
     def test_marks_put_into_every_kind_of_line(self):
         for line, kind, want in (("- 줄", "summary", "- 줄 [12:40]"), ("  * 줄  ", "", "  * 줄 [12:40]"), ("| 가 | 나 |", "summary", "| 가 | 나 [12:40] |"), ("가 | 나", "tasks", "가 | 나 | - | [12:40]"),
                                  ("가 | 나 | 금요일", "tasks", "가 | 나 | 금요일 | [12:40]"), ("가 | 나 | - | -", "tasks", "가 | 나 | - | [12:40]"), ("가 | 나 | - | 까닭", "tasks", "가 | 나 | - | 까닭 [12:40]"),
                                  ("가 | 나", "summary", "가 | 나 [12:40]")):
-            self.assertEqual(s.cited(line, [[line.strip(), 760.4]], [], kind), want)
-        self.assertEqual(s.cited("- 줄 [12:40]\n- 둘 [12:40]", [], ["- 둘 [12:40]"]), "- 줄 [12:40]\n- 둘")
+            self.assertEqual(s.cited(line, [[line.strip(), 760.4]], kind), want)
+        self.assertEqual(s.cited("- 줄  [12:40] \n- 둘\n- 셋", [["- 둘", 5.0]]), "- 줄  [12:40] \n- 둘 [00:05]\n- 셋")
 
     def test_record_file(self):
-        self.rec["docs"]["summary"]["text"] = FIXED.replace("민서가", "민지가")
+        rain = "- 비가 오면 뒤뜰 천막으로 옮기기로 함"
+        d = self.rec["docs"]["summary"] = s.cite_doc(self.rec, "summary", {"text": SUMMARY + "\n" + rain, "made": 5.0})
+        self.assertEqual([x[1] for x in d["cites"]], [20.0, 100.0])
+        d["text"] = FIXED + "\n" + rain.replace("비가", "눈이")
         out = json.loads(json.dumps(s.record_file(self.rec), ensure_ascii=False))
-        self.assertEqual([x[1] for x in out["record"]["docs"]["summary"]["cites"]], [20.0, 240.0])       # 고쳐서 없앤 줄의 것은 나가지 않는다
+        self.assertEqual([x[1] for x in out["record"]["docs"]["summary"]["cites"]], [20.0])       # 고쳐서 없앤 줄의 것은 나가지 않는다
         back = s.read_record_file(out)
         self.assertEqual(s.record_view(dict(back, id=RID))["docs"]["summary"]["cites"], [[L1, 20.0]])
         bad = [["c1.0000000g", 3], ["x", 3], [s.text_sig(L1), "3"], [s.text_sig(L1), float("nan")], [s.text_sig(L1)], "줄", None, [s.text_sig(L1), True]]
@@ -625,7 +715,9 @@ class Record(unittest.TestCase):
                "docs": {"summary": {"text": "- 노란 국화 화분 마흔 개 주문 [p.1]"}}}
         self.assertEqual(s.cite_doc(doc, "summary", doc["docs"]["summary"]), doc["docs"]["summary"])
         doc["docs"]["summary"]["cites"] = [[s.text_sig("- 노란 국화 화분 마흔 개 주문 [p.1]"), 3.0]]
-        self.assertEqual(s.doc_cites(doc, "summary"), ([], []))
+        self.assertEqual(s.doc_cites(doc, "summary"), [])
+        doc["docs"]["summary"] = {"text": "- 노란 국화 화분 마흔 개 주문", "cites": [[s.text_sig("- 노란 국화 화분 마흔 개 주문"), 3.0]]}
+        self.assertEqual(s.doc_cites(doc, "summary"), [])
 
     def test_a_failure_does_not_lose_the_document(self):
         real, s.cite_lines, real_log, s.log = s.cite_lines, lambda *a: 1 / 0, s.log, lambda *a: None
@@ -674,12 +766,16 @@ class Job(unittest.TestCase):
     def test_short_recording_and_making_it_again(self):
         rec = self.make(lambda job, prompt, **kw: TASKS if "담당자 | 할 일 | 기한" in prompt else SUMMARY, ("summary", "tasks"))
         d = rec["docs"]["summary"]
-        self.assertEqual((d["text"], [x[1] for x in d["cites"]], d["cites_src"]), (FIXED, [20.0, 80.0, 240.0], s.trans_hash(rec["script"])))
+        self.assertEqual((d["text"], [x[1] for x in d["cites"]], d["cites_src"]), (FIXED, [20.0], s.trans_hash(rec["script"])))
         self.assertEqual(s.record_view(rec)["docs"]["tasks"]["cites"], [[T1, 80.0]])
         rec = self.again(lambda job, prompt, **kw: "- 비가 오면 뒤뜰 천막으로 옮기기로 함")
         self.assertEqual(s.record_view(rec)["docs"]["summary"]["cites"], [["- 비가 오면 뒤뜰 천막으로 옮기기로 함", 100.0]])     # 새 글의 것만
         rec = self.again(lambda job, prompt, **kw: "- 드론 촬영 허가 신청서를 군부대에 제출")
         self.assertNotIn("cites", rec["docs"]["summary"])
+        text = "- 입구에 노란 국화 화분 마흔 개 주문 [00:20]\n- 비가 오면 뒤뜰 천막으로 이동 [01:40]\n- 우천 대비 장소로 천막 활용 [08:00]\n- 드론 촬영 허가 신청서를 군부대에 제출 [10:00]"
+        d = self.again(lambda job, prompt, **kw: text)["docs"]["summary"]
+        self.assertEqual(d["text"], text)               # 맞는 말이 없는 시각도 저장한 글에 그대로 남는다
+        self.assertNotIn("cites", d)
 
     def test_the_prompt_is_not_changed(self):
         asked = []
@@ -761,6 +857,10 @@ class Http(unittest.TestCase):
         r = self.post("/api/record/save?id=" + RID, {"script": script.replace("입구에 놓을 화분은 노란 국화로 마흔 개 주문하겠습니다.", "뺀 말입니다.")})
         self.assertEqual(r["cites"], {"summary": {}, "tasks": {"cites": [[T1, 80.0]]}})        # 화면이 다시 열지 않고도 알게
         self.assertNotIn("cites", self.rec()["docs"]["summary"])
+        r = self.post("/api/record/save?id=" + RID, {"script": script.replace("옆 교회", "어느")})
+        self.assertEqual(r["cites"], {"summary": {"cites": [[L1, 20.0]]}, "tasks": {"cites": [[T1, 80.0]]}})
+        for path in ("export.md", "share.html"):
+            self.assertIn("[04:00]", self.get("/api/record/%s?id=%s&parts=summary" % (path, RID)).decode("utf-8"))      # 그 자리에 그 말이 없어져도 적힌 시각은 남는다
         r = self.post("/api/record/save?id=" + RID, {"script": script})
         self.assertEqual(r["cites"]["summary"], {"cites": [[L1, 20.0]]})
 

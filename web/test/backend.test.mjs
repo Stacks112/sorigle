@@ -809,6 +809,11 @@ ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length ===
   const script = view().script, gone = save({ script: script.replace("그러면 시안은 다음 주 화요일까지 보내 드릴게요.", "뺀 말입니다.") });
   ok(JSON.stringify(gone.cites) === JSON.stringify({ summary: {} }) && !("cites" in view().docs.summary), "cites: gone when the words are gone from the script: " + JSON.stringify(gone.cites));
   ok(JSON.stringify(save({ script }).cites) === JSON.stringify({ summary: { cites: [["- 시안은 화요일까지", 220]] } }), "cites: back with the words");
+  save({ docs: { summary: "## 정리\n- 시안은 화요일까지 [03:40]" } });
+  const off = save({ script: script.replace("그러면 시안은 다음 주 화요일까지 보내 드릴게요.", "뺀 말입니다.") }), still = view().docs.summary;
+  ok(JSON.stringify(off.cites) === JSON.stringify({ summary: {} }) && still.text === "## 정리\n- 시안은 화요일까지 [03:40]" && !Object.keys(still).some((k) => k.startsWith("cites")) &&
+    req("GET", "/api/record/export.md?id=" + id + "&parts=summary").text.includes("- 시안은 화요일까지 [03:40]\n"), "cites: a time written in the text stays when the words are gone: " + JSON.stringify(still));
+  save({ script });
   save({ docs: { summary: "## 정리\n- 시안은 금요일까지\n- 시안은 화요일까지" } });
   ok(JSON.stringify(view().docs.summary.cites) === JSON.stringify([["- 시안은 화요일까지", 220]]), "cites: an edited line has none, the same line elsewhere keeps its own");
   const md = req("GET", "/api/record/export.md?id=" + id + "&parts=summary"), plain = req("GET", "/api/record/export?id=" + id);
