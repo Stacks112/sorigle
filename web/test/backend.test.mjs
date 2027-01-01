@@ -793,6 +793,30 @@ ok(JSON.stringify(req("GET", "/api/record?id=" + imp).json.marks) === "[]", "boo
 req("POST", "/api/record/mark?id=" + imp + "&t=0&on=1");
 ok(req("POST", "/api/record/mark?id=" + imp + "&t=0&on=0").json.marks.length === 0, "bookmark unset");
 
+// ---- 근거 시각: AI가 시각 없이 쓴 줄에 설치판과 같은 코드(cite_lines)가 자리를 찾아 글 옆에 적는다
+{
+  const body = (o) => new TextEncoder().encode(JSON.stringify(o)), save = (o) => req("POST", "/api/record/save?id=" + id, body(o), "application/json").json;
+  const talk = Array.from({ length: 24 }, (_, i) => ({ start: i * 20, end: i * 20 + 12, text: i === 11 ? "그러면 시안은 다음 주 화요일까지 보내 드릴게요." : i + "번째 화분은 창가로 옮기고 물을 줬습니다." }));
+  const id = String(W.import_record(JSON.stringify({ title: "근거 시각", created: 1765500100, duration: 480, lang: "ko", has_audio: false, ext: "webm", segments: talk })));
+  const view = () => req("GET", "/api/record?id=" + id).json, disk = () => JSON.parse(py.FS.readFile("/sorigul/기록/" + id + ".json", { encoding: "utf8" }));
+  ok(!("cites" in view().docs.summary), "cites: a record without documents has none");
+  ok(req("POST", "/api/ai/start?id=" + id + "&kinds=summary&model=" + encodeURIComponent("onnx-community/test-model-ONNX")).code === 200, "cites: summary started");
+  await until(() => req("GET", "/api/state").json.ai_job.status === "done", "cites summary");
+  let d = view().docs.summary;
+  ok(d.text === "## 정리\n- 시안은 화요일까지" && JSON.stringify(d.cites) === JSON.stringify([["- 시안은 화요일까지", 220]]), "cites: the line gets the time where it was said: " + JSON.stringify(d));
+  const kept = disk().docs.summary;
+  ok(JSON.stringify(kept.cites.map((x) => x[1])) === "[220]" && /^c\d+\.[0-9a-f]{8}$/.test(kept.cites[0][0]) && /^[0-9a-f]{40}$/.test(kept.cites_src) && !("cites_src" in d), "cites: kept beside the text in the record that goes to browser storage: " + JSON.stringify(kept));
+  const script = view().script, gone = save({ script: script.replace("그러면 시안은 다음 주 화요일까지 보내 드릴게요.", "뺀 말입니다.") });
+  ok(JSON.stringify(gone.cites) === JSON.stringify({ summary: {} }) && !("cites" in view().docs.summary), "cites: gone when the words are gone from the script: " + JSON.stringify(gone.cites));
+  ok(JSON.stringify(save({ script }).cites) === JSON.stringify({ summary: { cites: [["- 시안은 화요일까지", 220]] } }), "cites: back with the words");
+  save({ docs: { summary: "## 정리\n- 시안은 금요일까지\n- 시안은 화요일까지" } });
+  ok(JSON.stringify(view().docs.summary.cites) === JSON.stringify([["- 시안은 화요일까지", 220]]), "cites: an edited line has none, the same line elsewhere keeps its own");
+  const md = req("GET", "/api/record/export.md?id=" + id + "&parts=summary"), plain = req("GET", "/api/record/export?id=" + id);
+  ok(md.text.includes("- 시안은 금요일까지\n- 시안은 화요일까지 [03:40]\n"), "cites: written into the markdown file: " + md.text);
+  ok(JSON.stringify(plain.json.record.docs.summary.cites) === JSON.stringify(kept.cites), "cites: travel in the record file");
+  req("POST", "/api/ai/reset"); req("POST", "/api/record/delete?id=" + id);
+}
+
 // ---- 목소리 기억하기: 일꾼이 돌려준 목소리 벡터를 파이썬이 기록에 두고, 다음 녹음에서 이름을 붙인다 (지어낸 벡터)
 {
   const v0 = req("GET", "/api/record?id=" + rid).json;
