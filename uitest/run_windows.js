@@ -260,6 +260,28 @@ const sig = t => { let c = -1; const b = Buffer.from(t, "utf16le"); for (const x
     B.$("btn-prev-undo").click(); check("transcribed again: and then it does what it says " + what, await until(async () => (await rec()).script === SCRIPT, 3000));
   }
 
+  // 한 창이 낱말을 바로잡은 뒤에 다른 창이 또 바로잡았다: 앞의 창의 되돌리기가 뒤의 것을 말없이 되돌리지 않는다. 알림의 ‘되돌리기’와 창 안의 단추
+  const words = [[3, "달빛 보드"], [6, "모종 상자"]].reduce((t, x) => t.replace(x[0] + "번째 화분에", x[0] + "번째 " + x[1] + "에"), SCRIPT);
+  const fix = async (P, a, b) => {
+    P.$("btn-fix").click(); const has = () => Array.from(P.d.querySelectorAll("#fix-list .fixrow")).find(x => x.querySelector("b").textContent === a); await until(has, 4000);
+    const cb = has().querySelector("input"); cb.checked = true; cb.dispatchEvent(new P.w.Event("change", { bubbles: true })); P.$("fix-go").click(); await until(async () => !P.vis("dlg-fix") && (await rec()).script.includes(b), 4000);
+  };
+  for (const how of ["toast", "dialog", "toast, after the record was read again"]) {
+    [A, B] = await both(); put(RID, { script: words, segments: [], terms: ["달빛보드", "모종상자"] }); await A.go(RID); await fix(A, "달빛 보드", "달빛보드"); await B.go(RID); await fix(B, "모종 상자", "모종상자"); const done = (await rec()).script;
+    if (/again$/.test(how)) await A.go(RID); if (/^toast/.test(how)) A.$("toast-btn").click(); else { A.$("btn-fix").click(); await until(() => A.vis("fix-undo") && !A.vis("fix-busy"), 4000); A.$("fix-undo").click(); }
+    check("words fixed: undo in a window that does not know of the newer fix: told, and shown as it is: " + how, await until(() => /^그사이 다른 창에서 이 기록의 낱말을 다시 바로잡았어요/.test(A.said()), 4000) && (await rec()).script === done && /달빛보드/.test(done) && A.$("text").value === done, [A.said(), (await rec()).script.slice(0, 400)]);
+    if (/^toast/.test(how)) A.$("btn-fix").click(); await until(() => A.vis("fix-undo") && !A.vis("fix-busy"), 4000); A.$("fix-undo").click();
+    check("words fixed: and then it takes back that one: " + how, await until(async () => (await rec()).script === words.replace("달빛 보드", "달빛보드"), 4000) && await until(() => A.$("text").value === words.replace("달빛 보드", "달빛보드"), 2000), (await rec()).script.slice(0, 400));
+  }
+  [A, B] = await both(); put(RID, { script: words, segments: [], terms: ["달빛보드"] }); await A.go(RID); await fix(A, "달빛 보드", "달빛보드"); A.$("toast-btn").click(); check("words fixed: one window alone: undo is as ever", await until(async () => (await rec()).script === words, 4000) && await until(() => /되돌렸어요/.test(A.said()), 2000), A.said());
+  put(SHORT, { script: words.replace("달빛 보드", "달빛보드"), segments: [], fix_undo: { script: words, seg: [], time: 5 } }); await A.go(RID); await fix(A, "달빛 보드", "달빛보드"); await A.go(SHORT); A.$("toast-btn").click();
+  check("words fixed: undo from the notice, with another record open by then: the record it was about", await until(async () => (await rec()).script === words, 4000) && (await S.rec(SHORT)).can_undo_fix && /달빛보드/.test(A.$("text").value), [(await rec()).script.slice(0, 300), A.said()]);
+  // 한 문단의 말한 사람도
+  const oneSpk = async (P, i, n) => { P.d.querySelectorAll("#script-rows .srow")[i].querySelector("button.spk").click(); await until(() => P.vis("spk-pop"), 1000); P.$("spk-one").click(); P.type("spk-q", n); P.key("spk-q", "Enter"); await until(() => /말로 바꿨어요/.test(P.said()), 4000); };
+  [A, B] = await both(); await oneSpk(A, 2, "참석자 2"); await B.go(RID); await oneSpk(B, 4, "참석자 2"); const turned = (await rec()).script; A.$("toast-btn").click();
+  check("speaker of a line: undo in a window that does not know of the newer change: told, and shown as it is", await until(() => /^그사이 다른 창에서 이 기록의 말한 사람을 다시 바꿨어요/.test(A.said()), 4000) && (await rec()).script === turned && /참석자 2: 2번째/.test(turned) && /참석자 2: 4번째/.test(turned) && A.$("text").value === turned, [A.said(), (await rec()).script.slice(0, 400)]);
+  B.$("toast-btn").click(); check("speaker of a line: the window that made it still takes it back", await until(async () => /참석자 2: 2번째/.test((await rec()).script) && /참석자 1: 4번째/.test((await rec()).script), 4000) && await until(() => /되돌렸어요/.test(B.said()), 2000), [B.said(), (await rec()).script.slice(0, 400)]);
+
   // ================================================================ 웹판의 새로 고침 안내가 묻는 것
   [A, B] = await both(); check("busy: not when nothing is going on", B.w.sorigul.busy() === false); B.hold = /record\/save/; B.type("memo", "저장하는 중"); check("busy: while an edit is not saved", B.w.sorigul.busy() === true);
   S.end();

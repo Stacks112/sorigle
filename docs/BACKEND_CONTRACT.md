@@ -236,6 +236,8 @@ JSON `{"id", "line": <0-based index in script.split("\n")>, "text": <that whole 
 JSON `{"id"}` -> the record view with the last such change taken back (once). The step is kept on disk only, in the record key `spk_undo`; it is not in the
 record view or the record file, and a new split drops it. 400 `"되돌릴 것이 없어요."`; 400 `"그사이 글이 바뀌어서 되돌리지 못했어요."` when the script
 has changed since. A speaker change drops the undo of word fixes (`fix_undo`), as an edit by hand does.
+2027-01-01: the answer of `line-speaker` also has `"undo_at"`, when its step was kept (`time` in `spk_undo`). Undo takes it back as `"at"`: when the kept step is another by now (another window changed a speaker), 409
+`{"error": "그사이 다른 창에서 이 기록의 말한 사람을 다시 바꿨어요. 지금 글을 보고 다시 골라 주세요.", "now": <the full record>}` and nothing changes. Without it as before; not a number: 400 `"요청이 올바르지 않아요."`.
 
 ### Remembering voices (2026-12-20, version string unchanged)
 A speaker the user has named can be remembered; later splits label that voice by name instead of `참석자 N`.
@@ -549,7 +551,7 @@ A note that cannot be written never stops the job. Nothing restarts by itself.
   단어장 words into Whisper `hotwords` (`merge_hotwords`; terms first) — the Cohere engine ignores them while
   transcribing. The job snapshot has `"terms": <count>`; the record stores `terms` (list).
 - `POST /api/record/save` accepts `"terms": [...]` (same rules; replaces the list).
-- Record view (`GET /api/record`): `terms` (list), `can_undo_fix` (bool).
+- Record view (`GET /api/record`): `terms` (list), `can_undo_fix` (bool), (2027-01-01) `fix_at`: when the state that can be taken back was kept (`time` in `fix_undo`), 0 when there is none.
 - `POST /api/record/fix-suggest {"id", "words"?}` -> `{"suggestions": [{"from", "to", "count", "sample"}], "words": [...],
   "can_undo_fix"}`. Looks in the current `script` for near-misses of the record's terms (or of `words` when given):
   the same word written with spaces, or within a small jamo edit distance (`suggest_fixes`). Hangul-vs-Latin
@@ -559,7 +561,8 @@ A note that cannot be written never stops the job. Nothing restarts by itself.
   -> 400 `"바꿀 곳을 찾지 못했어요. 글이 그사이 바뀌었을 수 있어요."`. The state before the change is kept once in `fix_undo`.
 - `POST /api/record/fix-undo {"id"}` -> the record view, script and segment texts as before the last apply; 400
   `"되돌릴 것이 없어요."` when there is nothing to undo. Editing the script by hand (or splitting speakers again) drops
-  `fix_undo`.
+  `fix_undo`. 2027-01-01: `"at": <fix_at the page got with its script>`: when the kept state is another by now (another window fixed words again), 409 `{"error": "그사이 다른 창에서 이 기록의 낱말을 다시 바로잡았어요.
+  지금 글을 보고 다시 골라 주세요.", "now": <the full record>}` and nothing changes. Without it as before; not a number: 400 `"요청이 올바르지 않아요."`.
 
 ### POST /api/doc/text?name=<file name>
 Body: file bytes. Returns the text of a document for the 예전 회의록 box: `{"text": <cut to 6000 chars>, "chars": <full
@@ -1229,7 +1232,7 @@ The measurement: one 91-minute meeting, web Cohere engine, 878 sentences of six 
 so a late 확인 never lands on a text the user has not seen. More than 500 entries, other names or values: 400 `"저장할 내용이 올바르지 않아요."`. It carries no text, so it cannot undo another window's edit, and two windows can check different lines. It is applied after `script`/`cuts` of the same request, also when that text was refused (`changed`).
 
 ### What later steps do with it
-- Editing a line by hand (`follow_script(by_hand=True)`: one line or the whole editor, also from a closing window): that line gets `ok`, also when it is changed back later. Leaving the whole editor with Esc takes the page's changed lines back with `checked: false`.
+- Editing a line by hand (`follow_script(by_hand=True)`: one line or the whole editor, also from a closing window): that line gets `ok`, also when it is changed back later. Leaving the whole editor with Esc takes the lines that this window changed in it back with `checked: false`, and no others: a line that went away meanwhile without having been changed here was checked in another window.
 - Joining lines: the joined line counts with the lowest of its parts. Deleting or adding other lines: nothing.
 - Fixing words (낱말 바로잡기, and its undo), speaker names, another speaker for a line: unchanged (`lp`, `ok`, `k`).
 - Splitting by speaker: a segment that is cut in two gives both halves its `lp` and `ok`.

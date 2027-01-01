@@ -278,6 +278,46 @@ class Http(unittest.TestCase):
         self.assertEqual(self.call(drop + repr(self.disk()["prev"]["kept"]), {})[1]["prev"], None)
         self.assertEqual(self.call(drop + repr(at), {})[0], 200)            # 이미 없다
 
+    def test_words_fixed_again_in_the_other_window(self):
+        """한 창이 낱말을 바로잡은 뒤에 다른 창이 또 바로잡았다. 앞의 창의 되돌리기가 뒤의 것을 말없이 되돌리면 안 된다."""
+        fix = lambda a, b: self.call("/api/record/fix-apply", {"id": RID, "fixes": [{"from": a, "to": b}]})[1]
+        undo = lambda **at: self.call("/api/record/fix-undo", dict({"id": RID}, **at))
+        self.assertEqual(self.call("/api/record?id=" + RID)[1]["fix_at"], 0)
+        one, two = fix("화분", "꽃병"), fix("흙", "모래")
+        self.assertTrue(0 < one["fix_at"] < two["fix_at"] == self.disk()["fix_undo"]["time"])
+        for at in (one["fix_at"], 0):                                       # 0: 되돌릴 것이 없다고 알던 창
+            code, r = undo(at=at)
+            self.assertEqual((code, r["now"]["script"], r["now"]["fix_at"], r["now"]["can_undo_fix"]), (409, two["script"], two["fix_at"], True))
+            self.assertIn("다른 창에서 이 기록의 낱말을 다시 바로잡았어요", r["error"])
+        self.assertEqual(self.disk()["script"], two["script"])
+        self.assertEqual([undo(at=x)[0] for x in ("x", True, [1])], [400] * 3)
+        code, r = undo(at=two["fix_at"])
+        self.assertEqual((code, r["script"], r["fix_at"], r["can_undo_fix"]), (200, one["script"], 0, False))
+        self.assertEqual(undo(at=two["fix_at"]), (400, {"error": "되돌릴 것이 없어요."}))       # 이미 없다
+        fix("흙", "모래")
+        self.assertEqual(undo()[1]["script"], one["script"])               # at 을 보내지 않는 예전 화면
+        # 때를 적지 않은 것도, 그것을 본 창은 되돌린다
+        self.put(script=SCRIPT.replace("흙", "모래"), fix_undo={"script": SCRIPT, "seg": []})
+        r = self.call("/api/record?id=" + RID)[1]
+        self.assertEqual((r["fix_at"], r["can_undo_fix"], undo(at=two["fix_at"])[0], undo(at=0)[1]["script"]), (0, True, 409, SCRIPT))
+
+    def test_the_speaker_of_a_line_changed_again_in_the_other_window(self):
+        lines = SCRIPT.split("\n")
+        to = lambda i, text, n: self.call("/api/record/line-speaker", {"id": RID, "line": i, "text": text, "n": n})[1]
+        undo = lambda **at: self.call("/api/record/line-speaker/undo", dict({"id": RID}, **at))
+        self.put(segments=record()["segments"] + [{"start": 20, "end": 25, "text": "끝이에요.", "spk": 1}], script=SCRIPT + "\n[00:20] 참석자 1: 끝이에요.\n")
+        one, two = to(0, lines[0], 2), to(4, "[00:20] 참석자 1: 끝이에요.", 2)
+        self.assertTrue(0 < one["undo_at"] < two["undo_at"])
+        code, r = undo(at=one["undo_at"])
+        self.assertEqual((code, r["now"]["script"]), (409, two["script"]))
+        self.assertIn("다른 창에서 이 기록의 말한 사람을 다시 바꿨어요", r["error"])
+        self.assertEqual(self.disk()["script"], two["script"])
+        self.assertEqual(undo(at="x")[0], 400)
+        code, r = undo(at=two["undo_at"])
+        self.assertEqual((code, r["script"]), (200, one["script"]))
+        to(4, "[00:20] 참석자 1: 끝이에요.", 2)
+        self.assertEqual(undo()[1]["script"], one["script"])               # 예전 화면
+
 
 class Trash(unittest.TestCase):
     """휴지통은 PC 의 시계와, 소리글을 쓴 날을 함께 센다."""
