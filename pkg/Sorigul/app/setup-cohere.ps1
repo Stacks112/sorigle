@@ -49,14 +49,18 @@ try {
     Write-Host '지금 프로그램 부품을 약 0.2GB 내려받아요 (5~15분).'
     Write-Host '모델(약 0.9GB)은 소리글에서 "Cohere (시험용)"을 처음 쓸 때 한 번 내려받아요.'
     Write-Host '인터넷에 연결되어 있어야 해요. 끝날 때까지 이 창을 닫지 마세요.'
+    Write-Host '이 창 안을 마우스로 누르면 설치가 멈춰 있을 수 있어요. 멈춘 것 같으면 Enter 키를 한 번 눌러 주세요.'
     Write-Host '이 설치를 해도 지금처럼 "정확하게"와 "빠르게"로 받아쓸 수 있어요.'
 
+    # PowerShell 의 명령들은 경로의 [ ] 를 글자가 아니라 찾는 꼴로 읽어서, 방금 받은 파일도 없다고 한다
+    if ($Base -match '[\[\]]') { throw '폴더 이름에 대괄호 [ ] 가 들어 있으면 설치할 수 없어요. Sorigul 폴더를 C 드라이브 바로 아래 같은 곳으로 옮긴 뒤 다시 실행해 주세요.' }
     if (-not (Test-Path $PyExe)) {
         throw '소리글이 아직 설치되지 않았어요. 먼저 "소리글 시작"을 두 번 눌러 소리글을 설치한 뒤 다시 실행해 주세요.'
     }
 
     Write-Host ''
     Write-Host '시작하기 전에 소리글 창을 닫아 주세요.' -ForegroundColor Yellow
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 지나간다
     Read-Host '소리글을 닫았으면 Enter 키를 눌러 주세요'
     if (Test-Listening $Port) {
         throw '소리글이 아직 켜져 있어요. 소리글 창을 닫고 10초쯤 기다린 뒤 이 설치를 다시 실행해 주세요. (받아쓰는 중이면 끝난 뒤에 닫아 주세요.)'
@@ -90,6 +94,7 @@ try {
     Write-Host '소리글을 열고, 새 받아쓰기 창의 정확도에서 "Cohere (시험용)"을 고르세요.'
     Write-Host '단어장은 이 엔진에서 쓰지 않아요. 결과가 마음에 들지 않으면 "정확하게"를 고르면 예전과 똑같이 받아써요.'
     Write-Host ''
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 지나간다
     Read-Host 'Enter 키를 누르면 창이 닫혀요'
     exit 0
 }
@@ -101,6 +106,7 @@ catch {
     Write-Host '소리글의 기본 받아쓰기("정확하게", "빠르게")는 그대로 쓸 수 있어요.'
     Write-Host '계속 안 되면 이 화면을 사진으로 찍어 두세요.'
     Write-Host ''
+    try { $Host.UI.RawUI.FlushInputBuffer() } catch { }    # 기다리는 동안 눌러 둔 Enter 가 남아 있으면 아래에서 읽자마자 지나간다
     Read-Host 'Enter 키를 누르면 창이 닫혀요'
     exit 1
 }

@@ -148,10 +148,11 @@ venv/bin/pip install -r pkg/Sorigul/app/requirements.txt   # faster-whisper 등
 진짜 모델 없이 흐름만 확인합니다 (`SORIGUL_FAKE=1` 가짜 Whisper + 가짜 Ollama). 시험은 임시 복사본에서 돌아서 `pkg/` 에 기록을 남기지 않습니다.
 
 ```bash
-bash t/api_test2.sh                                   # 서버 API: 268개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_safe_write.py, test_folder_rename.py, test_list_cache.py, test_askall_pick.py, test_find.py, test_batch.py 도 안에서 돌림)
+bash t/api_test2.sh                                   # 서버 API: 274개 통과가 기준 (아래 test_cohere.py, test_install.py, test_speakers.py, test_terms.py, test_speed.py, test_marks.py, test_safe_write.py, test_folder_rename.py, test_list_cache.py, test_askall_pick.py, test_find.py, test_batch.py, test_windows.py 도 안에서 돌림)
 node uitest/run3.js                                   # 화면 흐름: 344개 중 343개 통과 (2026-12-19: "summary: job runs in 'fast' way on the cpu" 하나는 책갈피·PDF 를 넣기 전부터 실패)
 venv/bin/python -I t/test_cohere.py                   # Cohere 엔진: 순수 함수 + 가짜 모듈로 흐름 (31개)
 venv/bin/python -I t/test_install.py                  # AI 프로그램 설치 단추: 가짜 설치로 흐름 (16개)
+venv/bin/python -I t/test_windows.py                  # 윈도우에서만 탈이 나는 것을 리눅스에서 흉내 내어: .bat 의 차례, setup.ps1 의 글, 두 번 누르기, 다른 폴더의 소리글, 잠들었다 깨어난 PC, 일하는 동안 잠들지 않기, 창이 둘일 때 하나 닫기, 다음 포트에 켜 둔 소리글, 인증서, 백신이 쥔 파일 (openssl 필요, 39개, api_test2.sh 안에서도 돎)
 venv/bin/python -I t/test_speakers.py                 # 말한 사람 나누기·회의록 말투: 가짜 화자 분리로 흐름 (36개)
 node uitest/make_demo.js && node uitest/check_demo.js # 미리보기(demo/index.html) 만들고 확인: 14개
 venv/bin/python -I t/test_again.py                    # 다시 받아쓰기: 글만 바뀌는지, 되돌리기, 책갈피, 멈춤·오류·강제로 끔, 녹음이 없을 때, 대화 속 예전 답의 표시 (14개, api_test2.sh 안에서도 돎)
@@ -322,6 +323,8 @@ venv/bin/python t/build_zip.py   # dist/Sorigul-<버전>.zip
     탭이 죽었을 때 저장소에 어디까지 남는지는 보지 못했습니다.
 23. (1.7.0 뒤) 눌러서 바로 녹음, 마이크 고르기, 녹음하면서 책갈피는 jsdom 에서 흉내 낸 마이크로만 시험했습니다. 진짜 브라우저에서 허용을 묻는 창이 뜬 채로 화면을 옮겼을 때, 마이크를 뽑고 꽂을 때,
     브라우저가 마이크 이름을 언제 알려 주는지, Ctrl+B 가 브라우저의 다른 단축키와 겹치지 않는지, 휴대폰에서 단추의 자리는 보지 못했습니다. 책갈피의 시각은 화면이 잰 것이라 녹음 파일의 시각과 조금 어긋날 수 있습니다.
+24. (2027-01-01) 윈도우에서만 탈이 나는 것을 코드로 읽고 고친 것들(`t/test_windows.py`)은 리눅스에서 흉내 내어 시험했을 뿐입니다. `.bat` 은 시험 안의 작은 해석기로만, `setup.ps1` 은 글로만 봤습니다(PowerShell 이 없음).
+    실제 윈도우에서 볼 것: 압축을 풀지 않고 눌렀을 때의 안내, 설치 중에 한 번 더 눌렀을 때, 오래된 Visual C++ 런타임이 있는 PC, 30분 넘게 덮어 둔 노트북을 열었을 때, 긴 녹음을 걸어 두고 자리를 비웠을 때, 사용자를 바꿔 켰을 때.
 
 ## 지켜야 할 것
 

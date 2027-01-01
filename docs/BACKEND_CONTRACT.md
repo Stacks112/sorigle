@@ -11,6 +11,10 @@ General
 - JSON POST bodies: `Content-Type: application/json`, UTF-8. Max size: record save 20 MB; folders, vocab,
   settings 64 KB (bigger/invalid -> 400 with the endpoint's "올바르지 않아요" text).
 - `VERSION` = `"1.7.0"` (in `/api/ping` and `/api/state`).
+- GET `/api/ping` -> `{"app":"sorigul","version","home"}`. `home` is a mark of the folder the server runs from (a hash, never the path): a second
+  start opens the window of a running server only when its `home` is the same (a server without `home` counts as the same), otherwise it takes the next port.
+  The asker sends its own mark as `?home=`; a ping with another folder's mark does not count as a window being alive. The port a server
+  opened is kept in `runtime/port`, and a start looks there first when it is not the default port (the default one may be free again).
 
 ## Time stamps in scripts (IMPORTANT for parsing)
 - NEW records: the script uses `[mm:ss]` when under one hour and `[h:mm:ss]` from one hour on
@@ -383,6 +387,8 @@ AI job starts; if they were all removed while transcribing, no AI job is started
 - 1.7.0 `model=cloud` runs the job on Google Gemini with the user's own key; see "Cloud AI" at the end.
 - POST `/api/ai/cancel`, `/api/ai/reset`, `/api/ai/launch`, `/api/ai/open-download` -> `{"ok":true}`.
 - POST `/api/cancel`, `/api/reset`, `/api/open-results` (opens 받아쓴 글 folder), `/api/bye` -> `{"ok":true}`.
+  `/api/bye` is sent when a window closes. The server counts the pages it has given out (GET `/`) minus the byes, and ends 6 s after the last one
+  (when it has no work); while another window is still open it stays, because a browser wakes a long hidden window only once a minute.
 
 ## Settings
 ### GET /api/settings -> `{"theme": "dark"|"light", "keep_audio": true|false, "minutes_style": "...", "ai_speed": "fast"|"full", "summary_heads": [str], "ai_title": true|false, "doc_lang": "ko"|"en"|"ja"|"zh"}` (defaults light / true / "" / fast / []; 1.3.1 changed the default theme from dark to light; 1.4.0 adds `minutes_style`; 1.4.1 adds `ai_speed`; summary forms add `summary_heads`)
