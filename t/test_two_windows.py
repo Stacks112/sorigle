@@ -260,6 +260,24 @@ class Http(unittest.TestCase):
         self.assertIn("이하늘: 화분에", self.disk()["script"])
         self.assertEqual(self.call(to("정노을", "이하늘"), {})[0], 200)
 
+    def test_the_transcript_that_is_kept(self):
+        """한 창이 이전 글로 되돌린 뒤에, 그것을 모르는 창이 ‘남겨 둔 글 지우기’를 누르면 지우려던 것이 아닌 글이 아주 지워진다."""
+        old = {"script": "[00:00] 처음 받아쓴 글.\n", "segments": [{"start": 0, "end": 5, "text": "처음 받아쓴 글."}], "kept": 1798000000.5}
+        undo, drop = ("/api/record/again/%s?id=%s&at=" % (what, RID) for what in ("undo", "drop"))
+        self.put(prev=old, ver="a1")
+        at = self.call("/api/record?id=" + RID)[1]["prev"]["at"]
+        code, r = self.call(undo + repr(at), {})
+        self.assertEqual((code, r["script"]), (200, old["script"]))
+        for to in (drop, undo):
+            code, got = self.call(to + repr(at), {})
+            self.assertEqual((code, got["now"]["script"], got["now"]["prev"]["undone"]), (409, old["script"], True))
+            self.assertIn("다른 창에서 이 기록의 글을 바꿔 놓았어요", got["error"])
+        self.assertEqual(self.disk()["prev"]["script"], SCRIPT)
+        self.assertEqual(self.call(drop + "x", {})[0], 400)
+        self.assertEqual((self.call(undo + repr(r["prev"]["at"]), {})[1]["script"], self.call(undo[:-4], {})[1]["script"]), (SCRIPT, old["script"]))      # 아는 창, at 을 보내지 않는 예전 화면
+        self.assertEqual(self.call(drop + repr(self.disk()["prev"]["kept"]), {})[1]["prev"], None)
+        self.assertEqual(self.call(drop + repr(at), {})[0], 200)            # 이미 없다
+
 
 class Trash(unittest.TestCase):
     """휴지통은 PC 의 시계와, 소리글을 쓴 날을 함께 센다."""

@@ -3,7 +3,7 @@
 // 서버 쪽은 t/test_two_windows.py, 닫히는 창의 고친 글은 run_edits.js 가 본다. 시험에 쓰는 글은 모두 지어낸 것이다.
 // 쓰는 법: node uitest/run_windows.js   (포트는 빈 것을 고른다. 시험용 복사본: tmp-ui/run-windows)
 const fs = require("fs");
-const { sleep, until, check, start, recMenu } = require("./kit.js");
+const { sleep, until, check, start, recMenu, openInfo } = require("./kit.js");
 const RID = "20270101-100000-aaaaaa", SHORT = "20270101-100001-bbbbbb";
 const LINES = Array.from({ length: 40 }, (_, k) => "[" + String(Math.floor(k / 6)).padStart(2, "0") + ":" + (k % 6) + "0] 참석자 " + (k % 2 + 1) + ": " + k + "번째 화분에 물을 줬어요."), SCRIPT = LINES.join("\n\n") + "\n";
 const sig = t => { let c = -1; const b = Buffer.from(t, "utf16le"); for (const x of b) { c ^= x; for (let k = 0; k < 8; k++) c = c & 1 ? c >>> 1 ^ 0xedb88320 : c >>> 1; } return "c" + t.length + "." + (~c >>> 0).toString(16).padStart(8, "0"); };
@@ -198,6 +198,67 @@ const sig = t => { let c = -1; const b = Buffer.from(t, "utf16le"); for (const x
   B.$("askp-chats").click(); await until(() => B.d.querySelectorAll("#askp-list .pick").length === 2, 3000); B.d.querySelectorAll("#askp-list .pick")[0].click(); await until(() => /답이에요/.test(B.text("askp-items")), 3000);
   B.fail = /ask\/chats\/save/; B.$("askp-scope").click(); B.$("scope-all").click(); check("scope: a choice that could not be saved is told", await until(() => /가득/.test(B.said()), 3000), B.said());
   check("old answers: nothing is said where there is room", await until(() => !B.vis("askp-full"), 2000));
+
+  // ================================================================ 이 창의 되돌리기와 적는 중인 칸이 다른 창에서 고친 것을 말없이 지우지 않는다
+  const only = (s, o) => s.split("\n").filter((x, i) => x !== SCRIPT.split("\n")[i]).join("|") === o;      // 처음 글과 다른 줄은 이것뿐인가
+  [A, B] = await both(); B.$("btn-edit-script").click(); await until(() => B.vis("text"), 1000); A.line(4, "넷째는 다른 창에서 고쳤어요."); await saved(A);
+  B.type("text", SCRIPT.replace("20번째 화분에 물을 줬어요.", "스무째를 적다가")); await until(async () => /스무째를/.test((await rec()).script) && /다른 창에서/.test(B.$("text").value), 5000); B.key("text", "Escape");
+  check("cancelled edit: what came from the other window while typing stays", await until(async () => only((await rec()).script, "[00:40] 참석자 1: 넷째는 다른 창에서 고쳤어요."), 4000) && /다른 창에서/.test(B.row(4)), (await rec()).script.slice(0, 300));
+  [A, B] = await both(); B.$("btn-edit-script").click(); await until(() => B.vis("text"), 1000); A.line(4, "넷째는 다른 창에서 고쳤어요."); await saved(A);
+  B.type("text", SCRIPT.replace(" 4번째 화분에 물을 줬어요.", " 넷째는 이 창에서.")); await until(() => B.st.confirms.length === 1, 5000); await sleep(200); B.key("text", "Escape"); await sleep(1200);
+  check("cancelled edit: also when both had changed the same line", only((await rec()).script, "[00:40] 참석자 1: 넷째는 다른 창에서 고쳤어요."), (await rec()).script.slice(0, 300));
+  [A, B] = await both(); B.w.sorigul.setDocTab("memo"); B.$("memo").focus(); B.type("memo", "첫 줄\n둘째 줄\n셋째 줄\n넷째 줄"); await saved(B); await sleep(750);
+  await A.go(RID); A.type("memo", "다른 창의 첫 줄\n둘째 줄\n셋째 줄\n넷째 줄"); await saved(A); B.type("memo", B.$("memo").value + "\n다섯째 줄"); await until(async () => /다른 창의 첫 줄[^]*다섯째/.test((await rec()).memo) && /다른 창의/.test(B.$("memo").value), 5000);
+  B.$("memo-undo").click(); check("memo: undo takes back what was typed here, not the other window's line", await until(async () => (await rec()).memo === "다른 창의 첫 줄\n둘째 줄\n셋째 줄\n넷째 줄", 4000), (await rec()).memo);
+  B.$("memo-undo").click(); await until(async () => !/넷째/.test((await rec()).memo), 4000); check("memo: and so does the next", (await rec()).memo === "다른 창의 첫 줄\n둘째 줄\n셋째 줄" && B.$("memo-undo").disabled, (await rec()).memo);
+  B.$("memo-redo").click(); B.$("memo-redo").click(); check("memo: and redo", await until(async () => (await rec()).memo === "다른 창의 첫 줄\n둘째 줄\n셋째 줄\n넷째 줄\n다섯째 줄", 4000), (await rec()).memo);
+  // 참석자 칸에 커서를 둔 채 이어 적는다
+  [A, B] = await both(); A.type("rec-people", "손님 하나"); await until(async () => /하나/.test((await rec()).people), 4000); openInfo(B.d); B.$("rec-people").focus(); B.type("rec-people", "손님 둘"); await until(async () => /둘/.test((await rec()).people), 4000);
+  check("people: the box that is being typed in shows the other window's too", await until(() => B.$("rec-people").value === "손님 하나, 손님 둘", 2000) && B.d.activeElement === B.$("rec-people"), B.$("rec-people").value);
+  B.type("rec-people", B.$("rec-people").value + ", 손님 셋"); await until(async () => /셋/.test((await rec()).people), 4000); check("people: typing on does not take it out", (await rec()).people === "손님 하나, 손님 둘, 손님 셋", (await rec()).people);
+  // 저장이 한 번 실패했다가 된 뒤, 그리고 새 이름을 목록에 넣는 사이에 답이 왔을 때
+  [A, B] = await both(); B.fail = /record\/people/; add(B, "정노을"); await until(() => B.text("save-state") === "저장하지 못했어요", 4000); add(A, "이하늘"); await until(async () => /이하늘/.test((await rec()).people), 4000); B.fail = null;
+  check("people: saved on the second try: shows who the other window put in", await until(() => /이하늘/.test(B.text("rec-attend")) && /정노을/.test(B.text("rec-attend")), 9000), B.text("rec-attend"));
+  add(B, "최바람"); await until(async () => /최바람/.test((await rec()).people), 4000); check("people: and the next change leaves them in", (await rec()).people === "이하늘, 정노을, 최바람", (await rec()).people);
+  [A, B] = await both(); add(A, "이하늘"); await until(async () => /이하늘/.test((await rec()).people), 4000); const swift = B.w.fetch; B.w.fetch = async (u, p) => { const x = await swift(u, p); if (/people\/save/.test(u)) await sleep(1200); return x; };
+  add(B, "정노을"); await sleep(700); add(B, "나새벽"); await until(async () => /나새벽/.test((await rec()).people), 6000); B.w.fetch = swift;
+  check("people: a new name being put in the list does not take out the other window's", (await rec()).people === "이하늘, 정노을, 나새벽" && /이하늘/.test(B.text("rec-attend")), [(await rec()).people, B.text("rec-attend")]);
+  // 슬라이드: 적던 칸은 다음 상태 확인이 와도, AI가 하던 다른 일이 끝나도 그대로다
+  const deck = async () => { const W = await both(); for (const P of W) { P.w.sorigul.setDocTab("slides"); await until(() => P.d.querySelectorAll(".js-slide-edit").length === 2, 3000); } return W; }, titleNow = P => (P.d.querySelector(".js-slide-title") || {}).value;
+  [A, B] = await deck(); slide(A, 1, "다른 창의 둘"); await until(async () => (await rec()).slides.items[1].title === "다른 창의 둘", 3000); slide(B, 1, "이 창의 둘"); await until(() => /먼저 바꿨어요/.test(B.text("slides-list")), 3000); await sleep(3500);
+  check("slides: after the other window was first, what was typed is still there a while later", titleNow(B) === "이 창의 둘" && /먼저 바꿨어요/.test(B.text("slides-list")), [titleNow(B), B.text("slides-list")]);
+  for (const k of [0, 1]) {
+    [A, B] = await deck(); B.d.querySelectorAll(".js-slide-edit")[1].click(); B.d.querySelector(".js-slide-title").value = "적는 중인 둘"; slide(A, k, "다른 창의 것"); await until(async () => (await rec()).slides.items[k].title === "다른 창의 것", 3000);
+    const plain = B.w.fetch, job = { id: "job" + k, rid: RID, kinds: ["title"], kind: "title", done_kinds: [], status: "done", elapsed: 1 }; let sent = 0;
+    B.w.fetch = async (u, p) => { const x = await plain(u, p); if (!/api\/state/.test(u) || sent++) return x; return new Response(JSON.stringify(Object.assign(await x.json(), { ai_job: job }))); }; await until(() => /제목/.test(B.said()), 5000); await sleep(300);
+    check("slides: an AI job that ends leaves the box being typed in alone " + k, titleNow(B) === "적는 중인 둘", titleNow(B)); if (!B.d.querySelector(".js-slide-save")) continue; B.d.querySelector(".js-slide-save").click();
+    if (k) check("slides: and the same slide is still not replaced without a word", await until(() => /먼저 바꿨어요\(지금은 ‘다른 창의 것’\)/.test(B.text("slides-list")), 3000) && (await rec()).slides.items[1].title === "다른 창의 것", (await rec()).slides.items);
+    else check("slides: and both are saved", await until(async () => (await rec()).slides.items.map(x => x.title).join() === "다른 창의 것,적는 중인 둘", 3000), (await rec()).slides.items);
+  }
+  // 적는 사이에 다른 창이 바꾼 것을 알게 됐다(웹판은 바로, 설치판은 다음에 저장하거나 읽을 때): 그래도 적기 시작할 때 알던 것을 보낸다
+  const hears = (P, n) => P.w.dispatchEvent(new P.w.CustomEvent("sorigul-files", { detail: [n] }));
+  await S.post("/api/settings", { minutes_style: "처음 넣은 회의록" }); [A, B] = await both(); B.w.sorigul.openSettings("ai"); await until(() => B.$("set-style").value === "처음 넣은 회의록", 3000); B.type("set-style", "이 창의 회의록");
+  await S.post("/api/settings", { minutes_style: "다른 창의 회의록" }); hears(B, "_settings.json"); await sleep(600); B.$("btn-style-save").click();
+  check("minutes to follow: the other window's is not replaced without a word, also when this one has heard of it", await until(() => /다른 창에서 넣어 둔 회의록이 바뀌었어요/.test(B.text("style-state")), 3000) && (await S.get("/api/settings")).minutes_style === "다른 창의 회의록" && B.$("set-style").value === "이 창의 회의록", B.text("style-state"));
+  B.$("btn-style-save").click(); check("minutes to follow: once more, and it is meant", await until(async () => (await S.get("/api/settings")).minutes_style === "이 창의 회의록", 3000));
+  [A, B] = await both(); B.w.sorigul.openNew(null); B.$("btn-new-style").click(); await until(() => B.$("nstyle-text").value === "이 창의 회의록", 2000); B.$("nstyle-terms").checked = false; B.type("nstyle-text", "새 받아쓰기 창에서 적은 것");
+  await S.post("/api/settings", { minutes_style: "다른 창의 회의록" }); hears(B, "_settings.json"); await sleep(600); B.$("nstyle-save").click();
+  check("minutes to follow: the same in the window for a new transcription", await until(() => /바뀌었어요/.test(B.text("nstyle-error")), 3000) && (await S.get("/api/settings")).minutes_style === "다른 창의 회의록", B.text("nstyle-error"));
+  await S.post("/api/settings", { minutes_style: "" }); [A, B] = await both(); await S.post("/api/record/save?id=" + RID, { terms: ["달빛보드"] }); await B.go(RID); B.$("btn-fix").click(); await until(() => B.vis("dlg-fix"), 1000); B.$("fix-edit-terms").click(); await until(() => B.vis("dlg-terms"), 1000); B.type("terms-input", "새벽시장"); B.$("btn-terms-add").click();
+  await S.post("/api/record/save?id=" + RID, { terms: ["달빛보드", "모종상자"] }); hears(B, RID + ".json"); await sleep(900); B.$("terms-ok").click(); await until(async () => (await rec()).terms.includes("새벽시장"), 3000);
+  check("words of a record: what the other window put in while the dialog was open stays", (await rec()).terms.join() === "달빛보드,모종상자,새벽시장", (await rec()).terms);
+  // 저장하지 못한 줄이 있을 때 시간 표시를 끄면: 서버가 만드는 글에는 그 줄이 없다
+  [A, B] = await both(); B.fail = /record\/save/; B.line(5, "저장되지 않은 다섯째 줄."); await until(() => B.text("save-state") === "저장하지 못했어요", 3000); B.flip("ts", false); await until(() => /글을 불러오지 못했어요/.test(B.said()), 3000); B.fail = null;
+  check("time stamps: not switched while an edit is not saved, and nothing of it is lost", B.$("ts").checked && await until(async () => /저장되지 않은 다섯째/.test((await rec()).script), 9000) && /^\[00:00\]/.test((await rec()).script), [B.$("ts").checked, (await rec()).script.slice(0, 200)]);
+
+  // 한 창이 이전 글로 되돌렸는데 다른 창은 모른다: 남겨 둔 글 지우기가 지우려던 것이 아닌 글을 아주 지우지 않고, 되돌리기가 거꾸로 되지 않는다
+  const first = SCRIPT.replace(/화분에/g, "처음 들은 화분에"), kept = { script: first, segments: LINES.map((t, k) => ({ start: k * 10, end: k * 10 + 9, text: k + "번째 처음 들은 화분에 물을 줬어요.", spk: k % 2 + 1 })), engine: "whisper", kept: 1798000000.25 };
+  for (const what of ["drop", "undo"]) {
+    [A, B] = await both(); put(RID, { prev: kept, ver: "a1" }); await A.go(RID); await B.go(RID); A.$("btn-prev-undo").click(); await until(async () => (await rec()).script === first, 3000);
+    if (what === "drop") { B.$("btn-prev-drop").click(); B.$("btn-prev-drop-ok").click(); } else B.$("btn-prev-undo").click();
+    check("transcribed again: " + what + " in a window that does not know that the other one swapped them: told, and shown as it is", await until(() => /다른 창에서 이 기록의 글을 바꿔 놓았어요/.test(B.said()), 4000) && (await rec()).script === first && (await rec()).prev.undone === true && B.$("text").value === first && /다시 받아쓴 글로 바꾸기/.test(B.text("prev-note")), [B.said(), (await rec()).prev, B.text("prev-note")]);
+    B.$("btn-prev-undo").click(); check("transcribed again: and then it does what it says " + what, await until(async () => (await rec()).script === SCRIPT, 3000));
+  }
 
   // ================================================================ 웹판의 새로 고침 안내가 묻는 것
   [A, B] = await both(); check("busy: not when nothing is going on", B.w.sorigul.busy() === false); B.hold = /record\/save/; B.type("memo", "저장하는 중"); check("busy: while an edit is not saved", B.w.sorigul.busy() === true);
