@@ -325,7 +325,7 @@ class Http(unittest.TestCase):
         self.assertEqual(new["speaker_voices"], [])
         self.assertEqual(new["speaker_auto"], [])
         self.assertEqual(new["filename"], "화분.m4a")
-        same = set(old) - {"id", "has_audio", "speaker_voices", "speaker_auto", "filename", "can_undo_fix"}
+        same = set(old) - {"id", "has_audio", "speaker_voices", "speaker_auto", "filename", "can_undo_fix", "fix_at"}
         for k in ("script", "docs", "speaker_names", "marks", "asks", "trans", "quiz", "slides", "rewrites", "times", "memo", "terms", "created"):
             self.assertIn(k, same)
         for k in sorted(same):

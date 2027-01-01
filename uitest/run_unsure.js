@@ -160,6 +160,23 @@ const SCRIPT = script(SEGS), ROW3 = 3, ROW7 = 7, ROW12 = 12;      // 화면의 �
   B.line(ROW12, "열두째 화분은 문 옆에 두고 물을 줘요."); await until(async () => /두고 물을/.test((await S.rec(MAIN)).script), 5000); r = await S.rec(MAIN);
   check("two windows: a marked line edited in the older window: merged, and the mark is gone", /창가로/.test(r.script) && r.unsure.length === 0 && await until(() => B.marked().length === 0 && !B.vis("unsure-nav"), 4000), [r.unsure, B.marked()]);
   A.close(); B.close();
+  // 한 창이 전체 고치기를 하는 사이에 다른 창이 확인한 줄: 고치기를 취소해도 확인한 채로 있다. 이 창에서 고쳤던 줄만 다시 확인할 곳이 된다
+  const esc = X => X.$("text").dispatchEvent(new X.w.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })), took = X => X.saves().filter(b => b.checked).map(b => Object.keys(b.checked).filter(k => !b.checked[k]).join()).join();
+  for (const when of ["before a save of the editor", "after its last save"]) {
+    fresh(); const E = await open(), O = await open(); await E.go(MAIN); await O.go(MAIN); E.$("btn-edit-script").click(); const check7 = async () => { O.sure(ROW7).click(); await O.quiet(); };
+    if (/^before/.test(when)) await check7();
+    E.type("text", SCRIPT.replace("열두째 화분은", "열둘째 화분은").replace("5번째 화분에", "다섯째 화분에")); await until(async () => /열둘째/.test((await S.rec(MAIN)).script), 4000); await E.quiet();
+    if (/^after/.test(when)) await check7();
+    esc(E); await until(async () => (await S.rec(MAIN)).script === SCRIPT && await ts(MAIN) === "30,120", 3000); await sleep(600);
+    check("two windows: a line checked in the other window stays checked when the editor is given up: " + when, (await S.rec(MAIN)).script === SCRIPT && await ts(MAIN) === "30,120" && took(E) === "120.10-120.50" && await until(() => E.marked().join() === [ROW3, ROW12].join(), 2000), [await ts(MAIN), took(E), E.marked()]);
+    E.close(); O.close();
+  }
+  // 고쳤다가 손으로 도로 적은 줄, 다른 창의 글과 합쳐진 줄도 이 창에서 고친 줄이다. 줄 끝에 덧붙인 것도
+  fresh(); const E = await open(), O = await open(); await E.go(MAIN); await O.go(MAIN); E.$("btn-edit-script").click(); O.sure(ROW7).click(); await O.quiet(); O.line(21, "스무째 화분을 옮겼어요."); await O.quiet();
+  E.type("text", SCRIPT.replace("문 옆에 둬요.", "문 옆에 둬요. 정말로요.")); await until(async () => /정말로요/.test((await S.rec(MAIN)).script) && /스무째/.test(E.$("text").value), 5000); await E.quiet();
+  E.type("text", E.$("text").value.replace(" 정말로요.", "").replace("초록 걸로", "노란 걸로")); await until(async () => /노란/.test((await S.rec(MAIN)).script), 4000); await E.quiet(); esc(E);
+  await until(async () => await ts(MAIN) === "30,120" && /초록/.test((await S.rec(MAIN)).script), 4000); await sleep(600); r = await S.rec(MAIN);
+  check("two windows: all the lines changed in the editor are to be checked again, also one typed back by hand, and nothing of the other window is lost", r.script === SCRIPT.replace("20번째 화분에 물을 줬어요.", "스무째 화분을 옮겼어요.") && await ts(MAIN) === "30,120" && await until(() => E.marked().join() === [ROW3, ROW12].join(), 2000), [await ts(MAIN), took(E), E.marked(), r.script.slice(0, 300)]); E.close(); O.close();
   // 한 창이 다시 받아쓴 글로 바꿨는데 다른 창은 아직 앞의 글을 보인다: 새 글의 확인할 곳을 앞의 글에 표시하지 않고, 본 적 없는 새 글의 줄을 확인한 것으로 적지 않는다
   const again = SEGS.map((s, k) => Object.assign({}, s, { text: "다시 들은 말 " + k + ".", lp: k === 5 || k === 15 ? -1.3 : -0.3 }));
   fresh(); put(MAIN, { prev: { segments: again, script: script(again), ver: "abc123", engine: "whisper", kept: 1 } }); const C = await open(); await C.go(MAIN); await S.post("/api/record/again/undo?id=" + MAIN); const two_ = await ts(MAIN);

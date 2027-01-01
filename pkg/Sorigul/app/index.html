@@ -5661,7 +5661,7 @@
     if (!list.length) { saveSaid(id, true); return null; }
     body = editBody(list);
     var sentFolder = "folder" in body || "star" in body || "title" in body, known = editKnown(id, list);
-    list.forEach(function (x) { editSent(id, x.key, x.now); });
+    list.forEach(function (x) { if (x.key === "script") scriptMine(id, editOf(id, x.key).base, x.now); editSent(id, x.key, x.now); });
     return api("POST", "/api/record/save?id=" + enc(id), JSON.stringify(Object.assign(body, known))).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (j) {
         if (r.ok) {
@@ -6550,7 +6550,7 @@
     if (!rec || rec.id !== id) return;
     editsOver("script"); rec.script = j.script || ""; seen(["script"]); rec.speaker_names = j.speaker_names || []; rec.speakers = j.speakers || 0;
     rec.speaker_voices = j.speaker_voices || []; rec.speaker_auto = j.speaker_auto || [];
-    if ("can_undo_fix" in j) rec.can_undo_fix = j.can_undo_fix;
+    if ("can_undo_fix" in j) { rec.can_undo_fix = j.can_undo_fix; rec.fix_at = j.fix_at; }
     if ("script_edited_loose" in j) rec.script_edited_loose = j.script_edited_loose;
     rec.unsure = j.unsure || []; $("text").value = rec.script; renderRows(); renderVoiceNote();
   }
@@ -6563,7 +6563,8 @@
       var now = (res.j.speaker_names || []).filter(function (x) { return x.n === res.j.line_speaker; })[0];
       focusLine(r.line);
       toast("이 문단을 ‘" + (now ? now.name : to.name) + "’의 말로 바꿨어요.", "되돌리기", function () {
-        flushSave().then(function () { return postJSON("/api/record/line-speaker/undo", { id: id }); }).then(function (res2) {
+        flushSave().then(function () { return postJSON("/api/record/line-speaker/undo", { id: id, at: res.j.undo_at }); }).then(function (res2) {
+          if (undoMoved(id, res2)) return;
           if (!res2.ok) { toast(res2.j.error || "되돌리지 못했어요."); return; }
           takeSpeakers(id, res2.j); focusLine(r.line); toast("말한 사람을 되돌렸어요.");
         }).catch(function () { toast("되돌리지 못했어요."); });
@@ -6916,7 +6917,7 @@
   }
   function setScriptEditing(on) {
     lineEnd(true);
-    if (on && !scriptEditing) scriptBefore = { id: rec.id, text: rec.script || "", edited: scriptEdited, unsure: (rec.unsure || []).slice() };
+    if (on && !scriptEditing) scriptBefore = { id: rec.id, text: rec.script || "", edited: scriptEdited, unsure: rows.filter(function (r) { return r.unsure; }).map(function (r) { return { k: r.unsure.k, raw: r.raw, mine: false }; }) };
     scriptEditing = on;
     $("script-rows").classList.toggle("hidden", on);
     $("text").classList.toggle("hidden", !on);
@@ -6930,7 +6931,13 @@
     else renderRows();
     renderTrans();
   }
-  var scriptBefore = null;      // 전체 고치기를 시작할 때의 글
+  var scriptBefore = null;      // 전체 고치기를 시작할 때의 글과 확인할 곳들. mine: 그 뒤에 이 창이 고친 줄
+  // 글(now)을 보낸다: 알던 글(was)에는 있고 보내는 글에는 없는 줄은 이 창이 고친 것이다. 나머지 가운데 없어지는 곳은 다른 창이 확인한 것이라, 취소해도 되살리지 않는다
+  function scriptMine(id, was, now) {
+    if (!scriptBefore || scriptBefore.id !== id || typeof was !== "string") return;
+    var has = function (t, raw) { return ("\n" + t.replace(/\r/g, "") + "\n").indexOf("\n" + raw + "\n") >= 0; };
+    scriptBefore.unsure.forEach(function (u) { if (has(was, u.raw) && !has(now, u.raw)) u.mine = true; });
+  }
   function scriptCancel() {
     var was = scriptBefore, id = rec.id, mine = $("text").value, marks = (rec.marks || []).slice();
     var put = function (t) { rec.script = t; $("text").value = t; markDirty("script", t); return flushSave(); };
@@ -6940,9 +6947,9 @@
       }).then(function (bad) { if (bad) throw 0; }).catch(function () {      // 되살리지 못한 책갈피가 있는 것처럼 보이지 않게 다시 읽는다
         toastNext("책갈피를 모두 되살리지 못했어요. 빠진 책갈피가 있는지 확인해 주세요.");
         getJSON("/api/record?id=" + enc(id)).then(function (j) { if (rec && rec.id === id && !scriptEditing) { rec.marks = j.marks || []; paintMarks(); } }).catch(function () { /* 알림은 띄웠다 */ });
-      }).then(function () {      // 고쳤다가 취소한 줄은 다시 확인할 곳이다
+      }).then(function () {      // 이 창에서 고쳤다가 취소한 줄은 다시 확인할 곳이다
         if (!rec || rec.id !== id || scriptEditing || rec.script !== was.text) return;
-        var gone = was.unsure.filter(function (u) { return !(rec.unsure || []).some(function (x) { return x.k === u.k; }); });
+        var gone = was.unsure.filter(function (u) { return u.mine && !(rec.unsure || []).some(function (x) { return x.k === u.k; }); });
         gone.forEach(function (u) { sureMark(u.k, false); }); if (gone.length) flushSave();
       });
       scriptEdited = was.edited;
@@ -10318,18 +10325,19 @@
   }
   function applyFixView(j) {
     if (!rec || rec.id !== j.id) return;
-    editsOver("script"); rec.script = j.script || ""; seen(["script"]); rec.times = j.times || rec.times; rec.can_undo_fix = !!j.can_undo_fix;
+    editsOver("script"); rec.script = j.script || ""; seen(["script"]); rec.times = j.times || rec.times; rec.can_undo_fix = !!j.can_undo_fix; rec.fix_at = j.fix_at;
     rec.script_edited_loose = !!j.script_edited_loose; rec.unsure = j.unsure || [];
     $("text").value = rec.script;
     if (!scriptEditing) renderRows();
   }
-  function undoFix() {
-    if (!rec) return;
-    var id = rec.id;
-    flushSave().then(function () { return postJSON("/api/record/fix-undo", { id: id }); }).then(function (res) {
+  // at: 되돌릴 것을 적어 둔 때(rec.fix_at). 서버는 그사이 다른 창이 또 바로잡았으면 되돌리지 않는다. 찾기(loadFix)의 답으로는 이것을 고치지 않는다: 이 창은 그 글을 아직 보지 못했다
+  function undoFix(id, at) {
+    var again = function () { if (dlgStack.indexOf("dlg-fix") >= 0) loadFix(); };
+    flushSave().then(function () { return postJSON("/api/record/fix-undo", { id: id, at: at }); }).then(function (res) {
+      var moved = undoMoved(id, res);
+      if (moved) return moved.then(again);
       if (!res.ok) { if (rec && rec.id === id) rec.can_undo_fix = false; renderFixFoot(); toast(res.j.error || "되돌리지 못했어요."); return; }
-      applyFixView(res.j); toast("바꾸기 전으로 되돌렸어요.");
-      if (dlgStack.indexOf("dlg-fix") >= 0) loadFix();
+      applyFixView(res.j); toast("바꾸기 전으로 되돌렸어요."); again();
     }).catch(function () { toast("되돌리지 못했어요."); });
   }
   // 자료 낱말을 써서 받아쓴 기록을 처음 열 때: 바꿀 만한 말이 있으면 알려 준다
@@ -10346,7 +10354,7 @@
   $("fix-cancel").addEventListener("click", function () { closeDialog("dlg-fix"); });
   $("fix-edit-terms").addEventListener("click", function () { openTerms("rec"); });
   $("fix-all").addEventListener("change", function () { var on = $("fix-all").checked; fixItems.forEach(function (it) { it.on = on; }); renderFix(); });
-  $("fix-undo").addEventListener("click", undoFix);
+  $("fix-undo").addEventListener("click", function () { if (rec) undoFix(rec.id, rec.fix_at); });
   $("fix-go").addEventListener("click", function () {
     if (!rec || fixSending) return;
     var id = rec.id, picks = fixItems.filter(function (it) { return it.on; }).map(function (it) { return { from: it.from, to: it.to }; });
@@ -10357,7 +10365,7 @@
       if (!res.ok) { fixError(res.j.error || "바꾸지 못했어요."); renderFixFoot(); return; }
       applyFixView(res.j);
       closeDialog("dlg-fix");
-      toast((res.j.changed || 0) + "곳을 바꿨어요.", "되돌리기", undoFix);
+      toast((res.j.changed || 0) + "곳을 바꿨어요.", "되돌리기", function () { undoFix(id, res.j.fix_at); });
     }).catch(function () { fixSending = false; fixError("바꾸지 못했어요. 다시 눌러 주세요."); renderFixFoot(); });
   });
 
@@ -10439,12 +10447,15 @@
     btn("btn-prev-undo", p.undone ? "다시 받아쓴 글로 바꾸기" : "이전 받아쓴 글로 되돌리기", undoPrev);
     btn("btn-prev-drop", "남겨 둔 글 지우기", function () { renderPrev(true); });
   }
+  // 되돌리려던 것이 다른 창이 그사이 바꿔 놓은 것이라 서버가 하지 않았다: 지금 글을 보이고, 무엇을 할지 다시 고르게 한다. 그런 답이 아니면 null
+  function undoMoved(id, res) {
+    if (res.status !== 409 || !res.j.now || !rec || rec.id !== id) return null;
+    editsOver("script"); return refreshRecord().then(function () { toast(res.j.error); });
+  }
   function prevPost(what, fail) {
     var id = rec.id; eachEl("#prev-note button", function (b) { b.disabled = true; });
     return postJSON("/api/record/again/" + what + "?id=" + enc(id) + (rec.prev ? "&at=" + rec.prev.at : "")).then(function (res) {
-      if (res.status === 409 && res.j.now && rec && rec.id === id) {      // 다른 창이 그사이 글을 바꿔 놓았다: 지금 글을 보이고, 무엇을 할지 다시 고르게 한다
-        editsOver("script"); openRecord(id, { tab: docTab, pane: recPane }).then(function () { toast(res.j.error); }); return null;
-      }
+      if (undoMoved(id, res)) return null;
       if (!res.ok) { toast(res.j.error || fail); if (rec && rec.id === id) renderPrev(false); return null; }
       return rec && rec.id === id ? res.j : null;
     }).catch(function () { toast(fail); if (rec && rec.id === id) renderPrev(false); return null; });
