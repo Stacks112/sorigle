@@ -2240,6 +2240,72 @@ const DOCS_NOTE = "_unfinished_docs.json", TAG = "gemma-4-e2b";
     };
     for (const k of Object.keys(run_old)) { try { await run_old[k](); } catch (e) { ok(false, "old build (" + k + "): " + (e && e.stack || e)); } }
 
+    // ---- 맨 처음 웹 시험판의 기록 옮기기: 새 저장소에 들어가지 못했으면 다 옮겼다고 적지 않는다. 다음에 다시 옮기고, 두 번 옮기지도 않는다
+    try {
+      const br = browser(), one = (k, title) => [k, { title, createdAt: T0 + k, duration: 5, language: "ko", segments: [{ start: 0, end: 2, text: title + " 이야기예요." }] }];
+      br.ls.delete("sorigul.web.migrated"); br.idb.dbs.delete(FILES);
+      br.idb.dbs.set("sorigul-web", { name: "sorigul-web", version: 1, txs: [], conns: [], stores: new Map([["records", { data: new Map([one(1, "첫 시험"), one(2, "둘째 시험")]), indexes: new Set() }]]) });
+      const titles = async (t) => (await list(t)).records.map((x) => x.title).sort().join();
+      br.idb.refuse = (store, k, v) => store === "data" && new TextDecoder().decode(v).includes("둘째 시험"); let a = await open(br); await calm();
+      ok(await titles(a) === "둘째 시험,첫 시험" && br.ls.get("sorigul.web.migrated") === undefined && br.disk.names().length === 1, "first trial: shown, one of them stored, not yet marked as moved: " + J([await titles(a), br.disk.names()])); a.kill();
+      br.idb.refuse = null; a = await open(br); await calm();
+      ok(await titles(a) === "둘째 시험,첫 시험" && br.ls.get("sorigul.web.migrated") === "true" && !br.ls.has("sorigul.web.migrated_ids") && br.disk.names().length === 2, "first trial: the next visit brings the other one, each once: " + J([await titles(a), br.disk.names()]));
+      await a.post("/api/record/delete?id=" + (await list(a)).records[0].id + "&forever=1"); await calm(); a.kill();
+      a = await open(br); ok((await list(a)).records.length === 1, "first trial: and then never again"); a.kill();
+    } catch (e) { ok(false, "first trial: " + (e && e.stack || e)); }
+
+    // ---- AI가 글 여럿을 차례로 쓰는 동안 먼저 다 쓴 글: 다음 글을 쓰는 몇 분 사이에 다른 탭이 같은 기록을 고쳐도(나중에 고친 파일이 이긴다) 사라지지 않고, 탭이 죽어도 남는다
+    try {
+      const { br } = await start(three()), job = { rid: A, kinds: ["summary", "minutes"], model: TAG, form: "meeting", doc_lang: "ko" };
+      let a = await open(br, { left: 1 }), b = await open(br); await calm(); chatHold = sleep(500);      // 진짜 AI처럼 글 하나에 시간이 걸린다
+      ok((await a.start(job)).code === 200, "first text: starts"); await until(() => a.chats.length === 2, "first text: the second one is being written"); chatHold = null; await calm();
+      ok(/시안은 화요일까지/.test((await get(b, A)).docs.summary.text), "first text: the other tab has it while the second one is being written");
+      await save(b, A, { memo: "다른 탭에서 적은 메모" }); await calm();
+      const r = await look(br, (t) => get(t, A)), mine = await get(a, A);
+      ok(/시안은 화요일까지/.test(r.docs.summary.text) && r.memo === "다른 탭에서 적은 메모" && /시안은 화요일까지/.test(mine.docs.summary.text) && mine.memo === r.memo, "first text: an edit in the other tab does not take it away: " + J([r.docs.summary, r.memo, mine.docs.summary, mine.memo]));
+      a.kill(); b.kill();
+      // 다 쓴 바로 그때 다른 탭이 저장해도
+      a = await open(br); b = await open(br); await calm();
+      await a.start({ rid: B, kinds: ["summary"], model: TAG, form: "meeting", doc_lang: "ko" }); await a.done(); await save(b, B, { memo: "바로 그때" }); await calm();
+      const r2 = await look(br, (t) => get(t, B)); ok(/시안은 화요일까지/.test(r2.docs.summary.text) && r2.memo === "바로 그때", "first text: nor one saved the moment it is done: " + J([r2.docs.summary, r2.memo])); a.kill(); b.kill();
+    } catch (e) { ok(false, "first text: " + (e && e.stack || e)); }
+
+    // ---- 받아쓰기는 끝났는데 그 기록이 아직 저장소에 들어가지 못했다 (자리가 모자람, 또는 바로 그때 탭이 죽음): 그때까지는 마이크로 녹음한 소리를 치우지 않는다
+    for (const keep of [true, false]) try {
+      const say = "not stored yet (" + (keep ? "sound kept" : "sound not kept") + "): ", br = browser(); br.audio = new Map();
+      const marks = () => [...br.ls.keys()].filter((k) => /^sorigul\.web\.(job_inflight|kept:)/.test(k) && br.ls.get(k) !== "null"), stash = () => [...br.audio.keys()].filter(isStash);
+      const bytes = async (b) => Buffer.from(await b.arrayBuffer()).toString("base64"), isNew = (k) => /^\d{8}-\d{6}-[0-9a-f]{6}\.json$/.test(k) && k !== RID + ".json";
+      const go = async (t, name, blob) => {
+        await t.fetch("/api/start?name=" + enc(name) + "&lang=de&quality=fast&vocab=0&auto=none&live=1", { method: "POST", body: blob });
+        for (let i = 0; i < 400; i++) { const j = (await t.send("GET", "/api/state")).json.job; if (j && ["done", "error"].includes(j.status)) { await t.send("POST", "/api/reset"); await calm(); return j; } await sleep(20); }
+        throw new Error("timeout");
+      };
+      const recs = async (t) => (await t.send("GET", "/api/unfinished")).json.recs, sound = async (t, id) => bytes(await (await t.fetch("/api/unfinished/sound?id=" + id)).blob());
+      let a = await open(br, { session: new Map() }); await a.post("/api/settings", { keep_audio: keep }); await calm();
+      br.idb.refuse = (store, k) => store === "data" && isNew(k);
+      let j = await go(a, "긴 회의.webm", tone(3));
+      ok(j.status === "done" && (await get(a, j.record_id)).title === "긴 회의" && !br.disk.names().some(isNew) && (await recs(a)).length === 0, say + "the tab has the record, and offers nothing: " + J([j.status, br.disk.names(), await recs(a)]));
+      ok(stash().length === (keep ? 0 : 1) && br.audio.has(j.record_id) === keep, say + "one copy of the sound, so that the record has room: " + J([...br.audio.keys()]));
+      const other = await open(br, { session: new Map() }); ok((await recs(other)).length === 0, say + "nor does another tab, while that one is alive");
+      a.kill(); br.idb.refuse = null; const r = await recs(other);
+      ok((await list(other)).records.length === 1 && r.length === 1 && r[0].name === "긴 회의.webm" && /닫혔/.test(r[0].why) && await sound(other, r[0].id) === await bytes(tone(3)), say + "the tab died: the record is gone, the recording is not: " + J([(await list(other)).records.length, r]));
+      await other.send("POST", "/api/record/delete?id=" + RID); await other.send("POST", "/api/trash/empty"); await calm();      // 주인 없는 소리를 치우는 일이 이것을 치우지 않는다
+      ok((await other.send("POST", "/api/unfinished/resume?id=" + r[0].id)).code === 200, say + "transcribed again"); for (let i = 0; i < 400; i++) { j = (await other.send("GET", "/api/state")).json.job; if (j && ["done", "error"].includes(j.status)) break; await sleep(20); } await calm();
+      ok(j.status === "done" && (await recs(other)).length === 0 && stash().length === 0 && marks().length === 0 && br.disk.names().filter(isNew).join() === j.record_id + ".json" && (!keep || await bytes(br.audio.get(j.record_id).blob) === await bytes(tone(3))), say + "then it is a record, and nothing is left over: " + J([j.status, stash(), marks(), br.disk.names()]));
+      await other.send("POST", "/api/reset");
+      // 탭이 살아 있는 동안 자리가 나면 저장하고 맡아 둔 것을 치운다. 그사이의 다른 녹음도 저마다의 칸에 있다
+      br.idb.refuse = (store, k) => store === "data" && isNew(k) && !br.disk.has(k); const one = await go(other, "하나.webm", tone(5)), two = await go(other, "둘.webm", tone(7));
+      ok(marks().length === 2 && br.held.size >= 2, say + "two that wait: " + J([marks(), [...br.held.keys()]])); br.idb.refuse = null; other.see(false); await calm(); await calm();
+      ok(br.disk.names().filter(isNew).length === 3 && marks().length === 0 && stash().length === 0 && ![...br.held.keys()].some((k) => k.startsWith("sorigul-web-tab:")) && (await recs(other)).length === 0, say + "stored once there is room, and the rest is cleared: " + J([marks(), stash(), br.disk.names()]));
+      if (keep) ok(await bytes(br.audio.get(one.record_id).blob) === await bytes(tone(5)) && await bytes(br.audio.get(two.record_id).blob) === await bytes(tone(7)), say + "each record with its own sound");
+      // 기록은 저장됐는데 표시를 치우기 전에 탭이 죽었다: 이미 있는 기록의 녹음을 받아쓰지 못한 것으로 보이지 않는다
+      br.ls.set("sorigul.web.kept:late1", J({ q: "live=1", name: "하나.webm", t: Date.now(), size: 5000, rid: one.record_id })); br.audio.set("kept:late1", { blob: tone(5), q: "live=1" });
+      ok((await recs(other)).length === 0, say + "not offered when its record is there"); await calm(); ok(marks().length === 0 && stash().length === 0, say + "and cleared");
+      // 버리면 소리도 지운다
+      br.idb.refuse = (store, k) => store === "data" && isNew(k) && !br.disk.has(k); const three_ = await go(other, "버릴 녹음.webm", tone(9)); other.kill(); br.idb.refuse = null;
+      const last = await open(br, { session: new Map() }), left = await recs(last); ok(left.length === 1 && (await last.send("POST", "/api/unfinished/drop?id=" + left[0].id)).code === 200 && stash().length === 0 && marks().length === 0 && !br.audio.has(three_.record_id), say + "thrown away with its sound: " + J([left, [...br.audio.keys()]])); last.kill();
+    } catch (e) { ok(false, "not stored yet: " + (e && e.stack || e)); }
+
     // 녹음하는 동안 맡아 두기 (/api/rec/*): 답이 왔으면 저장소에 있다. 탭이 죽고 새로 열어도, 파이썬이 다시 시작해도 그대로다. 설치판과 같은 답
     try {
       const br = browser(), ONE = "mabc1230one", TWO = "mabc1230two", PARTS = [tone(3), tone(5, 1), tone(7, 90000), tone(11, 333)];

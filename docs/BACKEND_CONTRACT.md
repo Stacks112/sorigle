@@ -54,6 +54,13 @@ Records, trashed records, the `_*.json` notes and `runtime/settings.json` all go
 (skipped where the file system does not know it, e.g. in the browser), then `file_retry(os.replace)`. A program killed at any point leaves the old file or
 the new one, never a cut one. A `.tmp` left behind is not a record, is overwritten by the next save and goes away with a destroyed record.
 
+After 1.7.0: a list or settings file (`read_json`: folders, words, people, events, voices, settings, answers) that is there but cannot be read right now (held by another
+program for more than a second, a cloud drive that is offline) is not taken for empty: until the same thread has read it again, `write_json` does not write over it and raises
+`Unread` (a `UserError`): 400 `"저장해 둔 것을 지금 읽지 못해서 바꾸지 않았어요. 다른 프로그램이 쓰고 있을 수 있어요. 잠시 뒤에 다시 해 주세요."`, nothing changed.
+
+Texts in JSON bodies: half of a surrogate pair (a cut emoji, pasted from elsewhere) cannot be written as UTF-8, so it becomes U+FFFD as the body is read (`Handler._whole`). The page does
+the same before it sends or remembers a text (`whole`, `enc`), so that what it knows (`known`) is what is stored.
+
 ### GET /api/record?id=
 ```
 {"id", "title", "filename", "created", "date", "people", "duration", "script",
@@ -151,6 +158,8 @@ sends the stamp of the row). Bookmarks are stored in the record as `marks` (list
 ### POST /api/record/delete?id=
 After 1.5.0: moves the record to the trash (see "Trash"). 200 `{"ok": true, "trashed": true}`; the kept audio file stays until the
 record is destroyed. `&forever=1` destroys the record and its audio at once (a trashed or a live one): 200 `{"ok": true}`.
+`&forever=1&trash=1` (after 1.7.0; what the trash of the page sends) only destroys what is in the trash: a record that another window took back meanwhile stays, 409
+`"그사이 되살린 기록이라 지우지 않았어요. 완전히 지우려면 내 기록에서 휴지통으로 옮긴 뒤 다시 해 주세요."`.
 409 while the AI is writing for this record, or while its speakers are being split. 404 bad id.
 
 ### GET /api/record/text?id=&ts=0|1 , GET /api/record/srt?id=   (unchanged, text/plain)
@@ -168,8 +177,13 @@ After 1.5.0 both carry the user's edits to the script (see "Edited script and th
 
 ## Kept audio
 Setting `keep_audio` (default true). When a transcription finishes and the setting is on, the uploaded
-file is moved to `기록/<id>.<ext>` (ext = lower-case original extension if `[a-z0-9]{1,5}`, else `bin`).
+file is moved to `기록/<id>.<ext>` (ext = lower-case original extension if `[a-z0-9]{1,5}`, else `bin`; `json` and `tmp` also become `bin`, so that the sound never
+shares its name with the record).
 Setting off -> nothing kept, `has_audio` false.
+After 1.7.0: until the record itself is written the sound keeps its name in `runtime/work/` too (a hard link; where the disk has none, as before). A program killed in between finds the
+recording again at the next start; `clean_work_dir` then takes the spare name away (`part_twins`).
+A microphone recording in which nothing was heard, with the setting off, does not become an empty record (its sound would be gone): the job ends with the error
+`"녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 녹음일 수 있어요."` and the recording is kept like every one that could not be transcribed.
 
 ## Folders  (stored in `기록/_folders.json`)
 ### GET /api/folders -> `{"folders": ["회사", "집", ...]}` (user's order)
@@ -193,6 +207,8 @@ Setting off -> nothing kept, `has_audio` false.
   files and the scope of a question. A remembered folder that no longer exists becomes "폴더 없음" with a line saying so (`#new-folder-note`,
   `#doc-folder-note`, `#rec-set-note`, the queue's notes).
 - 200 `{"folders": [...]}`. `from == to` -> 200 no change.
+- After 1.7.0: while the records move, both names are in the list, so a program killed in between leaves no record in a folder that is not there. A record that cannot be written stays in
+  `from`, and `from` stays in the list: 400 `"기록 N개는 옮기지 못해서 ‘회사’ 폴더에 그대로 두었어요. …"`, the others have moved (the page reads the lists again).
 - 400 `"그런 폴더가 없어요."` (from unknown), plus the name errors above for `to`
   (duplicate of another folder -> `"같은 이름의 폴더가 이미 있어요."`), `"폴더 목록이 올바르지 않아요."` for a bad body.
 - Deleting a folder = `{"remove": name}`, or POST /api/folders without it (its records keep existing with folder "").
@@ -508,7 +524,7 @@ A sound made with the page's own recorder exists nowhere else, so it survives a 
 - `POST /api/unfinished/drop?id=` throws that one away; the answer then also has `"recs"`. 500 `"지우지 못했어요. 잠시 뒤에 다시 눌러 주세요."` when the file could not be removed (it is still listed). The sound goes first, so this works on a full disk too.
 - Installed: the entry of `기록/_unfinished.json` gets `"why"` instead of being removed, the sound stays in `runtime/work/` (`keep_failed`). Not counted in the five of the cut-off ones.
 - `"lost_sound": true` on a `done` job: 녹음 파일 함께 보관 is on, but the sound could not be moved next to its record (installed; the web version has its own notice). One from the recorder is then kept and listed here (`"kept": true`), for an uploaded file the page only says so.
-- Web (`backend.js`, same addresses): the tab's mark `kept:<slot>` in localStorage gets `failed`, the sound stays under `kept:<slot>`, the tab takes a new slot. Until build `20270101a` the names were `job_inflight:<slot>` and `__inflight__:<slot>` (still used for uploaded files);
+- Web (`backend.js`, same addresses): the tab's mark `kept:<slot>` in localStorage gets `failed`, the sound stays under `kept:<slot>`, the tab takes a new slot. A recording that was transcribed well is only cleared once its record is in browser storage (`recDone`; until then the tab holds the slot's lock, and the mark gets `rid`, the record, and `at` when the sound already lies with it: if the tab dies first, the recording is offered again). Until build `20270101a` the names were `job_inflight:<slot>` and `__inflight__:<slot>` (still used for uploaded files);
   a tab that still runs a build up to `20261231c` keeps only the newest failed one there and removes the others, so what it leaves is read and moved to the new names (`moveKept`: at the start, and as soon as an open tab hears of it). Also listed:
   a `live` recording whose tab closed while transcribing (its slot lock is free), including after a reload of the same tab; a tab that was put to sleep still restarts by itself.
   With no room for the sound (or for its mark) it is listed in that tab only, with `"rest": true`, closing the tab asks, and it is stored as soon as something else is thrown away (`keptAgain`); nothing older is removed to make room.
@@ -724,7 +740,7 @@ was put to sleep while answering never restarts documents or re-asks the questio
   `todo_part` or `digest_part` = `{"hash": <hash of the result>, "n": <pieces>, "parts": [...]}` (`save_parts`). After a stop, an error, a
   closed app or a sleeping tab the next job with the same hash and `n` goes on from the next piece (`step` too); anything else
   is ignored and replaced. Removed when the stage is saved (`keep_stage`). Never in `/api/record` or the record file. The web
-  version also copies the record to browser storage after every piece (`part_saved`).
+  version also copies the record to browser storage after every piece (`part_saved`) and after every finished text (`doc_saved`).
 - Long meetings: no AI prompt grows with the length of the recording. The two prompts that read the whole topic digest at once
   (the "한눈에 보기" lines of the meeting 요약, and 회의록 written like an old sample) use `digest_whole`: up to
   `AI_WHOLE_SRC_CHARS` (8000) characters the digest goes in unchanged; above that every topic keeps fewer points (down to one)

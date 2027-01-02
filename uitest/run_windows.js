@@ -282,6 +282,15 @@ const sig = t => { let c = -1; const b = Buffer.from(t, "utf16le"); for (const x
   check("speaker of a line: undo in a window that does not know of the newer change: told, and shown as it is", await until(() => /^그사이 다른 창에서 이 기록의 말한 사람을 다시 바꿨어요/.test(A.said()), 4000) && (await rec()).script === turned && /참석자 2: 2번째/.test(turned) && /참석자 2: 4번째/.test(turned) && A.$("text").value === turned, [A.said(), (await rec()).script.slice(0, 400)]);
   B.$("toast-btn").click(); check("speaker of a line: the window that made it still takes it back", await until(async () => /참석자 2: 2번째/.test((await rec()).script) && /참석자 1: 4번째/.test((await rec()).script), 4000) && await until(() => /되돌렸어요/.test(B.said()), 2000), [B.said(), (await rec()).script.slice(0, 400)]);
 
+  // ================================================================ 휴지통: 한 창에서 되살린 기록을, 휴지통을 열어 둔 채였던 다른 창에서 완전히 지우지 않는다
+  const inBin = () => B.d.querySelector('#trash-list [data-id="' + RID + '"]');
+  const bin = async () => { B.w.sorigul.records(); await sleep(300); Array.from(B.$("fixed-filters").querySelectorAll(".pick")).find(b => /휴지통/.test(b.textContent)).click(); await until(inBin, 3000); };
+  [A, B] = await both(); await S.post("/api/record/delete?id=" + RID); await bin();
+  await S.post("/api/trash/restore?id=" + RID); inBin().querySelectorAll("button")[1].click();
+  check("trash: deleting for good in a window that does not know it was taken back: refused and told", await until(() => /^그사이 되살린 기록이라 지우지 않았어요/.test(B.said()), 4000) && fs.existsSync(S.recs + "/" + RID + ".json") && await until(() => !inBin(), 3000), B.said());
+  await S.post("/api/record/delete?id=" + RID); await bin(); inBin().querySelectorAll("button")[1].click();
+  check("trash: and deleted for good when it is there", await until(() => !fs.readdirSync(S.recs).some(n => n.startsWith(RID)), 4000), fs.readdirSync(S.recs));
+
   // ================================================================ 웹판의 새로 고침 안내가 묻는 것
   [A, B] = await both(); check("busy: not when nothing is going on", B.w.sorigul.busy() === false); B.hold = /record\/save/; B.type("memo", "저장하는 중"); check("busy: while an edit is not saved", B.w.sorigul.busy() === true);
   S.end();
