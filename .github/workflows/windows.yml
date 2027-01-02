@@ -1,0 +1,73 @@
+name: windows
+
+# Installs and starts the Windows program the way a user does, on a real Windows machine:
+# unpack the zip, double-click file, first-time setup (Windows PowerShell 5.1), start, one short recording.
+on:
+  push:
+    branches: [main, claude/windows-ci]
+    paths:
+      - 'pkg/**'
+      - 't/build_zip.py'
+      - 't/win_smoke.py'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+jobs:
+  install-and-run:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        place: [plain, korean]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Both setup scripts parse in Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($f in 'pkg\Sorigul\app\setup.ps1', 'pkg\Sorigul\app\setup-cohere.ps1') {
+            $errs = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$errs)
+            foreach ($e in $errs) { $bad++; Write-Host ("::error title=windows::" + $f + " line " + $e.Extent.StartLineNumber + ": " + $e.Message) }
+            Write-Host ($f + ": " + @($errs).Count + " parse errors, PowerShell " + $PSVersionTable.PSVersion)
+          }
+          if ($bad) { exit 1 }
+      - name: Make the zip and unpack it
+        shell: pwsh
+        run: |
+          python t/build_zip.py
+          $zip = (Get-ChildItem dist\Sorigul-*.zip | Select-Object -First 1).FullName
+          $name = if ('${{ matrix.place }}' -eq 'korean') { '소리글 시험 폴더' } else { 'sorigul-test' }
+          $to = Join-Path $env:RUNNER_TEMP $name
+          New-Item -ItemType Directory -Force -Path $to | Out-Null
+          powershell -NoProfile -Command "Expand-Archive -LiteralPath '$zip' -DestinationPath '$to' -Force"
+          $base = Join-Path $to 'Sorigul'
+          Get-ChildItem $base | ForEach-Object { Write-Host $_.Name }
+          "SORIGUL_BASE=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: First start (the start file runs the setup, then opens the program)
+        shell: pwsh
+        run: |
+          $bat = Join-Path $env:SORIGUL_BASE '소리글 시작.bat'
+          if (-not (Test-Path -LiteralPath $bat)) { Write-Host '::error title=windows::the start file is not in the unpacked folder'; exit 1 }
+          '' | cmd /c $bat
+          Write-Host "start file ended with $LASTEXITCODE"
+          if (-not (Test-Path -LiteralPath (Join-Path $env:SORIGUL_BASE 'runtime\installed.txt'))) { Write-Host '::error title=windows::the setup did not finish'; exit 1 }
+      - name: The program answers, takes a recording and stays a single copy
+        shell: pwsh
+        run: |
+          & (Join-Path $env:SORIGUL_BASE 'runtime\python\python.exe') -X utf8 t\win_smoke.py $env:SORIGUL_BASE t\short.mp3
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Stop it
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Process pythonw, msedge -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $log = Join-Path $env:SORIGUL_BASE 'runtime\log.txt'
+          if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination windows-log.txt }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sorigul-windows-log-${{ matrix.place }}
+          path: windows-log.txt
+          if-no-files-found: ignore
