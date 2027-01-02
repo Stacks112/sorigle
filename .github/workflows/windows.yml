@@ -9,6 +9,7 @@ on:
       - 'pkg/**'
       - 't/build_zip.py'
       - 't/win_smoke.py'
+      - 'web/test/sample-en.wav'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
@@ -57,7 +58,7 @@ jobs:
       - name: The program answers, takes a recording and stays a single copy
         shell: pwsh
         run: |
-          & (Join-Path $env:SORIGUL_BASE 'runtime\python\python.exe') -X utf8 t\win_smoke.py $env:SORIGUL_BASE t\short.mp3
+          & (Join-Path $env:SORIGUL_BASE 'runtime\python\python.exe') -X utf8 t\win_smoke.py $env:SORIGUL_BASE web\test\sample-en.wav
           if ($LASTEXITCODE -ne 0) { exit 1 }
       - name: Stop it
         if: always()

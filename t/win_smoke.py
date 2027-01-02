@@ -88,7 +88,7 @@ def main():
     check("state", code == 200 and state.get("version") == ping.get("version"), "version %s" % state.get("version"))
 
     # a short recording, with the engine the installer put in (this downloads the small model)
-    q = urllib.parse.urlencode({"name": "\uc2dc\ud5d8 \ub179\uc74c.mp3", "quality": "fast"})
+    q = urllib.parse.urlencode({"name": "\uc2dc\ud5d8 \ub179\uc74c" + SOUND.suffix, "quality": "fast", "lang": "en"})
     code, started = call("/api/start?" + q, data=SOUND.read_bytes(), timeout=120)
     if not check("a recording is taken", code == 200, "%s %s" % (code, json.dumps(started)[:300])):
         return
@@ -119,7 +119,7 @@ def main():
     check("the record opens", code == 200 and rec.get("id") == recs[0]["id"] and rec.get("has_segments") is True,
           "%d lines, %d letters, %.1f s, engine %s" % (len(script.splitlines()), chars, rec.get("duration") or 0, rec.get("engine")))
     check("it heard words", chars > 0, "%d letters" % chars)
-    kept = [p for p in BASE.rglob(recs[0]["id"] + ".*") if p.suffix.lower() == ".mp3"]
+    kept = [p for p in BASE.rglob(recs[0]["id"] + ".*") if p.suffix.lower() == SOUND.suffix.lower()]
     check("the sound is kept beside the record", len(kept) == 1 and kept[0].stat().st_size == SOUND.stat().st_size, "%d file(s)" % len(kept))
     check("the record file is on disk", any(p.suffix == ".json" for p in BASE.rglob(recs[0]["id"] + ".json")))
     check("still one copy", servers() == 1, "pythonw x%d" % servers())
