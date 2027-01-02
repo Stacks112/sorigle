@@ -100,7 +100,9 @@ const CANT = "이 창에서는 녹음 기능을 쓸 수 없어요. 휴대폰이�
   check("awake: granted only after the recording ended: let go at once", m.locks.length === 8 && P.held() === 0);
   for (const how of ["refuse", "throw"]) {
     m.lock = how; await P.begin(); P.run(2); await sleep(30); P.hide(true); P.hide(false); await sleep(30);
-    check("awake (" + how + "): recording as always, not a word", m.mr.state === "recording" && !P.vis("rec-msg") && P.toasts.length === 0 && !P.$("btn-rec-stop").disabled && P.time() === "00:02", [msg(P), P.toasts]);
+    // 앞에서 마이크를 뽑았을 때의 알림은 꼭 읽어야 하는 것이라, 다음 알림에 밀렸으면 2.6초 뒤에 다시 나온다 (toast 의 keep). 그때가 여기일 수도 있다: 이 녹음의 말이 아니다 (이 녹음이 그렇게 끝났다면 녹음기가 멈췄다)
+    const said = P.toasts.filter(t => !/^마이크 연결이 끊겨서/.test(t));
+    check("awake (" + how + "): recording as always, not a word", m.mr.state === "recording" && !P.vis("rec-msg") && said.length === 0 && !P.$("btn-rec-stop").disabled && P.time() === "00:02", [msg(P), P.toasts]);
     P.$("btn-rec-stop").click(); check("awake (" + how + "): and it ends as always", await P.over());
   }
   P.close();

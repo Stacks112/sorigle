@@ -121,6 +121,15 @@ const GOOD = wav(8), LONG = wav(60);
   P.w.sorigul.home(); await sleep(300);
   check("stop: nothing is offered", !P.vis("left-rec") && (await left()).length === 0);
 
+  // ================================================================ 메모에 반으로 잘린 이모지가 들어 있어도(다른 프로그램에서 붙여 넣은 글): 주소에 그대로 넣으면 오류가 나서 조각도 보내지 못하고, 다 녹음한 뒤에 받아쓰기도 시작하지 못한다
+  await P.record(); P.type("recorder-title", "반쪽 \ud83c 글자"); P.type("recorder-memo", "화분 \udf31 세 개 🌱"); P.wait(11, "하나;"); await P.quiet();
+  check("half an emoji in the memo: the sound is put by all the same", dirs().length === 1 && (await stored(dirs()[0])).toString() === "하나;" && (await left())[0].memo === "화분 \ufffd 세 개 🌱", [dirs(), await left()]);
+  P.$("btn-rec-stop").click();
+  check("half an emoji in the memo: and it is transcribed", await until(() => P.vis("view-rec"), 20000) && P.$("rec-title").value === "반쪽 \ufffd 글자" && await until(() => dirs().length === 0, 3000), [P.$("rec-title").value, dirs()]);
+  P.type("memo", "받침 \ud83c 색"); await until(() => P.text("save-state") === "저장됨", 4000); P.type("memo", "받침 \ud83c 색은 초록");
+  check("half an emoji in a record's memo: saved, and the next edit too", await until(async () => (await S.get("/api/records")).records.length === 2 && (await S.rec((await S.get("/api/records")).records[0].id)).memo === "받침 \ufffd 색은 초록", 4000) && P.text("save-state") === "저장됨", P.text("save-state"));
+  P.w.sorigul.home(); await sleep(300);
+
   // ================================================================ 받아쓰기가 거절되면 그대로 두고, 되면 치운다. 새로 녹음해도 앞의 것은 ‘끝내지 못한 녹음’으로 남는다
   const WAITS = "아직 받아쓰지 않은 녹음이 있어요. ‘다시 받아쓰기’를 누르거나 파일로 저장해 주세요. ‘시작’을 누르면 이 녹음은 남겨 두고 새로 녹음해요.", STAYS = "앞의 녹음은 지우지 않고 홈의 ‘끝내지 못한 녹음’에 남겨 두었어요.";
   const today = () => { const t = new Date(); return t.getFullYear() + "-" + String(t.getMonth() + 1).padStart(2, "0") + "-" + String(t.getDate()).padStart(2, "0") + " 녹음"; };

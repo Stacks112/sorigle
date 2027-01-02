@@ -1796,6 +1796,9 @@ def run_job(job):
                 job.set(spk_error="말한 사람은 나누지 못했어요. 글은 그대로 받아썼어요.")
         del audio
 
+        if job.live and not job.again and not get_settings()["keep_audio"] and not any(str(x.get("text") or "").strip() for x in job.segments):
+            # 녹음을 보관하지 않는 설정이면 여기서 소리가 지워진다: 빈 기록만 남기지 않고 녹음을 맡아 둔다 (keep_failed)
+            raise UserError("녹음에서 말소리를 찾지 못했어요. 소리가 너무 작거나 비어 있는 녹음일 수 있어요.")
         out = unique_path(RESULT_DIR, safe_stem(job.filename) + "_받아쓰기", ".txt")
         rec = replace_transcript(job) if job.again else new_record(job)
         job.lost_sound = not job.again and not rec["audio"] and get_settings()["keep_audio"]
@@ -1848,9 +1851,18 @@ def file_retry(do, *args):
             time.sleep(0.1)
 
 
+class Unread(UserError, OSError):
+    """있는데 지금 읽지 못하는 파일이라 그 위에 적지 않았다"""
+
+
+_unread = threading.local()     # .paths: 이 스레드가 마지막으로 읽었을 때 읽지 못한 파일들 (read_json). 읽고 고쳐 쓰는 일은 모두 한 스레드에서 이어 한다
+
+
 def write_json(path, data):
     """JSON 파일 하나를 통째로 바꿔 놓는다: 옆에 임시 파일로 다 쓰고, 디스크까지 내린(fsync) 다음 이름을 바꾼다.
     쓰는 도중에 프로그램이나 PC 가 꺼져도 예전 파일이나 새 파일 가운데 하나가 온전히 남는다. 사용자의 자료는 모두 이것으로 쓴다."""
+    if str(path) in getattr(_unread, "paths", ()):
+        raise Unread("저장해 둔 것을 지금 읽지 못해서 바꾸지 않았어요. 다른 프로그램이 쓰고 있을 수 있어요. 잠시 뒤에 다시 해 주세요.")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     try:
@@ -2000,7 +2012,7 @@ AUDIO_TYPES = {
 
 def audio_ext(filename):
     ext = Path(filename or "").suffix[1:].lower()
-    return ext if AUDIO_EXT_RE.match(ext) else "bin"
+    return ext if AUDIO_EXT_RE.match(ext) and ext not in ("json", "tmp") else "bin"     # 뒤의 둘: 기록 파일이나 쓰다 만 파일과 이름이 같아져, 기록이 녹음을 덮는다
 
 
 def audio_path(rec):
@@ -2047,6 +2059,10 @@ def keep_audio(job, rid):
     try:
         RECORDS_DIR.mkdir(parents=True, exist_ok=True)
         move_file(job.path, RECORDS_DIR / name)
+        try:        # 맡아 둔 이름도 기록을 다 적을 때까지 붙여 둔다 (소리는 하나다): 그 전에 꺼지면 다음에 켰을 때 그 이름으로 다시 받아쓴다. new_record 가 뗀다
+            os.link(RECORDS_DIR / name, job.path)
+        except (OSError, AttributeError):       # 그럴 수 없는 디스크(USB 등)와 웹판
+            pass
         return name
     except Exception:
         log("keep audio failed:", traceback.format_exc())
@@ -2093,10 +2109,15 @@ def new_record(job):
     except Exception:
         if rec["audio"]:            # 기록을 적지 못했다 (디스크가 가득 참 등): 옮긴 녹음을 되돌려 놓는다. 그래야 다시 받아쓸 수 있다
             try:
-                move_file(RECORDS_DIR / rec["audio"], job.path)
+                if job.path.exists():
+                    file_retry(os.remove, RECORDS_DIR / rec["audio"])
+                else:
+                    move_file(RECORDS_DIR / rec["audio"], job.path)
             except Exception:
                 log("audio not put back:", traceback.format_exc())
         raise
+    if rec["audio"]:
+        drop_work_file(job.path.name)       # 이제 녹음은 기록의 것이다 (keep_audio)
     touch_people(rec.get("people_ids"))
     if job.event:
         try:
@@ -3291,7 +3312,10 @@ _meta_lock = threading.RLock()  # 순서: _meta_lock 다음에 _rec_lock
 def read_json(path):
     """사용자의 자료 파일 하나(폴더, 단어장, 사람, 일정, 목소리, 설정, 물어본 것)를 읽는다. 없거나 읽지 못하면 {}.
     윈도우에서 다른 곳이 잠깐 쥐고 있으면 다시 읽어 보고, 내용이 망가졌으면 <이름>.broken 으로 옆에 남겨 둔다:
-    빈 것으로 알고 그 위에 새것만 적으면 있던 것이 모두 사라진다."""
+    빈 것으로 알고 그 위에 새것만 적으면 있던 것이 모두 사라진다. 그래도 읽지 못했으면(다른 곳이 오래 쥐고 있거나 클라우드 드라이브가
+    끊겼다) 적어 두고, 다시 읽기 전에는 그 위에 쓰지 않는다 (write_json)."""
+    unread = _unread.__dict__.setdefault("paths", set())
+    unread.discard(str(path))
     try:
         with file_retry(open, path, "r", -1, "utf-8") as f:
             d = json.load(f)
@@ -3306,6 +3330,7 @@ def read_json(path):
         return {}
     except OSError:
         log("unreadable:", path.name, traceback.format_exc())
+        unread.add(str(path))
         return {}
     return d if isinstance(d, dict) else {}
 
@@ -3364,7 +3389,8 @@ def clean_folders(items):
 
 
 def _move_records(mapping):
-    """기록들의 폴더를 바꾼다. mapping(옛 이름 -> 새 이름)에 없는 폴더는 그대로."""
+    """기록들의 폴더를 바꾼다. mapping(옛 이름 -> 새 이름)에 없는 폴더는 그대로. 적지 못해서 옛 폴더에 남은 기록의 수를 돌려준다."""
+    left = 0
     with _rec_lock:
         for p in record_files():
             try:
@@ -3373,7 +3399,11 @@ def _move_records(mapping):
                 continue
             if rec["folder"] in mapping:
                 rec["folder"] = mapping[rec["folder"]]
-                save_record(rec)
+                try:
+                    save_record(rec)
+                except OSError:         # 하나가 안 된다고 나머지까지 두고 가지 않는다
+                    log("record not moved:", p.stem, traceback.format_exc())
+                    left += 1
         for p in trash_files():         # 휴지통의 기록도 새 이름의 폴더로 되살아나게
             try:
                 rec = load_trashed(p.name[:-len(TRASH_SUFFIX)])
@@ -3381,7 +3411,12 @@ def _move_records(mapping):
                 continue
             if rec["folder"] in mapping:
                 rec["folder"] = mapping[rec["folder"]]
-                _write_record(p, rec)
+                try:
+                    _write_record(p, rec)
+                except OSError:
+                    log("trashed record not moved:", p.name, traceback.format_exc())
+                    left += 1
+    return left
 
 
 def save_folders(items):
@@ -3435,14 +3470,18 @@ def rename_folder(old, new, again=False):
             return names
         if any(n.casefold() == new.casefold() for n in names if n != old):
             raise UserError("같은 이름의 폴더가 이미 있어요.")
-        names = [new if n == old else n for n in names]
-        _write_list(FOLDERS_PATH, "folders", names)
+        at = names.index(old)
+        _write_list(FOLDERS_PATH, "folders", names[:at] + [new] + names[at:])      # 기록을 다 옮길 때까지는 두 폴더를 모두 둔다: 도중에 꺼져도 없는 폴더에 든 기록이 생기지 않는다
+        names[at] = new
         job = _current
         if job is not None and job.folder == old:       # 지금 받아쓰는 녹음도 새 이름의 폴더에 넣는다
             job.folder = new
-        _move_records({old: new})
+        left = _move_records({old: new})
         chats_rename_folder(old, new)
         unfinished_rename_folder(old, new)
+        if left:
+            raise UserError("기록 %d개는 옮기지 못해서 ‘%s’ 폴더에 그대로 두었어요. 잠시 뒤에 그 기록들을 ‘%s’ 폴더로 옮겨 주세요." % (left, old, new))
+        _write_list(FOLDERS_PATH, "folders", names)
         return names
 
 
@@ -4170,8 +4209,10 @@ def save_settings(d, must=False):
     """must: 사용자가 바꾼 것이다. 적지 못했으면 저장한 것처럼 넘어가지 않고 알린다 (UserError)."""
     try:
         write_json(SETTINGS_PATH, d)
-    except Exception:
+    except Exception as e:
         log("settings save failed:", traceback.format_exc())
+        if must and isinstance(e, Unread):
+            raise
         if must:
             raise UserError("저장하지 못했어요. 남은 저장 공간이 있는지 확인하고 다시 해 주세요.")
 
@@ -8560,6 +8601,11 @@ def part_saved():
     """웹판이 바꿔 끼운다: 조각을 적을 때마다 브라우저 저장소에도 옮겨야 탭이 잠들어도 남는다."""
 
 
+def doc_saved():
+    """웹판이 바꿔 끼운다: 글 하나를 저장할 때마다 브라우저 저장소에도 바로 옮긴다. 옮기지 않은 채 다음 글을 쓰는 몇 분 사이에
+    다른 탭이 같은 기록을 고치면, 나중에 고친 파일이 이겨서 다 쓴 글이 사라진다."""
+
+
 def keep_stage(rid, key, value):
     """단계 하나의 결과를 저장하고, 이어서 하려고 적어 둔 것은 지운다.
     뒤 단계는 앞 단계의 결과로 하므로, 앞 단계를 새로 마쳤으면 뒤 단계에 남아 있던 것도 옛것이라 함께 지운다."""
@@ -8646,6 +8692,7 @@ def run_ai_job(job):
                         c_doc["refs"] = c_used
                     c_doc = cite_doc(load_record(job.rid), "tasks", c_doc)
                     update_record(job.rid, lambda r, d=c_doc: set_doc(r, "tasks", d))
+                    doc_saved()
                     with job.lock:
                         job.done_kinds.append("tasks")
                     cloud_rows = c_text
@@ -8799,6 +8846,7 @@ def run_ai_job(job):
                     doc["heads"] = list(job.heads)
             doc = cite_doc(load_record(job.rid), kind, doc)     # 시각이 없는 줄마다 녹음의 자리를 찾고, 분명히 엉뚱한 시각은 고친다
             update_record(job.rid, lambda r, k=kind, d=doc: set_doc(r, k, d))   # 그 문서의 번역본은 지운다
+            doc_saved()
             with job.lock:
                 job.done_kinds.append(kind)
         if kinds_left:      # 기기 안의 AI를 켜지 않은 일(클라우드가 할 일만 만든 일)은 제목을 짓지 않는다
@@ -13235,9 +13283,11 @@ def restore_record(rid):
         return rec
 
 
-def destroy_record(rid):
-    """기록(휴지통에 있는 것도)과 딸린 녹음을 아주 지운다."""
+def destroy_record(rid, trashed=False):
+    """기록(휴지통에 있는 것도)과 딸린 녹음을 아주 지운다. trashed: 휴지통에 있는 것만 (그사이 되살렸으면 그대로 두고 False)."""
     with _rec_lock:
+        if trashed and rec_path(rid).exists():
+            return False
         for p in (rec_path(rid), trash_path(rid)):
             try:
                 with open(p, "r", encoding="utf-8") as f:
@@ -13255,6 +13305,7 @@ def destroy_record(rid):
                 os.remove(p.with_name(p.name + ".tmp"))
             except OSError:
                 pass
+    return True
 
 
 def trash_purged():
@@ -16053,6 +16104,20 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+    @staticmethod
+    def _whole(v):
+        """화면에서 온 값의 글에서 짝 없는 서로게이트(반으로 잘린 이모지)를 U+FFFD(�)로 바꾼다. 그대로 두면 파일로 적지 못해, 그 칸에 고친 것이 하나도 저장되지 않는다."""
+        if isinstance(v, str):
+            try:
+                v.encode("utf-8")
+            except UnicodeEncodeError:
+                return v.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+        elif isinstance(v, list):
+            return [Handler._whole(x) for x in v]
+        elif isinstance(v, dict):
+            return {Handler._whole(k): Handler._whole(x) for k, x in v.items()}
+        return v
+
     def _read_json(self, limit, error):
         """JSON 몸통을 읽는다. 크기나 모양이 이상하면 400을 보내고 None."""
         try:
@@ -16065,7 +16130,7 @@ class Handler(BaseHTTPRequestHandler):
             return None
         raw = self.rfile.read(length)
         try:
-            data = json.loads(raw.decode("utf-8"))
+            data = self._whole(json.loads(raw.decode("utf-8")))
             if not isinstance(data, dict):
                 raise ValueError("not an object")
         except Exception:
@@ -16253,7 +16318,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": "저장할 내용이 올바르지 않아요."})
         raw = self.rfile.read(length)
         try:
-            data = json.loads(raw.decode("utf-8"))
+            data = self._whole(json.loads(raw.decode("utf-8")))
             if not isinstance(data, dict):
                 raise ValueError("not an object")
         except Exception:
@@ -16544,7 +16609,8 @@ class Handler(BaseHTTPRequestHandler):
         except KeyError:
             return self._send(404, {"error": "기록을 찾지 못했어요."})
         if q.get("forever") == "1":
-            destroy_record(rid)
+            if not destroy_record(rid, trashed=q.get("trash") == "1"):       # 휴지통을 열어 둔 사이에 다른 창에서 되살렸다
+                return self._send(409, {"error": "그사이 되살린 기록이라 지우지 않았어요. 완전히 지우려면 내 기록에서 휴지통으로 옮긴 뒤 다시 해 주세요."})
             log("record destroyed:", rid)
             return self._send(200, {"ok": True})
         if not trash_record(rid):       # 이미 휴지통에 있거나 없는 기록
@@ -17266,7 +17332,7 @@ class Handler(BaseHTTPRequestHandler):
             self._drain()
             return self._send(400, {"error": DOCREC_TOO_LONG})
         try:
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
+            data = self._whole(json.loads(self.rfile.read(length).decode("utf-8")))
             if not isinstance(data, dict):
                 raise ValueError("not an object")
         except Exception:
@@ -17668,10 +17734,25 @@ def lost_live(known, every):
     return out
 
 
+def part_twins():
+    """기록을 만드는 사이에 꺼졌으면 맡아 둔 녹음에 기록 쪽의 이름이 하나 더 붙어 있다 (keep_audio). 기록을 적었으면 맡아 둔 이름을, 적지 못했으면 기록 쪽의 이름을 뗀다.
+    두 이름이 정말 한 파일일 때만 하나를 떼므로 소리는 늘 남는다."""
+    for p in WORK_DIR.iterdir():
+        if p.is_file() and p.stat().st_nlink > 1:
+            for q in RECORDS_DIR.iterdir():
+                if q.suffix != ".json" and REC_ID_RE.match(q.stem) and os.path.samefile(p, q):
+                    os.remove(p if rec_path(q.stem).exists() or trash_path(q.stem).exists() else q)
+                    break
+
+
 def clean_work_dir():
     """지난번에 남은 작업 파일을 치운다. 끝내지 못한 받아쓰기의 녹음은 남긴다."""
     try:
         WORK_DIR.mkdir(parents=True, exist_ok=True)
+        try:
+            part_twins()
+        except OSError:
+            log("spare names not taken away:", traceback.format_exc())
         with _unfinished_lock:
             bad = []
             _read_unfinished(bad=bad)
