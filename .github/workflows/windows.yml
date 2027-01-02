@@ -91,6 +91,7 @@ jobs:
       - name: Every t/test_*.py
         shell: pwsh
         run: |
+          tzutil /s "Korea Standard Time"
           $env:PYTHONIOENCODING = 'utf-8:backslashreplace'
           New-Item -ItemType Directory -Force -Path test-out | Out-Null
           $bad = @()
@@ -102,7 +103,10 @@ jobs:
             Write-Host ("{0} exit {1} : {2}" -f $f.Name, $code, $last)
             if ($code -ne 0) {
               $bad += $f.Name
-              Get-Content -LiteralPath $out -Encoding utf8 | Where-Object { $_ -match '^(FAIL|ERROR)[: ]|Error|assert' } | Select-Object -First 25 | ForEach-Object { Write-Host ("    " + $_) }
+              $lines = @(Get-Content -LiteralPath $out -Encoding utf8)
+              $from = 0
+              for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^={20,}') { $from = $i; break } }
+              $lines[$from..([Math]::Min($lines.Count - 1, $from + 160))] | ForEach-Object { Write-Host ("    " + $_) }
             }
           }
           if ($bad.Count) { Write-Host ("::error title=windows::" + $bad.Count + " suite(s) failed: " + ($bad -join ', ')); exit 1 }

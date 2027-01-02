@@ -294,7 +294,7 @@ class Download(unittest.TestCase):
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
     def setUp(self):
-        self.dir = TMP / ("spk-%d" % time.monotonic_ns())
+        self.dir = TMP / ("spk-%d" % int.from_bytes(os.urandom(6), "big"))
         self.keep = s.spk_dir
         s.spk_dir = lambda: self.dir
         self.job = s.SpkInstall()
@@ -403,7 +403,7 @@ class Style(unittest.TestCase):
 # ---------------------------------------------------------------- API 시험 (서버를 따로 띄운다)
 class Server:
     def __init__(self, fake_speakers, ollama=False):
-        self.dir = TMP / ("srv-%s-%d" % (fake_speakers or "none", time.monotonic_ns()))
+        self.dir = TMP / ("srv-%s-%d" % (fake_speakers or "none", int.from_bytes(os.urandom(6), "big")))
         (self.dir / "Sorigul" / "app").mkdir(parents=True)
         for name in ("sorigul.py", "index.html"):
             shutil.copy(APP / name, self.dir / "Sorigul" / "app" / name)

@@ -22,7 +22,8 @@ from pathlib import Path
 from unittest import mock
 
 os.environ["TZ"] = "Asia/Seoul"
-time.tzset()
+if hasattr(time, "tzset"):      # 윈도우에는 없다: 거기서는 PC 의 시간대가 서울이어야 한다 (.github/workflows/windows.yml 이 맞춘다)
+    time.tzset()
 ROOT = Path(__file__).resolve().parent.parent
 TMP = Path(tempfile.mkdtemp(prefix="sorigul-events-"))
 APP = TMP / "Sorigul" / "app"

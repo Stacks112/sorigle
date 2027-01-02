@@ -77,7 +77,7 @@ def start_stub(*models):
 
 class Download(unittest.TestCase):
     def setUp(self):
-        self.dest = TMP / ("dl-%d.exe" % time.monotonic_ns())
+        self.dest = TMP / ("dl-%d.exe" % int.from_bytes(os.urandom(6), "big"))
         self.job = s.AiInstall("gemma3:4b")
 
     def leftovers(self):
@@ -130,7 +130,7 @@ class Flow(unittest.TestCase):
                                                 "free_gb", "setup_dir")}
         self.calls = []
         self.installed = False
-        self.dir = TMP / ("setup-%d" % time.monotonic_ns())
+        self.dir = TMP / ("setup-%d" % int.from_bytes(os.urandom(6), "big"))
         self.dir.mkdir()
         s.IS_WINDOWS = True
         s.FAKE_INSTALL = ""
@@ -290,6 +290,7 @@ class Api(unittest.TestCase):
         inst, _ = self.wait_end(base)
         self.assertEqual(inst["status"], "cancelled")
 
+    @unittest.skipIf(os.name == "nt", "윈도우가 아닌 곳의 이야기")
     def test_not_windows_without_fake(self):
         base = self.serve("")
         self.assertFalse(self.call(base, "/api/state?ai=1")[1]["ai"]["can_install"])

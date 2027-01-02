@@ -243,7 +243,7 @@ class World:
     """진짜 서버 + 가짜 Ollama + 가짜 구글. 서버는 갑자기 껐다 켤 수 있다."""
 
     def __init__(self):
-        self.dir = TMP / ("srv-%d" % time.monotonic_ns())
+        self.dir = TMP / ("srv-%d" % int.from_bytes(os.urandom(6), "big"))
         (self.dir / "Sorigul" / "app").mkdir(parents=True)
         for name in ("sorigul.py", "index.html"):
             shutil.copy(APP / name, self.dir / "Sorigul" / "app" / name)
