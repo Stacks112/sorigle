@@ -57,6 +57,16 @@ RECORDS_DIR = BASE_DIR / "기록"
 SETTINGS_PATH = RUNTIME_DIR / "settings.json"
 LOG_PATH = RUNTIME_DIR / "log.txt"
 
+if os.name == "nt" and "/" in os.environ.get("TZ", ""):
+    # 윈도우의 C 런타임은 TZ 를 'KST-9' 꼴로만 읽는다. 다른 프로그램이 넣어 둔 'Asia/Seoul' 꼴이면 UTC 로 알아서 기록의 날짜와
+    # 일정의 시각이 모두 9시간 어긋난다: 그 값을 지우고 윈도우에 맞춰 둔 시간대를 쓴다
+    try:
+        del os.environ["TZ"]
+        import ctypes
+        ctypes.cdll.ucrtbase._tzset()
+    except Exception:
+        pass
+
 DEFAULT_PORT = 47615
 FAKE = os.environ.get("SORIGUL_FAKE") == "1"  # 시험용: 진짜 모델 없이 흐름만 확인
 
@@ -397,7 +407,7 @@ class DownloadThread(threading.Thread):
                 for _ in range(6):
                     time.sleep(0.25)
                     with open(d / "model.bin", "ab") as f:
-                        f.write(b"0" * (self.total // 6))
+                        f.truncate(f.tell() + self.total // 6)      # 크기만 늘린다: 1.6GB 를 정말 적으면 느린 디스크에서 시험이 멈춘 것처럼 보인다
                 (d / ".complete").write_text("ok", encoding="ascii")
                 return
             import fnmatch
@@ -5496,6 +5506,26 @@ FAKE_INSTALL_STEP = float(os.environ.get("SORIGUL_FAKE_INSTALL_STEP", "0.15"))  
 IS_WINDOWS = os.name == "nt"
 
 
+def cut_conn(conn):
+    """그만하기: 답을 기다리며 멈춰 있는 읽기를 바로 깨운다. 다른 스레드가 그 연결의 소켓에서 읽고 있다.
+    리눅스와 맥은 shutdown 만으로 깨어난다. 윈도우는 그것으로는 깨어나지 않고 답이 오거나 시간이 다 될 때까지 기다리므로,
+    소켓을 아주 닫는다. 파이썬의 소켓에서 번호를 먼저 떼어 내고(detach) 닫는다: 읽던 쪽이 뒤에 다시 닫지 않고, 그 번호를 새로 받은 다른 연결을 닫는 일도 없다."""
+    sock = getattr(conn, "sock", None) if conn is not None else None
+    if sock is None:
+        return
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    if IS_WINDOWS:
+        try:
+            fd = sock.detach()
+            if fd >= 0:
+                socket.close(fd)
+        except (OSError, ValueError):
+            pass
+
+
 class AiInstall:
     """status: downloading, checking, installing, starting, pulling, done, error, cancelled"""
 
@@ -5532,13 +5562,7 @@ class AiInstall:
 
     def stop(self):
         self.cancel.set()
-        conn = self.conn
-        sock = getattr(conn, "sock", None) if conn is not None else None
-        if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+        cut_conn(self.conn)
 
     def snapshot(self):
         with self.lock:
@@ -5801,13 +5825,7 @@ class AiJob:
 
     def stop(self):
         self.cancel.set()
-        conn = self.conn
-        sock = getattr(conn, "sock", None) if conn is not None else None
-        if sock is not None:
-            try:
-                sock.shutdown(socket.SHUT_RDWR)  # 기다리고 있는 읽기를 바로 깨운다
-            except OSError:
-                pass
+        cut_conn(self.conn)
 
     def snapshot(self):
         with self.lock:
