@@ -2764,14 +2764,16 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
 <div id="event-notice" role="status" aria-live="polite" style="position:fixed; top:14px; left:50%; transform:translateX(-50%); z-index:75; width:min(440px, calc(100vw - 24px)); display:grid; gap:8px"></div>
 <div id="gone" class="gone hidden"><div><h2>소리글이 꺼졌어요</h2><p>이 창을 닫고, 바탕화면의 <b>소리글</b>을 다시 열어 주세요.</p></div></div>
 
-<script src="lib.js?v=20270101h"></script>
-<script src="backend.js?v=20270101h"></script>
-<script src="install.js?v=20270101h"></script>
+<script src="lib.js?v=20270101i"></script>
+<script src="backend.js?v=20270101i"></script>
+<script src="install.js?v=20270101i"></script>
 <script>
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var enc = encodeURIComponent;
+  // 짝 없는 서로게이트(반으로 잘린 이모지)를 \ufffd 로. 그대로 두면 encodeURIComponent 가 오류를 내서 녹음의 조각도, 받아쓰기의 시작도 보내지 못한다
+  function whole(t) { return String(t).replace(/[\ud800-\udbff][\udc00-\udfff]|[\ud800-\udfff]/g, function (c) { return c.length > 1 ? c : "\ufffd"; }); }
+  function enc(t) { return encodeURIComponent(whole(t)); }
   var KINDS = ["summary", "minutes", "tasks"];
   var KIND_NAME = { summary: "요약", minutes: "회의록", tasks: "할 일" };
   var FILE_NAME = { script: "스크립트", summary: "요약", minutes: "회의록", tasks: "할 일" };
@@ -4323,7 +4325,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
       back.addEventListener("click", function () { restoreRecord(r); });
       gone.addEventListener("click", function () {
         sure({ title: "완전히 지울까요?", text: "‘" + name + "’ 기록의 글과 보관한 녹음 파일이 함께 지워지고, 되살릴 수 없어요.", yes: "완전히 지우기" }, function () {
-          trashPost("/api/record/delete?id=" + enc(r.id) + "&forever=1", "완전히 지웠어요.", "지우지 못했어요.");
+          trashPost("/api/record/delete?id=" + enc(r.id) + "&forever=1&trash=1", "완전히 지웠어요.", "지우지 못했어요.");
         });
       });
       acts.appendChild(back); acts.appendChild(gone); row.appendChild(acts); box.appendChild(row);
@@ -4712,7 +4714,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   function renameFolder(name) {
     askName("폴더 이름 바꾸기", name, function (to) {
       return keepPost("/api/folders/rename", { from: name, to: to }, "_folders.json").then(function (res) {
-        if (!res.ok) return res.j.error || "이름을 바꾸지 못했어요.";
+        if (!res.ok) { loadRecords(); return res.j.error || "이름을 바꾸지 못했어요."; }
         followFolder(name, to);
         return loadRecords().then(function () { toast("이름을 바꿨어요."); return null; });
       }).catch(function () { return "이름을 바꾸지 못했어요."; });
@@ -5666,6 +5668,7 @@ body:has(> .app > .askp.mini:not(.hidden)):has(#view-rec:not(.hidden):not([data-
   // ---------------------------------------------------------------- 자동 저장
   function markDirty(key, value) {
     if (!rec) return;
+    if (typeof value === "string") value = whole(value);      // 서버도 이렇게 바꿔 적는다: 이 창이 알던 글과 어긋나지 않게
     editNote(key, value);
     if (KINDS.indexOf(key) >= 0) { dirty.docs = dirty.docs || {}; dirty.docs[key] = value; }
     else dirty[key] = value;

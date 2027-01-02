@@ -8,7 +8,7 @@
 // 탭을 여러 개 열면 탭마다 파이썬과 그 파일이 따로 있습니다. 저장소와 맞추는 규칙은 아래 '기록 파일을 저장소와 맞추기'.
 (function () {
   "use strict";
-  var V = "20270101h";
+  var V = "20270101i";
   var PYODIDE_URL = "https://cdn.jsdelivr.net/npm/pyodide@314.0.8/";
   var REC_MOUNT = "/sorigul/기록";
   var L = window.SorigulLib;
@@ -185,7 +185,7 @@
   function reconcileAudio() {
     syncNow().then(function () {
       if (!storeRead) return null;
-      var keep = JSON.parse(String(web.audio_ids()));
+      var keep = JSON.parse(String(web.audio_ids())).concat(jobMarks().map(function (x) { return x.mark && x.mark.at; }));      // 뒤의 것: 기록이 저장되지 못한 녹음의 소리 (recDone)
       return audioKeys().then(function (keys) {
         return Promise.all((keys || []).map(String).filter(function (k) { return keep.indexOf(k) < 0 && unsaved.indexOf(k) < 0 && L.soundOver(k, base, Date.now()); })
           .map(function (k) { dropUrl(k); return audioDelete(k); }));
@@ -344,6 +344,7 @@
       syncRun = null;
       if (syncAgain) return syncNow();      // 막 끝나는 사이에 부른 것도 놓치지 않게
       tellTrouble();
+      if (waiting.length) waitOver();
       if (!ok) retryTimer = setTimeout(syncNow, 15000);
       return ok;
     });
@@ -363,8 +364,9 @@
   /** 화면이 '저장됨'이라고 말하기 전에 묻습니다: name(기록 id 나 파일 이름)이 정말 브라우저 저장소에 들어갔는지. */
   function stored(name) {
     clearTimeout(syncTimer);
-    return syncNow().then(function (ok) { return ok || (filesOn && unsaved.indexOf(L.unitOf(name)) < 0 && !L.dirtyUnits(base, scanFiles()).some(function (u) { return u === L.unitOf(name); })); });
+    return syncNow().then(function (ok) { return ok || savedNow(name); });
   }
+  function savedNow(name) { return filesOn && unsaved.indexOf(L.unitOf(name)) < 0 && !L.dirtyUnits(base, scanFiles()).some(function (u) { return u === L.unitOf(name); }); }
   function persistSoon() { clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, 100); }
 
   // 다른 탭에 '저장했다'고 알리고, 알림을 받으면 읽어 옵니다. BroadcastChannel 이 없으면 localStorage 의 storage 이벤트로 알립니다.
@@ -1264,7 +1266,7 @@
   // ------------------------------------------------------------------ 파이썬에 건네는 다리
   var bridge = {
     log: function (t) { log(String(t)); },
-    persist: function () { persistSoon(); },
+    persist: function () { clearTimeout(syncTimer); syncNow(); },      // 저절로 도는 일이 적은 것은 기다리지 않고 바로: 그사이 다른 탭이 같은 기록을 고치면 한쪽이 사라진다 (바꾸는 요청은 oneByOne 이 줄을 세운다)
     remember: function (key, json) {
       try {
         var v = JSON.parse(String(json));
@@ -1274,10 +1276,11 @@
       } catch (e) { /* 무시 */ }
     },
     keepAudio: function (rid, keep) {
-      var item = pending;
+      var item = pending, me = jobNow;
       pending = null;
+      if (me) me.rid = String(rid);
       if (!keep || !item || !item.blob) return;
-      var put = audioPut(String(rid), { blob: item.blob, name: item.name || "" }).then(function () { return ""; }, function (e) {
+      var put = audioPut(String(rid), { blob: item.blob, name: item.name || "" }).then(function () { if (me) me.sound = true; return ""; }, function (e) {
         log("keep audio failed:", e);
         trouble.sound = true; trouble.why = L.saveWhy(e); tellTrouble();
         return "받아쓴 글은 저장했지만, 녹음 소리는 " + (trouble.why === "room" ? "저장 공간이 모자라서 " : "") + "보관하지 못했어요.";
@@ -1351,11 +1354,36 @@
     stashDo(function () {
       return Promise.resolve(me && me.keeping).then(function (lost) {
         if (me && me.live && (status !== "done" || lost)) return keepRec(me, lost || error || "");
-        else if (me && me.live) return dropRec(me.slot || tabId);
+        else if (me && me.live) return recDone(me);
         else { lsDel(slot("job_inflight")); return audioDelete(slot(STASH)).then(keptAgain); }
       }).then(function () { if (me && me.free) me.free(); }, function (e) { if (me && me.free) me.free(); throw e; });
     });
   }
+
+  // 잘 받아쓴 마이크 녹음: 기록이 저장소에 정말 들어간 뒤에 맡아 둔 것을 치웁니다. 그 전에 탭이 사라지면 기록도 소리도 없게 됩니다.
+  // 아직 들어가지 못했으면(자리가 모자람 등) 칸의 잠금을 쥔 채 기다리고(waiting), 저장되면 치웁니다 (waitOver). 탭이 먼저 사라지면 잠금이 풀려서 받아쓰지 못한 녹음으로 보입니다.
+  // 표시의 rid: 그 기록의 id (그 기록이 있으면 보이지 않습니다), at: 소리가 기록의 자리(rid)에 이미 있어서, 맡아 둔 것을 치워 기록이 들어갈 자리를 냈습니다
+  var waiting = [];              // { id: 칸, rid, free }
+  function recDone(me) {
+    var id = me.slot || tabId, mark = lsGet(KEPT + ":" + id, null);
+    if (!me.rid) return dropRec(id);
+    return stored(me.rid).then(function (ok) {
+      if (ok) return dropRec(id);
+      log("the record is not stored yet; its recording stays");
+      waiting.push({ id: id, rid: me.rid, free: me.free }); me.free = null;
+      if (tabId === id) newTabId();
+      if (!mark || !lsSet(KEPT + ":" + id, Object.assign(mark, { rid: me.rid }, me.sound ? { at: me.rid } : {})) || !me.sound) return null;
+      return audioDelete(KEPT + ":" + id).then(function () { syncNow(); });
+    });
+  }
+  function waitOver() {
+    waiting = waiting.filter(function (x) {
+      if (!savedNow(x.rid)) return true;
+      stashDo(function () { return dropRec(x.id).then(function () { if (x.free) x.free(); }); });
+      return false;
+    });
+  }
+  function hasRecord(rid) { return !!(fileMark(rid + ".json") || fileMark(rid + ".trash.json")); }
 
   // ---- 받아쓰지 못한 녹음 (마이크로 녹음한 것만. 파일로 넣은 것은 사용자에게 파일이 있습니다)
   // 표시(kept:<칸>)에 까닭(failed)을 적고 소리는 그 칸에 그대로 둔 채, 이 탭은 새 칸으로 옮깁니다. 안 된 것마다 칸이 하나씩이고, 잘 받아쓰거나 버리기 전에는
@@ -1416,7 +1444,11 @@
   }
   function recs() {
     return locksNow().then(function (state) {
-      return L.keptList(jobMarks(), state, tabId).map(function (x) {
+      return L.keptList(jobMarks(), state, tabId).filter(function (x) {
+        if (!x.mark.rid || !hasRecord(x.mark.rid)) return true;
+        stashDo(function () { return dropRec(x.id); });      // 기록은 저장됐고, 표시를 치우기 전에 탭이 닫혔을 뿐입니다
+        return false;
+      }).map(function (x) {
         return Object.assign({ id: x.id, name: String(x.mark.name || "녹음"), created: (Number(x.mark.t) || 0) / 1000, why: x.mark.failed || TAB_GONE },
           x.mark.size ? { size: x.mark.size } : {}, keptHere(x.id) ? { rest: true } : {},      // size: 크기를 적기 전의 판에서 남은 것에는 없습니다. rest: 아직 이 탭의 메모리에만 있습니다
           !L.byCloud(x.mark.q) ? {} : keyGone() ? { cloud_gone: true } : { cloud: true });      // 다시 받아쓰면 소리가 또 구글로 나가는지 (설치판의 unfinished_cloud 와 같은 뜻)
@@ -1425,6 +1457,7 @@
   }
   function recSound(id) {
     if (keptHere(id)) return Promise.resolve(keptHere(id).blob);
+    if ((keptMark(id) || {}).at) return newAudioGet(keptMark(id).at).then(function (it) { return it && it.blob || null; });
     return newAudioGet(KEPT + ":" + id).then(function (it) { return it && it.blob ? it : audioGet(STASH + ":" + id); }).then(function (it) { return it && it.blob || null; });
   }
   // 클라우드 AI로 받아쓰던 것을 다시 할 때: 기기 안에서 하라고 했거나(device) 그사이 키를 지웠으면 기기 안의 방식으로 바꿉니다
@@ -1434,7 +1467,8 @@
     var asked = new URLSearchParams(path.split("?")[1] || ""), id = asked.get("id") || "", gone = { error: "맡아 둔 녹음을 찾지 못했어요. 파일을 다시 넣어 주세요." };
     return stashTail.then(recs).then(function (list) {
       if (!list.some(function (x) { return x.id === id; })) return name === "/api/unfinished/sound" ? jsonResponse(404, gone) : null;
-      if (name === "/api/unfinished/drop") return dropRec(id).then(function () { return jsonResponse(200, { ok: true, jobs: [], recs: list.filter(function (x) { return x.id !== id; }) }); });
+      var at = (keptMark(id) || {}).at;
+      if (name === "/api/unfinished/drop") return dropRec(id).then(function () { return at ? audioDelete(at) : null; }).then(function () { return jsonResponse(200, { ok: true, jobs: [], recs: list.filter(function (x) { return x.id !== id; }) }); });
       return recSound(id).then(function (blob) {
         if (!blob) return dropRec(id).then(function () { return jsonResponse(404, gone); });
         if (name === "/api/unfinished/sound") return new Response(blob, { status: 200, headers: { "Content-Type": blob.type || "audio/webm" } });
@@ -1816,19 +1850,22 @@
         } catch (e) { db.close(); resolve(); return; }
         all.onerror = function () { db.close(); resolve(); };
         all.onsuccess = function () {
-          var list = (all.result || []).slice().sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); }), n = 0;
+          var list = (all.result || []).slice().sort(function (a, b) { return (a.createdAt || 0) - (b.createdAt || 0); }), n = 0, was = lsGet("migrated_ids", {}), ids = {};
           list.forEach(function (r) {
+            var key = (r.createdAt || 0) + " " + (r.title || r.fileName || "");
+            if (was[key] && hasRecord(was[key])) { ids[key] = was[key]; return; }      // 지난번에 옮겨서 저장까지 한 것
             try {
               var id = web.import_record(JSON.stringify({
                 title: r.title || r.fileName || "녹음", created: (r.createdAt || 0) / 1000, duration: r.duration || 0,
                 segments: r.segments || [], lang: r.language || "ko", has_audio: false
               }));
-              if (String(id)) n++;
+              if (String(id)) { n++; ids[key] = String(id); }
             } catch (e) { log("old record skipped:", e); }
           });
           db.close();
-          lsSet("migrated", true);
-          if (n) { log("moved", n, "old records"); syncNow(); }
+          // 다 옮겼다는 표시는 저장소에 들어간 뒤에: 그 전에 탭이 닫히거나 자리가 모자라면 다음에 다시 옮깁니다
+          if (n) { log("moved", n, "old records"); lsSet("migrated_ids", ids); }
+          (n ? syncNow() : Promise.resolve(true)).then(function (ok) { if (ok) { lsSet("migrated", true); lsDel("migrated_ids"); } });
           resolve();
         };
       };

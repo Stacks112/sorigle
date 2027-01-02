@@ -710,6 +710,7 @@ def install(bridge):
     S.RECORDS_DIR.mkdir(parents=True, exist_ok=True)
     S.trash_purged = _trash_purged
     S.part_saved = _persist         # 글 만들기의 조각 하나를 마칠 때마다 브라우저 저장소에 옮긴다 (탭이 잠들어도 거기까지는 남게)
+    S.doc_saved = _persist          # 다 쓴 글 하나마다도 (다른 탭이 그사이 같은 기록을 고쳐도 남게)
     S.unfinished_docs_saved = _docs_saved       # 끝내지 못한 글 만들기는 설치판과 같은 파일에 적고, 여기서 바로 저장소에 옮긴다
     S.KEEP_UNFINISHED = False       # 끊긴 받아쓰기를 다시 시작하는 일은 backend.js 가 한다 (resumeAfterSleep)
     # 엔진은 브라우저가 맡는다
