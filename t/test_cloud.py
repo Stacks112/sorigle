@@ -212,7 +212,7 @@ class Rest(unittest.TestCase):
 class Server:
     """진짜 서버 하나 + 가짜 구글 + (ollama=True 면) 가짜 Ollama."""
     def __init__(self, ollama=True, wait="0.002"):
-        self.dir = TMP / ("srv-%d" % time.monotonic_ns())
+        self.dir = TMP / ("srv-%d" % int.from_bytes(os.urandom(6), "big"))
         (self.dir / "Sorigul" / "app").mkdir(parents=True)
         for name in ("sorigul.py", "index.html"):
             shutil.copy(APP / name, self.dir / "Sorigul" / "app" / name)

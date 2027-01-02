@@ -77,8 +77,15 @@ class Asking(unittest.TestCase):
         """이 기능을 넣기 전의 부탁과 파일에서 얻은 값: 보통 난이도, 말할 내용이 없는 슬라이드는 글자 하나 다르지 않다."""
         for got, want in ((s.quiz_ask(PART), "ee369bbf355fde63c3b508ed2a12238d747cdc56"), (s.quiz_ask(PART, True), "18a4b61a76f1706dacc34d23441d16e6520efa60"),
                           (s.prompt_slide(PART, "script", False), "6cb269101f10a0c34109507ea8e8d737a0f577c7"), (s.prompt_slide(PART, "summary", True), "186fddaa0004cb12ca2ad38bcfc42b73f9b2415b"),
-                          (s.prompt_slides_end(ITEMS), "418c57890514aedcbb1ed95beb5452d7ae2c3086"), (s.slides_pptx(ITEMS, "제목"), "a1e76ebad76beb5bfbd047e7430f06de729ab1b0")):
+                          (s.prompt_slides_end(ITEMS), "418c57890514aedcbb1ed95beb5452d7ae2c3086")):
             self.assertEqual(sha(got), want)
+        # 슬라이드 파일: 안에 든 것들의 이름과 내용. 파일 전체의 바이트는 윈도우에서 만든 것만 다르다 (zip 이 만든 곳을 적어 둔다)
+        made = s.slides_pptx(ITEMS, "제목")
+        with zipfile.ZipFile(io.BytesIO(made)) as z:
+            inside = hashlib.sha1(b"".join(n.encode("utf-8") + b"\0" + z.read(n) + b"\0" for n in z.namelist())).hexdigest()
+        self.assertEqual(inside, "611a815bb42c51651a787453f87d8ff960f57aea")
+        if os.name != "nt":
+            self.assertEqual(sha(made), "a1e76ebad76beb5bfbd047e7430f06de729ab1b0")
         self.assertEqual(s.quiz_ask(PART, False, "모르는 값"), s.prompt_quiz(PART))
 
     def test_levels(self):

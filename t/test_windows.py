@@ -580,11 +580,12 @@ class Tls(unittest.TestCase):
             self.assertEqual(s.cloud_call(None, "GET", "/nothing", key="k" * 12)[0], 404)      # 답이 왔다
 
     def test_not_windows_or_no_truststore(self):
-        self.assertIsNone(s.tls_context())          # 리눅스와 맥은 예전 그대로
+        if os.name != "nt":
+            self.assertIsNone(s.tls_context())      # 리눅스와 맥은 예전 그대로
         with mock.patch.object(s, "IS_WINDOWS", True), mock.patch.dict(sys.modules, truststore=None):
             self.assertIsNone(s.tls_context())      # 부품이 없으면 예전 그대로 (확인을 빼지 않는다)
 
-    @unittest.skipUnless(importlib.util.find_spec("truststore"), "truststore 가 없는 파이썬")
+    @unittest.skipUnless(importlib.util.find_spec("truststore") and os.name != "nt", "truststore 가 없는 파이썬, 또는 진짜 윈도우 (시험 기관을 윈도우에 넣지 않는다)")
     def test_with_the_real_truststore(self):
         # 진짜 truststore 가 urlopen 과 HTTPSConnection 에 그대로 맞는지 (리눅스에서는 윈도우 대신 SSL_CERT_FILE 의 기관을 본다)
         dest = TMP / "tls" / "real.exe"

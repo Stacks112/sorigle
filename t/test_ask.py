@@ -439,7 +439,7 @@ RID_FULL = "20261219-110002-eeeeee"  # 이미 30개 물어본 기록
 
 class Server:
     def __init__(self):
-        self.dir = TMP / ("srv-%d" % time.monotonic_ns())
+        self.dir = TMP / ("srv-%d" % int.from_bytes(os.urandom(6), "big"))
         (self.dir / "Sorigul" / "app").mkdir(parents=True)
         for name in ("sorigul.py", "index.html"):
             shutil.copy(APP / name, self.dir / "Sorigul" / "app" / name)

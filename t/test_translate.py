@@ -140,7 +140,7 @@ class PromptAndRead(unittest.TestCase):
 
 class Store(unittest.TestCase):
     def setUp(self):
-        s.RECORDS_DIR = TMP / ("recs-%d" % time.monotonic_ns())
+        s.RECORDS_DIR = TMP / ("recs-%d" % int.from_bytes(os.urandom(6), "big"))
 
     def test_view_and_stale(self):
         rid = "20261221-090000-aaaaaa"
@@ -184,7 +184,7 @@ RID_EMPTY = "20261221-100001-dddddd"  # 문서가 없는 기록
 
 class Server:
     def __init__(self):
-        self.dir = TMP / ("srv-%d" % time.monotonic_ns())
+        self.dir = TMP / ("srv-%d" % int.from_bytes(os.urandom(6), "big"))
         (self.dir / "Sorigul" / "app").mkdir(parents=True)
         for name in ("sorigul.py", "index.html"):
             shutil.copy(APP / name, self.dir / "Sorigul" / "app" / name)
