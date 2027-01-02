@@ -5,6 +5,17 @@
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 adb install -r "$1"
+# A freshly started phone says it has started before its home screen is up. An app opened in that gap has no home screen
+# behind it, so the back button on its first view (native.js: minimizeApp) has nowhere to put it: the last check then fails.
+# Ask for the home screen and wait until it has the focus.
+front=""
+for _ in $(seq 1 30); do
+  adb shell input keyevent 3 || true
+  sleep 2
+  front="$(adb shell dumpsys window 2>/dev/null | grep -o 'mCurrentFocus=.*' | head -1 || true)"
+  case "$front" in *"Not Responding"*) ;; *[Ll]auncher*) break ;; esac
+done
+echo "::notice title=smoke::before the app: ${front:-no window has the focus}"
 adb shell monkey -p io.github.stacks112.sorigul -c android.intent.category.LAUNCHER 1
 sock=""
 for _ in $(seq 1 40); do
