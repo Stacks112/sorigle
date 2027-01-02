@@ -2,6 +2,11 @@
 # 이 폴더 안에만 설치합니다. 지우려면 Sorigul 폴더와 바탕화면 바로가기를 지우면 됩니다.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# PowerShell 7 창이나 거기서 띄운 프로그램에서 이 파일을 실행하면 그쪽 부품 폴더가 함께 따라와서, 압축 풀기 같은 명령이
+# 이 PowerShell 에서 돌지 않는 부품을 집어 든다 (ExtractToDirectory 오류). 윈도우에 딸린 PowerShell 의 폴더만 남긴다
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $env:PSModulePath = (@($env:PSModulePath -split ';') | Where-Object { $_ -and ($_ -notmatch '\\PowerShell\\') }) -join ';'
+}
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $AppDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
