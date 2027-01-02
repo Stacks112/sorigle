@@ -149,7 +149,8 @@ if (!failed) {
     const direct = await run(`Capacitor.nativePromise("App", "minimizeApp", {}).then(() => "resolved", e => "rejected " + ((e && e.message) || e))`, 10000);
     const open = await run(`JSON.stringify({ menu: !!document.querySelector(".menu:not(.hidden)"), modal: !!document.querySelector(".modal:not(.hidden)"), home: !document.getElementById("view-home").classList.contains("hidden") })`);
     await sleep(1500);
-    note("warning", `home back: direct call ${direct.value || direct.error}; page ${open.value || open.error}; focus then ${focus().replace(/[{}]/g, " ").slice(-60)}`);
+    const tasks = (adb("shell", "dumpsys", "activity", "activities").match(/\* Task\{[^\n]*/g) || []).map((t) => (t.match(/ A=\S+/) || [t.slice(0, 50)])[0].trim()).slice(0, 6).join(", ");   // is there a home screen to go behind to?
+    note("warning", `home back: direct call ${direct.value || direct.error}; page ${open.value || open.error}; focus then ${focus().replace(/[{}]/g, " ").slice(-60)}; tasks ${tasks || "none listed"}`);
   }
   check("back on home hides the app", !where.includes(APP) && alive !== "", `alive ${alive !== ""} focus ${where.replace(/[{}]/g, " ").slice(-60)}`);
 }
