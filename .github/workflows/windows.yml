@@ -73,3 +73,42 @@ jobs:
           name: sorigul-windows-log-${{ matrix.place }}
           path: windows-log.txt
           if-no-files-found: ignore
+
+  # The program's own test suites (they start the server with a stand-in engine), on Windows.
+  python-tests:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The parts the program needs
+        shell: pwsh
+        run: |
+          python -m pip install --disable-pip-version-check -r pkg\Sorigul\app\requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Every t/test_*.py
+        shell: pwsh
+        run: |
+          $env:PYTHONIOENCODING = 'utf-8:backslashreplace'
+          New-Item -ItemType Directory -Force -Path test-out | Out-Null
+          $bad = @()
+          foreach ($f in (Get-ChildItem t\test_*.py | Sort-Object Name)) {
+            $out = Join-Path 'test-out' ($f.BaseName + '.txt')
+            python -X utf8 $f.FullName *> $out
+            $code = $LASTEXITCODE
+            $last = (Get-Content -LiteralPath $out -Encoding utf8 | Where-Object { $_ -match '^RESULT' } | Select-Object -Last 1)
+            Write-Host ("{0} exit {1} : {2}" -f $f.Name, $code, $last)
+            if ($code -ne 0) {
+              $bad += $f.Name
+              Get-Content -LiteralPath $out -Encoding utf8 | Where-Object { $_ -match '^(FAIL|ERROR)[: ]|Error|assert' } | Select-Object -First 25 | ForEach-Object { Write-Host ("    " + $_) }
+            }
+          }
+          if ($bad.Count) { Write-Host ("::error title=windows::" + $bad.Count + " suite(s) failed: " + ($bad -join ', ')); exit 1 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sorigul-windows-test-output
+          path: test-out
+          if-no-files-found: ignore
