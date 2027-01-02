@@ -36,7 +36,8 @@ jobs:
       - name: Make the zip and unpack it
         shell: pwsh
         run: |
-          python t/build_zip.py
+          python -X utf8 t/build_zip.py
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           $zip = (Get-ChildItem dist\Sorigul-*.zip | Select-Object -First 1).FullName
           $name = if ('${{ matrix.place }}' -eq 'korean') { '소리글 시험 폴더' } else { 'sorigul-test' }
           $to = Join-Path $env:RUNNER_TEMP $name

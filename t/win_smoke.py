@@ -92,20 +92,21 @@ def main():
     code, started = call("/api/start?" + q, data=SOUND.read_bytes(), timeout=120)
     if not check("a recording is taken", code == 200, "%s %s" % (code, json.dumps(started)[:300])):
         return
-    status, job, last = "", {}, ""
+    status, job, last, seen = "", {}, "", []
     late = time.time() + 25 * 60
     while time.time() < late:
         code, state = call("/api/state")
         job = state.get("job") or {}
         status = job.get("status") or "none"
-        now = "%s %s" % (status, job.get("stage") or job.get("step") or "")
-        if now != last:
-            print("job: " + now.encode("ascii", "backslashreplace").decode("ascii"), flush=True)
-            last = now
-        if status in ("done", "error", "cancelled", "none"):
+        if status != last:
+            print("job: " + status, flush=True)
+            seen.append(status)
+            last = status
+        # the page in the program's own window takes a finished job off the screen: "none" after work means it ended
+        if status in ("done", "error", "cancelled") or (status == "none" and len(seen) > 1):
             break
-        time.sleep(3)
-    if not check("it is transcribed", status == "done", "%s %s" % (status, json.dumps(job)[:500])):
+        time.sleep(2)
+    if not check("it is transcribed", status in ("done", "none") and "error" not in seen, "%s %s" % (" > ".join(seen), json.dumps(job)[:500])):
         return
     code, listed = call("/api/records")
     recs = listed.get("records") if isinstance(listed, dict) else listed

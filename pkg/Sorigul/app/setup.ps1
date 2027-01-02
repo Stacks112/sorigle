@@ -2,6 +2,9 @@
 # 이 폴더 안에만 설치합니다. 지우려면 Sorigul 폴더와 바탕화면 바로가기를 지우면 됩니다.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+# pip 은 글을 이 창의 글자표(한국어 윈도우는 cp949, 영어 윈도우는 cp1252)로 바꿔 찍는데, 폴더 이름에 그 표에 없는 글자가 있으면
+# 찍다가 멈춰서 설치가 실패한다 (UnicodeEncodeError). 없는 글자는 \uXXXX 꼴로 찍게 한다
+$env:PYTHONIOENCODING = ':backslashreplace'
 # PowerShell 7 창이나 거기서 띄운 프로그램에서 이 파일을 실행하면 그쪽 부품 폴더가 함께 따라와서, 압축 풀기 같은 명령이
 # 이 PowerShell 에서 돌지 않는 부품을 집어 든다 (ExtractToDirectory 오류). 윈도우에 딸린 PowerShell 의 폴더만 남긴다
 if ($PSVersionTable.PSEdition -ne 'Core') {
